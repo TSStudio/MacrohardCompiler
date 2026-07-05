@@ -1,0 +1,5 @@
+artifacts/
+build/
+cases/
+.DS_Store
+*.zip
