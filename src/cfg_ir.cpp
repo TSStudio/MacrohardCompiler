@@ -899,24 +899,33 @@ CfgValue FunctionLowerer::elementPointer(const Binding& binding,
                                          const std::vector<CfgValue>& indices,
                                          SourceLocation loc) {
   Type sourceType = binding.type;
-  std::ostringstream operands;
+  CfgValue pointer = binding.pointer;
+  std::size_t firstRegularIndex = 0;
   if (binding.parameterArray) {
     sourceType.dims.erase(sourceType.dims.begin());
-    for (const CfgValue& index : indices) operands << ", i32 " << index.name;
-  } else {
-    operands << ", i32 0";
-    for (const CfgValue& index : indices) operands << ", i32 " << index.name;
+    CfgValue result = emitValue("ptr", "getelementptr",
+                                "getelementptr inbounds " + llvmObjectType(sourceType) +
+                                    ", ptr " + pointer.name + ", i32 " + indices.front().name,
+                                loc);
+    lastInstruction().operands = {pointer, indices.front()};
+    lastInstruction().objectType = sourceType;
+    lastInstruction().flag = true;
+    pointer = result;
+    firstRegularIndex = 1;
   }
-  CfgValue result = emitValue("ptr", "getelementptr",
-                              "getelementptr inbounds " + llvmObjectType(sourceType) +
-                                  ", ptr " + binding.pointer.name + operands.str(),
-                              loc);
-  lastInstruction().operands.push_back(binding.pointer);
-  lastInstruction().operands.insert(lastInstruction().operands.end(), indices.begin(),
-                                    indices.end());
-  lastInstruction().objectType = sourceType;
-  lastInstruction().flag = binding.parameterArray;
-  return result;
+  for (std::size_t i = firstRegularIndex; i < indices.size(); ++i) {
+    CfgValue result = emitValue("ptr", "getelementptr",
+                                "getelementptr inbounds " + llvmObjectType(sourceType) +
+                                    ", ptr " + pointer.name + ", i32 0, i32 " +
+                                    indices[i].name,
+                                loc);
+    lastInstruction().operands = {pointer, indices[i]};
+    lastInstruction().objectType = sourceType;
+    lastInstruction().flag = false;
+    pointer = result;
+    if (!sourceType.dims.empty()) sourceType.dims.erase(sourceType.dims.begin());
+  }
+  return pointer;
 }
 
 CfgValue FunctionLowerer::decayAddress(const MirExpr& expr, AddressResult address) {
@@ -1011,6 +1020,9 @@ CfgValue FunctionLowerer::lowerBinary(const MirExpr& expr, CfgValue lhs) {
     if (expr.op == "*") opcode = "mul";
     if (expr.op == "/") opcode = "sdiv";
     if (expr.op == "%") opcode = "srem";
+    if (expr.op == "&") opcode = "and";
+    if (expr.op == "|") opcode = "or";
+    if (expr.op == "^") opcode = "xor";
   }
   if (opcode.empty()) {
     throw std::runtime_error("unsupported MIR binary operator `" + expr.op + "`");

@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstring>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <unordered_map>
 #include <utility>
@@ -96,6 +97,7 @@ class FunctionSelector {
   MachineFunction run() {
     createBlocks();
     collectStackObjects();
+    collectGlobalBases();
     selectParameters();
     for (const auto& block : cfg_.blocks) selectBlock(*block);
     createPhiEdgeBlocks();
@@ -266,6 +268,31 @@ class FunctionSelector {
       base.valueClass = MachineValueClass::Gpr64;
       base.stackObject = id;
       addresses_[instruction.resultValue.name] = {base, 0};
+    }
+  }
+
+  void collectGlobalBases() {
+    std::set<std::string> symbols;
+    auto collect = [&](const CfgInstruction& instruction) {
+      for (const CfgValue& operand : instruction.operands) {
+        if (operand.type == "ptr" && !operand.name.empty() && operand.name.front() == '@') {
+          symbols.insert(operand.name);
+        }
+      }
+    };
+    for (const CfgInstruction& instruction : cfg_.entryPrologue) collect(instruction);
+    for (const auto& cfgBlock : cfg_.blocks) {
+      for (const CfgInstruction& instruction : cfgBlock->instructions) collect(instruction);
+    }
+    for (const std::string& symbol : symbols) {
+      int destination = newVirtual(MachineValueClass::Gpr64);
+      MachineInstruction& instruction = append(0, MachineOpcode::GlobalAddress, destination);
+      instruction.symbol = symbol;
+      MachineOperand operand;
+      operand.kind = MachineOperandKind::VirtualRegister;
+      operand.valueClass = MachineValueClass::Gpr64;
+      operand.virtualRegister = destination;
+      addresses_[symbol] = {operand, 0};
     }
   }
 
@@ -448,6 +475,8 @@ class FunctionSelector {
     if (instruction.opcode == "mul") return selectSimple(instruction, blockId, MachineOpcode::Mul32);
     if (instruction.opcode == "sdiv") return selectSimple(instruction, blockId, MachineOpcode::SignedDiv32);
     if (instruction.opcode == "srem") return selectSimple(instruction, blockId, MachineOpcode::SignedRem32);
+    if (instruction.opcode == "and") return selectSimple(instruction, blockId, MachineOpcode::And32);
+    if (instruction.opcode == "or") return selectSimple(instruction, blockId, MachineOpcode::Or32);
     if (instruction.opcode == "xor") return selectSimple(instruction, blockId, MachineOpcode::Xor32);
     if (instruction.opcode == "shl") return selectSimple(instruction, blockId, MachineOpcode::ShiftLeft32);
     if (instruction.opcode == "fadd") return selectSimple(instruction, blockId, MachineOpcode::FloatAdd32);
@@ -590,7 +619,7 @@ class FunctionSelector {
           }
           PendingCopy copy;
           copy.destination = virtualFor(phi.result);
-          copy.source = rawOperand(incoming->value);
+          copy.source = operand(incoming->value, edgeId, true, phi.loc);
           copy.loc = phi.loc;
           copies.push_back(std::move(copy));
         }

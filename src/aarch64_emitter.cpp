@@ -22,6 +22,56 @@ bool is64Bit(MachineValueClass valueClass) {
   return valueClass == MachineValueClass::Gpr64 || valueClass == MachineValueClass::Fpr64;
 }
 
+int exactLog2(std::uint64_t value) {
+  int shift = 0;
+  while (value > 1) {
+    value >>= 1U;
+    ++shift;
+  }
+  return shift;
+}
+
+struct SignedDivisionMagic {
+  std::int32_t multiplier = 0;
+  int shift = 0;
+};
+
+SignedDivisionMagic signedDivisionMagic(std::int32_t divisor) {
+  std::uint32_t absolute = divisor < 0
+                               ? static_cast<std::uint32_t>(-static_cast<std::int64_t>(divisor))
+                               : static_cast<std::uint32_t>(divisor);
+  std::uint32_t two31 = 0x80000000U;
+  std::uint32_t threshold = two31 + (static_cast<std::uint32_t>(divisor) >> 31U);
+  std::uint32_t anc = threshold - 1U - threshold % absolute;
+  std::uint32_t quotient1 = two31 / anc;
+  std::uint32_t remainder1 = two31 - quotient1 * anc;
+  std::uint32_t quotient2 = two31 / absolute;
+  std::uint32_t remainder2 = two31 - quotient2 * absolute;
+  int power = 31;
+  std::uint32_t delta = 0;
+  do {
+    ++power;
+    quotient1 <<= 1U;
+    remainder1 <<= 1U;
+    if (remainder1 >= anc) {
+      ++quotient1;
+      remainder1 -= anc;
+    }
+    quotient2 <<= 1U;
+    remainder2 <<= 1U;
+    if (remainder2 >= absolute) {
+      ++quotient2;
+      remainder2 -= absolute;
+    }
+    delta = absolute - remainder2;
+  } while (quotient1 < delta || (quotient1 == delta && remainder1 == 0));
+
+  std::uint32_t bits = quotient2 + 1U;
+  std::int32_t multiplier = static_cast<std::int32_t>(bits);
+  if (divisor < 0) multiplier = static_cast<std::int32_t>(-multiplier);
+  return {multiplier, power - 32};
+}
+
 std::size_t valueSize(MachineValueClass valueClass) {
   return is64Bit(valueClass) ? 8 : 4;
 }
@@ -406,6 +456,41 @@ class FunctionEmitter {
     (void)cls;
   }
 
+  void emitSignedConstantQuotient(const std::string& dividend, std::int32_t divisor) {
+    if (divisor == 1) {
+      if (dividend != "w14") out_ << "  mov w14, " << dividend << '\n';
+      return;
+    }
+    if (divisor == -1) {
+      out_ << "  neg w14, " << dividend << '\n';
+      return;
+    }
+
+    std::uint64_t absolute = divisor < 0
+                                 ? static_cast<std::uint64_t>(-static_cast<std::int64_t>(divisor))
+                                 : static_cast<std::uint64_t>(divisor);
+    if ((absolute & (absolute - 1U)) == 0) {
+      int shift = exactLog2(absolute);
+      out_ << "  asr w14, " << dividend << ", #31\n";
+      out_ << "  add w14, " << dividend << ", w14, lsr #" << (32 - shift) << '\n';
+      out_ << "  asr w14, w14, #" << shift << '\n';
+      if (divisor < 0) out_ << "  neg w14, w14\n";
+      return;
+    }
+
+    SignedDivisionMagic magic = signedDivisionMagic(divisor);
+    emitLoadInteger("w15", static_cast<std::uint32_t>(magic.multiplier), false);
+    out_ << "  smull x14, " << dividend << ", w15\n";
+    out_ << "  asr x14, x14, #32\n";
+    if (divisor > 0 && magic.multiplier < 0) {
+      out_ << "  add w14, w14, " << dividend << '\n';
+    } else if (divisor < 0 && magic.multiplier > 0) {
+      out_ << "  sub w14, w14, " << dividend << '\n';
+    }
+    if (magic.shift != 0) out_ << "  asr w14, w14, #" << magic.shift << '\n';
+    out_ << "  add w14, w14, w14, lsr #31\n";
+  }
+
   std::string intCondition(const std::string& predicate) const {
     if (predicate == "eq") return "eq";
     if (predicate == "ne") return "ne";
@@ -513,8 +598,19 @@ class FunctionEmitter {
         return emitBinary(instruction, "sub");
       case MachineOpcode::Mul32:
         return emitBinary(instruction, "mul");
-      case MachineOpcode::SignedDiv32:
-        return emitBinary(instruction, "sdiv");
+      case MachineOpcode::SignedDiv32: {
+        if (instruction.operands.at(1).kind != MachineOperandKind::IntegerImmediate ||
+            instruction.operands.at(1).integer == 0) {
+          return emitBinary(instruction, "sdiv");
+        }
+        std::string dividend = readOperand(instruction.operands.at(0), 0);
+        std::string destination = definitionRegister(instruction.definition);
+        emitSignedConstantQuotient(
+            dividend, static_cast<std::int32_t>(instruction.operands.at(1).integer));
+        moveRegister(destination, "w14", MachineValueClass::Gpr32);
+        commitDefinition(instruction.definition, destination);
+        return;
+      }
       case MachineOpcode::Xor32:
         return emitBinary(instruction, "eor");
       case MachineOpcode::ShiftLeft32: {
@@ -532,13 +628,26 @@ class FunctionEmitter {
       }
       case MachineOpcode::SignedRem32: {
         std::string lhs = readOperand(instruction.operands.at(0), 0);
-        std::string rhs = readOperand(instruction.operands.at(1), 1);
         std::string destination = definitionRegister(instruction.definition);
-        out_ << "  sdiv w15, " << lhs << ", " << rhs << '\n';
-        out_ << "  msub " << destination << ", w15, " << rhs << ", " << lhs << '\n';
+        if (instruction.operands.at(1).kind == MachineOperandKind::IntegerImmediate &&
+            instruction.operands.at(1).integer != 0) {
+          std::int32_t divisor =
+              static_cast<std::int32_t>(instruction.operands.at(1).integer);
+          emitSignedConstantQuotient(lhs, divisor);
+          emitLoadInteger("w15", static_cast<std::uint32_t>(divisor), false);
+          out_ << "  msub " << destination << ", w14, w15, " << lhs << '\n';
+        } else {
+          std::string rhs = readOperand(instruction.operands.at(1), 1);
+          out_ << "  sdiv w15, " << lhs << ", " << rhs << '\n';
+          out_ << "  msub " << destination << ", w15, " << rhs << ", " << lhs << '\n';
+        }
         commitDefinition(instruction.definition, destination);
         return;
       }
+      case MachineOpcode::And32:
+        return emitBinary(instruction, "and");
+      case MachineOpcode::Or32:
+        return emitBinary(instruction, "orr");
       case MachineOpcode::Add64:
         return emitBinary(instruction, "add");
       case MachineOpcode::AddShift64: {

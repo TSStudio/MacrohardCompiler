@@ -83,6 +83,12 @@ bool isHoistable(const CfgInstruction& instruction) {
          instruction.opcode != "sdiv" && instruction.opcode != "srem";
 }
 
+std::int64_t cfgTypeSize(const Type& type) {
+  std::int64_t size = 4;
+  for (std::int64_t dimension : type.dims) size *= dimension;
+  return size;
+}
+
 CfgValue resolveValue(CfgValue value, const std::unordered_map<std::string, CfgValue>& replacements) {
   std::unordered_set<std::string> visited;
   while (isNamedValue(value)) {
@@ -106,6 +112,40 @@ void rewriteFunction(CfgFunction& function,
     rewrite(block->terminator.condition);
     rewrite(block->terminator.returnValue);
   }
+}
+
+bool eliminateTrivialPhis(CfgFunction& function) {
+  bool changed = false;
+  for (;;) {
+    std::unordered_map<std::string, CfgValue> replacements;
+    for (auto& block : function.blocks) {
+      auto& phis = block->phis;
+      for (auto phi = phis.begin(); phi != phis.end();) {
+        std::optional<CfgValue> unique;
+        bool different = false;
+        for (const CfgPhiIncoming& incoming : phi->incoming) {
+          CfgValue value = resolveValue(incoming.value, replacements);
+          if (value.name == phi->result.name) continue;
+          if (!unique) {
+            unique = value;
+          } else if (unique->type != value.type || unique->name != value.name) {
+            different = true;
+            break;
+          }
+        }
+        if (!different && unique) {
+          replacements[phi->result.name] = *unique;
+          phi = phis.erase(phi);
+          changed = true;
+        } else {
+          ++phi;
+        }
+      }
+    }
+    if (replacements.empty()) break;
+    rewriteFunction(function, replacements);
+  }
+  return changed;
 }
 
 std::optional<CfgValue> foldInstruction(const CfgInstruction& instruction,
@@ -807,6 +847,100 @@ bool runInductionStrengthReduction(CfgFunction& function) {
   return changed;
 }
 
+bool runPointerInductionStrengthReduction(CfgFunction& function) {
+  bool changed = false;
+  std::unordered_map<std::string, CfgValue> replacements;
+  std::unordered_map<std::string, std::size_t> definitionBlocks;
+  for (const auto& block : function.blocks) {
+    for (const CfgPhi& phi : block->phis) definitionBlocks[phi.result.name] = block->id;
+    for (const CfgInstruction& instruction : block->instructions) {
+      if (instruction.resultValue.valid()) {
+        definitionBlocks[instruction.resultValue.name] = block->id;
+      }
+    }
+  }
+
+  for (CfgLoopInfo& loop : function.loops) {
+    if (!loop.hasPreheader || loop.inductionValue.empty() || loop.step == 0 ||
+        !isConstant(loop.initialValue) || intConstant(loop.initialValue) != 0) {
+      continue;
+    }
+    std::unordered_set<std::size_t> loopBlocks(loop.blocks.begin(), loop.blocks.end());
+    struct Candidate {
+      std::size_t block = 0;
+      std::string result;
+      CfgValue base;
+      SourceLocation loc;
+      std::int64_t elementStep = 0;
+    };
+    std::vector<Candidate> candidates;
+    for (std::size_t blockId : loop.blocks) {
+      for (const CfgInstruction& instruction : function.blocks[blockId]->instructions) {
+        if (instruction.opcode != "getelementptr" || instruction.operands.size() != 2 ||
+            instruction.operands[1].name != loop.inductionValue ||
+            !instruction.resultValue.valid()) {
+          continue;
+        }
+        const CfgValue& base = instruction.operands[0];
+        auto baseDefinition = definitionBlocks.find(base.name);
+        if (baseDefinition != definitionBlocks.end() &&
+            loopBlocks.find(baseDefinition->second) != loopBlocks.end()) {
+          continue;
+        }
+        std::int64_t stride = 4;
+        if (instruction.flag) {
+          stride = cfgTypeSize(instruction.objectType);
+        } else if (!instruction.objectType.dims.empty()) {
+          for (std::size_t i = 1; i < instruction.objectType.dims.size(); ++i) {
+            stride *= instruction.objectType.dims[i];
+          }
+        }
+        std::int64_t byteStep = stride * loop.step;
+        if (byteStep % 4 != 0) continue;
+        candidates.push_back(
+            {blockId, instruction.resultValue.name, base, instruction.loc, byteStep / 4});
+      }
+    }
+
+    for (const Candidate& candidate : candidates) {
+      auto& instructions = function.blocks[candidate.block]->instructions;
+      auto original = std::find_if(instructions.begin(), instructions.end(),
+                                   [&](const CfgInstruction& instruction) {
+                                     return instruction.resultValue.name == candidate.result;
+                                   });
+      if (original == instructions.end()) continue;
+
+      CfgValue pointer{"ptr", freshValueName(function, "ptriv")};
+      CfgValue updated{"ptr", freshValueName(function, "ptriv.next")};
+      CfgPhi phi;
+      phi.loc = candidate.loc;
+      phi.result = pointer;
+      phi.incoming = {{candidate.base, loop.preheader}, {updated, loop.latch}};
+      function.blocks[loop.header]->phis.push_back(std::move(phi));
+
+      instructions.erase(original);
+
+      CfgInstruction update;
+      update.loc = candidate.loc;
+      update.opcode = "getelementptr";
+      update.result = updated.name;
+      update.resultValue = updated;
+      update.operands = {pointer, {"i32", std::to_string(candidate.elementStep)}};
+      update.objectType = Type::intType();
+      update.flag = true;
+      update.llvmText = updated.name + " = getelementptr inbounds i32, ptr " +
+                        pointer.name + ", i32 " + std::to_string(candidate.elementStep);
+      function.blocks[loop.latch]->instructions.push_back(std::move(update));
+
+      replacements[candidate.result] = pointer;
+      loop.derivedInductions.push_back(pointer.name);
+      changed = true;
+    }
+  }
+  if (changed) rewriteFunction(function, replacements);
+  return changed;
+}
+
 }  // namespace
 
 void CfgOptimizationPipeline::run(CfgModule& module) {
@@ -814,11 +948,13 @@ void CfgOptimizationPipeline::run(CfgModule& module) {
   for (CfgFunction& function : module.functions) {
     for (int round = 0; round < 4; ++round) {
       bool changed = false;
+      changed |= eliminateTrivialPhis(function);
       changed |= runSccp(function);
       changed |= runAlgebraicSimplify(function);
       changed |= runStrengthReduction(function);
       changed |= runLocalCse(function);
       changed |= analyzeLoopsAndLicm(function);
+      changed |= runPointerInductionStrengthReduction(function);
       changed |= runInductionStrengthReduction(function);
       changed |= runDce(function);
       if (!changed) break;

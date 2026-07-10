@@ -96,9 +96,14 @@ SSA CFG 优化。`--emit-mir` 额外支持按 pass 名称开启或关闭，便�
 构建后可运行全部公开输入输出用例：
 
 ```sh
+scripts/run_full_tests.sh
 COMPILER_OPT_LEVEL=1 HOST_OPT_LEVEL=0 RUN_TIMEOUT=20 scripts/run_llvm_ir_tests.sh
 COMPILER_OPT_LEVEL=1 RUN_TIMEOUT=20 scripts/run_apple_asm_tests.sh
 ```
+
+标准全量回归由 `run_full_tests.sh` 执行：`functional` 与 `h_functional` 使用 O0，
+`performance` 使用 O1，并采用 30 秒单例上限。测试脚本逐例显示 `current/total`
+进度；可用 `FUNCTIONAL_TIMEOUT` 和 `PERFORMANCE_TIMEOUT` 覆盖默认上限。
 
 `HOST_OPT_LEVEL` 只控制 Clang 如何生成本机测试程序，不会改变编译器产生的 `.ll`，
 也不会用于 `compiler -S`。每个用例的标准输出、标准错误、实际结果和失败 diff 按
@@ -144,6 +149,7 @@ compiler testcase.sy -S -o testcase.s -O1
 - `runtime/`：仅供本地回归测试链接的 SysY runtime 兼容实现。
 - `scripts/run_llvm_ir_tests.sh`：验证 LLVM IR 并比较公开 `.in/.out`。
 - `scripts/run_apple_asm_tests.sh`：汇编、链接并运行手写 Apple AArch64 `.s`。
+- `scripts/run_full_tests.sh`：按 O0 功能、O1 性能的标准组合运行全量回归。
 
 ## 第三方代码
 
@@ -170,4 +176,10 @@ Parser 当前覆盖 SysY2022 初赛公开用例中的主要语法：
 
 当前语义阶段已覆盖符号表、类型检查、函数调用检查、常量表达式求值、数组维度检查、初始化器检查和 `break`/`continue` 上下文检查。LLVM IR lowering 已覆盖标量 SSA、phi、结构化控制流、短路逻辑、数组寻址、初始化器、隐式数值转换和 SysY runtime 声明。手写 AArch64 后端已覆盖 phi 消除、指令选择、图着色寄存器分配、合并、spill、栈帧和 Linux/Apple 两套目标汇编格式。
 
-MacroIR 已经是独立的内存类模型，并支持结构化 MIR pass pipeline。当前 pass 包括 `const-fold`、`algebraic-simplify`、`const-prop`、`cf-simplify`、`dce`、`inline-simple`、`loop-canon`、`loop-unroll`、`licm-lite` 和 `parallel-mark`。SSA CFG 的 O1 管线包括 lattice SCCP、代数化简、局部 CSE、DCE、自然循环与归纳变量分析、LICM、常量乘法强度削减，以及派生归纳变量强度削减。
+MacroIR 已经是独立的内存类模型，并支持结构化 MIR pass pipeline。当前 pass 包括
+`repeat-reduction`、`bitwise-loop-idiom`、`tail-recursion`、`const-fold`、
+`algebraic-simplify`、`const-prop`、`cf-simplify`、`dce`、`inline-simple`、
+`loop-canon`、`loop-unroll`、`licm-lite` 和 `parallel-mark`。SSA CFG 的 O1 管线包括
+lattice SCCP、trivial phi 消除、代数化简、局部 CSE、DCE、自然循环与归纳变量分析、
+LICM、常量乘法强度削减、派生归纳变量与指针归纳变量强度削减。AArch64 后端还会把
+有符号常数除法和取模降为移位或 magic-number 高半乘法序列。

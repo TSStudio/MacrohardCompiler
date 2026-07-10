@@ -58,6 +58,8 @@ enum class MachineOpcode {
   Mul32,
   SignedDiv32,
   SignedRem32,
+  And32,
+  Or32,
   Xor32,
   ShiftLeft32,
   Add64,

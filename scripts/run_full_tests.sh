@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+
+set -u
+
+root_dir=$(cd "$(dirname "$0")/.." && pwd)
+functional_timeout=${FUNCTIONAL_TIMEOUT:-20}
+performance_timeout=${PERFORMANCE_TIMEOUT:-30}
+
+echo '=== O0 functional correctness ==='
+TEST_SUITES="functional h_functional" COMPILER_OPT_LEVEL=0 \
+  RUN_TIMEOUT="$functional_timeout" "$root_dir/scripts/run_apple_asm_tests.sh"
+functional_status=$?
+
+echo
+echo '=== O1 performance correctness and timing ==='
+TEST_SUITES="performance" COMPILER_OPT_LEVEL=1 \
+  RUN_TIMEOUT="$performance_timeout" "$root_dir/scripts/run_apple_asm_tests.sh"
+performance_status=$?
+
+echo
+printf 'full-test status: functional-O0=%d performance-O1=%d\n' \
+  "$functional_status" "$performance_status"
+
+[[ $functional_status -eq 0 && $performance_status -eq 0 ]]

@@ -27,6 +27,13 @@ failed=0
 timed_out=0
 normalized=0
 total=0
+current=0
+case_total=0
+
+for suite in $test_suites; do
+  count=$(find "$root_dir/cases/$suite" -maxdepth 1 -name '*.out' | wc -l | tr -d '[:space:]')
+  case_total=$((case_total + count))
+done
 
 for suite in $test_suites; do
   while IFS= read -r expected; do
@@ -50,6 +57,8 @@ for suite in $test_suites; do
     input=${source%.sy}.in
 
     total=$((total + 1))
+    current=$((current + 1))
+    printf '[%d/%d] %s\n' "$current" "$case_total" "$stem"
     if ! "$compiler" -S "$source" "-O$compiler_opt_level" --target=apple-silicon -o "$assembly" \
         >"$stderr_file" 2>&1; then
       echo "FAIL compile  $stem"
