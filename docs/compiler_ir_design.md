@@ -347,9 +347,90 @@ parallel.for %i from %lb to %ub step %step
 - NEON 向量化候选标注。
 - cache-friendly blocked lowering。
 
-## 9. XML 调试格式
+## 9. CFG、SSA 与 LLVM IR Lowering
 
-AST、MacroIR 都应能输出 XML。通用要求：
+当前后端入口为：
+
+```text
+Structured MacroIR
+  -> CFG construction
+  -> sealed-block SSA construction
+  -> CFG verification
+  -> LLVM IR writer
+```
+
+CFG 内存模型定义在 `src/cfg_ir.h`：
+
+- `CfgModule`：全局定义、外部声明、字符串常量和函数。
+- `CfgFunction`：参数、entry prologue 和基本块列表。
+- `CfgBlock`：前驱、后继、phi、普通指令和唯一 terminator。
+- `CfgPhi`：SSA result 以及按前驱块记录的 incoming value。
+- `CfgTerminator`：`br`、`condbr`、`return`、`unreachable`。
+
+### 9.1 SSA 构造
+
+局部标量和标量形参直接进入 SSA，不先生成 `alloca/load/store` 再依赖 LLVM 的
+`mem2reg`。lowering 使用 sealed-block 算法：
+
+1. 每个块记录变量在该块中的最新 SSA 定义。
+2. 从未封闭块读取未定义变量时，先建立 incomplete phi。
+3. `if` 合流块收齐前驱后封闭；循环头在回边生成后封闭。
+4. 封闭块时为 incomplete phi 补齐每个前驱的 incoming value。
+5. CFG verifier 检查 terminator、前驱/后继对称性和 phi incoming 完整性。
+
+全局标量、局部/全局数组和数组形参保留内存形式。数组访问按照 row-major
+布局生成 `getelementptr`，局部数组在 entry block 分配。
+
+`&&` 和 `||` 在表达式内部也会建立短路 CFG，并在合流块用 phi 产生 SysY 所需的
+`i32` 逻辑结果。
+
+### 9.2 Phi 消除边界
+
+`--emit-llvm` 输出的是合法 LLVM SSA，因此保留 phi。此处提前消除 phi 会重新产生
+多次定义的虚拟寄存器，不能直接作为 LLVM IR 输出。
+
+未来的 ARM 后端应在 Machine IR 层离开 SSA：先拆分 critical edge，再把每个 phi
+转换为前驱边上的 parallel copy，最后处理 copy cycle 并进入寄存器分配。这个阶段
+不属于当前 LLVM IR lowering，也不视为优化。
+
+### 9.3 Clang 的验证边界
+
+开发期间可调用系统 Clang 读取 `.ll`，用于验证文本语法、类型一致性、phi incoming
+和 CFG 是否满足 LLVM IR 约束。它只是测试 oracle，不是编译器组件。
+
+比赛的正式路径必须完全由本项目实现：
+
+```text
+LLVM-like SSA CFG
+  -> ARM Machine IR
+  -> critical-edge splitting
+  -> phi elimination / parallel copy
+  -> AArch64 instruction selection
+  -> register allocation
+  -> stack-frame and ABI lowering
+  -> ARMv8-A assembly writer
+```
+
+禁止把 `.ll` 交给 Clang/LLVM 生成 `.s` 作为 `compiler -S` 的实现。
+
+本地功能回归允许将 `.ll`、`runtime/sylib.cpp` 编译为宿主机程序，并使用公开
+`.in/.out` 做输入输出比较。`HOST_OPT_LEVEL` 只用于缩短宿主机性能用例的验证时间，
+不进入编译器实现。正式 ARM 程序应使用组委会提供的目标平台运行库。
+
+### 9.4 当前非优化原则
+
+`--emit-cfg` 和 `--emit-llvm` 当前只接受 `-O0`，不会运行 MIR 优化。以下转换属于
+语义 lowering，而非优化：
+
+- 局部标量 SSA 化与必要 phi 插入。
+- 条件值规范化为 `i1`，表达式逻辑结果扩展回 `i32`。
+- `int`/`float` 隐式转换。
+- 数组初始化的零填充和 GEP 展开。
+- `starttime()`/`stoptime()` 到带源码行号 runtime 调用的转换。
+
+## 10. XML 调试格式
+
+AST、MacroIR 和 SSA CFG 都能输出 XML。通用要求：
 
 - 每个节点有 `kind` 或元素名。
 - 可选 `line`、`column`、`end_line`、`end_column`。
@@ -385,14 +466,30 @@ MacroIR 示例：
 </Module>
 ```
 
-## 10. 阶段性实现计划
+CFG XML 使用 `--emit-cfg` 输出，包含 block id/name、前驱、phi incoming、普通指令、
+terminator 和源码位置。LLVM IR 使用标准 `.ll` 文本，不包装为 XML。
 
-1. `--parse`：lexer、parser、AST XML。
-2. `--check`：符号表、类型检查、常量表达式、内置运行时函数。
-3. `--emit-mir`：语义 AST 到 Structured MacroIR。
-4. MacroIR canonicalization：数组初始化展开、短路表达式 lowering、while 规范化。
-5. CFG + SSA：基本块、phi、支配树、基础优化。
-6. 自动并行化分析：循环依赖、reduction、private/shared 分类。
-7. LLVM IR lowering。
-8. ARMv8-A 汇编生成或 LLVM IR 到 AArch64 assembly 后端衔接。
+## 11. 阶段性实现计划
 
+1. `--parse`：lexer、parser、AST XML。（已实现）
+2. `--check`：符号表、类型检查、常量表达式、内置运行时函数。（已实现）
+3. `--emit-mir`：语义 AST 到 in-memory Structured MacroIR，再输出 XML。（已实现）
+4. Structured MacroIR pass pipeline：`-O0/-O1/-O2`、`--mir-opt`、`--mir-disable`。（已实现）
+5. CFG + SSA：基本块、terminator、sealed-block phi 构造和 CFG verifier。（已实现）
+6. LLVM IR lowering：数值运算、短路逻辑、数组、初始化器和 runtime ABI。（已实现）
+7. 自动并行化分析：循环依赖、reduction、private/shared 分类。
+8. MacroIR canonicalization 深化：数组初始化展开、while 规范化增强。
+9. ARM Machine IR：phi elimination、指令选择、寄存器分配。
+10. ARMv8-A 汇编输出。
+
+当前结构化 MIR pass 包括：
+
+- `const-fold`
+- `algebraic-simplify`
+- `const-prop`
+- `cf-simplify`
+- `dce`
+- `inline-simple`
+- `loop-canon`
+- `licm-lite`
+- `parallel-mark`

@@ -1,0 +1,366 @@
+#include "machine_ir.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <limits>
+#include <queue>
+#include <stdexcept>
+#include <unordered_set>
+#include <utility>
+
+namespace mc {
+
+namespace {
+
+constexpr int kGprColorCount = 9;
+constexpr int kFprColorCount = 8;
+
+bool isGpr(MachineValueClass valueClass) {
+  return valueClass == MachineValueClass::Gpr32 || valueClass == MachineValueClass::Gpr64;
+}
+
+bool sameBank(MachineValueClass lhs, MachineValueClass rhs) {
+  return isGpr(lhs) == isGpr(rhs);
+}
+
+std::size_t valueSize(MachineValueClass valueClass) {
+  return valueClass == MachineValueClass::Gpr64 || valueClass == MachineValueClass::Fpr64 ? 8
+                                                                                         : 4;
+}
+
+std::size_t alignTo(std::size_t value, std::size_t alignment) {
+  return (value + alignment - 1) / alignment * alignment;
+}
+
+class BitSet {
+ public:
+  explicit BitSet(std::size_t size = 0) : words_((size + 63) / 64, 0) {}
+
+  void set(int bit) {
+    if (bit >= 0) words_[static_cast<std::size_t>(bit) / 64] |= 1ULL << (bit % 64);
+  }
+
+  void reset(int bit) {
+    if (bit >= 0) words_[static_cast<std::size_t>(bit) / 64] &= ~(1ULL << (bit % 64));
+  }
+
+  bool test(int bit) const {
+    return bit >= 0 &&
+           (words_[static_cast<std::size_t>(bit) / 64] & (1ULL << (bit % 64))) != 0;
+  }
+
+  void unite(const BitSet& other) {
+    for (std::size_t i = 0; i < words_.size(); ++i) words_[i] |= other.words_[i];
+  }
+
+  void subtract(const BitSet& other) {
+    for (std::size_t i = 0; i < words_.size(); ++i) words_[i] &= ~other.words_[i];
+  }
+
+  bool operator==(const BitSet& other) const { return words_ == other.words_; }
+  bool operator!=(const BitSet& other) const { return !(*this == other); }
+
+  template <typename Visitor>
+  void forEach(Visitor visitor) const {
+    for (std::size_t wordIndex = 0; wordIndex < words_.size(); ++wordIndex) {
+      std::uint64_t word = words_[wordIndex];
+      while (word != 0) {
+        int bit = __builtin_ctzll(word);
+        visitor(static_cast<int>(wordIndex * 64 + static_cast<std::size_t>(bit)));
+        word &= word - 1;
+      }
+    }
+  }
+
+ private:
+  std::vector<std::uint64_t> words_;
+};
+
+void collectOperand(const MachineOperand& operand, std::vector<int>& uses) {
+  if (operand.kind == MachineOperandKind::VirtualRegister) {
+    uses.push_back(operand.virtualRegister);
+  }
+}
+
+std::vector<int> instructionUses(const MachineInstruction& instruction) {
+  std::vector<int> result;
+  for (const MachineOperand& operand : instruction.operands) collectOperand(operand, result);
+  collectOperand(instruction.address.base, result);
+  return result;
+}
+
+std::vector<int> terminatorUses(const MachineTerminator& terminator) {
+  std::vector<int> result;
+  collectOperand(terminator.condition, result);
+  collectOperand(terminator.returnValue, result);
+  return result;
+}
+
+void addInterference(std::vector<std::unordered_set<int>>& graph,
+                     const std::vector<MachineValueClass>& classes, int lhs, int rhs) {
+  if (lhs < 0 || rhs < 0 || lhs == rhs || !sameBank(classes[lhs], classes[rhs])) return;
+  graph[lhs].insert(rhs);
+  graph[rhs].insert(lhs);
+}
+
+struct AllocationGraph {
+  std::vector<std::unordered_set<int>> interference;
+  std::vector<std::unordered_set<int>> preferences;
+};
+
+AllocationGraph buildGraph(const MachineFunction& function) {
+  std::size_t registerCount = function.virtualRegisters.size();
+  std::size_t blockCount = function.blocks.size();
+  std::vector<BitSet> blockUse(blockCount, BitSet(registerCount));
+  std::vector<BitSet> blockDef(blockCount, BitSet(registerCount));
+  std::vector<BitSet> liveIn(blockCount, BitSet(registerCount));
+  std::vector<BitSet> liveOut(blockCount, BitSet(registerCount));
+
+  for (const MachineBlock& block : function.blocks) {
+    BitSet& uses = blockUse[block.id];
+    BitSet& defs = blockDef[block.id];
+    for (const MachineInstruction& instruction : block.instructions) {
+      for (int use : instructionUses(instruction)) {
+        if (!defs.test(use)) uses.set(use);
+      }
+      if (instruction.definition >= 0) defs.set(instruction.definition);
+    }
+    for (int use : terminatorUses(block.terminator)) {
+      if (!defs.test(use)) uses.set(use);
+    }
+  }
+
+  bool changed = true;
+  while (changed) {
+    changed = false;
+    for (std::size_t reverse = blockCount; reverse-- > 0;) {
+      const MachineBlock& block = function.blocks[reverse];
+      BitSet newOut(registerCount);
+      for (int successor : block.successors) newOut.unite(liveIn[successor]);
+      BitSet newIn = newOut;
+      newIn.subtract(blockDef[reverse]);
+      newIn.unite(blockUse[reverse]);
+      if (newOut != liveOut[reverse] || newIn != liveIn[reverse]) {
+        liveOut[reverse] = std::move(newOut);
+        liveIn[reverse] = std::move(newIn);
+        changed = true;
+      }
+    }
+  }
+
+  AllocationGraph result;
+  result.interference.resize(registerCount);
+  result.preferences.resize(registerCount);
+  for (const MachineBlock& block : function.blocks) {
+    BitSet live = liveOut[block.id];
+    for (int use : terminatorUses(block.terminator)) live.set(use);
+    for (std::size_t reverse = block.instructions.size(); reverse-- > 0;) {
+      const MachineInstruction& instruction = block.instructions[reverse];
+      std::vector<int> uses = instructionUses(instruction);
+      int definition = instruction.definition;
+      int copySource = -1;
+      if (instruction.opcode == MachineOpcode::Copy && uses.size() == 1) {
+        copySource = uses.front();
+        if (definition >= 0 && sameBank(function.virtualRegisters[definition],
+                                        function.virtualRegisters[copySource])) {
+          result.preferences[definition].insert(copySource);
+          result.preferences[copySource].insert(definition);
+        }
+      }
+      if (definition >= 0) {
+        live.forEach([&](int value) {
+          if (value != copySource) {
+            addInterference(result.interference, function.virtualRegisters, definition, value);
+          }
+        });
+        live.reset(definition);
+      }
+      for (int use : uses) live.set(use);
+    }
+  }
+  return result;
+}
+
+void colorBank(MachineFunction& function, const AllocationGraph& graph, bool gprBank) {
+  int registerCount = static_cast<int>(function.virtualRegisters.size());
+  int colorCount = gprBank ? kGprColorCount : kFprColorCount;
+  std::vector<bool> active(registerCount, false);
+  std::vector<int> degree(registerCount, 0);
+  std::queue<int> lowDegree;
+  int remaining = 0;
+
+  for (int value = 0; value < registerCount; ++value) {
+    if (isGpr(function.virtualRegisters[value]) != gprBank) continue;
+    active[value] = true;
+    degree[value] = static_cast<int>(graph.interference[value].size());
+    ++remaining;
+  }
+  for (int value = 0; value < registerCount; ++value) {
+    if (active[value] && degree[value] < colorCount) lowDegree.push(value);
+  }
+
+  std::vector<int> stack;
+  stack.reserve(static_cast<std::size_t>(remaining));
+  while (remaining > 0) {
+    int selected = -1;
+    while (!lowDegree.empty()) {
+      int candidate = lowDegree.front();
+      lowDegree.pop();
+      if (active[candidate] && degree[candidate] < colorCount) {
+        selected = candidate;
+        break;
+      }
+    }
+    if (selected < 0) {
+      double bestCost = std::numeric_limits<double>::infinity();
+      for (int candidate = 0; candidate < registerCount; ++candidate) {
+        if (!active[candidate]) continue;
+        double weight = std::max(1.0, function.spillWeights[candidate]);
+        double cost = weight / std::max(1, degree[candidate]);
+        if (cost < bestCost) {
+          bestCost = cost;
+          selected = candidate;
+        }
+      }
+    }
+    active[selected] = false;
+    --remaining;
+    stack.push_back(selected);
+    for (int neighbor : graph.interference[selected]) {
+      if (!active[neighbor]) continue;
+      --degree[neighbor];
+      if (degree[neighbor] == colorCount - 1) lowDegree.push(neighbor);
+    }
+  }
+
+  while (!stack.empty()) {
+    int value = stack.back();
+    stack.pop_back();
+    std::vector<bool> unavailable(static_cast<std::size_t>(colorCount), false);
+    for (int neighbor : graph.interference[value]) {
+      const MachineRegisterLocation& location = function.allocation[neighbor];
+      if (!location.spilled && location.physicalRegister >= 0 &&
+          isGpr(function.virtualRegisters[neighbor]) == gprBank) {
+        unavailable[location.physicalRegister] = true;
+      }
+    }
+
+    int color = -1;
+    for (int partner : graph.preferences[value]) {
+      const MachineRegisterLocation& preferred = function.allocation[partner];
+      if (!preferred.spilled && preferred.physicalRegister >= 0 &&
+          preferred.physicalRegister < colorCount && !unavailable[preferred.physicalRegister]) {
+        color = preferred.physicalRegister;
+        break;
+      }
+    }
+    if (color < 0) {
+      for (int candidate = 0; candidate < colorCount; ++candidate) {
+        if (!unavailable[candidate]) {
+          color = candidate;
+          break;
+        }
+      }
+    }
+    if (color < 0) {
+      function.allocation[value].spilled = true;
+    } else {
+      function.allocation[value].physicalRegister = color;
+    }
+  }
+}
+
+std::size_t outgoingArgumentSize(const MachineInstruction& call, AArch64Target target) {
+  int nextGpr = 0;
+  int nextFpr = 0;
+  std::size_t stackOffset = 0;
+  for (std::size_t i = 0; i < call.operands.size(); ++i) {
+    MachineValueClass cls = call.operands[i].valueClass;
+    bool floating = cls == MachineValueClass::Fpr32 || cls == MachineValueClass::Fpr64;
+    bool appleVariadic = target == AArch64Target::AppleSilicon && call.symbol == "putf" && i > 0;
+    int& nextRegister = floating ? nextFpr : nextGpr;
+    if (!appleVariadic && nextRegister < 8) {
+      ++nextRegister;
+      continue;
+    }
+    std::size_t size = valueSize(cls);
+    std::size_t alignment = target == AArch64Target::AppleSilicon ? size : 8;
+    stackOffset = alignTo(stackOffset, alignment);
+    stackOffset += target == AArch64Target::AppleSilicon ? size : 8;
+  }
+  return alignTo(stackOffset, 16);
+}
+
+void layoutFrame(MachineFunction& function, AArch64Target target) {
+  function.outgoingStackSize = 0;
+  for (const MachineBlock& block : function.blocks) {
+    for (const MachineInstruction& instruction : block.instructions) {
+      if (instruction.opcode == MachineOpcode::Call) {
+        function.outgoingStackSize =
+            std::max(function.outgoingStackSize, outgoingArgumentSize(instruction, target));
+      }
+    }
+  }
+
+  std::size_t offset = function.outgoingStackSize;
+  for (MachineStackObject& object : function.stackObjects) {
+    offset = alignTo(offset, object.alignment);
+    object.offset = offset;
+    offset += object.size;
+  }
+
+  int nextSpill = 0;
+  for (MachineRegisterLocation& location : function.allocation) {
+    if (!location.spilled) continue;
+    location.spillSlot = nextSpill++;
+  }
+  function.spillOffsets.resize(static_cast<std::size_t>(nextSpill));
+  for (int spill = 0; spill < nextSpill; ++spill) {
+    offset = alignTo(offset, 8);
+    function.spillOffsets[spill] = offset;
+    offset += 8;
+  }
+
+  std::unordered_set<int> gprColors;
+  std::unordered_set<int> fprColors;
+  for (std::size_t value = 0; value < function.allocation.size(); ++value) {
+    const MachineRegisterLocation& location = function.allocation[value];
+    if (location.spilled || location.physicalRegister < 0) continue;
+    if (isGpr(function.virtualRegisters[value]))
+      gprColors.insert(location.physicalRegister);
+    else
+      fprColors.insert(location.physicalRegister);
+  }
+  function.usedGprColors.assign(gprColors.begin(), gprColors.end());
+  function.usedFprColors.assign(fprColors.begin(), fprColors.end());
+  std::sort(function.usedGprColors.begin(), function.usedGprColors.end());
+  std::sort(function.usedFprColors.begin(), function.usedFprColors.end());
+
+  for (int color : function.usedGprColors) {
+    (void)color;
+    offset = alignTo(offset, 8);
+    function.gprSaveOffsets.push_back(offset);
+    offset += 8;
+  }
+  for (int color : function.usedFprColors) {
+    (void)color;
+    offset = alignTo(offset, 8);
+    function.fprSaveOffsets.push_back(offset);
+    offset += 8;
+  }
+  function.frameSize = alignTo(offset, 16);
+}
+
+}  // namespace
+
+void allocateAArch64Registers(MachineModule& module) {
+  for (MachineFunction& function : module.functions) {
+    function.allocation.resize(function.virtualRegisters.size());
+    AllocationGraph graph = buildGraph(function);
+    colorBank(function, graph, true);
+    colorBank(function, graph, false);
+    layoutFrame(function, module.target);
+  }
+}
+
+}  // namespace mc

@@ -5,8 +5,13 @@
 #include <vector>
 
 #include "diagnostic.h"
+#include "cfg_ir.h"
+#include "ir.h"
 #include "lexer.h"
+#include "machine_ir.h"
+#include "mir_passes.h"
 #include "parser.h"
+#include "semantic.h"
 #include "source.h"
 #include "xml_writer.h"
 
@@ -14,9 +19,18 @@ namespace {
 
 struct Options {
   bool parse = false;
+  bool check = false;
+  bool emitMir = false;
+  bool emitCfg = false;
+  bool emitLlvm = false;
   bool assemble = false;
-  bool optimize = false;
+  int optLevel = 0;
+  bool optLevelSpecified = false;
   bool help = false;
+  mc::AArch64Target target = mc::AArch64Target::CortexA53Linux;
+  bool targetSpecified = false;
+  std::vector<std::string> mirOpt;
+  std::vector<std::string> mirDisable;
   std::string input;
   std::string output;
 };
@@ -24,10 +38,32 @@ struct Options {
 void printUsage(std::ostream& out) {
   out << "Usage:\n"
       << "  compiler --parse input.sy [-o output.ast.xml]\n"
+      << "  compiler --check input.sy\n"
+      << "  compiler --emit-mir input.sy [-O0|-O1|-O2] [--mir-opt=a,b] [--mir-disable=c] [-o output.mir.xml]\n"
+      << "  compiler --emit-cfg input.sy [-o output.cfg.xml]\n"
+      << "  compiler --emit-llvm input.sy [-o output.ll]\n"
+      << "  compiler -S input.sy -O0 -o output.s\n"
+      << "  compiler -S input.sy -O0 --target=apple-silicon -o output.s\n"
       << "  compiler input.sy --parse [-o output.ast.xml]\n"
       << "\n"
-      << "Future contest form, not implemented yet:\n"
-      << "  compiler input.sy -S -o output.s [-O1]\n";
+      << "Default assembly target: Cortex-A53 / AArch64 Linux\n";
+}
+
+std::vector<std::string> splitCommaList(const std::string& text) {
+  std::vector<std::string> result;
+  std::size_t begin = 0;
+  while (begin <= text.size()) {
+    std::size_t end = text.find(',', begin);
+    std::string item = text.substr(begin, end == std::string::npos ? std::string::npos : end - begin);
+    if (!item.empty()) {
+      result.push_back(item);
+    }
+    if (end == std::string::npos) {
+      break;
+    }
+    begin = end + 1;
+  }
+  return result;
 }
 
 Options parseArgs(int argc, char** argv) {
@@ -38,10 +74,38 @@ Options parseArgs(int argc, char** argv) {
       options.help = true;
     } else if (arg == "--parse") {
       options.parse = true;
+    } else if (arg == "--check") {
+      options.check = true;
+    } else if (arg == "--emit-mir") {
+      options.emitMir = true;
+    } else if (arg == "--emit-cfg") {
+      options.emitCfg = true;
+    } else if (arg == "--emit-llvm") {
+      options.emitLlvm = true;
     } else if (arg == "-S") {
       options.assemble = true;
+    } else if (arg == "--target=apple-silicon") {
+      options.target = mc::AArch64Target::AppleSilicon;
+      options.targetSpecified = true;
+    } else if (arg == "--target=cortex-a53" || arg == "--target=aarch64-linux") {
+      options.target = mc::AArch64Target::CortexA53Linux;
+      options.targetSpecified = true;
+    } else if (arg == "-O0") {
+      options.optLevel = 0;
+      options.optLevelSpecified = true;
     } else if (arg == "-O1") {
-      options.optimize = true;
+      options.optLevel = 1;
+      options.optLevelSpecified = true;
+    } else if (arg == "-O2") {
+      options.optLevel = 2;
+      options.optLevelSpecified = true;
+    } else if (arg.rfind("--mir-opt=", 0) == 0) {
+      std::vector<std::string> items = splitCommaList(arg.substr(std::string("--mir-opt=").size()));
+      options.mirOpt.insert(options.mirOpt.end(), items.begin(), items.end());
+    } else if (arg.rfind("--mir-disable=", 0) == 0) {
+      std::vector<std::string> items =
+          splitCommaList(arg.substr(std::string("--mir-disable=").size()));
+      options.mirDisable.insert(options.mirDisable.end(), items.begin(), items.end());
     } else if (arg == "-o") {
       if (i + 1 >= argc) {
         throw std::runtime_error("missing argument after -o");
@@ -80,6 +144,31 @@ void writeOutput(const std::string& path, const mc::AstNode& ast) {
   mc::writeAstXml(out, ast);
 }
 
+void writeMirOutput(const std::string& path, const mc::MirModule& module) {
+  if (path.empty()) {
+    mc::writeMacroIrXml(std::cout, module);
+    return;
+  }
+  std::ofstream out(path, std::ios::binary);
+  if (!out) {
+    throw std::runtime_error("cannot open output file: " + path);
+  }
+  mc::writeMacroIrXml(out, module);
+}
+
+template <typename Writer>
+void writeBackendOutput(const std::string& path, Writer writer) {
+  if (path.empty()) {
+    writer(std::cout);
+    return;
+  }
+  std::ofstream out(path, std::ios::binary);
+  if (!out) {
+    throw std::runtime_error("cannot open output file: " + path);
+  }
+  writer(out);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -95,14 +184,26 @@ int main(int argc, char** argv) {
       return 2;
     }
 
-    if (!options.parse) {
-      if (options.assemble) {
-        std::cerr << "error: ARM assembly generation is not implemented yet; use --parse for the "
-                     "current frontend milestone\n";
-        return 2;
-      }
-      std::cerr << "error: no action selected; use --parse\n";
+    int actionCount = static_cast<int>(options.parse) + static_cast<int>(options.check) +
+                      static_cast<int>(options.emitMir) + static_cast<int>(options.emitCfg) +
+                      static_cast<int>(options.emitLlvm) + static_cast<int>(options.assemble);
+    if (actionCount == 0) {
+      std::cerr << "error: no action selected; use --parse, --check, --emit-mir, --emit-cfg, "
+                   "--emit-llvm, or -S\n";
       return 2;
+    }
+    if (actionCount > 1) {
+      throw std::runtime_error("select exactly one compiler action");
+    }
+    if ((options.emitCfg || options.emitLlvm || options.assemble) && options.optLevelSpecified &&
+        options.optLevel != 0) {
+      throw std::runtime_error("CFG/LLVM/AArch64 lowering currently supports only -O0");
+    }
+    if (!options.emitMir && (!options.mirOpt.empty() || !options.mirDisable.empty())) {
+      throw std::runtime_error("--mir-opt and --mir-disable require --emit-mir");
+    }
+    if (options.targetSpecified && !options.assemble) {
+      throw std::runtime_error("--target requires -S");
     }
 
     mc::SourceFile source{options.input, readFile(options.input)};
@@ -110,8 +211,39 @@ int main(int argc, char** argv) {
     std::vector<mc::Token> tokens = lexer.tokenize();
     mc::Parser parser(source, std::move(tokens));
     mc::AstPtr ast = parser.parseCompUnit();
-    writeOutput(options.output, *ast);
-    (void)options.optimize;
+
+    if (options.parse) {
+      writeOutput(options.output, *ast);
+      return 0;
+    }
+
+    mc::SemanticAnalyzer analyzer(source);
+    mc::SemanticResult semantic = analyzer.analyze(*ast);
+    if (options.emitMir) {
+      mc::MirModule module = mc::buildMacroIr(*ast, semantic, source.path);
+      mc::MirPassConfig config;
+      config.optLevel = options.optLevel;
+      config.enable = options.mirOpt;
+      config.disable = options.mirDisable;
+      mc::MirPassPipeline pipeline(config);
+      pipeline.run(module);
+      writeMirOutput(options.output, module);
+    } else if (options.emitCfg || options.emitLlvm || options.assemble) {
+      mc::MirModule module = mc::buildMacroIr(*ast, semantic, source.path);
+      mc::CfgModule cfg = mc::lowerStructuredMirToCfg(module);
+      if (options.emitCfg) {
+        writeBackendOutput(options.output,
+                           [&](std::ostream& out) { mc::writeCfgXml(out, cfg); });
+      } else if (options.emitLlvm) {
+        writeBackendOutput(options.output,
+                           [&](std::ostream& out) { mc::writeLlvmIr(out, cfg); });
+      } else {
+        mc::MachineModule machine = mc::selectAArch64Instructions(cfg, options.target);
+        mc::allocateAArch64Registers(machine);
+        writeBackendOutput(options.output,
+                           [&](std::ostream& out) { mc::writeAArch64Assembly(out, machine); });
+      }
+    }
     return 0;
   } catch (const mc::CompileError& error) {
     std::cerr << "error: " << error.what() << '\n';
@@ -121,4 +253,3 @@ int main(int argc, char** argv) {
     return 1;
   }
 }
-

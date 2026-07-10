@@ -1,0 +1,179 @@
+#pragma once
+
+#include <cstdint>
+#include <iosfwd>
+#include <string>
+#include <vector>
+
+#include "cfg_ir.h"
+#include "source.h"
+#include "type.h"
+
+namespace mc {
+
+enum class AArch64Target {
+  CortexA53Linux,
+  AppleSilicon,
+};
+
+enum class MachineValueClass {
+  Gpr32,
+  Gpr64,
+  Fpr32,
+  Fpr64,
+};
+
+enum class MachineOperandKind {
+  Invalid,
+  VirtualRegister,
+  IntegerImmediate,
+  FloatImmediate,
+  Symbol,
+  StackObject,
+};
+
+struct MachineOperand {
+  MachineOperandKind kind = MachineOperandKind::Invalid;
+  MachineValueClass valueClass = MachineValueClass::Gpr32;
+  int virtualRegister = -1;
+  std::int64_t integer = 0;
+  std::uint64_t bits = 0;
+  std::string symbol;
+  int stackObject = -1;
+};
+
+struct MachineAddress {
+  MachineOperand base;
+  std::int64_t offset = 0;
+};
+
+enum class MachineOpcode {
+  Copy,
+  ParameterRegister,
+  ParameterStack,
+  FrameAddress,
+  GlobalAddress,
+  Add32,
+  Sub32,
+  Mul32,
+  SignedDiv32,
+  SignedRem32,
+  Xor32,
+  Add64,
+  AddShift64,
+  MulAddImmediate64,
+  SignExtend32To64,
+  FloatAdd32,
+  FloatSub32,
+  FloatMul32,
+  FloatDiv32,
+  FloatNeg32,
+  IntCompare32,
+  FloatCompare32,
+  SignedIntToFloat32,
+  Float32ToSignedInt,
+  Float32ToFloat64,
+  Load32,
+  Load64,
+  LoadFloat32,
+  LoadFloat64,
+  Store32,
+  Store64,
+  StoreFloat32,
+  StoreFloat64,
+  Call,
+};
+
+struct MachineInstruction {
+  SourceLocation loc;
+  MachineOpcode opcode = MachineOpcode::Copy;
+  int definition = -1;
+  std::vector<MachineOperand> operands;
+  MachineAddress address;
+  std::string symbol;
+  std::string predicate;
+  std::int64_t immediate = 0;
+  int abiRegister = -1;
+};
+
+enum class MachineTerminatorKind {
+  Branch,
+  CondBranch,
+  Return,
+  Unreachable,
+};
+
+struct MachineTerminator {
+  MachineTerminatorKind kind = MachineTerminatorKind::Unreachable;
+  SourceLocation loc;
+  MachineOperand condition;
+  MachineOperand returnValue;
+  int target = -1;
+  int trueTarget = -1;
+  int falseTarget = -1;
+};
+
+struct MachineBlock {
+  int id = -1;
+  std::string name;
+  std::vector<int> successors;
+  std::vector<MachineInstruction> instructions;
+  MachineTerminator terminator;
+};
+
+struct MachineStackObject {
+  std::size_t size = 0;
+  std::size_t alignment = 1;
+  std::size_t offset = 0;
+};
+
+struct MachineRegisterLocation {
+  bool spilled = false;
+  int physicalRegister = -1;
+  int spillSlot = -1;
+};
+
+struct MachineFunction {
+  SourceLocation loc;
+  std::string name;
+  MachineValueClass returnClass = MachineValueClass::Gpr32;
+  bool returnsVoid = false;
+  std::vector<MachineValueClass> virtualRegisters;
+  std::vector<double> spillWeights;
+  std::vector<MachineStackObject> stackObjects;
+  std::vector<MachineBlock> blocks;
+  std::vector<MachineRegisterLocation> allocation;
+  std::vector<std::size_t> spillOffsets;
+  std::vector<int> usedGprColors;
+  std::vector<int> usedFprColors;
+  std::vector<std::size_t> gprSaveOffsets;
+  std::vector<std::size_t> fprSaveOffsets;
+  std::size_t outgoingStackSize = 0;
+  std::size_t frameSize = 0;
+};
+
+struct MachineGlobal {
+  std::string name;
+  Type type;
+  bool isConst = false;
+  std::vector<std::uint32_t> initializer;
+};
+
+struct MachineString {
+  std::string name;
+  std::string bytes;
+};
+
+struct MachineModule {
+  AArch64Target target = AArch64Target::CortexA53Linux;
+  std::string sourcePath;
+  std::vector<MachineGlobal> globals;
+  std::vector<MachineString> strings;
+  std::vector<MachineFunction> functions;
+};
+
+MachineModule selectAArch64Instructions(const CfgModule& cfg, AArch64Target target);
+void allocateAArch64Registers(MachineModule& module);
+void writeAArch64Assembly(std::ostream& out, const MachineModule& module);
+
+}  // namespace mc

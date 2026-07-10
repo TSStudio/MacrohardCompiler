@@ -1,5 +1,6 @@
 artifacts/
-build/
+build*/
 cases/
 .DS_Store
 *.zip
+runtime/

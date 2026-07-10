@@ -1,0 +1,56 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace mc {
+
+enum class ScalarKind {
+  Invalid,
+  Void,
+  Int,
+  Float,
+  String,
+};
+
+struct Type {
+  ScalarKind scalar = ScalarKind::Invalid;
+  std::vector<std::int64_t> dims;
+
+  static Type invalid();
+  static Type voidType();
+  static Type intType();
+  static Type floatType();
+  static Type stringType();
+
+  bool isValid() const;
+  bool isVoid() const;
+  bool isNumeric() const;
+  bool isScalar() const;
+  bool isArray() const;
+  Type elementAfter(std::size_t indices) const;
+  std::string str() const;
+};
+
+struct ConstValue {
+  bool known = false;
+  ScalarKind scalar = ScalarKind::Invalid;
+  std::int64_t intValue = 0;
+  double floatValue = 0.0;
+
+  static ConstValue unknown();
+  static ConstValue integer(std::int64_t value);
+  static ConstValue floating(double value);
+
+  bool isNumeric() const;
+  std::int64_t asInt() const;
+  double asFloat() const;
+};
+
+bool canAssign(const Type& target, const Type& value);
+Type commonNumericType(const Type& lhs, const Type& rhs);
+std::string scalarKindName(ScalarKind kind);
+
+}  // namespace mc
+

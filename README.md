@@ -8,7 +8,16 @@
 SysY Code -> AST -> MacroIR -> LLVM IR -> ARMv8-A .s
 ```
 
-当前阶段只实现 `Code -> AST`，用于打好前端、调试 XML 和后续 IR lowering 的基础。
+当前阶段已经实现到 LLVM IR：
+
+```text
+SysY -> AST -> Semantic -> Structured MacroIR -> CFG SSA -> LLVM IR (.ll)
+```
+
+ARMv8-A 汇编后端尚未实现。
+
+开发期可以用 Clang 解析生成的 `.ll`，仅用于检查 LLVM IR 是否合法。Clang/LLVM
+不会参与比赛要求的 `-S` 编译路径；`.ll -> ARMv8-A .s` 将由项目自行实现。
 
 ## 构建
 
@@ -32,6 +41,57 @@ build/compiler
 ```sh
 build/compiler --parse input.sy -o input.ast.xml
 ```
+
+只做语义检查：
+
+```sh
+build/compiler --check input.sy
+```
+
+输出 MacroIR XML：
+
+```sh
+build/compiler --emit-mir input.sy -O1 -o input.mir.xml
+```
+
+单独开启或关闭 MIR pass：
+
+```sh
+build/compiler --emit-mir input.sy -O2 --mir-disable=licm-lite -o input.mir.xml
+build/compiler --emit-mir input.sy -O0 --mir-opt=const-fold,dce -o input.mir.xml
+```
+
+输出 SSA CFG 调试 XML：
+
+```sh
+build/compiler --emit-cfg input.sy -O0 -o input.cfg.xml
+```
+
+输出 LLVM IR：
+
+```sh
+build/compiler --emit-llvm input.sy -O0 -o input.ll
+```
+
+CFG/LLVM lowering 当前只支持 `-O0`。它会构造 SSA 和 phi，但不运行优化 pass。
+
+## 本地运行验证
+
+`runtime/sylib.cpp` 是用于本机输入输出回归测试的 SysY 运行库兼容实现。正式比赛
+仍应链接组委会提供的目标平台 `libsysy.a`，这个本地库不属于编译器后端。
+
+构建后可运行全部公开输入输出用例：
+
+```sh
+HOST_OPT_LEVEL=2 RUN_TIMEOUT=20 scripts/run_llvm_ir_tests.sh
+```
+
+`HOST_OPT_LEVEL` 只控制 Clang 如何生成本机测试程序，不会改变编译器产生的 `.ll`，
+也不会用于未来的 `compiler -S`。每个用例的标准输出、标准错误、实际结果和失败 diff
+保存在 `build/runtime-tests/`。
+
+公开数据中的浮点输出使用 C99 `%a` 十六进制格式，因此本地 `putfloat` 和
+`putfarray` 以公开 `.out` 的实际格式为准。
 
 也可以把输入文件放在前面：
 
@@ -61,8 +121,13 @@ compiler testcase.sy -S -o testcase.s -O1
 - `cases/functional/`：公开基础功能用例。
 - `cases/h_functional/`：公开增强功能用例。
 - `cases/performance/`：公开性能用例。
-- `artifacts/ast/`：本地生成的代表性 AST XML 和最近一次全量 parse 输出。
+- `artifacts/ast/`：本地生成的 AST XML。
+- `artifacts/mir/`：本地生成的 MacroIR XML。
+- `artifacts/cfg/`：本地生成的 SSA CFG XML。
+- `artifacts/llvm/`：本地生成的 LLVM IR `.ll`。
 - `build/`：CMake 构建目录，所有 `.o`、静态库和 `compiler` 可执行文件都在这里。
+- `runtime/`：仅供本地回归测试链接的 SysY runtime 兼容实现。
+- `scripts/run_llvm_ir_tests.sh`：生成、链接、运行并比较公开 `.in/.out` 的回归脚本。
 
 ## 第三方代码
 
@@ -87,4 +152,6 @@ Parser 当前覆盖 SysY2022 初赛公开用例中的主要语法：
 - C 风格注释和自由空白
 - `putf` 所需的字符串字面量实参
 
-语义分析、类型检查、常量求值、MacroIR、LLVM IR 和 ARM 汇编生成尚未实现。
+当前语义阶段已覆盖符号表、类型检查、函数调用检查、常量表达式求值、数组维度检查、初始化器检查和 `break`/`continue` 上下文检查。LLVM IR lowering 已覆盖标量 SSA、phi、结构化控制流、短路逻辑、数组寻址、初始化器、隐式数值转换和 SysY runtime 声明；ARM 汇编生成尚未实现。
+
+MacroIR 已经是独立的内存类模型，并支持结构化 MIR pass pipeline。当前 pass 包括 `const-fold`、`algebraic-simplify`、`const-prop`、`cf-simplify`、`dce`、`inline-simple`、`loop-canon`、`licm-lite` 和 `parallel-mark`。

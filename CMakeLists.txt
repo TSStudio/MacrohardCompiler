@@ -16,12 +16,20 @@ target_include_directories(pugixml
 )
 
 add_executable(compiler
+  src/aarch64_emitter.cpp
   src/ast.cpp
+  src/cfg_ir.cpp
   src/diagnostic.cpp
+  src/ir.cpp
+  src/instruction_selection.cpp
   src/lexer.cpp
   src/main.cpp
+  src/mir_passes.cpp
   src/parser.cpp
+  src/register_allocation.cpp
+  src/semantic.cpp
   src/token.cpp
+  src/type.cpp
   src/xml_writer.cpp
 )
 
@@ -35,9 +43,17 @@ target_link_libraries(compiler
     pugixml
 )
 
+add_library(sysy_runtime STATIC
+  runtime/sylib.cpp
+)
+
+target_include_directories(sysy_runtime
+  PUBLIC
+    runtime
+)
+
 if(MSVC)
   target_compile_options(compiler PRIVATE /W4)
 else()
   target_compile_options(compiler PRIVATE -Wall -Wextra -pedantic)
 endif()
-
