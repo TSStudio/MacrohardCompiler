@@ -1070,7 +1070,9 @@ CfgValue FunctionLowerer::lowerExpr(const MirExpr& expr) {
     case MirExprKind::Load: {
       if (!expr.address) throw std::runtime_error("MIR Load expression has no address");
       const Binding* binding = lookup(expr.address->name);
-      if (binding == nullptr) throw std::runtime_error("unknown MIR load address");
+      if (binding == nullptr) {
+        throw std::runtime_error("unknown MIR load address: " + expr.address->name);
+      }
       if (binding->storage == BindingStorage::ScalarSsa && expr.address->indices.empty()) {
         return readVariable(binding->variable, llvmScalarType(binding->type.scalar), *current_,
                             expr.loc);
@@ -1350,6 +1352,61 @@ CfgModule lowerStructuredMirToCfg(const MirModule& module) {
   return result;
 }
 
+std::string formatCfgInstruction(const CfgInstruction& instruction) {
+  std::ostringstream out;
+  if (instruction.resultValue.valid()) out << instruction.resultValue.name << " = ";
+  if (instruction.opcode == "alloca") {
+    out << "alloca " << llvmObjectType(instruction.objectType);
+  } else if (instruction.opcode == "load") {
+    out << "load " << instruction.resultValue.type << ", ptr "
+        << instruction.operands.at(0).name;
+  } else if (instruction.opcode == "store") {
+    out << "store " << instruction.operands.at(0).type << ' '
+        << instruction.operands.at(0).name << ", ptr " << instruction.operands.at(1).name;
+  } else if (instruction.opcode == "getelementptr") {
+    out << "getelementptr inbounds " << llvmObjectType(instruction.objectType) << ", ptr "
+        << instruction.operands.at(0).name;
+    if (!instruction.flag) out << ", i32 0";
+    for (std::size_t i = 1; i < instruction.operands.size(); ++i) {
+      out << ", " << instruction.operands[i].type << ' ' << instruction.operands[i].name;
+    }
+  } else if (instruction.opcode == "call") {
+    out << "call " << (instruction.resultValue.valid() ? instruction.resultValue.type : "void")
+        << " @" << instruction.symbol << '(';
+    for (std::size_t i = 0; i < instruction.operands.size(); ++i) {
+      if (i != 0) out << ", ";
+      out << instruction.operands[i].type << ' ' << instruction.operands[i].name;
+    }
+    out << ')';
+  } else if (instruction.opcode == "memset") {
+    out << "call void @llvm.memset.p0.i64(ptr " << instruction.operands.at(0).name
+        << ", i8 0, i64 " << instruction.immediate << ", i1 false)";
+  } else if (instruction.opcode == "sitofp") {
+    out << "sitofp i32 " << instruction.operands.at(0).name << " to float";
+  } else if (instruction.opcode == "fptosi") {
+    out << "fptosi float " << instruction.operands.at(0).name << " to i32";
+  } else if (instruction.opcode == "zext") {
+    out << "zext i1 " << instruction.operands.at(0).name << " to i32";
+  } else if (instruction.opcode == "fpext") {
+    out << "fpext float " << instruction.operands.at(0).name << " to double";
+  } else if (instruction.opcode == "icmp" || instruction.opcode == "fcmp") {
+    out << instruction.opcode << ' ' << instruction.symbol << ' '
+        << instruction.operands.at(0).type << ' ' << instruction.operands.at(0).name << ", "
+        << instruction.operands.at(1).name;
+  } else if (instruction.opcode == "fneg") {
+    out << "fneg float " << instruction.operands.at(0).name;
+  } else if (instruction.opcode == "shl") {
+    out << "shl i32 " << instruction.operands.at(0).name << ", "
+        << instruction.operands.at(1).name;
+  } else if (instruction.operands.size() == 2) {
+    out << instruction.opcode << ' ' << instruction.resultValue.type << ' '
+        << instruction.operands.at(0).name << ", " << instruction.operands.at(1).name;
+  } else {
+    return instruction.llvmText;
+  }
+  return out.str();
+}
+
 void verifyCfg(const CfgModule& module) {
   for (const CfgFunction& function : module.functions) {
     if (function.blocks.empty()) {
@@ -1401,6 +1458,36 @@ void writeCfgXml(std::ostream& out, const CfgModule& module) {
       item.append_attribute("value").set_value(param.value.name.c_str());
       item.append_attribute("type").set_value(param.value.type.c_str());
     }
+    if (!function.loops.empty()) {
+      pugi::xml_node loops = fn.append_child("Loops");
+      for (const CfgLoopInfo& loop : function.loops) {
+        pugi::xml_node item = loops.append_child("Loop");
+        item.append_attribute("header").set_value(blockName(function, loop.header).c_str());
+        item.append_attribute("latch").set_value(blockName(function, loop.latch).c_str());
+        if (loop.hasPreheader) {
+          item.append_attribute("preheader")
+              .set_value(blockName(function, loop.preheader).c_str());
+        }
+        for (std::size_t block : loop.blocks) {
+          pugi::xml_node member = item.append_child("Member");
+          member.append_attribute("block").set_value(blockName(function, block).c_str());
+        }
+        for (std::size_t exit : loop.exits) {
+          pugi::xml_node exitNode = item.append_child("Exit");
+          exitNode.append_attribute("block").set_value(blockName(function, exit).c_str());
+        }
+        if (!loop.inductionValue.empty()) {
+          pugi::xml_node induction = item.append_child("Induction");
+          induction.append_attribute("value").set_value(loop.inductionValue.c_str());
+          induction.append_attribute("initial").set_value(loop.initialValue.name.c_str());
+          induction.append_attribute("step").set_value(loop.step);
+        }
+        for (const std::string& value : loop.derivedInductions) {
+          pugi::xml_node derived = item.append_child("DerivedInduction");
+          derived.append_attribute("value").set_value(value.c_str());
+        }
+      }
+    }
     for (const auto& blockPtr : function.blocks) {
       const CfgBlock& block = *blockPtr;
       pugi::xml_node blockNode = fn.append_child("Block");
@@ -1427,7 +1514,8 @@ void writeCfgXml(std::ostream& out, const CfgModule& module) {
           pugi::xml_node node = blockNode.append_child("Instruction");
           node.append_attribute("opcode").set_value(instruction.opcode.c_str());
           node.append_attribute("result").set_value(instruction.result.c_str());
-          node.text().set(instruction.llvmText.c_str());
+          std::string text = formatCfgInstruction(instruction);
+          node.text().set(text.c_str());
           addLocation(node, instruction.loc);
         }
       }
@@ -1435,7 +1523,8 @@ void writeCfgXml(std::ostream& out, const CfgModule& module) {
         pugi::xml_node node = blockNode.append_child("Instruction");
         node.append_attribute("opcode").set_value(instruction.opcode.c_str());
         node.append_attribute("result").set_value(instruction.result.c_str());
-        node.text().set(instruction.llvmText.c_str());
+        std::string text = formatCfgInstruction(instruction);
+        node.text().set(text.c_str());
         addLocation(node, instruction.loc);
       }
       pugi::xml_node term = blockNode.append_child("Terminator");
@@ -1489,10 +1578,10 @@ void writeLlvmIr(std::ostream& out, const CfgModule& module) {
       }
       if (block.id == 0) {
         for (const CfgInstruction& instruction : function.entryPrologue)
-          out << "  " << instruction.llvmText << '\n';
+          out << "  " << formatCfgInstruction(instruction) << '\n';
       }
       for (const CfgInstruction& instruction : block.instructions)
-        out << "  " << instruction.llvmText << '\n';
+        out << "  " << formatCfgInstruction(instruction) << '\n';
 
       const CfgTerminator& term = block.terminator;
       switch (term.kind) {

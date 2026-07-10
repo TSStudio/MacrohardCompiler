@@ -9,6 +9,7 @@ artifact_root="$root_dir/artifacts/asm/apple"
 result_root="$root_dir/build/asm-tests/results"
 timeout_seconds=${RUN_TIMEOUT:-10}
 test_suites=${TEST_SUITES:-"functional h_functional performance"}
+compiler_opt_level=${COMPILER_OPT_LEVEL:-0}
 
 if [[ ! -x "$compiler" || ! -f "$runtime" ]]; then
   echo "error: build/compiler or build/libsysy_runtime.a is missing" >&2
@@ -47,7 +48,7 @@ for suite in $test_suites; do
     input=${source%.sy}.in
 
     total=$((total + 1))
-    if ! "$compiler" -S "$source" -O0 --target=apple-silicon -o "$assembly" \
+    if ! "$compiler" -S "$source" "-O$compiler_opt_level" --target=apple-silicon -o "$assembly" \
         >"$stderr_file" 2>&1; then
       echo "FAIL compile  $stem"
       failed=$((failed + 1))
@@ -98,6 +99,7 @@ done
 
 echo
 echo "total=$total passed=$passed failed=$failed timeout=$timed_out normalized=$normalized"
+echo "compiler_opt_level=O$compiler_opt_level"
 echo "results=$result_root"
 
 [[ $failed -eq 0 && $timed_out -eq 0 ]]

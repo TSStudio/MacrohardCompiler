@@ -19,6 +19,7 @@ add_executable(compiler
   src/aarch64_emitter.cpp
   src/ast.cpp
   src/cfg_ir.cpp
+  src/cfg_optimizations.cpp
   src/diagnostic.cpp
   src/ir.cpp
   src/instruction_selection.cpp

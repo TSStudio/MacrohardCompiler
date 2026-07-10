@@ -389,9 +389,9 @@ CFG 内存模型定义在 `src/cfg_ir.h`：
 `--emit-llvm` 输出的是合法 LLVM SSA，因此保留 phi。此处提前消除 phi 会重新产生
 多次定义的虚拟寄存器，不能直接作为 LLVM IR 输出。
 
-未来的 ARM 后端应在 Machine IR 层离开 SSA：先拆分 critical edge，再把每个 phi
-转换为前驱边上的 parallel copy，最后处理 copy cycle 并进入寄存器分配。这个阶段
-不属于当前 LLVM IR lowering，也不视为优化。
+ARM 后端在 Machine IR 层离开 SSA：拆分需要独立插入拷贝的边，把每个 phi 转换为
+前驱边上的 parallel copy，处理 copy cycle 后进入寄存器分配。这个阶段已经实现，
+属于后端 lowering，不视为优化。
 
 ### 9.3 Clang 的验证边界
 
@@ -417,10 +417,27 @@ LLVM-like SSA CFG
 `.in/.out` 做输入输出比较。`HOST_OPT_LEVEL` 只用于缩短宿主机性能用例的验证时间，
 不进入编译器实现。正式 ARM 程序应使用组委会提供的目标平台运行库。
 
-### 9.4 当前非优化原则
+### 9.4 优化级别与 SSA 优化
 
-`--emit-cfg` 和 `--emit-llvm` 当前只接受 `-O0`，不会运行 MIR 优化。以下转换属于
-语义 lowering，而非优化：
+编译器只提供两个优化级别：默认 `-O0` 关闭所有优化，`-O1` 打开全部优化。
+`--emit-mir`、`--emit-cfg`、`--emit-llvm` 和 `-S` 使用一致的优化级别语义。
+
+Structured MacroIR 的 O1 pass 包括常量折叠、代数化简、保守常量传播、控制流清理、
+DCE、简单函数内联、循环规范化、小常量 trip count 完整展开、轻量 LICM 和并行候选
+标注。完整展开受循环体成本和全函数增长预算约束，且不递归放大已展开的嵌套循环。
+词法块不会被扁平化；跨 call 的内存读取不会外提。
+
+SSA CFG 的 O1 管线包括：
+
+- 三值 lattice（unknown/constant/overdefined）的 SCCP 和常量分支折叠。
+- 代数化简、局部 CSE、迭代 DCE。
+- 常量乘法到 shift 的强度削减。
+- dominator、backedge 和 natural loop 分析。
+- 基本归纳变量、preheader、latch、exit 识别及 CFG XML metadata。
+- 不含 load/call/除法/余数的保守 LICM。
+- `iv * C` 到派生归纳 PHI 与 latch `add` 的循环强度削减。
+
+以下转换属于语义 lowering，在 O0 也会执行：
 
 - 局部标量 SSA 化与必要 phi 插入。
 - 条件值规范化为 `i1`，表达式逻辑结果扩展回 `i32`。
@@ -474,13 +491,13 @@ terminator 和源码位置。LLVM IR 使用标准 `.ll` 文本，不包装为 XM
 1. `--parse`：lexer、parser、AST XML。（已实现）
 2. `--check`：符号表、类型检查、常量表达式、内置运行时函数。（已实现）
 3. `--emit-mir`：语义 AST 到 in-memory Structured MacroIR，再输出 XML。（已实现）
-4. Structured MacroIR pass pipeline：`-O0/-O1/-O2`、`--mir-opt`、`--mir-disable`。（已实现）
+4. Structured MacroIR pass pipeline：`-O0/-O1`、`--mir-opt`、`--mir-disable`。（已实现）
 5. CFG + SSA：基本块、terminator、sealed-block phi 构造和 CFG verifier。（已实现）
 6. LLVM IR lowering：数值运算、短路逻辑、数组、初始化器和 runtime ABI。（已实现）
-7. 自动并行化分析：循环依赖、reduction、private/shared 分类。
+7. 自动并行化分析：循环候选标注已实现；完整依赖、reduction、private/shared 分类待深化。
 8. MacroIR canonicalization 深化：数组初始化展开、while 规范化增强。
-9. ARM Machine IR：phi elimination、指令选择、寄存器分配。
-10. ARMv8-A 汇编输出。
+9. ARM Machine IR：phi elimination、指令选择、寄存器分配。（已实现）
+10. ARMv8-A 汇编输出：Cortex-A53 Linux 与 Apple Silicon。（已实现）
 
 当前结构化 MIR pass 包括：
 
@@ -491,5 +508,6 @@ terminator 和源码位置。LLVM IR 使用标准 `.ll` 文本，不包装为 XM
 - `dce`
 - `inline-simple`
 - `loop-canon`
+- `loop-unroll`
 - `licm-lite`
 - `parallel-mark`

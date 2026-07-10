@@ -1,0 +1,823 @@
+#include "cfg_optimizations.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <iomanip>
+#include <limits>
+#include <optional>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+
+namespace mc {
+
+namespace {
+
+bool isNamedValue(const CfgValue& value) {
+  return !value.name.empty() && value.name.front() == '%';
+}
+
+bool isConstant(const CfgValue& value) {
+  return value.valid() && !value.name.empty() && value.name.front() != '%' &&
+         value.name.front() != '@' && value.name != "undef";
+}
+
+std::int32_t intConstant(const CfgValue& value) {
+  return static_cast<std::int32_t>(std::stoll(value.name, nullptr, 10));
+}
+
+double doubleFromBits(std::uint64_t bits) {
+  double value = 0.0;
+  std::memcpy(&value, &bits, sizeof(value));
+  return value;
+}
+
+double floatConstant(const CfgValue& value) {
+  std::uint64_t bits = std::stoull(value.name.substr(2), nullptr, 16);
+  return doubleFromBits(bits);
+}
+
+std::string floatText(double value) {
+  float rounded = static_cast<float>(value);
+  double widened = static_cast<double>(rounded);
+  std::uint64_t bits = 0;
+  std::memcpy(&bits, &widened, sizeof(bits));
+  std::ostringstream out;
+  out << "0x" << std::uppercase << std::hex << std::setw(16) << std::setfill('0') << bits;
+  return out.str();
+}
+
+std::string doubleText(double value) {
+  std::uint64_t bits = 0;
+  std::memcpy(&bits, &value, sizeof(bits));
+  std::ostringstream out;
+  out << "0x" << std::uppercase << std::hex << std::setw(16) << std::setfill('0') << bits;
+  return out.str();
+}
+
+CfgValue intValue(const std::string& type, std::int32_t value) {
+  return {type, std::to_string(value)};
+}
+
+CfgValue floatValue(const std::string& type, double value) {
+  return {type, type == "double" ? doubleText(value) : floatText(value)};
+}
+
+bool constantTruth(const CfgValue& value) {
+  return value.type == "float" || value.type == "double" ? floatConstant(value) != 0.0
+                                                          : intConstant(value) != 0;
+}
+
+bool isPure(const CfgInstruction& instruction) {
+  return instruction.opcode != "call" && instruction.opcode != "store" &&
+         instruction.opcode != "memset";
+}
+
+bool isHoistable(const CfgInstruction& instruction) {
+  return isPure(instruction) && instruction.opcode != "load" && instruction.opcode != "alloca" &&
+         instruction.opcode != "sdiv" && instruction.opcode != "srem";
+}
+
+CfgValue resolveValue(CfgValue value, const std::unordered_map<std::string, CfgValue>& replacements) {
+  std::unordered_set<std::string> visited;
+  while (isNamedValue(value)) {
+    auto found = replacements.find(value.name);
+    if (found == replacements.end() || !visited.insert(value.name).second) break;
+    value = found->second;
+  }
+  return value;
+}
+
+void rewriteFunction(CfgFunction& function,
+                     const std::unordered_map<std::string, CfgValue>& replacements) {
+  auto rewrite = [&](CfgValue& value) { value = resolveValue(value, replacements); };
+  for (auto& block : function.blocks) {
+    for (CfgPhi& phi : block->phis) {
+      for (CfgPhiIncoming& incoming : phi.incoming) rewrite(incoming.value);
+    }
+    for (CfgInstruction& instruction : block->instructions) {
+      for (CfgValue& operand : instruction.operands) rewrite(operand);
+    }
+    rewrite(block->terminator.condition);
+    rewrite(block->terminator.returnValue);
+  }
+}
+
+std::optional<CfgValue> foldInstruction(const CfgInstruction& instruction,
+                                        const std::vector<CfgValue>& operands) {
+  if (!instruction.resultValue.valid()) return std::nullopt;
+  for (const CfgValue& operand : operands) {
+    if (!isConstant(operand)) return std::nullopt;
+  }
+  if (instruction.opcode == "zext") return intValue("i32", intConstant(operands[0]));
+  if (instruction.opcode == "sitofp") return floatValue("float", intConstant(operands[0]));
+  if (instruction.opcode == "fptosi") {
+    double value = floatConstant(operands[0]);
+    if (!std::isfinite(value) || value < std::numeric_limits<std::int32_t>::min() ||
+        value > std::numeric_limits<std::int32_t>::max()) {
+      return std::nullopt;
+    }
+    return intValue("i32", static_cast<std::int32_t>(value));
+  }
+  if (instruction.opcode == "fpext") return floatValue("double", floatConstant(operands[0]));
+  if (instruction.opcode == "fneg") return floatValue("float", -floatConstant(operands[0]));
+
+  if (instruction.opcode == "icmp") {
+    std::int32_t lhs = intConstant(operands[0]);
+    std::int32_t rhs = intConstant(operands[1]);
+    bool result = instruction.symbol == "eq"   ? lhs == rhs
+                  : instruction.symbol == "ne" ? lhs != rhs
+                  : instruction.symbol == "slt" ? lhs < rhs
+                  : instruction.symbol == "sgt" ? lhs > rhs
+                  : instruction.symbol == "sle" ? lhs <= rhs
+                                                   : lhs >= rhs;
+    return intValue("i1", result ? 1 : 0);
+  }
+  if (instruction.opcode == "fcmp") {
+    double lhs = floatConstant(operands[0]);
+    double rhs = floatConstant(operands[1]);
+    bool unordered = std::isnan(lhs) || std::isnan(rhs);
+    bool result = instruction.symbol == "oeq"   ? !unordered && lhs == rhs
+                  : instruction.symbol == "une" ? unordered || lhs != rhs
+                  : instruction.symbol == "olt" ? !unordered && lhs < rhs
+                  : instruction.symbol == "ogt" ? !unordered && lhs > rhs
+                  : instruction.symbol == "ole" ? !unordered && lhs <= rhs
+                                                   : !unordered && lhs >= rhs;
+    return intValue("i1", result ? 1 : 0);
+  }
+
+  bool floating = instruction.resultValue.type == "float";
+  if (floating) {
+    double lhs = floatConstant(operands[0]);
+    double rhs = operands.size() > 1 ? floatConstant(operands[1]) : 0.0;
+    if (instruction.opcode == "fadd") return floatValue("float", lhs + rhs);
+    if (instruction.opcode == "fsub") return floatValue("float", lhs - rhs);
+    if (instruction.opcode == "fmul") return floatValue("float", lhs * rhs);
+    if (instruction.opcode == "fdiv") return floatValue("float", lhs / rhs);
+    return std::nullopt;
+  }
+
+  std::uint32_t lhs = static_cast<std::uint32_t>(intConstant(operands[0]));
+  std::uint32_t rhs = operands.size() > 1 ? static_cast<std::uint32_t>(intConstant(operands[1])) : 0;
+  if (instruction.opcode == "add") return intValue(instruction.resultValue.type, lhs + rhs);
+  if (instruction.opcode == "sub") return intValue(instruction.resultValue.type, lhs - rhs);
+  if (instruction.opcode == "mul") return intValue(instruction.resultValue.type, lhs * rhs);
+  if (instruction.opcode == "xor") return intValue(instruction.resultValue.type, lhs ^ rhs);
+  if (instruction.opcode == "shl") return intValue(instruction.resultValue.type, lhs << (rhs & 31));
+  if (instruction.opcode == "sdiv" || instruction.opcode == "srem") {
+    std::int32_t signedLhs = static_cast<std::int32_t>(lhs);
+    std::int32_t signedRhs = static_cast<std::int32_t>(rhs);
+    if (signedRhs == 0 || (signedLhs == std::numeric_limits<std::int32_t>::min() &&
+                           signedRhs == -1)) {
+      return std::nullopt;
+    }
+    return intValue(instruction.resultValue.type,
+                    instruction.opcode == "sdiv" ? signedLhs / signedRhs
+                                                  : signedLhs % signedRhs);
+  }
+  return std::nullopt;
+}
+
+enum class LatticeKind { Unknown, Constant, Overdefined };
+
+struct LatticeValue {
+  LatticeKind kind = LatticeKind::Unknown;
+  CfgValue constant;
+};
+
+bool mergeLattice(LatticeValue& destination, const LatticeValue& source) {
+  if (source.kind == LatticeKind::Unknown || destination.kind == LatticeKind::Overdefined) return false;
+  if (destination.kind == LatticeKind::Unknown) {
+    destination = source;
+    return true;
+  }
+  if (source.kind == LatticeKind::Overdefined || destination.constant.type != source.constant.type ||
+      destination.constant.name != source.constant.name) {
+    destination.kind = LatticeKind::Overdefined;
+    destination.constant = {};
+    return true;
+  }
+  return false;
+}
+
+LatticeValue latticeFor(const CfgValue& value,
+                        const std::unordered_map<std::string, LatticeValue>& values) {
+  if (isConstant(value)) return {LatticeKind::Constant, value};
+  if (!isNamedValue(value)) return {LatticeKind::Overdefined, {}};
+  auto found = values.find(value.name);
+  return found == values.end() ? LatticeValue{} : found->second;
+}
+
+bool rebuildEdges(CfgFunction& function) {
+  bool changed = false;
+  for (auto& block : function.blocks) {
+    block->predecessors.clear();
+    std::vector<std::size_t> successors;
+    const CfgTerminator& term = block->terminator;
+    if (term.kind == CfgTerminatorKind::Branch) successors.push_back(term.target);
+    if (term.kind == CfgTerminatorKind::CondBranch) {
+      successors.push_back(term.trueTarget);
+      if (term.falseTarget != term.trueTarget) successors.push_back(term.falseTarget);
+    }
+    changed |= successors != block->successors;
+    block->successors = std::move(successors);
+  }
+  for (const auto& block : function.blocks) {
+    for (std::size_t successor : block->successors) {
+      function.blocks.at(successor)->predecessors.push_back(block->id);
+    }
+  }
+  for (auto& block : function.blocks) {
+    std::unordered_set<std::size_t> predecessors(block->predecessors.begin(),
+                                                 block->predecessors.end());
+    for (CfgPhi& phi : block->phis) {
+      phi.incoming.erase(std::remove_if(phi.incoming.begin(), phi.incoming.end(),
+                                        [&](const CfgPhiIncoming& incoming) {
+                                          return predecessors.find(incoming.predecessor) ==
+                                                 predecessors.end();
+                                        }),
+                         phi.incoming.end());
+    }
+  }
+  return changed;
+}
+
+bool runSccp(CfgFunction& function) {
+  std::unordered_map<std::string, LatticeValue> values;
+  for (const CfgParameter& parameter : function.params) {
+    values[parameter.value.name].kind = LatticeKind::Overdefined;
+  }
+  for (const CfgInstruction& instruction : function.entryPrologue) {
+    if (instruction.resultValue.valid()) values[instruction.resultValue.name].kind = LatticeKind::Overdefined;
+  }
+  std::vector<bool> executable(function.blocks.size(), false);
+  executable[0] = true;
+
+  bool progress = true;
+  while (progress) {
+    progress = false;
+    for (const auto& block : function.blocks) {
+      if (!executable[block->id]) continue;
+      for (const CfgPhi& phi : block->phis) {
+        LatticeValue merged;
+        for (const CfgPhiIncoming& incoming : phi.incoming) {
+          if (executable[incoming.predecessor]) {
+            mergeLattice(merged, latticeFor(incoming.value, values));
+          }
+        }
+        progress |= mergeLattice(values[phi.result.name], merged);
+      }
+      for (const CfgInstruction& instruction : block->instructions) {
+        if (!instruction.resultValue.valid()) continue;
+        LatticeValue result;
+        std::vector<CfgValue> constants;
+        bool unknown = false;
+        bool overdefined = false;
+        for (const CfgValue& operand : instruction.operands) {
+          LatticeValue value = latticeFor(operand, values);
+          unknown |= value.kind == LatticeKind::Unknown;
+          overdefined |= value.kind == LatticeKind::Overdefined;
+          if (value.kind == LatticeKind::Constant) constants.push_back(value.constant);
+        }
+        if (!isPure(instruction) || instruction.opcode == "load" ||
+            instruction.opcode == "getelementptr" || instruction.opcode == "alloca") {
+          result.kind = LatticeKind::Overdefined;
+        } else if (overdefined) {
+          result.kind = LatticeKind::Overdefined;
+        } else if (!unknown && constants.size() == instruction.operands.size()) {
+          std::optional<CfgValue> folded = foldInstruction(instruction, constants);
+          if (folded) {
+            result.kind = LatticeKind::Constant;
+            result.constant = *folded;
+          } else {
+            result.kind = LatticeKind::Overdefined;
+          }
+        }
+        progress |= mergeLattice(values[instruction.resultValue.name], result);
+      }
+
+      const CfgTerminator& term = block->terminator;
+      if (term.kind == CfgTerminatorKind::Branch) {
+        if (!executable[term.target]) executable[term.target] = progress = true;
+      } else if (term.kind == CfgTerminatorKind::CondBranch) {
+        LatticeValue condition = latticeFor(term.condition, values);
+        if (condition.kind == LatticeKind::Constant) {
+          std::size_t target = constantTruth(condition.constant) ? term.trueTarget : term.falseTarget;
+          if (!executable[target]) executable[target] = progress = true;
+        } else if (condition.kind == LatticeKind::Overdefined) {
+          if (!executable[term.trueTarget]) executable[term.trueTarget] = progress = true;
+          if (!executable[term.falseTarget]) executable[term.falseTarget] = progress = true;
+        }
+      }
+    }
+  }
+
+  bool changed = false;
+  std::unordered_map<std::string, CfgValue> replacements;
+  for (const auto& item : values) {
+    if (item.second.kind == LatticeKind::Constant) replacements[item.first] = item.second.constant;
+  }
+  rewriteFunction(function, replacements);
+
+  for (auto& block : function.blocks) {
+    if (!executable[block->id]) {
+      changed |= !block->instructions.empty() || !block->phis.empty() ||
+                 block->terminator.kind != CfgTerminatorKind::Unreachable;
+      block->instructions.clear();
+      block->phis.clear();
+      block->terminator = {};
+      block->terminator.kind = CfgTerminatorKind::Unreachable;
+      continue;
+    }
+    block->phis.erase(std::remove_if(block->phis.begin(), block->phis.end(), [&](const CfgPhi& phi) {
+                         return replacements.find(phi.result.name) != replacements.end();
+                       }),
+                       block->phis.end());
+    block->instructions.erase(
+        std::remove_if(block->instructions.begin(), block->instructions.end(),
+                       [&](const CfgInstruction& instruction) {
+                         return instruction.resultValue.valid() && isPure(instruction) &&
+                                replacements.find(instruction.resultValue.name) != replacements.end();
+                       }),
+        block->instructions.end());
+    if (block->terminator.kind == CfgTerminatorKind::CondBranch &&
+        isConstant(block->terminator.condition)) {
+      std::size_t target = constantTruth(block->terminator.condition)
+                               ? block->terminator.trueTarget
+                               : block->terminator.falseTarget;
+      block->terminator.kind = CfgTerminatorKind::Branch;
+      block->terminator.target = target;
+      block->terminator.condition = {};
+      changed = true;
+    }
+  }
+  changed |= !replacements.empty();
+  changed |= rebuildEdges(function);
+  return changed;
+}
+
+bool runAlgebraicSimplify(CfgFunction& function) {
+  std::unordered_map<std::string, CfgValue> replacements;
+  bool changed = false;
+  for (auto& block : function.blocks) {
+    auto& instructions = block->instructions;
+    instructions.erase(std::remove_if(instructions.begin(), instructions.end(),
+                                      [&](const CfgInstruction& instruction) {
+      if (!instruction.resultValue.valid() || instruction.operands.size() != 2 ||
+          instruction.resultValue.type != "i32") return false;
+      const CfgValue& lhs = instruction.operands[0];
+      const CfgValue& rhs = instruction.operands[1];
+      auto isInt = [](const CfgValue& value, std::int32_t expected) {
+        return isConstant(value) && value.type != "float" && value.type != "double" &&
+               intConstant(value) == expected;
+      };
+      CfgValue replacement;
+      if ((instruction.opcode == "add" || instruction.opcode == "sub") && isInt(rhs, 0))
+        replacement = lhs;
+      else if (instruction.opcode == "add" && isInt(lhs, 0))
+        replacement = rhs;
+      else if ((instruction.opcode == "mul" || instruction.opcode == "sdiv") && isInt(rhs, 1))
+        replacement = lhs;
+      else if (instruction.opcode == "mul" && isInt(lhs, 1))
+        replacement = rhs;
+      else if (instruction.opcode == "mul" && (isInt(lhs, 0) || isInt(rhs, 0)))
+        replacement = {"i32", "0"};
+      else if (instruction.opcode == "shl" && isInt(rhs, 0))
+        replacement = lhs;
+      if (!replacement.valid()) return false;
+      replacements[instruction.resultValue.name] = replacement;
+      changed = true;
+      return true;
+    }), instructions.end());
+  }
+  if (changed) rewriteFunction(function, replacements);
+  return changed;
+}
+
+bool runStrengthReduction(CfgFunction& function) {
+  bool changed = false;
+  for (auto& block : function.blocks) {
+    for (CfgInstruction& instruction : block->instructions) {
+      if (instruction.opcode != "mul" || instruction.resultValue.type != "i32" ||
+          instruction.operands.size() != 2) continue;
+      int constantIndex = isConstant(instruction.operands[1]) ? 1
+                          : isConstant(instruction.operands[0]) ? 0
+                                                                : -1;
+      if (constantIndex < 0) continue;
+      std::uint32_t multiplier =
+          static_cast<std::uint32_t>(intConstant(instruction.operands[constantIndex]));
+      if (multiplier == 0 || (multiplier & (multiplier - 1)) != 0) continue;
+      int shift = 0;
+      while (multiplier > 1) {
+        multiplier >>= 1;
+        ++shift;
+      }
+      CfgValue value = instruction.operands[1 - constantIndex];
+      instruction.opcode = "shl";
+      instruction.operands = {value, {"i32", std::to_string(shift)}};
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+std::string expressionKey(const CfgInstruction& instruction) {
+  if (!isPure(instruction) || instruction.opcode == "load" || instruction.opcode == "alloca")
+    return {};
+  std::vector<std::string> operands;
+  for (const CfgValue& value : instruction.operands) operands.push_back(value.type + ":" + value.name);
+  if (instruction.opcode == "add" || instruction.opcode == "mul" || instruction.opcode == "fadd" ||
+      instruction.opcode == "fmul" || instruction.opcode == "xor") {
+    std::sort(operands.begin(), operands.end());
+  }
+  std::ostringstream key;
+  key << instruction.opcode << '|' << instruction.resultValue.type << '|' << instruction.symbol
+      << '|' << instruction.objectType.str() << '|' << instruction.flag;
+  for (const std::string& operand : operands) key << '|' << operand;
+  return key.str();
+}
+
+bool runLocalCse(CfgFunction& function) {
+  bool changed = false;
+  std::unordered_map<std::string, CfgValue> replacements;
+  for (auto& block : function.blocks) {
+    std::unordered_map<std::string, CfgValue> available;
+    auto& instructions = block->instructions;
+    instructions.erase(std::remove_if(instructions.begin(), instructions.end(),
+                                      [&](const CfgInstruction& instruction) {
+      if (instruction.opcode == "store" || instruction.opcode == "call" ||
+          instruction.opcode == "memset") {
+        available.clear();
+        return false;
+      }
+      if (!instruction.resultValue.valid()) return false;
+      std::string key = expressionKey(instruction);
+      if (key.empty()) return false;
+      auto found = available.find(key);
+      if (found == available.end()) {
+        available[key] = instruction.resultValue;
+        return false;
+      }
+      replacements[instruction.resultValue.name] = found->second;
+      changed = true;
+      return true;
+    }), instructions.end());
+  }
+  if (changed) rewriteFunction(function, replacements);
+  return changed;
+}
+
+void countValue(const CfgValue& value, std::unordered_map<std::string, std::size_t>& uses) {
+  if (isNamedValue(value)) ++uses[value.name];
+}
+
+bool runDce(CfgFunction& function) {
+  bool anyChanged = false;
+  bool changed = true;
+  while (changed) {
+    changed = false;
+    std::unordered_map<std::string, std::size_t> uses;
+    for (const auto& block : function.blocks) {
+      for (const CfgPhi& phi : block->phis)
+        for (const CfgPhiIncoming& incoming : phi.incoming) countValue(incoming.value, uses);
+      for (const CfgInstruction& instruction : block->instructions)
+        for (const CfgValue& operand : instruction.operands) countValue(operand, uses);
+      countValue(block->terminator.condition, uses);
+      countValue(block->terminator.returnValue, uses);
+    }
+    for (auto& block : function.blocks) {
+      auto phiEnd = std::remove_if(block->phis.begin(), block->phis.end(), [&](const CfgPhi& phi) {
+        return uses[phi.result.name] == 0;
+      });
+      changed |= phiEnd != block->phis.end();
+      block->phis.erase(phiEnd, block->phis.end());
+      auto instructionEnd =
+          std::remove_if(block->instructions.begin(), block->instructions.end(),
+                         [&](const CfgInstruction& instruction) {
+                           return instruction.resultValue.valid() && isPure(instruction) &&
+                                  uses[instruction.resultValue.name] == 0;
+                         });
+      changed |= instructionEnd != block->instructions.end();
+      block->instructions.erase(instructionEnd, block->instructions.end());
+    }
+    anyChanged |= changed;
+  }
+  return anyChanged;
+}
+
+using Dominators = std::vector<std::vector<std::uint64_t>>;
+
+Dominators computeDominators(const CfgFunction& function) {
+  std::size_t count = function.blocks.size();
+  std::size_t words = (count + 63) / 64;
+  Dominators dom(count, std::vector<std::uint64_t>(words, ~0ULL));
+  if (count % 64 != 0) dom[0].back() = (1ULL << (count % 64)) - 1;
+  std::fill(dom[0].begin(), dom[0].end(), 0);
+  dom[0][0] = 1;
+  bool changed = true;
+  while (changed) {
+    changed = false;
+    for (std::size_t block = 1; block < count; ++block) {
+      std::vector<std::uint64_t> next(words, ~0ULL);
+      const auto& predecessors = function.blocks[block]->predecessors;
+      if (predecessors.empty()) std::fill(next.begin(), next.end(), 0);
+      for (std::size_t predecessor : predecessors) {
+        for (std::size_t word = 0; word < words; ++word) next[word] &= dom[predecessor][word];
+      }
+      next[block / 64] |= 1ULL << (block % 64);
+      if (next != dom[block]) {
+        dom[block] = std::move(next);
+        changed = true;
+      }
+    }
+  }
+  return dom;
+}
+
+bool dominates(const Dominators& dom, std::size_t dominator, std::size_t block) {
+  return (dom[block][dominator / 64] & (1ULL << (dominator % 64))) != 0;
+}
+
+std::unordered_set<std::size_t> naturalLoop(const CfgFunction& function, std::size_t header,
+                                            std::size_t tail) {
+  std::unordered_set<std::size_t> blocks = {header, tail};
+  std::vector<std::size_t> work = {tail};
+  while (!work.empty()) {
+    std::size_t block = work.back();
+    work.pop_back();
+    for (std::size_t predecessor : function.blocks[block]->predecessors) {
+      if (blocks.insert(predecessor).second && predecessor != header) work.push_back(predecessor);
+    }
+  }
+  return blocks;
+}
+
+std::string freshValueName(const CfgFunction& function, const std::string& prefix) {
+  std::unordered_set<std::string> names;
+  for (const CfgParameter& parameter : function.params) names.insert(parameter.value.name);
+  for (const CfgInstruction& instruction : function.entryPrologue) {
+    if (instruction.resultValue.valid()) names.insert(instruction.resultValue.name);
+  }
+  for (const auto& block : function.blocks) {
+    for (const CfgPhi& phi : block->phis) names.insert(phi.result.name);
+    for (const CfgInstruction& instruction : block->instructions) {
+      if (instruction.resultValue.valid()) names.insert(instruction.resultValue.name);
+    }
+  }
+  for (std::size_t index = 0;; ++index) {
+    std::string candidate = "%" + prefix + "." + std::to_string(index);
+    if (names.find(candidate) == names.end()) return candidate;
+  }
+}
+
+std::int32_t wrappingProduct(std::int64_t lhs, std::int64_t rhs) {
+  std::uint32_t bits = static_cast<std::uint32_t>(lhs) * static_cast<std::uint32_t>(rhs);
+  std::int32_t result = 0;
+  std::memcpy(&result, &bits, sizeof(result));
+  return result;
+}
+
+bool analyzeLoopsAndLicm(CfgFunction& function) {
+  function.loops.clear();
+  Dominators dom = computeDominators(function);
+  std::unordered_map<std::string, std::size_t> definitionBlock;
+  std::unordered_map<std::string, const CfgInstruction*> definitions;
+  for (const auto& block : function.blocks) {
+    for (const CfgPhi& phi : block->phis) definitionBlock[phi.result.name] = block->id;
+    for (const CfgInstruction& instruction : block->instructions) {
+      if (instruction.resultValue.valid()) {
+        definitionBlock[instruction.resultValue.name] = block->id;
+        definitions[instruction.resultValue.name] = &instruction;
+      }
+    }
+  }
+
+  bool changed = false;
+  std::set<std::pair<std::size_t, std::size_t>> backedges;
+  for (const auto& block : function.blocks) {
+    for (std::size_t successor : block->successors) {
+      if (dominates(dom, successor, block->id)) backedges.insert({successor, block->id});
+    }
+  }
+  for (const auto& edge : backedges) {
+    std::size_t header = edge.first;
+    std::size_t tail = edge.second;
+    std::unordered_set<std::size_t> loop = naturalLoop(function, header, tail);
+    CfgLoopInfo info;
+    info.header = header;
+    info.latch = tail;
+    info.blocks.assign(loop.begin(), loop.end());
+    std::sort(info.blocks.begin(), info.blocks.end());
+    std::set<std::size_t> exits;
+    for (std::size_t blockId : info.blocks) {
+      for (std::size_t successor : function.blocks[blockId]->successors) {
+        if (loop.find(successor) == loop.end()) exits.insert(successor);
+      }
+    }
+    info.exits.assign(exits.begin(), exits.end());
+
+    for (const CfgPhi& phi : function.blocks[header]->phis) {
+      const CfgPhiIncoming* outside = nullptr;
+      const CfgPhiIncoming* inside = nullptr;
+      for (const CfgPhiIncoming& incoming : phi.incoming) {
+        if (loop.find(incoming.predecessor) == loop.end())
+          outside = &incoming;
+        else if (incoming.predecessor == tail)
+          inside = &incoming;
+      }
+      if (!outside || !inside || !isNamedValue(inside->value)) continue;
+      auto definition = definitions.find(inside->value.name);
+      if (definition == definitions.end()) continue;
+      const CfgInstruction& update = *definition->second;
+      if ((update.opcode != "add" && update.opcode != "sub") || update.operands.size() != 2)
+        continue;
+      std::int64_t step = 0;
+      if (update.operands[0].name == phi.result.name && isConstant(update.operands[1])) {
+        step = intConstant(update.operands[1]);
+        if (update.opcode == "sub") step = -step;
+      } else if (update.opcode == "add" && update.operands[1].name == phi.result.name &&
+                 isConstant(update.operands[0])) {
+        step = intConstant(update.operands[0]);
+      } else {
+        continue;
+      }
+      info.inductionValue = phi.result.name;
+      info.initialValue = outside->value;
+      info.step = step;
+      break;
+    }
+    for (const CfgPhi& phi : function.blocks[header]->phis) {
+      if (phi.result.name.rfind("%sr.", 0) == 0) {
+        info.derivedInductions.push_back(phi.result.name);
+      }
+    }
+    std::vector<std::size_t> outsidePredecessors;
+    for (std::size_t predecessor : function.blocks[header]->predecessors) {
+      if (loop.find(predecessor) == loop.end()) outsidePredecessors.push_back(predecessor);
+    }
+    if (outsidePredecessors.size() != 1) {
+      function.loops.push_back(std::move(info));
+      continue;
+    }
+    std::size_t preheader = outsidePredecessors.front();
+    if (function.blocks[preheader]->successors.size() != 1) {
+      function.loops.push_back(std::move(info));
+      continue;
+    }
+    info.preheader = preheader;
+    info.hasPreheader = true;
+
+    std::unordered_set<std::string> invariantValues;
+    bool progress = true;
+    while (progress) {
+      progress = false;
+      for (std::size_t blockId : info.blocks) {
+        if (blockId == header) continue;
+        auto& instructions = function.blocks[blockId]->instructions;
+        for (auto it = instructions.begin(); it != instructions.end();) {
+          if (!it->resultValue.valid() || !isHoistable(*it)) {
+            ++it;
+            continue;
+          }
+          bool invariant = true;
+          for (const CfgValue& operand : it->operands) {
+            if (!isNamedValue(operand)) continue;
+            auto found = definitionBlock.find(operand.name);
+            if (found != definitionBlock.end() && loop.find(found->second) != loop.end() &&
+                invariantValues.find(operand.name) == invariantValues.end()) {
+              invariant = false;
+              break;
+            }
+          }
+          if (!invariant) {
+            ++it;
+            continue;
+          }
+          invariantValues.insert(it->resultValue.name);
+          definitionBlock[it->resultValue.name] = preheader;
+          function.blocks[preheader]->instructions.push_back(std::move(*it));
+          it = instructions.erase(it);
+          progress = changed = true;
+        }
+      }
+    }
+    function.loops.push_back(std::move(info));
+  }
+  return changed;
+}
+
+bool runInductionStrengthReduction(CfgFunction& function) {
+  bool changed = false;
+  std::unordered_map<std::string, CfgValue> replacements;
+  for (CfgLoopInfo& loop : function.loops) {
+    if (!loop.hasPreheader || loop.inductionValue.empty()) continue;
+
+    std::size_t insidePredecessors = 0;
+    for (std::size_t predecessor : function.blocks[loop.header]->predecessors) {
+      if (std::find(loop.blocks.begin(), loop.blocks.end(), predecessor) != loop.blocks.end()) {
+        ++insidePredecessors;
+      }
+    }
+    if (insidePredecessors != 1) continue;
+
+    for (std::size_t blockId : loop.blocks) {
+      auto& instructions = function.blocks[blockId]->instructions;
+      for (auto instruction = instructions.begin(); instruction != instructions.end();) {
+        if (instruction->opcode != "mul" || instruction->resultValue.type != "i32" ||
+            instruction->operands.size() != 2) {
+          ++instruction;
+          continue;
+        }
+        int constantIndex = -1;
+        if (instruction->operands[0].name == loop.inductionValue &&
+            isConstant(instruction->operands[1])) {
+          constantIndex = 1;
+        } else if (instruction->operands[1].name == loop.inductionValue &&
+                   isConstant(instruction->operands[0])) {
+          constantIndex = 0;
+        }
+        if (constantIndex < 0) {
+          ++instruction;
+          continue;
+        }
+        std::int32_t multiplier = intConstant(instruction->operands[constantIndex]);
+        if (multiplier == 0 || multiplier == 1 || multiplier == -1) {
+          ++instruction;
+          continue;
+        }
+
+        CfgValue initial;
+        if (isConstant(loop.initialValue)) {
+          initial = intValue("i32", wrappingProduct(intConstant(loop.initialValue), multiplier));
+        } else if (isNamedValue(loop.initialValue)) {
+          initial = {"i32", freshValueName(function, "sr.init")};
+          CfgInstruction init;
+          init.loc = instruction->loc;
+          init.opcode = "mul";
+          init.result = initial.name;
+          init.resultValue = initial;
+          init.operands = {loop.initialValue, {"i32", std::to_string(multiplier)}};
+          function.blocks[loop.preheader]->instructions.push_back(std::move(init));
+        } else {
+          ++instruction;
+          continue;
+        }
+
+        SourceLocation location = instruction->loc;
+        std::string replacedValue = instruction->resultValue.name;
+        CfgValue derived{"i32", freshValueName(function, "sr")};
+        CfgValue updateValue{"i32", freshValueName(function, "sr.next")};
+        CfgPhi phi;
+        phi.loc = location;
+        phi.result = derived;
+        phi.incoming.push_back({initial, loop.preheader});
+        phi.incoming.push_back({updateValue, loop.latch});
+        function.blocks[loop.header]->phis.push_back(std::move(phi));
+
+        CfgInstruction update;
+        update.loc = location;
+        update.opcode = "add";
+        update.result = updateValue.name;
+        update.resultValue = updateValue;
+        update.operands = {
+            derived, {"i32", std::to_string(wrappingProduct(loop.step, multiplier))}};
+        replacements[replacedValue] = derived;
+        loop.derivedInductions.push_back(derived.name);
+        instruction = instructions.erase(instruction);
+        bool updateInvalidatesIterator = blockId == loop.latch;
+        function.blocks[loop.latch]->instructions.push_back(std::move(update));
+        if (updateInvalidatesIterator) instruction = instructions.begin();
+        changed = true;
+      }
+    }
+  }
+  if (changed) rewriteFunction(function, replacements);
+  return changed;
+}
+
+}  // namespace
+
+void CfgOptimizationPipeline::run(CfgModule& module) {
+  if (optLevel_ <= 0) return;
+  for (CfgFunction& function : module.functions) {
+    for (int round = 0; round < 4; ++round) {
+      bool changed = false;
+      changed |= runSccp(function);
+      changed |= runAlgebraicSimplify(function);
+      changed |= runStrengthReduction(function);
+      changed |= runLocalCse(function);
+      changed |= analyzeLoopsAndLicm(function);
+      changed |= runInductionStrengthReduction(function);
+      changed |= runDce(function);
+      if (!changed) break;
+    }
+    rebuildEdges(function);
+  }
+}
+
+}  // namespace mc

@@ -6,6 +6,7 @@
 
 #include "diagnostic.h"
 #include "cfg_ir.h"
+#include "cfg_optimizations.h"
 #include "ir.h"
 #include "lexer.h"
 #include "machine_ir.h"
@@ -25,7 +26,6 @@ struct Options {
   bool emitLlvm = false;
   bool assemble = false;
   int optLevel = 0;
-  bool optLevelSpecified = false;
   bool help = false;
   mc::AArch64Target target = mc::AArch64Target::CortexA53Linux;
   bool targetSpecified = false;
@@ -39,11 +39,11 @@ void printUsage(std::ostream& out) {
   out << "Usage:\n"
       << "  compiler --parse input.sy [-o output.ast.xml]\n"
       << "  compiler --check input.sy\n"
-      << "  compiler --emit-mir input.sy [-O0|-O1|-O2] [--mir-opt=a,b] [--mir-disable=c] [-o output.mir.xml]\n"
-      << "  compiler --emit-cfg input.sy [-o output.cfg.xml]\n"
-      << "  compiler --emit-llvm input.sy [-o output.ll]\n"
-      << "  compiler -S input.sy -O0 -o output.s\n"
-      << "  compiler -S input.sy -O0 --target=apple-silicon -o output.s\n"
+      << "  compiler --emit-mir input.sy [-O0|-O1] [--mir-opt=a,b] [--mir-disable=c] [-o output.mir.xml]\n"
+      << "  compiler --emit-cfg input.sy [-O0|-O1] [-o output.cfg.xml]\n"
+      << "  compiler --emit-llvm input.sy [-O0|-O1] [-o output.ll]\n"
+      << "  compiler -S input.sy [-O0|-O1] -o output.s\n"
+      << "  compiler -S input.sy [-O0|-O1] --target=apple-silicon -o output.s\n"
       << "  compiler input.sy --parse [-o output.ast.xml]\n"
       << "\n"
       << "Default assembly target: Cortex-A53 / AArch64 Linux\n";
@@ -92,13 +92,8 @@ Options parseArgs(int argc, char** argv) {
       options.targetSpecified = true;
     } else if (arg == "-O0") {
       options.optLevel = 0;
-      options.optLevelSpecified = true;
     } else if (arg == "-O1") {
       options.optLevel = 1;
-      options.optLevelSpecified = true;
-    } else if (arg == "-O2") {
-      options.optLevel = 2;
-      options.optLevelSpecified = true;
     } else if (arg.rfind("--mir-opt=", 0) == 0) {
       std::vector<std::string> items = splitCommaList(arg.substr(std::string("--mir-opt=").size()));
       options.mirOpt.insert(options.mirOpt.end(), items.begin(), items.end());
@@ -195,10 +190,6 @@ int main(int argc, char** argv) {
     if (actionCount > 1) {
       throw std::runtime_error("select exactly one compiler action");
     }
-    if ((options.emitCfg || options.emitLlvm || options.assemble) && options.optLevelSpecified &&
-        options.optLevel != 0) {
-      throw std::runtime_error("CFG/LLVM/AArch64 lowering currently supports only -O0");
-    }
     if (!options.emitMir && (!options.mirOpt.empty() || !options.mirDisable.empty())) {
       throw std::runtime_error("--mir-opt and --mir-disable require --emit-mir");
     }
@@ -230,7 +221,14 @@ int main(int argc, char** argv) {
       writeMirOutput(options.output, module);
     } else if (options.emitCfg || options.emitLlvm || options.assemble) {
       mc::MirModule module = mc::buildMacroIr(*ast, semantic, source.path);
+      mc::MirPassConfig mirConfig;
+      mirConfig.optLevel = options.optLevel;
+      mc::MirPassPipeline mirPipeline(mirConfig);
+      mirPipeline.run(module);
       mc::CfgModule cfg = mc::lowerStructuredMirToCfg(module);
+      mc::CfgOptimizationPipeline cfgPipeline(options.optLevel);
+      cfgPipeline.run(cfg);
+      mc::verifyCfg(cfg);
       if (options.emitCfg) {
         writeBackendOutput(options.output,
                            [&](std::ostream& out) { mc::writeCfgXml(out, cfg); });

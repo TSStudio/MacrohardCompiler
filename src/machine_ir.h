@@ -59,6 +59,7 @@ enum class MachineOpcode {
   SignedDiv32,
   SignedRem32,
   Xor32,
+  ShiftLeft32,
   Add64,
   AddShift64,
   MulAddImmediate64,

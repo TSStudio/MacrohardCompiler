@@ -76,6 +76,19 @@ struct CfgParameter {
   CfgValue value;
 };
 
+struct CfgLoopInfo {
+  std::size_t header = 0;
+  std::size_t latch = 0;
+  std::size_t preheader = 0;
+  bool hasPreheader = false;
+  std::vector<std::size_t> blocks;
+  std::vector<std::size_t> exits;
+  std::string inductionValue;
+  CfgValue initialValue;
+  std::int64_t step = 0;
+  std::vector<std::string> derivedInductions;
+};
+
 struct CfgFunction {
   SourceLocation loc;
   std::string name;
@@ -83,6 +96,7 @@ struct CfgFunction {
   std::vector<CfgParameter> params;
   std::vector<CfgInstruction> entryPrologue;
   std::vector<std::unique_ptr<CfgBlock>> blocks;
+  std::vector<CfgLoopInfo> loops;
 };
 
 struct CfgGlobal {
@@ -111,5 +125,6 @@ CfgModule lowerStructuredMirToCfg(const MirModule& module);
 void verifyCfg(const CfgModule& module);
 void writeCfgXml(std::ostream& out, const CfgModule& module);
 void writeLlvmIr(std::ostream& out, const CfgModule& module);
+std::string formatCfgInstruction(const CfgInstruction& instruction);
 
 }  // namespace mc

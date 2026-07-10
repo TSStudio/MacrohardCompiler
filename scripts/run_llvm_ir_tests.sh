@@ -9,6 +9,8 @@ artifact_root="$root_dir/artifacts/llvm"
 result_root="$root_dir/build/runtime-tests"
 timeout_seconds=${RUN_TIMEOUT:-10}
 host_opt_level=${HOST_OPT_LEVEL:-0}
+compiler_opt_level=${COMPILER_OPT_LEVEL:-0}
+test_suites=${TEST_SUITES:-"functional h_functional performance"}
 
 if [[ ! -x "$compiler" || ! -f "$runtime" ]]; then
   echo "error: build/compiler or build/libsysy_runtime.a is missing" >&2
@@ -25,6 +27,7 @@ timed_out=0
 normalized=0
 total=0
 
+for suite in $test_suites; do
 while IFS= read -r expected; do
   source=${expected%.out}.sy
   [[ -f "$source" ]] || continue
@@ -46,7 +49,7 @@ while IFS= read -r expected; do
   input=${source%.sy}.in
 
   total=$((total + 1))
-  if ! "$compiler" --emit-llvm "$source" -O0 -o "$llvm" >"$stderr_file" 2>&1; then
+  if ! "$compiler" --emit-llvm "$source" "-O$compiler_opt_level" -o "$llvm" >"$stderr_file" 2>&1; then
     echo "FAIL compile  $stem"
     failed=$((failed + 1))
     continue
@@ -94,10 +97,12 @@ while IFS= read -r expected; do
     echo "FAIL compare  $stem"
     failed=$((failed + 1))
   fi
-done < <(find "$root_dir/cases" -mindepth 2 -maxdepth 2 -name '*.out' | sort)
+done < <(find "$root_dir/cases/$suite" -maxdepth 1 -name '*.out' | sort)
+done
 
 echo
 echo "total=$total passed=$passed failed=$failed timeout=$timed_out normalized=$normalized"
+echo "compiler_opt_level=O$compiler_opt_level"
 echo "host_opt_level=O$host_opt_level (validation only)"
 echo "results=$result_root"
 

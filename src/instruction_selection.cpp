@@ -449,6 +449,7 @@ class FunctionSelector {
     if (instruction.opcode == "sdiv") return selectSimple(instruction, blockId, MachineOpcode::SignedDiv32);
     if (instruction.opcode == "srem") return selectSimple(instruction, blockId, MachineOpcode::SignedRem32);
     if (instruction.opcode == "xor") return selectSimple(instruction, blockId, MachineOpcode::Xor32);
+    if (instruction.opcode == "shl") return selectSimple(instruction, blockId, MachineOpcode::ShiftLeft32);
     if (instruction.opcode == "fadd") return selectSimple(instruction, blockId, MachineOpcode::FloatAdd32);
     if (instruction.opcode == "fsub") return selectSimple(instruction, blockId, MachineOpcode::FloatSub32);
     if (instruction.opcode == "fmul") return selectSimple(instruction, blockId, MachineOpcode::FloatMul32);

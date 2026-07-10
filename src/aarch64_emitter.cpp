@@ -517,6 +517,19 @@ class FunctionEmitter {
         return emitBinary(instruction, "sdiv");
       case MachineOpcode::Xor32:
         return emitBinary(instruction, "eor");
+      case MachineOpcode::ShiftLeft32: {
+        std::string source = readOperand(instruction.operands.at(0), 0);
+        std::string destination = definitionRegister(instruction.definition);
+        if (instruction.operands.at(1).kind == MachineOperandKind::IntegerImmediate) {
+          out_ << "  lsl " << destination << ", " << source << ", #"
+               << instruction.operands.at(1).integer << '\n';
+        } else {
+          std::string shift = readOperand(instruction.operands.at(1), 1);
+          out_ << "  lsl " << destination << ", " << source << ", " << shift << '\n';
+        }
+        commitDefinition(instruction.definition, destination);
+        return;
+      }
       case MachineOpcode::SignedRem32: {
         std::string lhs = readOperand(instruction.operands.at(0), 0);
         std::string rhs = readOperand(instruction.operands.at(1), 1);

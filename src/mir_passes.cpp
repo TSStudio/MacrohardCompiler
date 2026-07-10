@@ -4,6 +4,7 @@
 #include <cerrno>
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 #include <map>
 #include <set>
 #include <sstream>
@@ -180,6 +181,7 @@ void collectStmtReadsWrites(const MirStmt& stmt, std::set<std::string>& reads,
                             std::set<std::string>& writes) {
   switch (stmt.kind) {
     case MirStmtKind::Local:
+      writes.insert(stmt.local.name);
       if (stmt.local.init) {
         collectInitReads(*stmt.local.init, reads);
       }
@@ -316,6 +318,20 @@ bool stmtHasBreakOrContinue(const MirStmt& stmt) {
     if (stmtHasBreakOrContinue(*child)) {
       return true;
     }
+  }
+  return false;
+}
+
+bool stmtStoresScalarName(const MirStmt& stmt, const std::string& name) {
+  if (stmt.kind == MirStmtKind::Store && stmt.address && stmt.address->indices.empty() &&
+      stmt.address->name == name) {
+    return true;
+  }
+  if (stmt.thenStmt && stmtStoresScalarName(*stmt.thenStmt, name)) return true;
+  if (stmt.elseStmt && stmtStoresScalarName(*stmt.elseStmt, name)) return true;
+  if (stmt.body && stmtStoresScalarName(*stmt.body, name)) return true;
+  for (const auto& child : stmt.statements) {
+    if (child && stmtStoresScalarName(*child, name)) return true;
   }
   return false;
 }
@@ -761,16 +777,27 @@ bool propagateStmt(MirStmt& stmt, ConstEnv& env) {
       killForCall(env);
       break;
     }
-    case MirStmtKind::While:
+    case MirStmtKind::While: {
+      std::set<std::string> loopReads;
+      std::set<std::string> loopWrites;
+      if (stmt.body) {
+        collectStmtReadsWrites(*stmt.body, loopReads, loopWrites);
+      }
+      for (const std::string& written : loopWrites) {
+        env.erase(written);
+      }
+      if (stmt.body && stmtHasCall(*stmt.body)) {
+        killForCall(env);
+      }
       if (stmt.condition) {
         changed |= propagateExpr(stmt.condition, env);
       }
       if (stmt.body) {
-        ConstEnv bodyEnv;
+        ConstEnv bodyEnv = cloneEnv(env);
         changed |= propagateStmt(*stmt.body, bodyEnv);
       }
-      killForCall(env);
       break;
+    }
     case MirStmtKind::Block:
       changed |= propagateBlock(stmt, env);
       break;
@@ -784,8 +811,22 @@ bool propagateStmt(MirStmt& stmt, ConstEnv& env) {
 
 bool propagateBlock(MirStmt& block, ConstEnv& env) {
   bool changed = false;
+  ConstEnv shadowed;
+  std::set<std::string> newlyDeclared;
   for (auto& stmt : block.statements) {
+    if (stmt->kind == MirStmtKind::Local &&
+        newlyDeclared.insert(stmt->local.name).second) {
+      auto outer = env.find(stmt->local.name);
+      if (outer != env.end()) shadowed[stmt->local.name] = cloneMirExpr(*outer->second);
+    }
     changed |= propagateStmt(*stmt, env);
+  }
+  for (const std::string& name : newlyDeclared) {
+    auto outer = shadowed.find(name);
+    if (outer == shadowed.end())
+      env.erase(name);
+    else
+      env[name] = std::move(outer->second);
   }
   return changed;
 }
@@ -826,10 +867,7 @@ bool simplifyControlBlock(MirStmt& block) {
       continue;
     }
     changed |= simplifyControlStmt(stmt);
-    if (stmt->kind == MirStmtKind::Block) {
-      for (auto& child : stmt->statements) {
-        next.push_back(std::move(child));
-      }
+    if (stmt->kind == MirStmtKind::Block && stmt->statements.empty()) {
       changed = true;
       continue;
     }
@@ -1085,8 +1123,11 @@ bool inlineExpr(MirExprPtr& expr, const std::unordered_map<std::string, SimpleFu
   if (found == simple.end() || found->second.params.size() != expr->operands.size()) {
     return changed;
   }
-  for (const auto& arg : expr->operands) {
-    if (exprHasSideEffects(*arg)) {
+  for (std::size_t i = 0; i < expr->operands.size(); ++i) {
+    const MirExpr& arg = *expr->operands[i];
+    const Type& parameterType = found->second.params[i].type;
+    if (exprHasSideEffects(arg) || arg.type.scalar != parameterType.scalar ||
+        arg.type.dims != parameterType.dims) {
       return changed;
     }
   }
@@ -1223,11 +1264,20 @@ MirStmt* lastStmtInBody(MirStmt* body) {
 
 bool markLoopCanonInBlock(MirStmt& block);
 
-bool markLoopCanonStmt(MirStmt& stmt, MirStmt* previous) {
-  bool changed = false;
-  if (stmt.kind == MirStmtKind::While && previous != nullptr && previous->kind == MirStmtKind::Store &&
-      previous->address && previous->address->indices.empty()) {
-    std::string iv = previous->address->name;
+bool tryMarkLoopCanon(MirStmt& stmt, MirStmt* previous) {
+  std::string iv;
+  const MirExpr* lower = nullptr;
+  if (previous != nullptr && previous->kind == MirStmtKind::Store && previous->address &&
+      previous->address->indices.empty()) {
+    iv = previous->address->name;
+    lower = previous->expr.get();
+  } else if (previous != nullptr && previous->kind == MirStmtKind::Local &&
+             previous->local.type.isScalar() && previous->local.init &&
+             previous->local.init->kind == MirInitKind::Expr && previous->local.init->expr) {
+    iv = previous->local.name;
+    lower = previous->local.init->expr.get();
+  }
+  if (stmt.kind == MirStmtKind::While && !iv.empty() && lower != nullptr) {
     std::string op;
     std::string bound;
     std::string step;
@@ -1237,34 +1287,51 @@ bool markLoopCanonStmt(MirStmt& stmt, MirStmt* previous) {
         matchStepExpr(tail->expr.get(), iv, step)) {
       stmt.metadata["canonical"] = "true";
       stmt.metadata["induction"] = iv;
-      stmt.metadata["lower"] = previous->expr ? exprSummary(*previous->expr) : "?";
+      stmt.metadata["lower"] = exprSummary(*lower);
       stmt.metadata["bound_op"] = op;
       stmt.metadata["upper"] = bound;
       stmt.metadata["step"] = step;
-      changed = true;
+      return true;
     }
   }
+  return false;
+}
+
+bool markLoopCanonStmt(MirStmt& stmt) {
+  bool changed = false;
   if (stmt.kind == MirStmtKind::Block) {
     changed |= markLoopCanonInBlock(stmt);
   }
   if (stmt.thenStmt) {
-    changed |= markLoopCanonStmt(*stmt.thenStmt, nullptr);
+    changed |= markLoopCanonStmt(*stmt.thenStmt);
   }
   if (stmt.elseStmt) {
-    changed |= markLoopCanonStmt(*stmt.elseStmt, nullptr);
+    changed |= markLoopCanonStmt(*stmt.elseStmt);
   }
   if (stmt.body) {
-    changed |= markLoopCanonStmt(*stmt.body, nullptr);
+    changed |= markLoopCanonStmt(*stmt.body);
   }
   return changed;
 }
 
 bool markLoopCanonInBlock(MirStmt& block) {
   bool changed = false;
-  MirStmt* previous = nullptr;
-  for (auto& stmt : block.statements) {
-    changed |= markLoopCanonStmt(*stmt, previous);
-    previous = stmt.get();
+  for (std::size_t i = 0; i < block.statements.size(); ++i) {
+    MirStmt& stmt = *block.statements[i];
+    if (stmt.kind == MirStmtKind::While) {
+      for (std::size_t j = i; j > 0; --j) {
+        MirStmt* candidate = block.statements[j - 1].get();
+        if (tryMarkLoopCanon(stmt, candidate)) {
+          changed = true;
+          break;
+        }
+        if (candidate->kind != MirStmtKind::Local && candidate->kind != MirStmtKind::Store &&
+            candidate->kind != MirStmtKind::Nop) {
+          break;
+        }
+      }
+    }
+    changed |= markLoopCanonStmt(stmt);
   }
   return changed;
 }
@@ -1279,6 +1346,149 @@ class LoopCanonPass final : public MirPass {
       if (fn.body) {
         changed |= markLoopCanonInBlock(*fn.body);
       }
+    }
+    return changed;
+  }
+};
+
+bool parseExactInt(const std::string& text, std::int64_t& value) {
+  errno = 0;
+  char* end = nullptr;
+  long long parsed = std::strtoll(text.c_str(), &end, 0);
+  if (errno != 0 || end == text.c_str() || *end != '\0') {
+    return false;
+  }
+  value = static_cast<std::int64_t>(parsed);
+  return true;
+}
+
+bool loopConditionHolds(std::int64_t value, std::int64_t upper, const std::string& op) {
+  if (op == "<") return value < upper;
+  if (op == "<=") return value <= upper;
+  if (op == ">") return value > upper;
+  if (op == ">=") return value >= upper;
+  return false;
+}
+
+bool constantTripCount(const MirStmt& loop, std::size_t& count) {
+  auto canonical = loop.metadata.find("canonical");
+  auto lower = loop.metadata.find("lower");
+  auto upper = loop.metadata.find("upper");
+  auto step = loop.metadata.find("step");
+  auto op = loop.metadata.find("bound_op");
+  if (canonical == loop.metadata.end() || canonical->second != "true" ||
+      lower == loop.metadata.end() || upper == loop.metadata.end() ||
+      step == loop.metadata.end() || op == loop.metadata.end()) {
+    return false;
+  }
+
+  std::int64_t current = 0;
+  std::int64_t bound = 0;
+  std::int64_t increment = 0;
+  if (!parseExactInt(lower->second, current) || !parseExactInt(upper->second, bound) ||
+      !parseExactInt(step->second, increment) || increment == 0) {
+    return false;
+  }
+  if ((op->second == "<" || op->second == "<=") && increment < 0) return false;
+  if ((op->second == ">" || op->second == ">=") && increment > 0) return false;
+
+  count = 0;
+  while (loopConditionHolds(current, bound, op->second)) {
+    if (++count > 8) return false;
+    if ((increment > 0 && current > std::numeric_limits<std::int64_t>::max() - increment) ||
+        (increment < 0 && current < std::numeric_limits<std::int64_t>::min() - increment)) {
+      return false;
+    }
+    current += increment;
+  }
+  return true;
+}
+
+std::size_t statementCost(const MirStmt& stmt) {
+  std::size_t cost = 1;
+  if (stmt.thenStmt) cost += statementCost(*stmt.thenStmt);
+  if (stmt.elseStmt) cost += statementCost(*stmt.elseStmt);
+  if (stmt.body) cost += statementCost(*stmt.body);
+  for (const auto& child : stmt.statements) cost += statementCost(*child);
+  return cost;
+}
+
+bool containsUnrolledIteration(const MirStmt& stmt) {
+  if (stmt.metadata.find("unrolled_iteration") != stmt.metadata.end()) return true;
+  if (stmt.thenStmt && containsUnrolledIteration(*stmt.thenStmt)) return true;
+  if (stmt.elseStmt && containsUnrolledIteration(*stmt.elseStmt)) return true;
+  if (stmt.body && containsUnrolledIteration(*stmt.body)) return true;
+  for (const auto& child : stmt.statements) {
+    if (containsUnrolledIteration(*child)) return true;
+  }
+  return false;
+}
+
+std::size_t scalarStoreCount(const MirStmt& stmt, const std::string& name) {
+  std::size_t count = stmt.kind == MirStmtKind::Store && stmt.address &&
+                              stmt.address->indices.empty() && stmt.address->name == name
+                          ? 1
+                          : 0;
+  if (stmt.thenStmt) count += scalarStoreCount(*stmt.thenStmt, name);
+  if (stmt.elseStmt) count += scalarStoreCount(*stmt.elseStmt, name);
+  if (stmt.body) count += scalarStoreCount(*stmt.body, name);
+  for (const auto& child : stmt.statements) {
+    if (child) count += scalarStoreCount(*child, name);
+  }
+  return count;
+}
+
+bool unrollLoopsInBlock(MirStmt& block, std::size_t& budget);
+
+bool unrollLoopsInStmt(MirStmt& stmt, std::size_t& budget) {
+  bool changed = false;
+  if (stmt.kind == MirStmtKind::Block) changed |= unrollLoopsInBlock(stmt, budget);
+  if (stmt.thenStmt) changed |= unrollLoopsInStmt(*stmt.thenStmt, budget);
+  if (stmt.elseStmt) changed |= unrollLoopsInStmt(*stmt.elseStmt, budget);
+  if (stmt.body) changed |= unrollLoopsInStmt(*stmt.body, budget);
+  return changed;
+}
+
+bool unrollLoopsInBlock(MirStmt& block, std::size_t& budget) {
+  bool changed = false;
+  std::vector<MirStmtPtr> next;
+  for (auto& stmt : block.statements) {
+    changed |= unrollLoopsInStmt(*stmt, budget);
+    std::size_t tripCount = 0;
+    std::size_t bodyCost = stmt->body ? statementCost(*stmt->body) : 0;
+    std::size_t growth = 0;
+    bool canUnroll = stmt->kind == MirStmtKind::While && stmt->body &&
+                     constantTripCount(*stmt, tripCount);
+    growth = canUnroll && tripCount > 1 ? bodyCost * (tripCount - 1) : 0;
+    canUnroll = canUnroll && bodyCost <= 48 && growth <= budget &&
+                !containsUnrolledIteration(*stmt->body) &&
+                scalarStoreCount(*stmt->body, stmt->metadata["induction"]) == 1 &&
+                !stmtHasBreakOrContinue(*stmt->body) && !stmtHasCall(*stmt->body);
+    if (!canUnroll) {
+      next.push_back(std::move(stmt));
+      continue;
+    }
+    budget -= growth;
+    for (std::size_t iteration = 0; iteration < tripCount; ++iteration) {
+      MirStmtPtr body = cloneMirStmt(*stmt->body);
+      body->metadata["unrolled_iteration"] = std::to_string(iteration);
+      next.push_back(std::move(body));
+    }
+    changed = true;
+  }
+  block.statements = std::move(next);
+  return changed;
+}
+
+class LoopUnrollPass final : public MirPass {
+ public:
+  std::string name() const override { return "loop-unroll"; }
+
+  bool run(MirModule& module) override {
+    bool changed = false;
+    for (MirFunction& function : module.functions) {
+      std::size_t budget = 512;
+      if (function.body) changed |= unrollLoopsInBlock(*function.body, budget);
     }
     return changed;
   }
@@ -1326,12 +1536,15 @@ bool hoistLoopLocalsInBlock(MirStmt& block) {
       std::set<std::string> reads;
       std::set<std::string> writes;
       collectStmtReadsWrites(*stmt->body, reads, writes);
+      bool loopHasCall = stmtHasCall(*stmt->body);
       std::vector<MirStmtPtr> bodyNext;
       for (auto& bodyStmt : stmt->body->statements) {
         bool canHoist = bodyStmt->kind == MirStmtKind::Local && bodyStmt->local.type.isScalar() &&
                         bodyStmt->local.init && bodyStmt->local.init->expr &&
+                        !loopHasCall &&
                         !exprHasSideEffects(*bodyStmt->local.init->expr) &&
-                        parentNames.find(bodyStmt->local.name) == parentNames.end();
+                        parentNames.find(bodyStmt->local.name) == parentNames.end() &&
+                        !stmtStoresScalarName(*stmt->body, bodyStmt->local.name);
         if (canHoist) {
           std::set<std::string> exprReads;
           collectExprReads(*bodyStmt->local.init->expr, exprReads);
@@ -1420,7 +1633,8 @@ class ParallelMarkPass final : public MirPass {
 std::vector<std::string> allPassOrder() {
   return {"inline-simple",       "const-fold", "algebraic-simplify",
           "const-prop",          "cf-simplify", "dce",
-          "loop-canon",          "licm-lite",   "parallel-mark"};
+          "loop-canon",          "loop-unroll", "licm-lite",
+          "parallel-mark"};
 }
 
 std::unique_ptr<MirPass> makePass(const std::string& name) {
@@ -1445,6 +1659,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   if (name == "loop-canon") {
     return std::make_unique<LoopCanonPass>();
   }
+  if (name == "loop-unroll") {
+    return std::make_unique<LoopUnrollPass>();
+  }
   if (name == "licm-lite") {
     return std::make_unique<LicmLitePass>();
   }
@@ -1458,13 +1675,9 @@ std::set<std::string> presetPasses(int level) {
   if (level <= 0) {
     return {};
   }
-  std::set<std::string> passes = {"const-fold", "algebraic-simplify", "const-prop",
-                                  "cf-simplify", "dce", "loop-canon", "parallel-mark"};
-  if (level >= 2) {
-    passes.insert("inline-simple");
-    passes.insert("licm-lite");
-  }
-  return passes;
+  return {"inline-simple", "const-fold", "algebraic-simplify", "const-prop",
+          "cf-simplify", "dce", "loop-canon", "loop-unroll", "licm-lite",
+          "parallel-mark"};
 }
 
 }  // namespace
