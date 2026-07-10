@@ -443,6 +443,8 @@ SSA CFG 的 O1 管线包括：
 - 条件值规范化为 `i1`，表达式逻辑结果扩展回 `i32`。
 - `int`/`float` 隐式转换。
 - 数组初始化的零填充和 GEP 展开。
+- 未显式初始化或全零的巨大全局数组采用稀疏 zero-initialized 表示，LLVM 输出
+  `zeroinitializer`，汇编输出 BSS/zerofill，不构造逐元素零向量。
 - `starttime()`/`stoptime()` 到带源码行号 runtime 调用的转换。
 
 ## 10. XML 调试格式

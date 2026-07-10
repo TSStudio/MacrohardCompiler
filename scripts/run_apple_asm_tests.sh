@@ -6,10 +6,10 @@ root_dir=$(cd "$(dirname "$0")/.." && pwd)
 compiler="$root_dir/build/compiler"
 runtime="$root_dir/build/libsysy_runtime.a"
 artifact_root="$root_dir/artifacts/asm/apple"
-result_root="$root_dir/build/asm-tests/results"
 timeout_seconds=${RUN_TIMEOUT:-10}
 test_suites=${TEST_SUITES:-"functional h_functional performance"}
 compiler_opt_level=${COMPILER_OPT_LEVEL:-0}
+result_root="$root_dir/build/asm-tests/compiler-O$compiler_opt_level"
 
 if [[ ! -x "$compiler" || ! -f "$runtime" ]]; then
   echo "error: build/compiler or build/libsysy_runtime.a is missing" >&2
@@ -19,6 +19,8 @@ fi
 
 rm -rf "$result_root"
 mkdir -p "$result_root"
+
+echo "validation: handwritten Apple AArch64 assembly, compiler O$compiler_opt_level"
 
 passed=0
 failed=0

@@ -741,13 +741,22 @@ std::string moduleDataSymbol(const MachineModule& module, const std::string& nam
 
 void writeGlobals(std::ostream& out, const MachineModule& module) {
   bool apple = module.target == AArch64Target::AppleSilicon;
-  if (!module.globals.empty()) out << (apple ? ".section __DATA,__data\n" : ".data\n");
   for (const MachineGlobal& global : module.globals) {
     std::string symbol = moduleDataSymbol(module, global.name);
+    std::size_t byteSize = global.elementCount * 4;
+    if (global.zeroInitialized && apple) {
+      out << ".globl " << symbol << '\n';
+      out << ".zerofill __DATA,__bss," << symbol << ',' << byteSize << ",2\n";
+      continue;
+    }
+    out << (global.zeroInitialized ? ".bss\n" : (apple ? ".section __DATA,__data\n" : ".data\n"));
     out << ".globl " << symbol << '\n';
     out << ".p2align 2\n" << symbol << ":\n";
+    if (global.zeroInitialized) {
+      out << "  .zero " << byteSize << '\n';
+    }
     std::size_t index = 0;
-    while (index < global.initializer.size()) {
+    while (!global.zeroInitialized && index < global.initializer.size()) {
       if (global.initializer[index] == 0) {
         std::size_t end = index;
         while (end < global.initializer.size() && global.initializer[end] == 0) ++end;
@@ -760,7 +769,7 @@ void writeGlobals(std::ostream& out, const MachineModule& module) {
       out << "  .long " << global.initializer[index++] << '\n';
     }
     if (!apple) {
-      out << ".size " << symbol << ", " << global.initializer.size() * 4 << '\n';
+      out << ".size " << symbol << ", " << byteSize << '\n';
     }
   }
   if (!module.strings.empty()) {

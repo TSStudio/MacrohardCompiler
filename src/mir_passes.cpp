@@ -1103,18 +1103,21 @@ MirExprPtr substituteExpr(const MirExpr& expr, const std::unordered_map<std::str
   return result;
 }
 
-bool inlineExpr(MirExprPtr& expr, const std::unordered_map<std::string, SimpleFunction>& simple) {
+bool inlineExprAtDepth(MirExprPtr& expr,
+                       const std::unordered_map<std::string, SimpleFunction>& simple,
+                       std::size_t depth) {
   if (!expr) {
     return false;
   }
+  if (depth >= 96) return false;
   bool changed = false;
   if (expr->address) {
     for (auto& index : expr->address->indices) {
-      changed |= inlineExpr(index, simple);
+      changed |= inlineExprAtDepth(index, simple, depth + 1);
     }
   }
   for (auto& operand : expr->operands) {
-    changed |= inlineExpr(operand, simple);
+    changed |= inlineExprAtDepth(operand, simple, depth + 1);
   }
   if (expr->kind != MirExprKind::Call) {
     return changed;
@@ -1137,6 +1140,10 @@ bool inlineExpr(MirExprPtr& expr, const std::unordered_map<std::string, SimpleFu
   }
   expr = substituteExpr(*found->second.returnExpr, args);
   return true;
+}
+
+bool inlineExpr(MirExprPtr& expr, const std::unordered_map<std::string, SimpleFunction>& simple) {
+  return inlineExprAtDepth(expr, simple, 0);
 }
 
 bool inlineInit(MirInit& init, const std::unordered_map<std::string, SimpleFunction>& simple) {

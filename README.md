@@ -101,8 +101,9 @@ COMPILER_OPT_LEVEL=1 RUN_TIMEOUT=20 scripts/run_apple_asm_tests.sh
 ```
 
 `HOST_OPT_LEVEL` 只控制 Clang 如何生成本机测试程序，不会改变编译器产生的 `.ll`，
-也不会用于未来的 `compiler -S`。每个用例的标准输出、标准错误、实际结果和失败 diff
-保存在 `build/runtime-tests/`。
+也不会用于 `compiler -S`。每个用例的标准输出、标准错误、实际结果和失败 diff 按
+编译器/宿主优化级别保存在 `build/runtime-tests/compiler-Ox-host-Oy/`。该脚本只验证
+LLVM IR 正确性；目标性能应使用 `run_apple_asm_tests.sh` 或 Cortex-A53 实机测量。
 
 公开数据中的浮点输出使用 C99 `%a` 十六进制格式，因此本地 `putfloat` 和
 `putfarray` 以公开 `.out` 的实际格式为准。

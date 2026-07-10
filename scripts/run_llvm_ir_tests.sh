@@ -6,11 +6,11 @@ root_dir=$(cd "$(dirname "$0")/.." && pwd)
 compiler="$root_dir/build/compiler"
 runtime="$root_dir/build/libsysy_runtime.a"
 artifact_root="$root_dir/artifacts/llvm"
-result_root="$root_dir/build/runtime-tests"
 timeout_seconds=${RUN_TIMEOUT:-10}
 host_opt_level=${HOST_OPT_LEVEL:-0}
 compiler_opt_level=${COMPILER_OPT_LEVEL:-0}
 test_suites=${TEST_SUITES:-"functional h_functional performance"}
+result_root="$root_dir/build/runtime-tests/compiler-O$compiler_opt_level-host-O$host_opt_level"
 
 if [[ ! -x "$compiler" || ! -f "$runtime" ]]; then
   echo "error: build/compiler or build/libsysy_runtime.a is missing" >&2
@@ -20,6 +20,8 @@ fi
 
 rm -rf "$result_root"
 mkdir -p "$result_root"
+
+echo "validation: compiler O$compiler_opt_level IR, Clang host O$host_opt_level (not target codegen)"
 
 passed=0
 failed=0

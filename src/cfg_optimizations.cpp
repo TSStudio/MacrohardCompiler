@@ -582,17 +582,24 @@ std::int32_t wrappingProduct(std::int64_t lhs, std::int64_t rhs) {
   return result;
 }
 
+const CfgInstruction* findDefinition(const CfgFunction& function, const std::string& value) {
+  for (const auto& block : function.blocks) {
+    for (const CfgInstruction& instruction : block->instructions) {
+      if (instruction.resultValue.name == value) return &instruction;
+    }
+  }
+  return nullptr;
+}
+
 bool analyzeLoopsAndLicm(CfgFunction& function) {
   function.loops.clear();
   Dominators dom = computeDominators(function);
   std::unordered_map<std::string, std::size_t> definitionBlock;
-  std::unordered_map<std::string, const CfgInstruction*> definitions;
   for (const auto& block : function.blocks) {
     for (const CfgPhi& phi : block->phis) definitionBlock[phi.result.name] = block->id;
     for (const CfgInstruction& instruction : block->instructions) {
       if (instruction.resultValue.valid()) {
         definitionBlock[instruction.resultValue.name] = block->id;
-        definitions[instruction.resultValue.name] = &instruction;
       }
     }
   }
@@ -631,9 +638,9 @@ bool analyzeLoopsAndLicm(CfgFunction& function) {
           inside = &incoming;
       }
       if (!outside || !inside || !isNamedValue(inside->value)) continue;
-      auto definition = definitions.find(inside->value.name);
-      if (definition == definitions.end()) continue;
-      const CfgInstruction& update = *definition->second;
+      const CfgInstruction* definition = findDefinition(function, inside->value.name);
+      if (definition == nullptr) continue;
+      const CfgInstruction& update = *definition;
       if ((update.opcode != "add" && update.opcode != "sub") || update.operands.size() != 2)
         continue;
       std::int64_t step = 0;

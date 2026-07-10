@@ -610,7 +610,8 @@ MachineModule selectAArch64Instructions(const CfgModule& cfg, AArch64Target targ
   result.target = target;
   result.sourcePath = cfg.sourcePath;
   for (const CfgGlobal& global : cfg.globals) {
-    result.globals.push_back({global.name, global.type, global.isConst, global.initializer});
+    result.globals.push_back({global.name, global.type, global.isConst, global.elementCount,
+                              global.zeroInitialized, global.initializer});
   }
   for (const CfgString& string : cfg.strings) {
     result.strings.push_back({string.name, string.bytes});

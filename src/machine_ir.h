@@ -157,6 +157,8 @@ struct MachineGlobal {
   std::string name;
   Type type;
   bool isConst = false;
+  std::size_t elementCount = 0;
+  bool zeroInitialized = false;
   std::vector<std::uint32_t> initializer;
 };
 

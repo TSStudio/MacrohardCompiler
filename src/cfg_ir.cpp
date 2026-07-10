@@ -555,7 +555,10 @@ class ModuleLowerer {
       GlobalData data;
       data.type = decl.type;
       data.isConst = decl.isConst;
-      data.values.assign(elementCount(decl.type), zeroAtom(decl.type.scalar));
+      std::size_t totalElements = elementCount(decl.type);
+      if (decl.init || !decl.type.isArray()) {
+        data.values.assign(totalElements, zeroAtom(decl.type.scalar));
+      }
       if (decl.init) {
         std::vector<const MirExpr*> slots = initializerSlots(decl);
         ConstantEvaluator evaluator(globalData_);
@@ -576,10 +579,7 @@ class ModuleLowerer {
       cfgGlobal.name = decl.name;
       cfgGlobal.type = decl.type;
       cfgGlobal.isConst = decl.isConst;
-      for (ConstAtom atom : data.values) {
-        cfgGlobal.initializer.push_back(atomBits(atom, decl.type.scalar));
-      }
-      result_.globals.push_back(std::move(cfgGlobal));
+      cfgGlobal.elementCount = totalElements;
 
       Binding binding;
       binding.sourceName = decl.name;
@@ -589,9 +589,19 @@ class ModuleLowerer {
       binding.pointer = {"ptr", "@" + decl.name};
       globalBindings_[decl.name] = binding;
 
-      bool allZero = std::all_of(data.values.begin(), data.values.end(), [](const ConstAtom& atom) {
-        return atom.scalar == ScalarKind::Float ? atom.floating == 0.0 : atom.integer == 0;
-      });
+      bool allZero = !decl.init ||
+                     std::all_of(data.values.begin(), data.values.end(), [](const ConstAtom& atom) {
+                       return atom.scalar == ScalarKind::Float ? atom.floating == 0.0
+                                                               : atom.integer == 0;
+                     });
+      cfgGlobal.zeroInitialized = allZero;
+      if (!allZero) {
+        cfgGlobal.initializer.reserve(data.values.size());
+        for (ConstAtom atom : data.values) {
+          cfgGlobal.initializer.push_back(atomBits(atom, decl.type.scalar));
+        }
+      }
+      result_.globals.push_back(std::move(cfgGlobal));
       std::string initializer;
       if (allZero && decl.type.isArray()) {
         initializer = "zeroinitializer";
