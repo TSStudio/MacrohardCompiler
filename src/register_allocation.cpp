@@ -92,6 +92,7 @@ std::vector<int> instructionUses(const MachineInstruction& instruction) {
 std::vector<int> terminatorUses(const MachineTerminator& terminator) {
   std::vector<int> result;
   collectOperand(terminator.condition, result);
+  for (const MachineOperand& operand : terminator.compareOperands) collectOperand(operand, result);
   collectOperand(terminator.returnValue, result);
   return result;
 }

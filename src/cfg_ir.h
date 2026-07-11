@@ -29,6 +29,7 @@ struct CfgInstruction {
   std::string symbol;
   std::int64_t immediate = 0;
   bool flag = false;
+  bool pureCall = false;
 };
 
 struct CfgPhiIncoming {

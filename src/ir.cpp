@@ -339,6 +339,22 @@ void appendExprXml(pugi::xml_node parent, const MirExpr& expr) {
     }
     return;
   }
+  if (expr.kind == MirExprKind::Select) {
+    pugi::xml_node node = appendNode(parent, "Select", expr.loc, expr.metadata);
+    node.append_attribute("type").set_value(expr.type.str().c_str());
+    static const char* names[] = {"Condition", "Then", "Else"};
+    for (std::size_t i = 0; i < expr.operands.size() && i < 3; ++i) {
+      pugi::xml_node child = appendNode(node, names[i], expr.operands[i]->loc);
+      appendExprXml(child, *expr.operands[i]);
+    }
+    return;
+  }
+  if (expr.kind == MirExprKind::WideMulMod) {
+    pugi::xml_node node = appendNode(parent, "WideMulMod", expr.loc, expr.metadata);
+    node.append_attribute("type").set_value(expr.type.str().c_str());
+    for (const auto& operand : expr.operands) appendExprXml(node, *operand);
+    return;
+  }
   if (expr.kind == MirExprKind::Call) {
     pugi::xml_node node = appendNode(parent, "Call", expr.loc, expr.metadata);
     node.append_attribute("callee").set_value(expr.callee.c_str());

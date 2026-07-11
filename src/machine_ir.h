@@ -56,6 +56,8 @@ enum class MachineOpcode {
   Add32,
   Sub32,
   Mul32,
+  MulAdd32,
+  MulSub32,
   SignedDiv32,
   SignedRem32,
   And32,
@@ -63,9 +65,12 @@ enum class MachineOpcode {
   Xor32,
   ShiftLeft32,
   Add64,
+  Mul64,
+  SignedRem64,
   AddShift64,
   MulAddImmediate64,
   SignExtend32To64,
+  Truncate64To32,
   FloatAdd32,
   FloatSub32,
   FloatMul32,
@@ -102,6 +107,8 @@ struct MachineInstruction {
 enum class MachineTerminatorKind {
   Branch,
   CondBranch,
+  CompareBranch,
+  TestBitBranch,
   Return,
   Unreachable,
 };
@@ -110,6 +117,10 @@ struct MachineTerminator {
   MachineTerminatorKind kind = MachineTerminatorKind::Unreachable;
   SourceLocation loc;
   MachineOperand condition;
+  std::vector<MachineOperand> compareOperands;
+  std::string predicate;
+  bool floatingCompare = false;
+  int bitIndex = 0;
   MachineOperand returnValue;
   int target = -1;
   int trueTarget = -1;

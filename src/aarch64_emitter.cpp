@@ -102,7 +102,7 @@ class FunctionEmitter {
     for (const MachineBlock& block : function_.blocks) {
       out_ << blockLabel(block.id) << ":\n";
       for (const MachineInstruction& instruction : block.instructions) emitInstruction(instruction);
-      emitTerminator(block.terminator);
+      emitTerminator(block.terminator, block.id);
     }
     out_ << epilogueLabel() << ":\n";
     emitEpilogue();
@@ -131,6 +131,20 @@ class FunctionEmitter {
   int nextLocalLabel_ = 0;
 
   bool apple() const { return module_.target == AArch64Target::AppleSilicon; }
+
+  bool omitFrameRecord() const {
+    for (const MachineBlock& block : function_.blocks) {
+      for (const MachineInstruction& instruction : block.instructions) {
+        if (instruction.opcode == MachineOpcode::Call ||
+            instruction.opcode == MachineOpcode::ParameterStack) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  bool needsLongConditionalBranches() const { return function_.blocks.size() > 2048; }
 
   std::string externalSymbol(const std::string& name) const {
     std::string raw = !name.empty() && name.front() == '@' ? name.substr(1) : name;
@@ -511,6 +525,26 @@ class FunctionEmitter {
     throw std::runtime_error("unknown floating comparison predicate");
   }
 
+  std::string invertedIntCondition(const std::string& predicate) const {
+    if (predicate == "eq") return "ne";
+    if (predicate == "ne") return "eq";
+    if (predicate == "slt") return "ge";
+    if (predicate == "sgt") return "le";
+    if (predicate == "sle") return "gt";
+    if (predicate == "sge") return "lt";
+    throw std::runtime_error("unknown integer comparison predicate");
+  }
+
+  std::string invertedFloatCondition(const std::string& predicate) const {
+    if (predicate == "oeq") return "ne";
+    if (predicate == "une") return "eq";
+    if (predicate == "olt") return "pl";
+    if (predicate == "ogt") return "le";
+    if (predicate == "ole") return "hi";
+    if (predicate == "oge") return "lt";
+    throw std::runtime_error("unknown floating comparison predicate");
+  }
+
   void emitCompare(const MachineInstruction& instruction, bool floating) {
     std::string lhs = readOperand(instruction.operands.at(0), 0);
     std::string rhs = readOperand(instruction.operands.at(1), 1);
@@ -598,6 +632,26 @@ class FunctionEmitter {
         return emitBinary(instruction, "sub");
       case MachineOpcode::Mul32:
         return emitBinary(instruction, "mul");
+      case MachineOpcode::MulAdd32: {
+        std::string lhs = readOperand(instruction.operands.at(0), 0);
+        std::string rhs = readOperand(instruction.operands.at(1), 1);
+        std::string addend = readOperand(instruction.operands.at(2), 3);
+        std::string destination = definitionRegister(instruction.definition);
+        out_ << "  madd " << destination << ", " << lhs << ", " << rhs << ", " << addend
+             << '\n';
+        commitDefinition(instruction.definition, destination);
+        return;
+      }
+      case MachineOpcode::MulSub32: {
+        std::string lhs = readOperand(instruction.operands.at(0), 0);
+        std::string rhs = readOperand(instruction.operands.at(1), 1);
+        std::string minuend = readOperand(instruction.operands.at(2), 3);
+        std::string destination = definitionRegister(instruction.definition);
+        out_ << "  msub " << destination << ", " << lhs << ", " << rhs << ", " << minuend
+             << '\n';
+        commitDefinition(instruction.definition, destination);
+        return;
+      }
       case MachineOpcode::SignedDiv32: {
         if (instruction.operands.at(1).kind != MachineOperandKind::IntegerImmediate ||
             instruction.operands.at(1).integer == 0) {
@@ -650,6 +704,17 @@ class FunctionEmitter {
         return emitBinary(instruction, "orr");
       case MachineOpcode::Add64:
         return emitBinary(instruction, "add");
+      case MachineOpcode::Mul64:
+        return emitBinary(instruction, "mul");
+      case MachineOpcode::SignedRem64: {
+        std::string lhs = readOperand(instruction.operands.at(0), 0);
+        std::string rhs = readOperand(instruction.operands.at(1), 1);
+        std::string destination = definitionRegister(instruction.definition);
+        out_ << "  sdiv x15, " << lhs << ", " << rhs << '\n';
+        out_ << "  msub " << destination << ", x15, " << rhs << ", " << lhs << '\n';
+        commitDefinition(instruction.definition, destination);
+        return;
+      }
       case MachineOpcode::AddShift64: {
         std::string base = readOperand(instruction.operands.at(0), 0);
         std::string index = readOperand(instruction.operands.at(1), 1);
@@ -672,6 +737,14 @@ class FunctionEmitter {
         std::string source = readOperand(instruction.operands.front(), 0);
         std::string destination = definitionRegister(instruction.definition);
         out_ << "  sxtw " << destination << ", " << source << '\n';
+        commitDefinition(instruction.definition, destination);
+        return;
+      }
+      case MachineOpcode::Truncate64To32: {
+        std::string source = readOperand(instruction.operands.front(), 0);
+        if (!source.empty() && source.front() == 'x') source.front() = 'w';
+        std::string destination = definitionRegister(instruction.definition);
+        moveRegister(destination, source, MachineValueClass::Gpr32);
         commitDefinition(instruction.definition, destination);
         return;
       }
@@ -736,17 +809,80 @@ class FunctionEmitter {
     }
   }
 
-  void emitTerminator(const MachineTerminator& terminator) {
+  void emitTerminator(const MachineTerminator& terminator, int blockId) {
+    int fallthrough = blockId + 1;
     switch (terminator.kind) {
       case MachineTerminatorKind::Branch:
         out_ << "  b " << blockLabel(terminator.target) << '\n';
         return;
       case MachineTerminatorKind::CondBranch: {
         std::string condition = readOperand(terminator.condition, 0);
+        if (!needsLongConditionalBranches() && terminator.trueTarget == fallthrough) {
+          out_ << "  cbz " << condition << ", " << blockLabel(terminator.falseTarget) << '\n';
+          return;
+        }
+        if (!needsLongConditionalBranches() && terminator.falseTarget == fallthrough) {
+          out_ << "  cbnz " << condition << ", " << blockLabel(terminator.trueTarget) << '\n';
+          return;
+        }
         std::string falseDispatch = localLabel("cond_false");
         out_ << "  cbz " << condition << ", " << falseDispatch << '\n';
         out_ << "  b " << blockLabel(terminator.trueTarget) << '\n';
         out_ << falseDispatch << ":\n";
+        out_ << "  b " << blockLabel(terminator.falseTarget) << '\n';
+        return;
+      }
+      case MachineTerminatorKind::CompareBranch: {
+        std::string lhs = readOperand(terminator.compareOperands.at(0), 0);
+        std::string rhs = readOperand(terminator.compareOperands.at(1), 1);
+        out_ << "  " << (terminator.floatingCompare ? "fcmp " : "cmp ") << lhs << ", "
+             << rhs << '\n';
+        std::string condition = terminator.floatingCompare
+                                    ? floatCondition(terminator.predicate)
+                                    : intCondition(terminator.predicate);
+        if (needsLongConditionalBranches()) {
+          std::string inverse = terminator.floatingCompare
+                                    ? invertedFloatCondition(terminator.predicate)
+                                    : invertedIntCondition(terminator.predicate);
+          std::string skip = localLabel("long_cond");
+          out_ << "  b." << inverse << ' ' << skip << '\n';
+          out_ << "  b " << blockLabel(terminator.trueTarget) << '\n';
+          out_ << skip << ":\n";
+          out_ << "  b " << blockLabel(terminator.falseTarget) << '\n';
+          return;
+        }
+        if (terminator.trueTarget == fallthrough) {
+          std::string inverse = terminator.floatingCompare
+                                    ? invertedFloatCondition(terminator.predicate)
+                                    : invertedIntCondition(terminator.predicate);
+          out_ << "  b." << inverse << ' ' << blockLabel(terminator.falseTarget) << '\n';
+          return;
+        }
+        out_ << "  b." << condition << ' ' << blockLabel(terminator.trueTarget) << '\n';
+        if (terminator.falseTarget == fallthrough) return;
+        out_ << "  b " << blockLabel(terminator.falseTarget) << '\n';
+        return;
+      }
+      case MachineTerminatorKind::TestBitBranch: {
+        std::string tested = readOperand(terminator.condition, 0);
+        bool branchWhenZero = terminator.predicate == "eq";
+        if (needsLongConditionalBranches()) {
+          std::string skip = localLabel("long_bit");
+          out_ << "  " << (branchWhenZero ? "tbnz " : "tbz ") << tested << ", #"
+               << terminator.bitIndex << ", " << skip << '\n';
+          out_ << "  b " << blockLabel(terminator.trueTarget) << '\n';
+          out_ << skip << ":\n";
+          out_ << "  b " << blockLabel(terminator.falseTarget) << '\n';
+          return;
+        }
+        if (terminator.trueTarget == fallthrough) {
+          out_ << "  " << (branchWhenZero ? "tbnz " : "tbz ") << tested << ", #"
+               << terminator.bitIndex << ", " << blockLabel(terminator.falseTarget) << '\n';
+          return;
+        }
+        out_ << "  " << (terminator.predicate == "eq" ? "tbz " : "tbnz ") << tested << ", #"
+             << terminator.bitIndex << ", " << blockLabel(terminator.trueTarget) << '\n';
+        if (terminator.falseTarget == fallthrough) return;
         out_ << "  b " << blockLabel(terminator.falseTarget) << '\n';
         return;
       }
@@ -766,8 +902,10 @@ class FunctionEmitter {
   }
 
   void emitPrologue() {
-    out_ << "  stp x29, x30, [sp, #-16]!\n";
-    out_ << "  mov x29, sp\n";
+    if (!omitFrameRecord()) {
+      out_ << "  stp x29, x30, [sp, #-16]!\n";
+      out_ << "  mov x29, sp\n";
+    }
     emitStackAdjust(true, function_.frameSize);
     for (std::size_t i = 0; i < function_.usedGprColors.size(); ++i) {
       MachineAddress address;
@@ -816,7 +954,7 @@ class FunctionEmitter {
       }
     }
     emitStackAdjust(false, function_.frameSize);
-    out_ << "  ldp x29, x30, [sp], #16\n";
+    if (!omitFrameRecord()) out_ << "  ldp x29, x30, [sp], #16\n";
     out_ << "  ret\n";
   }
 };

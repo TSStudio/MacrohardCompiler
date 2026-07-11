@@ -30,6 +30,8 @@ enum class MirExprKind {
   Load,
   Unary,
   Binary,
+  Select,
+  WideMulMod,
   Call,
 };
 

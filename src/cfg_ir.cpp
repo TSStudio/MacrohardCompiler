@@ -1138,6 +1138,61 @@ CfgValue FunctionLowerer::lowerExpr(const MirExpr& expr) {
       }
       return accumulated;
     }
+    case MirExprKind::Select: {
+      if (expr.operands.size() != 3) throw std::runtime_error("MIR Select expects 3 operands");
+      CfgValue condition = toBoolean(lowerExpr(*expr.operands[0]), expr.operands[0]->loc);
+      std::size_t thenBlock = createBlock("select.then");
+      std::size_t elseBlock = createBlock("select.else");
+      std::size_t mergeBlock = createBlock("select.end");
+      emitCondBranch(condition, thenBlock, elseBlock, expr.loc);
+
+      sealBlock(thenBlock);
+      current_ = thenBlock;
+      CfgValue thenValue = castTo(lowerExpr(*expr.operands[1]), llvmScalarType(expr.type.scalar),
+                                  expr.operands[1]->loc);
+      std::size_t thenExit = *current_;
+      emitBranch(mergeBlock, expr.loc);
+
+      sealBlock(elseBlock);
+      current_ = elseBlock;
+      CfgValue elseValue = castTo(lowerExpr(*expr.operands[2]), llvmScalarType(expr.type.scalar),
+                                  expr.operands[2]->loc);
+      std::size_t elseExit = *current_;
+      emitBranch(mergeBlock, expr.loc);
+
+      sealBlock(mergeBlock);
+      current_ = mergeBlock;
+      CfgPhi phi;
+      phi.loc = expr.loc;
+      phi.result = {llvmScalarType(expr.type.scalar), freshValue()};
+      phi.incoming = {{thenValue, thenExit}, {elseValue, elseExit}};
+      block(mergeBlock).phis.push_back(std::move(phi));
+      return block(mergeBlock).phis.back().result;
+    }
+    case MirExprKind::WideMulMod: {
+      if (expr.operands.size() != 3) {
+        throw std::runtime_error("MIR WideMulMod expects 3 operands");
+      }
+      std::vector<CfgValue> wide;
+      for (const MirExprPtr& operandExpr : expr.operands) {
+        CfgValue operand = castTo(lowerExpr(*operandExpr), "i32", operandExpr->loc);
+        CfgValue extended = emitValue(
+            "i64", "sext", "sext i32 " + operand.name + " to i64", operandExpr->loc);
+        lastInstruction().operands = {operand};
+        wide.push_back(extended);
+      }
+      CfgValue product = emitValue("i64", "mul",
+                                   "mul i64 " + wide[0].name + ", " + wide[1].name, expr.loc);
+      lastInstruction().operands = {wide[0], wide[1]};
+      CfgValue remainder =
+          emitValue("i64", "srem",
+                    "srem i64 " + product.name + ", " + wide[2].name, expr.loc);
+      lastInstruction().operands = {product, wide[2]};
+      CfgValue result = emitValue("i32", "trunc",
+                                  "trunc i64 " + remainder.name + " to i32", expr.loc);
+      lastInstruction().operands = {remainder};
+      return result;
+    }
     case MirExprKind::Call:
       return lowerCall(expr);
   }
@@ -1411,6 +1466,10 @@ std::string formatCfgInstruction(const CfgInstruction& instruction) {
     out << "zext i1 " << instruction.operands.at(0).name << " to i32";
   } else if (instruction.opcode == "fpext") {
     out << "fpext float " << instruction.operands.at(0).name << " to double";
+  } else if (instruction.opcode == "sext") {
+    out << "sext i32 " << instruction.operands.at(0).name << " to i64";
+  } else if (instruction.opcode == "trunc") {
+    out << "trunc i64 " << instruction.operands.at(0).name << " to i32";
   } else if (instruction.opcode == "icmp" || instruction.opcode == "fcmp") {
     out << instruction.opcode << ' ' << instruction.symbol << ' '
         << instruction.operands.at(0).type << ' ' << instruction.operands.at(0).name << ", "

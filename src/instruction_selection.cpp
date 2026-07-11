@@ -8,6 +8,7 @@
 #include <set>
 #include <stdexcept>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace mc {
@@ -16,7 +17,7 @@ namespace {
 
 MachineValueClass valueClass(const std::string& type) {
   if (type == "i1" || type == "i32") return MachineValueClass::Gpr32;
-  if (type == "ptr") return MachineValueClass::Gpr64;
+  if (type == "i64" || type == "ptr") return MachineValueClass::Gpr64;
   if (type == "float") return MachineValueClass::Fpr32;
   if (type == "double") return MachineValueClass::Fpr64;
   throw std::runtime_error("unsupported machine value type `" + type + "`");
@@ -415,6 +416,20 @@ class FunctionSelector {
     }
   }
 
+  void selectMulAdd(const CfgInstruction& multiply, const CfgInstruction& add, int blockId,
+                    bool subtract) {
+    MachineInstruction& selected =
+        append(blockId, subtract ? MachineOpcode::MulSub32 : MachineOpcode::MulAdd32,
+               definitionFor(add), add.loc);
+    selected.operands.push_back(operand(multiply.operands[0], blockId, true, multiply.loc));
+    selected.operands.push_back(operand(multiply.operands[1], blockId, true, multiply.loc));
+    const CfgValue& addend = subtract ? add.operands[0]
+                                     : (add.operands[0].name == multiply.resultValue.name
+                                            ? add.operands[1]
+                                            : add.operands[0]);
+    selected.operands.push_back(operand(addend, blockId, true, add.loc));
+  }
+
   void selectMemory(const CfgInstruction& instruction, int blockId, MachineOpcode opcode,
                     bool store) {
     const CfgValue& pointer = instruction.operands.at(store ? 1 : 0);
@@ -472,9 +487,17 @@ class FunctionSelector {
     if (instruction.opcode == "call") return selectCall(instruction, blockId);
     if (instruction.opcode == "add") return selectSimple(instruction, blockId, MachineOpcode::Add32);
     if (instruction.opcode == "sub") return selectSimple(instruction, blockId, MachineOpcode::Sub32);
-    if (instruction.opcode == "mul") return selectSimple(instruction, blockId, MachineOpcode::Mul32);
+    if (instruction.opcode == "mul") {
+      return selectSimple(instruction, blockId,
+                          instruction.resultValue.type == "i64" ? MachineOpcode::Mul64
+                                                                : MachineOpcode::Mul32);
+    }
     if (instruction.opcode == "sdiv") return selectSimple(instruction, blockId, MachineOpcode::SignedDiv32);
-    if (instruction.opcode == "srem") return selectSimple(instruction, blockId, MachineOpcode::SignedRem32);
+    if (instruction.opcode == "srem") {
+      return selectSimple(instruction, blockId,
+                          instruction.resultValue.type == "i64" ? MachineOpcode::SignedRem64
+                                                                : MachineOpcode::SignedRem32);
+    }
     if (instruction.opcode == "and") return selectSimple(instruction, blockId, MachineOpcode::And32);
     if (instruction.opcode == "or") return selectSimple(instruction, blockId, MachineOpcode::Or32);
     if (instruction.opcode == "xor") return selectSimple(instruction, blockId, MachineOpcode::Xor32);
@@ -487,6 +510,8 @@ class FunctionSelector {
     if (instruction.opcode == "sitofp") return selectSimple(instruction, blockId, MachineOpcode::SignedIntToFloat32);
     if (instruction.opcode == "fptosi") return selectSimple(instruction, blockId, MachineOpcode::Float32ToSignedInt);
     if (instruction.opcode == "fpext") return selectSimple(instruction, blockId, MachineOpcode::Float32ToFloat64);
+    if (instruction.opcode == "sext") return selectSimple(instruction, blockId, MachineOpcode::SignExtend32To64);
+    if (instruction.opcode == "trunc") return selectSimple(instruction, blockId, MachineOpcode::Truncate64To32);
     if (instruction.opcode == "zext") return selectSimple(instruction, blockId, MachineOpcode::Copy);
     if (instruction.opcode == "icmp" || instruction.opcode == "fcmp") {
       MachineOpcode opcode = instruction.opcode == "icmp" ? MachineOpcode::IntCompare32
@@ -503,6 +528,24 @@ class FunctionSelector {
     return found == edgeBlocks_.end() ? static_cast<int>(successor) : found->second;
   }
 
+  std::size_t cfgUseCount(const std::string& name) const {
+    std::size_t count = 0;
+    auto countValue = [&](const CfgValue& value) {
+      if (value.name == name) ++count;
+    };
+    for (const auto& cfgBlock : cfg_.blocks) {
+      for (const CfgPhi& phi : cfgBlock->phis) {
+        for (const CfgPhiIncoming& incoming : phi.incoming) countValue(incoming.value);
+      }
+      for (const CfgInstruction& instruction : cfgBlock->instructions) {
+        for (const CfgValue& value : instruction.operands) countValue(value);
+      }
+      countValue(cfgBlock->terminator.condition);
+      countValue(cfgBlock->terminator.returnValue);
+    }
+    return count;
+  }
+
   void selectBlock(const CfgBlock& cfgBlock) {
     int blockId = static_cast<int>(cfgBlock.id);
     if (cfgBlock.id == 0) {
@@ -510,7 +553,71 @@ class FunctionSelector {
         selectInstruction(instruction, blockId);
       }
     }
+    const CfgInstruction* fusedComparison = nullptr;
+    const CfgInstruction* fusedBitTest = nullptr;
+    if (cfgBlock.terminator.kind == CfgTerminatorKind::CondBranch &&
+        !cfgBlock.instructions.empty()) {
+      const CfgInstruction& candidate = cfgBlock.instructions.back();
+      if ((candidate.opcode == "icmp" || candidate.opcode == "fcmp") &&
+          candidate.resultValue.name == cfgBlock.terminator.condition.name) {
+        fusedComparison = &candidate;
+        if (candidate.opcode == "icmp" &&
+            (candidate.symbol == "eq" || candidate.symbol == "ne") &&
+            candidate.operands.size() == 2 && cfgBlock.instructions.size() >= 2) {
+          const CfgInstruction& mask = cfgBlock.instructions[cfgBlock.instructions.size() - 2];
+          const CfgValue* tested = nullptr;
+          if (isIntegerConstant(candidate.operands[1]) &&
+              integerConstant(candidate.operands[1]) == 0 &&
+              candidate.operands[0].name == mask.resultValue.name) {
+            tested = &candidate.operands[0];
+          } else if (isIntegerConstant(candidate.operands[0]) &&
+                     integerConstant(candidate.operands[0]) == 0 &&
+                     candidate.operands[1].name == mask.resultValue.name) {
+            tested = &candidate.operands[1];
+          }
+          (void)tested;
+          if (tested && mask.opcode == "and" && mask.operands.size() == 2 &&
+              cfgUseCount(mask.resultValue.name) == 1) {
+            int constantIndex = isIntegerConstant(mask.operands[1]) ? 1
+                                : isIntegerConstant(mask.operands[0]) ? 0
+                                                                      : -1;
+            if (constantIndex >= 0 && isPowerOfTwo(integerConstant(mask.operands[constantIndex]))) {
+              fusedBitTest = &mask;
+            }
+          }
+        }
+      }
+    }
+    std::unordered_map<const CfgInstruction*, const CfgInstruction*> fusedMultiplyAdds;
+    std::unordered_set<const CfgInstruction*> fusedMultiplySubtracts;
+    std::unordered_set<const CfgInstruction*> fusedMultiplies;
+    for (std::size_t i = 1; i < cfgBlock.instructions.size(); ++i) {
+      const CfgInstruction& multiply = cfgBlock.instructions[i - 1];
+      const CfgInstruction& add = cfgBlock.instructions[i];
+      if (multiply.operands.size() != 2 || add.operands.size() != 2) continue;
+      bool addPattern = add.opcode == "add" &&
+                        (add.operands[0].name == multiply.resultValue.name ||
+                         add.operands[1].name == multiply.resultValue.name);
+      bool subtractPattern =
+          add.opcode == "sub" && add.operands[1].name == multiply.resultValue.name;
+      if (multiply.opcode != "mul" || multiply.resultValue.type != "i32" ||
+          (!addPattern && !subtractPattern) || add.resultValue.type != "i32" ||
+          cfgUseCount(multiply.resultValue.name) != 1) {
+        continue;
+      }
+      fusedMultiplyAdds[&add] = &multiply;
+      if (subtractPattern) fusedMultiplySubtracts.insert(&add);
+      fusedMultiplies.insert(&multiply);
+    }
     for (const CfgInstruction& instruction : cfgBlock.instructions) {
+      if (&instruction == fusedComparison || &instruction == fusedBitTest) continue;
+      if (fusedMultiplies.find(&instruction) != fusedMultiplies.end()) continue;
+      auto fused = fusedMultiplyAdds.find(&instruction);
+      if (fused != fusedMultiplyAdds.end()) {
+        selectMulAdd(*fused->second, instruction, blockId,
+                     fusedMultiplySubtracts.find(&instruction) != fusedMultiplySubtracts.end());
+        continue;
+      }
       selectInstruction(instruction, blockId);
     }
 
@@ -524,8 +631,27 @@ class FunctionSelector {
         block(blockId).successors = {term.target};
         return;
       case CfgTerminatorKind::CondBranch:
-        term.kind = MachineTerminatorKind::CondBranch;
-        term.condition = operand(cfgTerminator.condition, blockId, true, cfgTerminator.loc);
+        if (fusedComparison) {
+          if (fusedBitTest) {
+            term.kind = MachineTerminatorKind::TestBitBranch;
+            term.predicate = fusedComparison->symbol;
+            int constantIndex = isIntegerConstant(fusedBitTest->operands[1]) ? 1 : 0;
+            term.condition = operand(fusedBitTest->operands[1 - constantIndex], blockId, true,
+                                     fusedBitTest->loc);
+            term.bitIndex = log2Exact(integerConstant(fusedBitTest->operands[constantIndex]));
+          } else {
+            term.kind = MachineTerminatorKind::CompareBranch;
+            term.floatingCompare = fusedComparison->opcode == "fcmp";
+            term.predicate = fusedComparison->symbol;
+            for (const CfgValue& value : fusedComparison->operands) {
+              term.compareOperands.push_back(
+                  operand(value, blockId, true, fusedComparison->loc));
+            }
+          }
+        } else {
+          term.kind = MachineTerminatorKind::CondBranch;
+          term.condition = operand(cfgTerminator.condition, blockId, true, cfgTerminator.loc);
+        }
         term.trueTarget = targetFor(blockId, cfgTerminator.trueTarget);
         term.falseTarget = targetFor(blockId, cfgTerminator.falseTarget);
         block(blockId).successors = {term.trueTarget, term.falseTarget};
