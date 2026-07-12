@@ -175,8 +175,13 @@ class FunctionEmitter {
            std::to_string(nextLocalLabel_++);
   }
 
-  int physicalGpr(int color) const { return 19 + color; }
-  int physicalFpr(int color) const { return 8 + color; }
+  int physicalGpr(int color) const {
+    if (!function_.callerSavedAllocation) return 19 + color;
+    if (color < 9) return color;
+    if (color == 9) return 13;
+    return 19 + (color - 10);
+  }
+  int physicalFpr(int color) const { return function_.callerSavedAllocation ? color : 8 + color; }
 
   std::string gprName(int number, MachineValueClass valueClass) const {
     return std::string(valueClass == MachineValueClass::Gpr64 ? "x" : "w") +
@@ -589,10 +594,17 @@ class FunctionEmitter {
       case MachineOpcode::ParameterRegister: {
         MachineValueClass cls =
             function_.virtualRegisters.at(static_cast<std::size_t>(instruction.definition));
-        std::string source = isGpr(cls) ? gprName(instruction.abiRegister, cls)
-                                        : fprName(instruction.abiRegister, cls);
         std::string destination = definitionRegister(instruction.definition);
-        moveRegister(destination, source, cls);
+        if (function_.callerSavedAllocation) {
+          std::size_t offset = function_.parameterSnapshotOffset +
+                               (isGpr(cls) ? 0 : 8 * 8) +
+                               static_cast<std::size_t>(instruction.abiRegister) * 8;
+          out_ << "  ldr " << destination << ", [sp, #" << offset << "]\n";
+        } else {
+          std::string source = isGpr(cls) ? gprName(instruction.abiRegister, cls)
+                                          : fprName(instruction.abiRegister, cls);
+          moveRegister(destination, source, cls);
+        }
         commitDefinition(instruction.definition, destination);
         return;
       }
@@ -928,6 +940,31 @@ class FunctionEmitter {
       } else {
         emitAddOffset("x17", "sp", static_cast<std::int64_t>(offset));
         out_ << "  str d" << physicalFpr(function_.usedFprColors[i]) << ", [x17]\n";
+      }
+    }
+    if (function_.callerSavedAllocation) {
+      bool gprParameters[8] = {};
+      bool fprParameters[8] = {};
+      for (const MachineBlock& block : function_.blocks) {
+        for (const MachineInstruction& instruction : block.instructions) {
+          if (instruction.opcode != MachineOpcode::ParameterRegister) continue;
+          MachineValueClass cls = function_.virtualRegisters.at(
+              static_cast<std::size_t>(instruction.definition));
+          (isGpr(cls) ? gprParameters : fprParameters)[instruction.abiRegister] = true;
+        }
+      }
+      for (int abi = 0; abi < 8; ++abi) {
+        if (gprParameters[abi]) {
+          out_ << "  str x" << abi << ", [sp, #"
+               << function_.parameterSnapshotOffset + static_cast<std::size_t>(abi) * 8
+               << "]\n";
+        }
+        if (fprParameters[abi]) {
+          out_ << "  str d" << abi << ", [sp, #"
+               << function_.parameterSnapshotOffset + 8 * 8 +
+                      static_cast<std::size_t>(abi) * 8
+               << "]\n";
+        }
       }
     }
   }

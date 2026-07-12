@@ -97,9 +97,9 @@ class FunctionSelector {
 
   MachineFunction run() {
     createBlocks();
+    selectParameters();
     collectStackObjects();
     collectGlobalBases();
-    selectParameters();
     for (const auto& block : cfg_.blocks) selectBlock(*block);
     createPhiEdgeBlocks();
     return std::move(result_);

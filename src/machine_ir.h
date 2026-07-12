@@ -152,6 +152,7 @@ struct MachineFunction {
   std::string name;
   MachineValueClass returnClass = MachineValueClass::Gpr32;
   bool returnsVoid = false;
+  bool callerSavedAllocation = false;
   std::vector<MachineValueClass> virtualRegisters;
   std::vector<double> spillWeights;
   std::vector<MachineStackObject> stackObjects;
@@ -162,6 +163,7 @@ struct MachineFunction {
   std::vector<int> usedFprColors;
   std::vector<std::size_t> gprSaveOffsets;
   std::vector<std::size_t> fprSaveOffsets;
+  std::size_t parameterSnapshotOffset = 0;
   std::size_t outgoingStackSize = 0;
   std::size_t frameSize = 0;
 };

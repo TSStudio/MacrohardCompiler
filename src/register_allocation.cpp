@@ -13,6 +13,8 @@ namespace mc {
 namespace {
 
 constexpr int kGprColorCount = 9;
+constexpr int kLeafCallerSavedGprColorCount = 10;
+constexpr int kLeafGprColorCount = 20;
 constexpr int kFprColorCount = 8;
 
 bool isGpr(MachineValueClass valueClass) {
@@ -184,7 +186,9 @@ AllocationGraph buildGraph(const MachineFunction& function) {
 
 void colorBank(MachineFunction& function, const AllocationGraph& graph, bool gprBank) {
   int registerCount = static_cast<int>(function.virtualRegisters.size());
-  int colorCount = gprBank ? kGprColorCount : kFprColorCount;
+  int colorCount = gprBank ? (function.callerSavedAllocation ? kLeafGprColorCount
+                                                             : kGprColorCount)
+                           : kFprColorCount;
   std::vector<bool> active(registerCount, false);
   std::vector<int> degree(registerCount, 0);
   std::queue<int> lowDegree;
@@ -304,6 +308,10 @@ void layoutFrame(MachineFunction& function, AArch64Target target) {
   }
 
   std::size_t offset = function.outgoingStackSize;
+  if (function.callerSavedAllocation) {
+    function.parameterSnapshotOffset = offset;
+    offset += 16 * 8;
+  }
   for (MachineStackObject& object : function.stackObjects) {
     offset = alignTo(offset, object.alignment);
     object.offset = offset;
@@ -332,8 +340,14 @@ void layoutFrame(MachineFunction& function, AArch64Target target) {
     else
       fprColors.insert(location.physicalRegister);
   }
-  function.usedGprColors.assign(gprColors.begin(), gprColors.end());
-  function.usedFprColors.assign(fprColors.begin(), fprColors.end());
+  if (!function.callerSavedAllocation) {
+    function.usedGprColors.assign(gprColors.begin(), gprColors.end());
+    function.usedFprColors.assign(fprColors.begin(), fprColors.end());
+  } else {
+    for (int color : gprColors) {
+      if (color >= kLeafCallerSavedGprColorCount) function.usedGprColors.push_back(color);
+    }
+  }
   std::sort(function.usedGprColors.begin(), function.usedGprColors.end());
   std::sort(function.usedFprColors.begin(), function.usedFprColors.end());
 
@@ -356,10 +370,33 @@ void layoutFrame(MachineFunction& function, AArch64Target target) {
 
 void allocateAArch64Registers(MachineModule& module) {
   for (MachineFunction& function : module.functions) {
+    bool leaf = true;
+    for (const MachineBlock& block : function.blocks) {
+      for (const MachineInstruction& instruction : block.instructions) {
+        if (instruction.opcode == MachineOpcode::Call ||
+            instruction.opcode == MachineOpcode::ParameterStack) {
+          leaf = false;
+        }
+      }
+    }
+    function.callerSavedAllocation = false;
     function.allocation.resize(function.virtualRegisters.size());
     AllocationGraph graph = buildGraph(function);
     colorBank(function, graph, true);
     colorBank(function, graph, false);
+    bool spilledGpr = false;
+    for (std::size_t value = 0; value < function.allocation.size(); ++value) {
+      if (function.allocation[value].spilled && isGpr(function.virtualRegisters[value])) {
+        spilledGpr = true;
+        break;
+      }
+    }
+    if (leaf && spilledGpr) {
+      function.callerSavedAllocation = true;
+      function.allocation.assign(function.virtualRegisters.size(), MachineRegisterLocation{});
+      colorBank(function, graph, true);
+      colorBank(function, graph, false);
+    }
     layoutFrame(function, module.target);
   }
 }
