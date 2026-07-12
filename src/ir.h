@@ -41,6 +41,7 @@ enum class MirStmtKind {
   Store,
   Eval,
   VectorMulAdd,
+  VectorFill,
   If,
   While,
   Break,
@@ -99,6 +100,7 @@ struct MirStmt {
   std::unique_ptr<MirAddress> sourceAddress;
   std::unique_ptr<MirAddress> coefficientAddress;
   MirExprPtr expr;
+  MirExprPtr secondaryExpr;
   MirExprPtr condition;
   MirStmtPtr thenStmt;
   MirStmtPtr elseStmt;

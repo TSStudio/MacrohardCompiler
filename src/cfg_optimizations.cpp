@@ -77,7 +77,8 @@ bool isPure(const CfgInstruction& instruction) {
   return (instruction.opcode != "call" || instruction.pureCall) &&
          instruction.opcode != "store" &&
          instruction.opcode != "memset" &&
-         instruction.opcode != "vector_muladd_i32";
+         instruction.opcode != "vector_muladd_i32" &&
+         instruction.opcode != "vector_fill2_i32";
 }
 
 bool isHoistable(const CfgInstruction& instruction) {
@@ -1044,7 +1045,8 @@ void CfgOptimizationPipeline::run(CfgModule& module) {
       for (const auto& block : function.blocks) {
         for (const CfgInstruction& instruction : block->instructions) {
           if (instruction.opcode == "store" || instruction.opcode == "memset" ||
-              instruction.opcode == "vector_muladd_i32") {
+              instruction.opcode == "vector_muladd_i32" ||
+              instruction.opcode == "vector_fill2_i32") {
             pure = false;
             break;
           }

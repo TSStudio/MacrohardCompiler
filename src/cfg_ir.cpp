@@ -488,6 +488,7 @@ class FunctionLowerer {
   void lowerIf(const MirStmt& stmt);
   void lowerWhile(const MirStmt& stmt);
   void lowerVectorMulAdd(const MirStmt& stmt);
+  void lowerVectorFill(const MirStmt& stmt);
   void initializeArray(const Binding& binding, const MirDecl& decl);
   CfgValue elementPointer(const Binding& binding, const std::vector<CfgValue>& indices,
                           SourceLocation loc);
@@ -1347,6 +1348,33 @@ void FunctionLowerer::lowerVectorMulAdd(const MirStmt& stmt) {
   writeVariable(binding->variable, *current_, std::move(result));
 }
 
+void FunctionLowerer::lowerVectorFill(const MirStmt& stmt) {
+  if (!stmt.address || !stmt.sourceAddress || !stmt.condition || !stmt.secondaryExpr ||
+      !stmt.expr) {
+    throw std::runtime_error("incomplete vector fill MIR statement");
+  }
+  AddressResult destination0 = lowerAddress(*stmt.address);
+  AddressResult destination1 = lowerAddress(*stmt.sourceAddress);
+  CfgValue value0 = castTo(lowerExpr(*stmt.condition), "i32", stmt.loc);
+  CfgValue value1 = castTo(lowerExpr(*stmt.secondaryExpr), "i32", stmt.loc);
+  CfgValue count = castTo(lowerExpr(*stmt.expr), "i32", stmt.loc);
+  CfgValue result = emitValue(
+      "i32", "vector_fill2_i32",
+      "call i32 @__macrohard.vector.fill2.i32(ptr " + destination0.pointer.name +
+          ", ptr " + destination1.pointer.name + ", i32 " + value0.name + ", i32 " +
+          value1.name + ", i32 " + count.name + ")",
+      stmt.loc);
+  lastInstruction().operands = {destination0.pointer, destination1.pointer, value0, value1,
+                                count};
+  auto induction = stmt.metadata.find("induction");
+  if (induction == stmt.metadata.end()) return;
+  const Binding* binding = lookup(induction->second);
+  if (!binding || binding->storage != BindingStorage::ScalarSsa) {
+    throw std::runtime_error("vector fill induction is not an SSA scalar");
+  }
+  writeVariable(binding->variable, *current_, std::move(result));
+}
+
 void FunctionLowerer::lowerStmt(const MirStmt& stmt) {
   switch (stmt.kind) {
     case MirStmtKind::Nop:
@@ -1376,6 +1404,9 @@ void FunctionLowerer::lowerStmt(const MirStmt& stmt) {
       return;
     case MirStmtKind::VectorMulAdd:
       lowerVectorMulAdd(stmt);
+      return;
+    case MirStmtKind::VectorFill:
+      lowerVectorFill(stmt);
       return;
     case MirStmtKind::If:
       lowerIf(stmt);
@@ -1492,6 +1523,11 @@ std::string formatCfgInstruction(const CfgInstruction& instruction) {
         << instruction.operands.at(0).name << ", ptr " << instruction.operands.at(1).name
         << ", ptr " << instruction.operands.at(2).name << ", i32 "
         << instruction.operands.at(3).name << ')';
+  } else if (instruction.opcode == "vector_fill2_i32") {
+    out << "call i32 @__macrohard.vector.fill2.i32(ptr " << instruction.operands.at(0).name
+        << ", ptr " << instruction.operands.at(1).name << ", i32 "
+        << instruction.operands.at(2).name << ", i32 " << instruction.operands.at(3).name
+        << ", i32 " << instruction.operands.at(4).name << ')';
   } else if (instruction.opcode == "sitofp") {
     out << "sitofp i32 " << instruction.operands.at(0).name << " to float";
   } else if (instruction.opcode == "fptosi") {
@@ -1673,10 +1709,12 @@ void writeLlvmIr(std::ostream& out, const CfgModule& module) {
   if (!module.declarations.empty()) out << '\n';
 
   bool usesVectorMulAdd = false;
+  bool usesVectorFill = false;
   for (const CfgFunction& function : module.functions) {
     for (const auto& block : function.blocks) {
       for (const CfgInstruction& instruction : block->instructions) {
         usesVectorMulAdd |= instruction.opcode == "vector_muladd_i32";
+        usesVectorFill |= instruction.opcode == "vector_fill2_i32";
       }
     }
   }
@@ -1698,6 +1736,26 @@ void writeLlvmIr(std::ostream& out, const CfgModule& module) {
            "  %product = mul i32 %dv, %cv\n"
            "  %value = add i32 %product, %sv\n"
            "  store i32 %value, ptr %dp\n"
+           "  %next = add i32 %i, 1\n"
+           "  br label %loop\n"
+           "exit:\n"
+           "  ret i32 %i\n"
+           "}\n\n";
+  }
+  if (usesVectorFill) {
+    out << "define internal i32 @__macrohard.vector.fill2.i32(ptr %dst0, ptr %dst1, "
+           "i32 %value0, i32 %value1, i32 %count) {\n"
+           "entry:\n"
+           "  br label %loop\n"
+           "loop:\n"
+           "  %i = phi i32 [ 0, %entry ], [ %next, %body ]\n"
+           "  %cond = icmp slt i32 %i, %count\n"
+           "  br i1 %cond, label %body, label %exit\n"
+           "body:\n"
+           "  %p0 = getelementptr inbounds i32, ptr %dst0, i32 %i\n"
+           "  %p1 = getelementptr inbounds i32, ptr %dst1, i32 %i\n"
+           "  store i32 %value0, ptr %p0\n"
+           "  store i32 %value1, ptr %p1\n"
            "  %next = add i32 %i, 1\n"
            "  br label %loop\n"
            "exit:\n"

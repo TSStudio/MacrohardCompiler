@@ -439,6 +439,20 @@ void appendStmtXml(pugi::xml_node parent, const MirStmt& stmt) {
       if (stmt.expr) appendExprXml(count, *stmt.expr);
       return;
     }
+    case MirStmtKind::VectorFill: {
+      pugi::xml_node node = appendNode(parent, "VectorFill", stmt.loc, stmt.metadata);
+      if (stmt.address) appendAddressXml(node.append_child("Destination0"), *stmt.address);
+      if (stmt.sourceAddress) {
+        appendAddressXml(node.append_child("Destination1"), *stmt.sourceAddress);
+      }
+      pugi::xml_node value0 = node.append_child("Value0");
+      if (stmt.condition) appendExprXml(value0, *stmt.condition);
+      pugi::xml_node value1 = node.append_child("Value1");
+      if (stmt.secondaryExpr) appendExprXml(value1, *stmt.secondaryExpr);
+      pugi::xml_node count = node.append_child("Count");
+      if (stmt.expr) appendExprXml(count, *stmt.expr);
+      return;
+    }
     case MirStmtKind::If: {
       pugi::xml_node node = appendNode(parent, "If", stmt.loc, stmt.metadata);
       pugi::xml_node cond = node.append_child("Condition");
@@ -573,6 +587,9 @@ MirStmtPtr cloneMirStmt(const MirStmt& stmt) {
   }
   if (stmt.expr) {
     result->expr = cloneMirExpr(*stmt.expr);
+  }
+  if (stmt.secondaryExpr) {
+    result->secondaryExpr = cloneMirExpr(*stmt.secondaryExpr);
   }
   if (stmt.condition) {
     result->condition = cloneMirExpr(*stmt.condition);

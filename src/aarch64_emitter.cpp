@@ -654,6 +654,70 @@ class FunctionEmitter {
     commitDefinition(instruction.definition, destination);
   }
 
+  void emitVectorFill(const MachineInstruction& instruction) {
+    const char* working[] = {"x9", "x10", "w11", "w12", "w14"};
+    const int scratchIndices[] = {0, 1, 2, 3, 5};
+    for (std::size_t i = 0; i < instruction.operands.size(); ++i) {
+      std::string source = readOperand(instruction.operands[i], scratchIndices[i]);
+      if (source != working[i]) out_ << "  mov " << working[i] << ", " << source << '\n';
+    }
+    std::string zero = localLabel("fill_zero");
+    std::string safe = localLabel("fill_safe");
+    std::string vectorLoop = localLabel("fill_vector_loop");
+    std::string tail = localLabel("fill_tail");
+    std::string tailLoop = localLabel("fill_tail_loop");
+    std::string scalarLoop = localLabel("fill_scalar_loop");
+    std::string done = localLabel("fill_done");
+
+    out_ << "  cmp w14, #0\n";
+    out_ << "  b.le " << zero << '\n';
+    out_ << "  sxtw x15, w14\n";
+    out_ << "  lsl x15, x15, #2\n";
+    out_ << "  add x16, x9, x15\n";
+    out_ << "  add x17, x10, x15\n";
+    out_ << "  cmp x9, x10\n";
+    out_ << "  b.eq " << safe << '\n';
+    out_ << "  cmp x9, x17\n";
+    out_ << "  b.hs " << safe << '\n';
+    out_ << "  cmp x10, x16\n";
+    out_ << "  b.lo " << scalarLoop << '\n';
+    out_ << safe << ":\n";
+    out_ << "  dup v16.4s, w11\n";
+    out_ << "  dup v17.4s, w12\n";
+    out_ << "  mov w15, w14\n";
+    out_ << "  cmp w15, #4\n";
+    out_ << "  b.lt " << tail << '\n';
+    out_ << vectorLoop << ":\n";
+    out_ << "  str q16, [x9], #16\n";
+    out_ << "  str q17, [x10], #16\n";
+    out_ << "  sub w15, w15, #4\n";
+    out_ << "  cmp w15, #4\n";
+    out_ << "  b.ge " << vectorLoop << '\n';
+    out_ << tail << ":\n";
+    out_ << "  cbz w15, " << done << '\n';
+    out_ << tailLoop << ":\n";
+    out_ << "  str w11, [x9], #4\n";
+    out_ << "  str w12, [x10], #4\n";
+    out_ << "  subs w15, w15, #1\n";
+    out_ << "  b.ne " << tailLoop << '\n';
+    out_ << "  b " << done << '\n';
+    out_ << scalarLoop << ":\n";
+    out_ << "  mov w15, w14\n";
+    std::string scalarBody = localLabel("fill_scalar_body");
+    out_ << scalarBody << ":\n";
+    out_ << "  str w11, [x9], #4\n";
+    out_ << "  str w12, [x10], #4\n";
+    out_ << "  subs w15, w15, #1\n";
+    out_ << "  b.ne " << scalarBody << '\n';
+    out_ << "  b " << done << '\n';
+    out_ << zero << ":\n";
+    out_ << "  mov w14, wzr\n";
+    out_ << done << ":\n";
+    std::string destination = definitionRegister(instruction.definition);
+    moveRegister(destination, "w14", MachineValueClass::Gpr32);
+    commitDefinition(instruction.definition, destination);
+  }
+
   void emitInstruction(const MachineInstruction& instruction) {
     switch (instruction.opcode) {
       case MachineOpcode::Copy: {
@@ -699,6 +763,9 @@ class FunctionEmitter {
       }
       case MachineOpcode::VectorMulAddI32:
         emitVectorMulAdd(instruction);
+        return;
+      case MachineOpcode::VectorFill2I32:
+        emitVectorFill(instruction);
         return;
       case MachineOpcode::FrameAddress: {
         const MachineStackObject& object = function_.stackObjects.at(
