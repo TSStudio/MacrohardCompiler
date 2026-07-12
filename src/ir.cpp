@@ -355,6 +355,13 @@ void appendExprXml(pugi::xml_node parent, const MirExpr& expr) {
     for (const auto& operand : expr.operands) appendExprXml(node, *operand);
     return;
   }
+  if (expr.kind == MirExprKind::RepeatedDivRemPow2) {
+    pugi::xml_node node = appendNode(parent, "RepeatedDivRemPow2", expr.loc, expr.metadata);
+    node.append_attribute("type").set_value(expr.type.str().c_str());
+    node.append_attribute("shift").set_value(expr.op.c_str());
+    for (const auto& operand : expr.operands) appendExprXml(node, *operand);
+    return;
+  }
   if (expr.kind == MirExprKind::Call) {
     pugi::xml_node node = appendNode(parent, "Call", expr.loc, expr.metadata);
     node.append_attribute("callee").set_value(expr.callee.c_str());

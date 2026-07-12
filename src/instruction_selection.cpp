@@ -502,6 +502,16 @@ class FunctionSelector {
       }
       return;
     }
+    if (instruction.opcode == "repeat_div_rem_pow2") {
+      MachineInstruction& selected =
+          append(blockId, MachineOpcode::RepeatDivRemPow2, definitionFor(instruction),
+                 instruction.loc);
+      for (const CfgValue& value : instruction.operands) {
+        selected.operands.push_back(operand(value, blockId, true, instruction.loc));
+      }
+      selected.immediate = instruction.immediate;
+      return;
+    }
     if (instruction.opcode == "call") return selectCall(instruction, blockId);
     if (instruction.opcode == "add") return selectSimple(instruction, blockId, MachineOpcode::Add32);
     if (instruction.opcode == "sub") return selectSimple(instruction, blockId, MachineOpcode::Sub32);

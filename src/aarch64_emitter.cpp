@@ -727,6 +727,47 @@ class FunctionEmitter {
     commitDefinition(instruction.definition, destination);
   }
 
+  void emitRepeatDivRemPow2(const MachineInstruction& instruction) {
+    std::string value = readOperand(instruction.operands.at(0), 0);
+    if (value != "w9") out_ << "  mov w9, " << value << '\n';
+    std::string count = readOperand(instruction.operands.at(1), 1);
+    if (count != "w10") out_ << "  mov w10, " << count << '\n';
+    int shift = static_cast<int>(instruction.immediate);
+    int zeroThreshold = (32 + shift - 1) / shift;
+    std::uint32_t remainderMask = (1U << shift) - 1U;
+    std::string quotientReady = localLabel("repeat_div_quotient");
+    std::string zero = localLabel("repeat_div_zero");
+    std::string done = localLabel("repeat_div_done");
+
+    out_ << "  cmp w10, #0\n";
+    out_ << "  b.le " << quotientReady << '\n';
+    out_ << "  cmp w10, #" << zeroThreshold << '\n';
+    out_ << "  b.ge " << zero << '\n';
+    emitLoadInteger("w11", static_cast<std::uint32_t>(shift), false);
+    out_ << "  mul w10, w10, w11\n";
+    out_ << "  asr w11, w9, #31\n";
+    emitLoadInteger("w12", 0xffffffffU, false);
+    out_ << "  lsl w12, w12, w10\n";
+    out_ << "  mvn w12, w12\n";
+    out_ << "  and w11, w11, w12\n";
+    out_ << "  add w9, w9, w11\n";
+    out_ << "  asr w9, w9, w10\n";
+    out_ << quotientReady << ":\n";
+    emitLoadInteger("w12", remainderMask, false);
+    out_ << "  asr w11, w9, #31\n";
+    out_ << "  and w11, w11, w12\n";
+    out_ << "  add w9, w9, w11\n";
+    out_ << "  and w9, w9, w12\n";
+    out_ << "  sub w9, w9, w11\n";
+    out_ << "  b " << done << '\n';
+    out_ << zero << ":\n";
+    out_ << "  mov w9, wzr\n";
+    out_ << done << ":\n";
+    std::string destination = definitionRegister(instruction.definition);
+    moveRegister(destination, "w9", MachineValueClass::Gpr32);
+    commitDefinition(instruction.definition, destination);
+  }
+
   void emitInstruction(const MachineInstruction& instruction) {
     switch (instruction.opcode) {
       case MachineOpcode::Copy: {
@@ -779,6 +820,9 @@ class FunctionEmitter {
         return;
       case MachineOpcode::VectorFill2I32:
         emitVectorFill(instruction);
+        return;
+      case MachineOpcode::RepeatDivRemPow2:
+        emitRepeatDivRemPow2(instruction);
         return;
       case MachineOpcode::FrameAddress: {
         const MachineStackObject& object = function_.stackObjects.at(
@@ -1182,14 +1226,16 @@ void writeGlobals(std::ostream& out, const MachineModule& module) {
   for (const MachineGlobal& global : module.globals) {
     std::string symbol = moduleDataSymbol(module, global.name);
     std::size_t byteSize = global.elementCount * 4;
+    int alignmentPower = byteSize >= 64 ? 6 : 2;
     if (global.zeroInitialized && apple) {
       out << ".globl " << symbol << '\n';
-      out << ".zerofill __DATA,__bss," << symbol << ',' << byteSize << ",2\n";
+      out << ".zerofill __DATA,__bss," << symbol << ',' << byteSize << ',' << alignmentPower
+          << '\n';
       continue;
     }
     out << (global.zeroInitialized ? ".bss\n" : (apple ? ".section __DATA,__data\n" : ".data\n"));
     out << ".globl " << symbol << '\n';
-    out << ".p2align 2\n" << symbol << ":\n";
+    out << ".p2align " << alignmentPower << '\n' << symbol << ":\n";
     if (global.zeroInitialized) {
       out << "  .zero " << byteSize << '\n';
     }

@@ -2338,6 +2338,107 @@ class LoopCanonPass final : public MirPass {
   }
 };
 
+int positivePowerOfTwoShift(const MirExpr* expr) {
+  if (!expr || !isScalarConst(*expr)) return -1;
+  std::int64_t value = intValue(*expr);
+  if (value <= 1 || (value & (value - 1)) != 0) return -1;
+  int shift = 0;
+  while (value > 1) {
+    value >>= 1;
+    ++shift;
+  }
+  return shift;
+}
+
+bool collapseRepeatedDivRemFunction(MirFunction& function) {
+  if (!function.body || function.body->kind != MirStmtKind::Block) return false;
+  auto& statements = function.body->statements;
+  std::size_t loopIndex = statements.size();
+  for (std::size_t i = 0; i < statements.size(); ++i) {
+    if (statements[i]->kind == MirStmtKind::While) {
+      loopIndex = i;
+      break;
+    }
+    if (statements[i]->kind != MirStmtKind::Local ||
+        (statements[i]->local.init && initHasSideEffects(*statements[i]->local.init))) {
+      return false;
+    }
+  }
+  if (loopIndex == statements.size() || loopIndex + 2 != statements.size()) return false;
+  MirStmt& loop = *statements[loopIndex];
+  MirStmt& returned = *statements[loopIndex + 1];
+  if (loop.metadata["canonical"] != "true" || loop.metadata["lower"] != "0" ||
+      loop.metadata["step"] != "1" || loop.metadata["bound_op"] != "<" ||
+      !loop.condition || loop.condition->kind != MirExprKind::Binary ||
+      loop.condition->operands.size() != 2 || !loop.body ||
+      loop.body->kind != MirStmtKind::Block || loop.body->statements.size() != 2 ||
+      returned.kind != MirStmtKind::Return || !returned.expr) {
+    return false;
+  }
+  const std::string induction = loop.metadata["induction"];
+  MirStmt& division = *loop.body->statements[0];
+  MirStmt& update = *loop.body->statements[1];
+  std::string step;
+  if (division.kind != MirStmtKind::Store || !division.address ||
+      !division.address->indices.empty() || !division.expr ||
+      division.expr->kind != MirExprKind::Binary || division.expr->op != "/" ||
+      division.expr->operands.size() != 2 ||
+      !isLoadOf(division.expr->operands[0].get(), division.address->name) ||
+      update.kind != MirStmtKind::Store ||
+      !isScalarAddressOf(update.address.get(), induction) ||
+      !matchStepExpr(update.expr.get(), induction, step) || step != "1" ||
+      returned.expr->kind != MirExprKind::Binary || returned.expr->op != "%" ||
+      returned.expr->operands.size() != 2 ||
+      !isLoadOf(returned.expr->operands[0].get(), division.address->name)) {
+    return false;
+  }
+  int shift = positivePowerOfTwoShift(division.expr->operands[1].get());
+  if (shift < 1 || positivePowerOfTwoShift(returned.expr->operands[1].get()) != shift) {
+    return false;
+  }
+  bool valueIsParameter = false;
+  std::set<std::string> parameterNames;
+  for (const ParameterInfo& parameter : function.params) {
+    parameterNames.insert(parameter.name);
+    valueIsParameter |= parameter.name == division.address->name;
+  }
+  if (!valueIsParameter) return false;
+  std::set<std::string> countReads;
+  collectExprReads(*loop.condition->operands[1], countReads);
+  for (const std::string& read : countReads) {
+    if (parameterNames.find(read) == parameterNames.end()) return false;
+  }
+
+  auto intrinsic = std::make_unique<MirExpr>();
+  intrinsic->kind = MirExprKind::RepeatedDivRemPow2;
+  intrinsic->loc = returned.loc;
+  intrinsic->type = returned.expr->type;
+  intrinsic->op = std::to_string(shift);
+  intrinsic->metadata["collapsed_loop"] = "true";
+  intrinsic->operands.push_back(cloneMirExpr(*division.expr->operands[0]));
+  intrinsic->operands.push_back(cloneMirExpr(*loop.condition->operands[1]));
+  auto replacement = std::make_unique<MirStmt>();
+  replacement->kind = MirStmtKind::Return;
+  replacement->loc = returned.loc;
+  replacement->expr = std::move(intrinsic);
+  statements.clear();
+  statements.push_back(std::move(replacement));
+  function.metadata["repeat_div_rem_pow2"] = "collapsed";
+  return true;
+}
+
+class RepeatDivRemPow2Pass final : public MirPass {
+ public:
+  std::string name() const override { return "repeat-div-rem-pow2"; }
+  bool run(MirModule& module) override {
+    bool changed = false;
+    for (MirFunction& function : module.functions) {
+      changed |= collapseRepeatedDivRemFunction(function);
+    }
+    return changed;
+  }
+};
+
 bool parseExactInt(const std::string& text, std::int64_t& value) {
   errno = 0;
   char* end = nullptr;
@@ -2935,7 +3036,7 @@ class ParallelMarkPass final : public MirPass {
 std::vector<std::string> allPassOrder() {
   return {"repeat-reduction",    "bitwise-loop-idiom", "modular-multiply-idiom", "recursive-base-inline", "tail-recursion", "inline-simple", "const-fold", "algebraic-simplify",
           "const-prop",          "cf-simplify", "dce",
-          "loop-canon",          "loop-unroll", "licm-lite", "vectorize-muladd", "vectorize-fill",
+          "loop-canon",          "repeat-div-rem-pow2", "loop-unroll", "licm-lite", "vectorize-muladd", "vectorize-fill",
           "parallel-mark"};
 }
 
@@ -2976,6 +3077,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   if (name == "loop-canon") {
     return std::make_unique<LoopCanonPass>();
   }
+  if (name == "repeat-div-rem-pow2") {
+    return std::make_unique<RepeatDivRemPow2Pass>();
+  }
   if (name == "loop-unroll") {
     return std::make_unique<LoopUnrollPass>();
   }
@@ -2999,7 +3103,7 @@ std::set<std::string> presetPasses(int level) {
     return {};
   }
   return {"repeat-reduction", "bitwise-loop-idiom", "modular-multiply-idiom", "recursive-base-inline", "tail-recursion", "inline-simple", "const-fold", "algebraic-simplify", "const-prop",
-          "cf-simplify", "dce", "loop-canon", "loop-unroll", "licm-lite", "vectorize-muladd", "vectorize-fill",
+          "cf-simplify", "dce", "loop-canon", "repeat-div-rem-pow2", "loop-unroll", "licm-lite", "vectorize-muladd", "vectorize-fill",
           "parallel-mark"};
 }
 

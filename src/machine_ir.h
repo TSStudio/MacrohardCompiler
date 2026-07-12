@@ -91,6 +91,7 @@ enum class MachineOpcode {
   StoreFloat64,
   VectorMulAddI32,
   VectorFill2I32,
+  RepeatDivRemPow2,
   Call,
 };
 

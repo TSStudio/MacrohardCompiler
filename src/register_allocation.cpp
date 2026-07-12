@@ -362,6 +362,34 @@ void layoutFrame(MachineFunction& function, AArch64Target target) {
   function.frameSize = alignTo(offset, 16);
 }
 
+std::size_t spillCount(const MachineFunction& function) {
+  return static_cast<std::size_t>(std::count_if(
+      function.allocation.begin(), function.allocation.end(),
+      [](const MachineRegisterLocation& location) { return location.spilled; }));
+}
+
+std::size_t nonCoalescedCopyCount(const MachineFunction& function) {
+  std::size_t count = 0;
+  for (const MachineBlock& block : function.blocks) {
+    for (const MachineInstruction& instruction : block.instructions) {
+      if (instruction.opcode != MachineOpcode::Copy || instruction.definition < 0 ||
+          instruction.operands.size() != 1 ||
+          instruction.operands.front().kind != MachineOperandKind::VirtualRegister) {
+        continue;
+      }
+      const MachineRegisterLocation& destination =
+          function.allocation[static_cast<std::size_t>(instruction.definition)];
+      const MachineRegisterLocation& source = function.allocation[static_cast<std::size_t>(
+          instruction.operands.front().virtualRegister)];
+      if (destination.spilled || source.spilled ||
+          destination.physicalRegister != source.physicalRegister) {
+        ++count;
+      }
+    }
+  }
+  return count;
+}
+
 }  // namespace
 
 void allocateAArch64Registers(MachineModule& module) {
@@ -380,18 +408,21 @@ void allocateAArch64Registers(MachineModule& module) {
     AllocationGraph graph = buildGraph(function);
     colorBank(function, graph, true);
     colorBank(function, graph, false);
-    bool spilledGpr = false;
-    for (std::size_t value = 0; value < function.allocation.size(); ++value) {
-      if (function.allocation[value].spilled && isGpr(function.virtualRegisters[value])) {
-        spilledGpr = true;
-        break;
-      }
-    }
-    if (leaf && spilledGpr) {
+    std::vector<MachineRegisterLocation> calleeAllocation = function.allocation;
+    std::size_t calleeSpills = spillCount(function);
+    std::size_t calleeCopies = nonCoalescedCopyCount(function);
+    if (leaf) {
       function.callerSavedAllocation = true;
       function.allocation.assign(function.virtualRegisters.size(), MachineRegisterLocation{});
       colorBank(function, graph, true);
       colorBank(function, graph, false);
+      std::size_t callerSpills = spillCount(function);
+      std::size_t callerCopies = nonCoalescedCopyCount(function);
+      if (callerSpills > calleeSpills ||
+          (callerSpills == calleeSpills && callerCopies > calleeCopies)) {
+        function.callerSavedAllocation = false;
+        function.allocation = std::move(calleeAllocation);
+      }
     }
     layoutFrame(function, module.target);
   }

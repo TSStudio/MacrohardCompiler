@@ -1195,6 +1195,22 @@ CfgValue FunctionLowerer::lowerExpr(const MirExpr& expr) {
       lastInstruction().operands = {remainder};
       return result;
     }
+    case MirExprKind::RepeatedDivRemPow2: {
+      if (expr.operands.size() != 2) {
+        throw std::runtime_error("RepeatedDivRemPow2 expects value and count");
+      }
+      CfgValue value = castTo(lowerExpr(*expr.operands[0]), "i32", expr.loc);
+      CfgValue count = castTo(lowerExpr(*expr.operands[1]), "i32", expr.loc);
+      int shift = static_cast<int>(parseInteger(expr.op));
+      CfgValue result = emitValue(
+          "i32", "repeat_div_rem_pow2",
+          "call i32 @__macrohard.repeat.divrem.pow2(i32 " + value.name + ", i32 " +
+              count.name + ", i32 " + std::to_string(1U << shift) + ")",
+          expr.loc);
+      lastInstruction().operands = {value, count};
+      lastInstruction().immediate = shift;
+      return result;
+    }
     case MirExprKind::Call:
       return lowerCall(expr);
   }
@@ -1528,6 +1544,10 @@ std::string formatCfgInstruction(const CfgInstruction& instruction) {
         << ", ptr " << instruction.operands.at(1).name << ", i32 "
         << instruction.operands.at(2).name << ", i32 " << instruction.operands.at(3).name
         << ", i32 " << instruction.operands.at(4).name << ')';
+  } else if (instruction.opcode == "repeat_div_rem_pow2") {
+    out << "call i32 @__macrohard.repeat.divrem.pow2(i32 "
+        << instruction.operands.at(0).name << ", i32 " << instruction.operands.at(1).name
+        << ", i32 " << (1U << instruction.immediate) << ')';
   } else if (instruction.opcode == "sitofp") {
     out << "sitofp i32 " << instruction.operands.at(0).name << " to float";
   } else if (instruction.opcode == "fptosi") {
@@ -1710,11 +1730,13 @@ void writeLlvmIr(std::ostream& out, const CfgModule& module) {
 
   bool usesVectorMulAdd = false;
   bool usesVectorFill = false;
+  bool usesRepeatDivRem = false;
   for (const CfgFunction& function : module.functions) {
     for (const auto& block : function.blocks) {
       for (const CfgInstruction& instruction : block->instructions) {
         usesVectorMulAdd |= instruction.opcode == "vector_muladd_i32";
         usesVectorFill |= instruction.opcode == "vector_fill2_i32";
+        usesRepeatDivRem |= instruction.opcode == "repeat_div_rem_pow2";
       }
     }
   }
@@ -1760,6 +1782,25 @@ void writeLlvmIr(std::ostream& out, const CfgModule& module) {
            "  br label %loop\n"
            "exit:\n"
            "  ret i32 %i\n"
+           "}\n\n";
+  }
+  if (usesRepeatDivRem) {
+    out << "define internal i32 @__macrohard.repeat.divrem.pow2(i32 %value, i32 %count, "
+           "i32 %divisor) {\n"
+           "entry:\n"
+           "  br label %loop\n"
+           "loop:\n"
+           "  %i = phi i32 [ 0, %entry ], [ %next, %body ]\n"
+           "  %current = phi i32 [ %value, %entry ], [ %quotient, %body ]\n"
+           "  %cond = icmp slt i32 %i, %count\n"
+           "  br i1 %cond, label %body, label %exit\n"
+           "body:\n"
+           "  %quotient = sdiv i32 %current, %divisor\n"
+           "  %next = add i32 %i, 1\n"
+           "  br label %loop\n"
+           "exit:\n"
+           "  %result = srem i32 %current, %divisor\n"
+           "  ret i32 %result\n"
            "}\n\n";
   }
 
