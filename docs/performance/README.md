@@ -17,3 +17,12 @@ Files:
 - `local/round_04_before_5addcea.csv`: local M5 baseline from commit `5addcea`.
 - `local/round_04_after_worktree.csv`: local M5 result after the current optimization round.
 - `local/round_04_comparison.csv`: per-case local speedup (`before / after`).
+- `local/round_05_after_leaf_ra.csv`: discarded eager leaf-register experiment; retained because
+  it exposed a repeatable `h-1` regression and led to adaptive spill-triggered allocation.
+- `local/round_05_comparison.csv`: raw comparison for that discarded experiment.
+- `local/round_06_after_adaptive_ra_neon.csv`: adaptive leaf allocation plus guarded NEON
+  multiply-add/fill loops; all 60 outputs match.
+- `local/round_06_comparison.csv`: raw single-run comparison against round 04. The measured
+  geometric speedup is 1.0798x, but short-case wall times and even identical `01_mm` variants
+  show substantial host noise, so program-internal timers and interleaved repeats remain the
+  decision signal for individual optimizations.
