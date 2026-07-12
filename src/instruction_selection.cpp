@@ -484,6 +484,15 @@ class FunctionSelector {
       call.operands.push_back(size);
       return;
     }
+    if (instruction.opcode == "vector_muladd_i32") {
+      MachineInstruction& selected =
+          append(blockId, MachineOpcode::VectorMulAddI32, definitionFor(instruction),
+                 instruction.loc);
+      for (const CfgValue& value : instruction.operands) {
+        selected.operands.push_back(operand(value, blockId, true, instruction.loc));
+      }
+      return;
+    }
     if (instruction.opcode == "call") return selectCall(instruction, blockId);
     if (instruction.opcode == "add") return selectSimple(instruction, blockId, MachineOpcode::Add32);
     if (instruction.opcode == "sub") return selectSimple(instruction, blockId, MachineOpcode::Sub32);

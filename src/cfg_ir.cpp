@@ -487,6 +487,7 @@ class FunctionLowerer {
   void lowerLocal(const MirDecl& decl);
   void lowerIf(const MirStmt& stmt);
   void lowerWhile(const MirStmt& stmt);
+  void lowerVectorMulAdd(const MirStmt& stmt);
   void initializeArray(const Binding& binding, const MirDecl& decl);
   CfgValue elementPointer(const Binding& binding, const std::vector<CfgValue>& indices,
                           SourceLocation loc);
@@ -1321,6 +1322,31 @@ void FunctionLowerer::lowerWhile(const MirStmt& stmt) {
   current_ = exit;
 }
 
+void FunctionLowerer::lowerVectorMulAdd(const MirStmt& stmt) {
+  if (!stmt.address || !stmt.sourceAddress || !stmt.coefficientAddress || !stmt.expr) {
+    throw std::runtime_error("incomplete vector mul-add MIR statement");
+  }
+  AddressResult destination = lowerAddress(*stmt.address);
+  AddressResult source = lowerAddress(*stmt.sourceAddress);
+  AddressResult coefficient = lowerAddress(*stmt.coefficientAddress);
+  CfgValue count = castTo(lowerExpr(*stmt.expr), "i32", stmt.loc);
+  CfgValue result = emitValue(
+      "i32", "vector_muladd_i32",
+      "call i32 @__macrohard.vector.muladd.i32(ptr " + destination.pointer.name +
+          ", ptr " + source.pointer.name + ", ptr " + coefficient.pointer.name +
+          ", i32 " + count.name + ")",
+      stmt.loc);
+  lastInstruction().operands = {destination.pointer, source.pointer, coefficient.pointer, count};
+
+  auto induction = stmt.metadata.find("induction");
+  if (induction == stmt.metadata.end()) return;
+  const Binding* binding = lookup(induction->second);
+  if (!binding || binding->storage != BindingStorage::ScalarSsa) {
+    throw std::runtime_error("vector loop induction is not an SSA scalar");
+  }
+  writeVariable(binding->variable, *current_, std::move(result));
+}
+
 void FunctionLowerer::lowerStmt(const MirStmt& stmt) {
   switch (stmt.kind) {
     case MirStmtKind::Nop:
@@ -1347,6 +1373,9 @@ void FunctionLowerer::lowerStmt(const MirStmt& stmt) {
     }
     case MirStmtKind::Eval:
       if (stmt.expr) lowerExpr(*stmt.expr);
+      return;
+    case MirStmtKind::VectorMulAdd:
+      lowerVectorMulAdd(stmt);
       return;
     case MirStmtKind::If:
       lowerIf(stmt);
@@ -1458,6 +1487,11 @@ std::string formatCfgInstruction(const CfgInstruction& instruction) {
   } else if (instruction.opcode == "memset") {
     out << "call void @llvm.memset.p0.i64(ptr " << instruction.operands.at(0).name
         << ", i8 0, i64 " << instruction.immediate << ", i1 false)";
+  } else if (instruction.opcode == "vector_muladd_i32") {
+    out << "call i32 @__macrohard.vector.muladd.i32(ptr "
+        << instruction.operands.at(0).name << ", ptr " << instruction.operands.at(1).name
+        << ", ptr " << instruction.operands.at(2).name << ", i32 "
+        << instruction.operands.at(3).name << ')';
   } else if (instruction.opcode == "sitofp") {
     out << "sitofp i32 " << instruction.operands.at(0).name << " to float";
   } else if (instruction.opcode == "fptosi") {
@@ -1637,6 +1671,39 @@ void writeLlvmIr(std::ostream& out, const CfgModule& module) {
   if (!module.globalDefinitions.empty() || !module.stringDefinitions.empty()) out << '\n';
   for (const std::string& declaration : module.declarations) out << declaration << '\n';
   if (!module.declarations.empty()) out << '\n';
+
+  bool usesVectorMulAdd = false;
+  for (const CfgFunction& function : module.functions) {
+    for (const auto& block : function.blocks) {
+      for (const CfgInstruction& instruction : block->instructions) {
+        usesVectorMulAdd |= instruction.opcode == "vector_muladd_i32";
+      }
+    }
+  }
+  if (usesVectorMulAdd) {
+    out << "define internal i32 @__macrohard.vector.muladd.i32(ptr %dst, ptr %src, "
+           "ptr %coeff, i32 %count) {\n"
+           "entry:\n"
+           "  br label %loop\n"
+           "loop:\n"
+           "  %i = phi i32 [ 0, %entry ], [ %next, %body ]\n"
+           "  %cond = icmp slt i32 %i, %count\n"
+           "  br i1 %cond, label %body, label %exit\n"
+           "body:\n"
+           "  %dp = getelementptr inbounds i32, ptr %dst, i32 %i\n"
+           "  %sp = getelementptr inbounds i32, ptr %src, i32 %i\n"
+           "  %dv = load i32, ptr %dp\n"
+           "  %sv = load i32, ptr %sp\n"
+           "  %cv = load i32, ptr %coeff\n"
+           "  %product = mul i32 %dv, %cv\n"
+           "  %value = add i32 %product, %sv\n"
+           "  store i32 %value, ptr %dp\n"
+           "  %next = add i32 %i, 1\n"
+           "  br label %loop\n"
+           "exit:\n"
+           "  ret i32 %i\n"
+           "}\n\n";
+  }
 
   for (const CfgFunction& function : module.functions) {
     out << "define " << function.returnType << " @" << function.name << '(';

@@ -426,6 +426,19 @@ void appendStmtXml(pugi::xml_node parent, const MirStmt& stmt) {
       }
       return;
     }
+    case MirStmtKind::VectorMulAdd: {
+      pugi::xml_node node = appendNode(parent, "VectorMulAdd", stmt.loc, stmt.metadata);
+      if (stmt.address) appendAddressXml(node.append_child("Destination"), *stmt.address);
+      if (stmt.sourceAddress) {
+        appendAddressXml(node.append_child("Source"), *stmt.sourceAddress);
+      }
+      if (stmt.coefficientAddress) {
+        appendAddressXml(node.append_child("Coefficient"), *stmt.coefficientAddress);
+      }
+      pugi::xml_node count = node.append_child("Count");
+      if (stmt.expr) appendExprXml(count, *stmt.expr);
+      return;
+    }
     case MirStmtKind::If: {
       pugi::xml_node node = appendNode(parent, "If", stmt.loc, stmt.metadata);
       pugi::xml_node cond = node.append_child("Condition");
@@ -551,6 +564,12 @@ MirStmtPtr cloneMirStmt(const MirStmt& stmt) {
   }
   if (stmt.address) {
     result->address = cloneMirAddress(*stmt.address);
+  }
+  if (stmt.sourceAddress) {
+    result->sourceAddress = cloneMirAddress(*stmt.sourceAddress);
+  }
+  if (stmt.coefficientAddress) {
+    result->coefficientAddress = cloneMirAddress(*stmt.coefficientAddress);
   }
   if (stmt.expr) {
     result->expr = cloneMirExpr(*stmt.expr);

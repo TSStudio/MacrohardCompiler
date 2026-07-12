@@ -89,6 +89,7 @@ enum class MachineOpcode {
   Store64,
   StoreFloat32,
   StoreFloat64,
+  VectorMulAddI32,
   Call,
 };
 

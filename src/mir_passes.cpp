@@ -197,6 +197,15 @@ void collectStmtReadsWrites(const MirStmt& stmt, std::set<std::string>& reads,
         collectExprReads(*stmt.expr, reads);
       }
       break;
+    case MirStmtKind::VectorMulAdd:
+      if (stmt.address) {
+        writes.insert(stmt.address->name);
+        collectAddressReads(*stmt.address, reads);
+      }
+      if (stmt.sourceAddress) collectAddressReads(*stmt.sourceAddress, reads);
+      if (stmt.coefficientAddress) collectAddressReads(*stmt.coefficientAddress, reads);
+      if (stmt.expr) collectExprReads(*stmt.expr, reads);
+      break;
     case MirStmtKind::Eval:
     case MirStmtKind::Return:
       if (stmt.expr) {
@@ -782,6 +791,9 @@ bool propagateStmt(MirStmt& stmt, ConstEnv& env) {
           killForCall(env);
         }
       }
+      break;
+    case MirStmtKind::VectorMulAdd:
+      killForCall(env);
       break;
     case MirStmtKind::If: {
       if (stmt.condition) {
@@ -2414,6 +2426,147 @@ class LicmLitePass final : public MirPass {
   }
 };
 
+bool sameVectorExpr(const MirExpr& lhs, const MirExpr& rhs);
+
+bool sameVectorAddress(const MirAddress& lhs, const MirAddress& rhs) {
+  if (lhs.name != rhs.name || lhs.indices.size() != rhs.indices.size()) return false;
+  for (std::size_t i = 0; i < lhs.indices.size(); ++i) {
+    if (!sameVectorExpr(*lhs.indices[i], *rhs.indices[i])) return false;
+  }
+  return true;
+}
+
+bool sameVectorExpr(const MirExpr& lhs, const MirExpr& rhs) {
+  if (lhs.kind != rhs.kind || lhs.value != rhs.value || lhs.op != rhs.op ||
+      lhs.callee != rhs.callee || lhs.operands.size() != rhs.operands.size()) {
+    return false;
+  }
+  if (static_cast<bool>(lhs.address) != static_cast<bool>(rhs.address)) return false;
+  if (lhs.address && !sameVectorAddress(*lhs.address, *rhs.address)) return false;
+  for (std::size_t i = 0; i < lhs.operands.size(); ++i) {
+    if (!sameVectorExpr(*lhs.operands[i], *rhs.operands[i])) return false;
+  }
+  return true;
+}
+
+const MirAddress* loadedVectorAddress(const MirExpr* expr) {
+  return expr && expr->kind == MirExprKind::Load && expr->address ? expr->address.get() : nullptr;
+}
+
+bool continuousVectorAddress(const MirAddress& address, const std::string& induction) {
+  if (address.indices.empty() ||
+      !isLoadOf(address.indices.back().get(), induction)) {
+    return false;
+  }
+  for (std::size_t i = 0; i + 1 < address.indices.size(); ++i) {
+    if (exprReadsName(address.indices[i].get(), induction)) return false;
+  }
+  return true;
+}
+
+std::unique_ptr<MirAddress> vectorBaseAddress(const MirAddress& address) {
+  std::unique_ptr<MirAddress> result = cloneMirAddress(address);
+  result->indices.back() = makeIntConst(address.loc, 0);
+  return result;
+}
+
+bool tryVectorizeMulAdd(MirStmtPtr& loop) {
+  if (!loop || loop->kind != MirStmtKind::While || !loop->condition || !loop->body ||
+      loop->body->kind != MirStmtKind::Block || loop->body->statements.size() != 2 ||
+      loop->metadata["canonical"] != "true" || loop->metadata["lower"] != "0" ||
+      loop->metadata["step"] != "1" || loop->metadata["bound_op"] != "<") {
+    return false;
+  }
+  const std::string induction = loop->metadata["induction"];
+  if (induction.empty() || loop->condition->kind != MirExprKind::Binary ||
+      loop->condition->op != "<" || loop->condition->operands.size() != 2 ||
+      !isLoadOf(loop->condition->operands[0].get(), induction) ||
+      exprHasSideEffects(*loop->condition->operands[1])) {
+    return false;
+  }
+
+  MirStmt& store = *loop->body->statements[0];
+  MirStmt& update = *loop->body->statements[1];
+  std::string step;
+  if (store.kind != MirStmtKind::Store || !store.address || !store.expr ||
+      update.kind != MirStmtKind::Store ||
+      !isScalarAddressOf(update.address.get(), induction) ||
+      !matchStepExpr(update.expr.get(), induction, step) || step != "1" ||
+      !continuousVectorAddress(*store.address, induction)) {
+    return false;
+  }
+
+  const MirExpr* sum = store.expr.get();
+  if (sum->kind != MirExprKind::Binary || sum->op != "+" || sum->operands.size() != 2) {
+    return false;
+  }
+  const MirExpr* multiply = nullptr;
+  const MirExpr* sourceLoad = nullptr;
+  for (int side = 0; side < 2; ++side) {
+    const MirExpr* candidate = sum->operands[side].get();
+    if (candidate->kind == MirExprKind::Binary && candidate->op == "*" &&
+        candidate->operands.size() == 2) {
+      multiply = candidate;
+      sourceLoad = sum->operands[1 - side].get();
+      break;
+    }
+  }
+  const MirAddress* source = loadedVectorAddress(sourceLoad);
+  if (!multiply || !source || !continuousVectorAddress(*source, induction)) return false;
+
+  const MirAddress* coefficient = nullptr;
+  bool foundDestinationLoad = false;
+  for (int side = 0; side < 2; ++side) {
+    const MirAddress* loaded = loadedVectorAddress(multiply->operands[side].get());
+    if (!loaded) continue;
+    if (sameVectorAddress(*loaded, *store.address)) {
+      foundDestinationLoad = true;
+      coefficient = loadedVectorAddress(multiply->operands[1 - side].get());
+      break;
+    }
+  }
+  if (!foundDestinationLoad || !coefficient || coefficient->indices.empty()) return false;
+  for (const MirExprPtr& index : coefficient->indices) {
+    if (exprReadsName(index.get(), induction)) return false;
+  }
+
+  MirStmtPtr vector = std::make_unique<MirStmt>();
+  vector->kind = MirStmtKind::VectorMulAdd;
+  vector->loc = loop->loc;
+  vector->address = vectorBaseAddress(*store.address);
+  vector->sourceAddress = vectorBaseAddress(*source);
+  vector->coefficientAddress = cloneMirAddress(*coefficient);
+  vector->expr = cloneMirExpr(*loop->condition->operands[1]);
+  vector->metadata["induction"] = induction;
+  vector->metadata["vector_width"] = "4";
+  vector->metadata["alias_guard"] = "runtime";
+  loop = std::move(vector);
+  return true;
+}
+
+bool vectorizeMulAddStmt(MirStmtPtr& stmt) {
+  if (!stmt) return false;
+  bool changed = false;
+  if (stmt->thenStmt) changed |= vectorizeMulAddStmt(stmt->thenStmt);
+  if (stmt->elseStmt) changed |= vectorizeMulAddStmt(stmt->elseStmt);
+  if (stmt->body) changed |= vectorizeMulAddStmt(stmt->body);
+  for (MirStmtPtr& child : stmt->statements) changed |= vectorizeMulAddStmt(child);
+  changed |= tryVectorizeMulAdd(stmt);
+  return changed;
+}
+
+class VectorizeMulAddPass final : public MirPass {
+ public:
+  std::string name() const override { return "vectorize-muladd"; }
+  bool run(MirModule& module) override {
+    bool changed = false;
+    for (MirFunction& function : module.functions) {
+      changed |= vectorizeMulAddStmt(function.body);
+    }
+    return changed;
+  }
+};
+
 struct ParallelAccess {
   const MirAddress* address = nullptr;
   bool write = false;
@@ -2436,6 +2589,7 @@ void collectParallelExprAccesses(const MirExpr& expr, std::vector<ParallelAccess
 bool collectParallelStmtAccesses(const MirStmt& stmt, const std::string& induction,
                                  const std::set<std::string>& locals,
                                  std::vector<ParallelAccess>& accesses) {
+  if (stmt.kind == MirStmtKind::VectorMulAdd) return false;
   if (stmt.kind == MirStmtKind::Store) {
     if (!stmt.address) return false;
     if (stmt.address->indices.empty()) {
@@ -2564,7 +2718,7 @@ class ParallelMarkPass final : public MirPass {
 std::vector<std::string> allPassOrder() {
   return {"repeat-reduction",    "bitwise-loop-idiom", "modular-multiply-idiom", "tail-recursion", "inline-simple", "const-fold", "algebraic-simplify",
           "const-prop",          "cf-simplify", "dce",
-          "loop-canon",          "loop-unroll", "licm-lite",
+          "loop-canon",          "loop-unroll", "licm-lite", "vectorize-muladd",
           "parallel-mark"};
 }
 
@@ -2608,6 +2762,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   if (name == "licm-lite") {
     return std::make_unique<LicmLitePass>();
   }
+  if (name == "vectorize-muladd") {
+    return std::make_unique<VectorizeMulAddPass>();
+  }
   if (name == "parallel-mark") {
     return std::make_unique<ParallelMarkPass>();
   }
@@ -2619,7 +2776,7 @@ std::set<std::string> presetPasses(int level) {
     return {};
   }
   return {"repeat-reduction", "bitwise-loop-idiom", "modular-multiply-idiom", "tail-recursion", "inline-simple", "const-fold", "algebraic-simplify", "const-prop",
-          "cf-simplify", "dce", "loop-canon", "loop-unroll", "licm-lite",
+          "cf-simplify", "dce", "loop-canon", "loop-unroll", "licm-lite", "vectorize-muladd",
           "parallel-mark"};
 }
 

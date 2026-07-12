@@ -580,6 +580,80 @@ class FunctionEmitter {
     (void)cls;
   }
 
+  void emitVectorMulAdd(const MachineInstruction& instruction) {
+    const char* working[] = {"x9", "x10", "x11", "w12"};
+    for (std::size_t i = 0; i < instruction.operands.size(); ++i) {
+      std::string source = readOperand(instruction.operands[i], static_cast<int>(i));
+      if (source != working[i]) out_ << "  mov " << working[i] << ", " << source << '\n';
+    }
+
+    std::string zero = localLabel("vector_zero");
+    std::string sourceSafe = localLabel("vector_source_safe");
+    std::string coefficientSafe = localLabel("vector_coefficient_safe");
+    std::string vectorLoop = localLabel("vector_loop");
+    std::string tail = localLabel("vector_tail");
+    std::string tailLoop = localLabel("vector_tail_loop");
+    std::string scalarLoop = localLabel("vector_scalar_loop");
+    std::string done = localLabel("vector_done");
+
+    out_ << "  cmp w12, #0\n";
+    out_ << "  b.le " << zero << '\n';
+    out_ << "  mov w17, w12\n";
+    out_ << "  sxtw x16, w12\n";
+    out_ << "  lsl x16, x16, #2\n";
+    out_ << "  add x14, x9, x16\n";
+    out_ << "  add x15, x10, x16\n";
+    out_ << "  cmp x9, x10\n";
+    out_ << "  b.eq " << sourceSafe << '\n';
+    out_ << "  cmp x9, x15\n";
+    out_ << "  b.hs " << sourceSafe << '\n';
+    out_ << "  cmp x10, x14\n";
+    out_ << "  b.lo " << scalarLoop << '\n';
+    out_ << sourceSafe << ":\n";
+    out_ << "  cmp x11, x9\n";
+    out_ << "  b.lo " << coefficientSafe << '\n';
+    out_ << "  cmp x11, x14\n";
+    out_ << "  b.lo " << scalarLoop << '\n';
+    out_ << coefficientSafe << ":\n";
+    out_ << "  ldr w14, [x11]\n";
+    out_ << "  dup v16.4s, w14\n";
+    out_ << "  cmp w12, #4\n";
+    out_ << "  b.lt " << tail << '\n';
+    out_ << vectorLoop << ":\n";
+    out_ << "  ldr q17, [x9], #16\n";
+    out_ << "  ldr q18, [x10], #16\n";
+    out_ << "  mla v18.4s, v17.4s, v16.4s\n";
+    out_ << "  str q18, [x9, #-16]\n";
+    out_ << "  sub w12, w12, #4\n";
+    out_ << "  cmp w12, #4\n";
+    out_ << "  b.ge " << vectorLoop << '\n';
+    out_ << tail << ":\n";
+    out_ << "  cbz w12, " << done << '\n';
+    out_ << tailLoop << ":\n";
+    out_ << "  ldr w15, [x9], #4\n";
+    out_ << "  ldr w16, [x10], #4\n";
+    out_ << "  madd w15, w15, w14, w16\n";
+    out_ << "  str w15, [x9, #-4]\n";
+    out_ << "  subs w12, w12, #1\n";
+    out_ << "  b.ne " << tailLoop << '\n';
+    out_ << "  b " << done << '\n';
+    out_ << scalarLoop << ":\n";
+    out_ << "  ldr w14, [x11]\n";
+    out_ << "  ldr w15, [x9], #4\n";
+    out_ << "  ldr w16, [x10], #4\n";
+    out_ << "  madd w15, w15, w14, w16\n";
+    out_ << "  str w15, [x9, #-4]\n";
+    out_ << "  subs w12, w12, #1\n";
+    out_ << "  b.ne " << scalarLoop << '\n';
+    out_ << "  b " << done << '\n';
+    out_ << zero << ":\n";
+    out_ << "  mov w17, wzr\n";
+    out_ << done << ":\n";
+    std::string destination = definitionRegister(instruction.definition);
+    moveRegister(destination, "w17", MachineValueClass::Gpr32);
+    commitDefinition(instruction.definition, destination);
+  }
+
   void emitInstruction(const MachineInstruction& instruction) {
     switch (instruction.opcode) {
       case MachineOpcode::Copy: {
@@ -623,6 +697,9 @@ class FunctionEmitter {
         commitDefinition(instruction.definition, destination);
         return;
       }
+      case MachineOpcode::VectorMulAddI32:
+        emitVectorMulAdd(instruction);
+        return;
       case MachineOpcode::FrameAddress: {
         const MachineStackObject& object = function_.stackObjects.at(
             static_cast<std::size_t>(instruction.address.base.stackObject));
