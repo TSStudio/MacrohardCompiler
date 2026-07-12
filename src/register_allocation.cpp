@@ -308,10 +308,6 @@ void layoutFrame(MachineFunction& function, AArch64Target target) {
   }
 
   std::size_t offset = function.outgoingStackSize;
-  if (function.callerSavedAllocation) {
-    function.parameterSnapshotOffset = offset;
-    offset += 16 * 8;
-  }
   for (MachineStackObject& object : function.stackObjects) {
     offset = alignTo(offset, object.alignment);
     object.offset = offset;

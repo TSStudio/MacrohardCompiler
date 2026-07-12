@@ -209,6 +209,15 @@ class FunctionEmitter {
     return fprName(16 + index, valueClass);
   }
 
+  int abiScratchIndex(int abiRegister) const {
+    static constexpr int indices[] = {0, 1, 2, 3, 5, 6, 7, 8};
+    return indices[abiRegister];
+  }
+
+  std::string abiScratchName(MachineValueClass cls, int abiRegister) const {
+    return scratchName(cls, abiScratchIndex(abiRegister));
+  }
+
   void emitLoadInteger(const std::string& destination, std::uint64_t value, bool wide) {
     if (!wide) value &= 0xffffffffULL;
     int chunkCount = wide ? 4 : 2;
@@ -732,18 +741,22 @@ class FunctionEmitter {
       case MachineOpcode::ParameterRegister: {
         MachineValueClass cls =
             function_.virtualRegisters.at(static_cast<std::size_t>(instruction.definition));
-        std::string destination = definitionRegister(instruction.definition);
         if (function_.callerSavedAllocation) {
-          std::size_t offset = function_.parameterSnapshotOffset +
-                               (isGpr(cls) ? 0 : 8 * 8) +
-                               static_cast<std::size_t>(instruction.abiRegister) * 8;
-          out_ << "  ldr " << destination << ", [sp, #" << offset << "]\n";
+          std::string source = abiScratchName(cls, instruction.abiRegister);
+          const MachineRegisterLocation& location = function_.allocation.at(
+              static_cast<std::size_t>(instruction.definition));
+          if (location.spilled) {
+            commitDefinition(instruction.definition, source);
+          } else {
+            moveRegister(physicalName(instruction.definition), source, cls);
+          }
         } else {
+          std::string destination = definitionRegister(instruction.definition);
           std::string source = isGpr(cls) ? gprName(instruction.abiRegister, cls)
                                           : fprName(instruction.abiRegister, cls);
           moveRegister(destination, source, cls);
+          commitDefinition(instruction.definition, destination);
         }
-        commitDefinition(instruction.definition, destination);
         return;
       }
       case MachineOpcode::ParameterStack: {
@@ -1099,15 +1112,12 @@ class FunctionEmitter {
       }
       for (int abi = 0; abi < 8; ++abi) {
         if (gprParameters[abi]) {
-          out_ << "  str x" << abi << ", [sp, #"
-               << function_.parameterSnapshotOffset + static_cast<std::size_t>(abi) * 8
-               << "]\n";
+          out_ << "  mov " << abiScratchName(MachineValueClass::Gpr64, abi) << ", x" << abi
+               << '\n';
         }
         if (fprParameters[abi]) {
-          out_ << "  str d" << abi << ", [sp, #"
-               << function_.parameterSnapshotOffset + 8 * 8 +
-                      static_cast<std::size_t>(abi) * 8
-               << "]\n";
+          out_ << "  fmov " << abiScratchName(MachineValueClass::Fpr64, abi) << ", d" << abi
+               << '\n';
         }
       }
     }

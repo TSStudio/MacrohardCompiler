@@ -165,7 +165,6 @@ struct MachineFunction {
   std::vector<int> usedFprColors;
   std::vector<std::size_t> gprSaveOffsets;
   std::vector<std::size_t> fprSaveOffsets;
-  std::size_t parameterSnapshotOffset = 0;
   std::size_t outgoingStackSize = 0;
   std::size_t frameSize = 0;
 };
