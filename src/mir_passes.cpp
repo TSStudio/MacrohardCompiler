@@ -463,6 +463,12 @@ bool foldExpr(MirExprPtr& expr) {
     changed |= foldUnary(expr);
   } else if (expr->kind == MirExprKind::Binary) {
     changed |= foldBinary(expr);
+  } else if (expr->kind == MirExprKind::Select && expr->operands.size() == 3) {
+    bool condition = false;
+    if (constBool(*expr->operands[0], condition)) {
+      expr = std::move(expr->operands[condition ? 1 : 2]);
+      changed = true;
+    }
   }
   return changed;
 }
@@ -851,11 +857,23 @@ class ConstPropPass final : public MirPass {
   std::string name() const override { return "const-prop"; }
 
   bool run(MirModule& module) override {
+    std::set<std::string> writtenNames;
+    for (const MirFunction& function : module.functions) {
+      if (!function.body) continue;
+      std::set<std::string> reads;
+      std::set<std::string> writes;
+      collectStmtReadsWrites(*function.body, reads, writes);
+      writtenNames.insert(writes.begin(), writes.end());
+    }
     ConstEnv globals;
-    for (const MirDecl& global : module.globals) {
-      if (global.isConst && global.type.isScalar() && global.init && global.init->expr &&
+    for (MirDecl& global : module.globals) {
+      bool inferredImmutable = !global.isConst &&
+                               writtenNames.find(global.name) == writtenNames.end();
+      if ((global.isConst || inferredImmutable) && global.type.isScalar() && global.init &&
+          global.init->expr &&
           exprIsPlainConst(global.init->expr)) {
         globals[global.name] = cloneMirExpr(*global.init->expr);
+        if (inferredImmutable) global.metadata["inferred_immutable"] = "true";
       }
     }
 
@@ -2396,16 +2414,121 @@ class LicmLitePass final : public MirPass {
   }
 };
 
+struct ParallelAccess {
+  const MirAddress* address = nullptr;
+  bool write = false;
+};
+
+void collectParallelExprAccesses(const MirExpr& expr, std::vector<ParallelAccess>& accesses) {
+  if ((expr.kind == MirExprKind::Load || expr.kind == MirExprKind::Address) && expr.address) {
+    accesses.push_back({expr.address.get(), false});
+  }
+  if (expr.address) {
+    for (const MirExprPtr& index : expr.address->indices) {
+      collectParallelExprAccesses(*index, accesses);
+    }
+  }
+  for (const MirExprPtr& operand : expr.operands) {
+    collectParallelExprAccesses(*operand, accesses);
+  }
+}
+
+bool collectParallelStmtAccesses(const MirStmt& stmt, const std::string& induction,
+                                 const std::set<std::string>& locals,
+                                 std::vector<ParallelAccess>& accesses) {
+  if (stmt.kind == MirStmtKind::Store) {
+    if (!stmt.address) return false;
+    if (stmt.address->indices.empty()) {
+      if (stmt.address->name != induction && locals.find(stmt.address->name) == locals.end()) {
+        return false;
+      }
+    } else {
+      accesses.push_back({stmt.address.get(), true});
+    }
+  }
+  if (stmt.local.init && stmt.local.init->expr) {
+    collectParallelExprAccesses(*stmt.local.init->expr, accesses);
+  }
+  if (stmt.expr) collectParallelExprAccesses(*stmt.expr, accesses);
+  if (stmt.condition) collectParallelExprAccesses(*stmt.condition, accesses);
+  if (stmt.thenStmt &&
+      !collectParallelStmtAccesses(*stmt.thenStmt, induction, locals, accesses)) {
+    return false;
+  }
+  if (stmt.elseStmt &&
+      !collectParallelStmtAccesses(*stmt.elseStmt, induction, locals, accesses)) {
+    return false;
+  }
+  if (stmt.body && !collectParallelStmtAccesses(*stmt.body, induction, locals, accesses)) {
+    return false;
+  }
+  for (const MirStmtPtr& child : stmt.statements) {
+    if (!collectParallelStmtAccesses(*child, induction, locals, accesses)) return false;
+  }
+  return true;
+}
+
+bool indexIsInduction(const MirExpr& expr, const std::string& induction) {
+  const std::string* loaded = scalarLoadName(&expr);
+  return loaded && *loaded == induction;
+}
+
+bool parallelMemoryIsPartitioned(const std::vector<ParallelAccess>& accesses,
+                                 const std::string& induction) {
+  for (const ParallelAccess& write : accesses) {
+    if (!write.write || !write.address) continue;
+    int partition = -1;
+    for (std::size_t i = 0; i < write.address->indices.size(); ++i) {
+      if (indexIsInduction(*write.address->indices[i], induction)) {
+        if (partition >= 0) return false;
+        partition = static_cast<int>(i);
+      } else if (exprReadsName(write.address->indices[i].get(), induction)) {
+        return false;
+      }
+    }
+    if (partition < 0) return false;
+    for (const ParallelAccess& other : accesses) {
+      if (!other.address || other.address->name != write.address->name) continue;
+      if (other.address->indices.size() != write.address->indices.size() ||
+          !indexIsInduction(*other.address->indices[static_cast<std::size_t>(partition)],
+                            induction)) {
+        return false;
+      }
+      for (std::size_t i = 0; i < other.address->indices.size(); ++i) {
+        if (static_cast<int>(i) != partition &&
+            exprReadsName(other.address->indices[i].get(), induction)) {
+          return false;
+        }
+      }
+    }
+  }
+  return true;
+}
+
 bool markParallelStmt(MirStmt& stmt) {
   bool changed = false;
   if (stmt.kind == MirStmtKind::While) {
     auto canonicalAttr = stmt.metadata.find("canonical");
     bool canonical = canonicalAttr != stmt.metadata.end() && canonicalAttr->second == "true";
-    bool ok = canonical && stmt.body && !stmtHasCall(*stmt.body) && !stmtHasBreakOrContinue(*stmt.body);
+    std::string induction = stmt.metadata["induction"];
+    std::set<std::string> locals;
+    if (stmt.body) collectDeclaredNames(*stmt.body, locals);
+    std::vector<ParallelAccess> accesses;
+    bool scalarSafe = canonical && stmt.body && !induction.empty() &&
+                      collectParallelStmtAccesses(*stmt.body, induction, locals, accesses);
+    bool ok = scalarSafe && !stmtHasCall(*stmt.body) && !stmtHasBreakOrContinue(*stmt.body) &&
+              parallelMemoryIsPartitioned(accesses, induction);
     stmt.metadata["parallel_candidate"] = ok ? "true" : "false";
-    if (!ok) {
-      stmt.metadata["parallel_reason"] = canonical ? "side_effect_or_control" : "not_canonical";
-    }
+    if (!canonical)
+      stmt.metadata["parallel_reason"] = "not_canonical";
+    else if (!scalarSafe)
+      stmt.metadata["parallel_reason"] = "loop_carried_scalar";
+    else if (stmtHasCall(*stmt.body) || stmtHasBreakOrContinue(*stmt.body))
+      stmt.metadata["parallel_reason"] = "side_effect_or_control";
+    else if (!parallelMemoryIsPartitioned(accesses, induction))
+      stmt.metadata["parallel_reason"] = "memory_dependence";
+    else
+      stmt.metadata["parallel_reason"] = "doall_partitioned";
     changed = true;
   }
   if (stmt.thenStmt) {
