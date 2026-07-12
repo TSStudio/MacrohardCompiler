@@ -31,3 +31,7 @@ Files:
   geometric speedup is 1.0798x, but short-case wall times and even identical `01_mm` variants
   show substantial host noise, so program-internal timers and interleaved repeats remain the
   decision signal for individual optimizations.
+- `local/round_07_after_a53_scalar_cache.csv`: commit `164ff43`, 60/60 AC.
+- `local/round_07_vs_round_06.csv`: raw per-case wall-clock comparison against round 06.
+- `local/round_07_summary.md`: interpretation of the raw 0.9614x result and the conflicting
+  interleaved program-internal measurements.
