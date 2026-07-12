@@ -14,6 +14,11 @@ Files:
 - `official_run_02.csv`: first all-AC report after MIR/SSA optimization work.
 - `official_run_03_2026-07-12.csv`: latest report supplied on 2026-07-12.
 - `official_run_03_vs_leader.csv`: Macrohard time versus the best reported team for each case.
+- `official_run_04_2026-07-12.csv`: first report after adaptive leaf allocation and guarded NEON;
+  `01_mm1/2/3` improve to about 5.6 seconds and become category-leading.
+- `official_run_04_vs_leader.csv`: round 04 Macrohard time versus the reported leader. Across
+  the 54 non-zero comparable cases, Macrohard's geometric time ratio is 1.4551x; among the 55
+  cases with non-zero round 03/04 times, round 04 is 1.1899x faster geometrically.
 - `local/round_04_before_5addcea.csv`: local M5 baseline from commit `5addcea`.
 - `local/round_04_after_worktree.csv`: local M5 result after the current optimization round.
 - `local/round_04_comparison.csv`: per-case local speedup (`before / after`).
