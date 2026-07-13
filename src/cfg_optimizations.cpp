@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <iomanip>
 #include <limits>
 #include <optional>
@@ -721,6 +722,197 @@ bool dominates(const Dominators& dom, std::size_t dominator, std::size_t block) 
   return (dom[block][dominator / 64] & (1ULL << (dominator % 64))) != 0;
 }
 
+std::string freshValueName(const CfgFunction& function, const std::string& prefix);
+
+std::vector<std::size_t> computeImmediateDominators(const CfgFunction& function,
+                                                    const Dominators& dom) {
+  std::vector<std::size_t> idom(function.blocks.size(), 0);
+  for (std::size_t block = 1; block < function.blocks.size(); ++block) {
+    std::optional<std::size_t> candidate;
+    for (std::size_t dominator = 0; dominator < function.blocks.size(); ++dominator) {
+      if (dominator == block || !dominates(dom, dominator, block)) continue;
+      if (!candidate || dominates(dom, *candidate, dominator)) candidate = dominator;
+    }
+    idom[block] = candidate.value_or(0);
+  }
+  return idom;
+}
+
+std::vector<std::vector<std::size_t>> dominatorTree(const CfgFunction& function,
+                                                    const std::vector<std::size_t>& idom) {
+  std::vector<std::vector<std::size_t>> children(function.blocks.size());
+  for (std::size_t block = 1; block < function.blocks.size(); ++block) {
+    children[idom[block]].push_back(block);
+  }
+  return children;
+}
+
+std::vector<std::unordered_set<std::size_t>> dominanceFrontiers(
+    const CfgFunction& function, const std::vector<std::size_t>& idom) {
+  std::vector<std::unordered_set<std::size_t>> frontiers(function.blocks.size());
+  for (const auto& block : function.blocks) {
+    if (block->predecessors.size() < 2) continue;
+    for (std::size_t predecessor : block->predecessors) {
+      std::size_t runner = predecessor;
+      while (runner != idom[block->id]) {
+        frontiers[runner].insert(block->id);
+        if (runner == idom[runner]) break;
+        runner = idom[runner];
+      }
+    }
+  }
+  return frontiers;
+}
+
+bool functionHasImpureCall(const CfgFunction& function) {
+  for (const auto& block : function.blocks) {
+    for (const CfgInstruction& instruction : block->instructions) {
+      if (instruction.opcode == "call" || instruction.opcode == "memset" ||
+          instruction.opcode == "vector_muladd_i32" ||
+          instruction.opcode == "vector_fill2_i32") {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool directScalarGlobalUsesOnly(const CfgFunction& function, const std::string& symbol,
+                                const std::string& valueType, std::size_t& loadCount,
+                                std::size_t& storeCount,
+                                std::unordered_set<std::size_t>& definitionBlocks) {
+  loadCount = 0;
+  storeCount = 0;
+  for (const auto& block : function.blocks) {
+    for (const CfgInstruction& instruction : block->instructions) {
+      for (std::size_t index = 0; index < instruction.operands.size(); ++index) {
+        if (instruction.operands[index].name != symbol) continue;
+        if (instruction.opcode == "load" && index == 0 &&
+            instruction.resultValue.type == valueType) {
+          ++loadCount;
+        } else if (instruction.opcode == "store" && index == 1 &&
+                   instruction.operands[0].type == valueType) {
+          ++storeCount;
+          definitionBlocks.insert(block->id);
+        } else {
+          return false;
+        }
+      }
+    }
+  }
+  return storeCount != 0;
+}
+
+bool promoteDirectGlobal(CfgFunction& function, const std::string& symbol,
+                         const std::string& valueType) {
+  if (functionHasImpureCall(function)) return false;
+  std::size_t loadCount = 0;
+  std::size_t storeCount = 0;
+  std::unordered_set<std::size_t> definitionBlocks;
+  if (!directScalarGlobalUsesOnly(function, symbol, valueType, loadCount, storeCount,
+                                  definitionBlocks)) {
+    return false;
+  }
+
+  Dominators dom = computeDominators(function);
+  std::vector<std::size_t> idom = computeImmediateDominators(function, dom);
+  std::vector<std::vector<std::size_t>> children = dominatorTree(function, idom);
+  std::vector<std::unordered_set<std::size_t>> frontiers =
+      dominanceFrontiers(function, idom);
+
+  CfgValue initial{valueType, freshValueName(function, "global.init")};
+  CfgInstruction initialLoad;
+  initialLoad.loc = function.loc;
+  initialLoad.opcode = "load";
+  initialLoad.result = initial.name;
+  initialLoad.resultValue = initial;
+  initialLoad.operands = {{"ptr", symbol}};
+  function.entryPrologue.push_back(std::move(initialLoad));
+  definitionBlocks.insert(0);
+
+  std::unordered_map<std::size_t, CfgValue> insertedPhis;
+  std::vector<std::size_t> work(definitionBlocks.begin(), definitionBlocks.end());
+  std::unordered_set<std::size_t> queued = definitionBlocks;
+  while (!work.empty()) {
+    std::size_t block = work.back();
+    work.pop_back();
+    for (std::size_t frontier : frontiers[block]) {
+      if (insertedPhis.find(frontier) != insertedPhis.end()) continue;
+      CfgValue value{valueType, freshValueName(function, "global.phi")};
+      CfgPhi phi;
+      phi.loc = function.loc;
+      phi.result = value;
+      function.blocks[frontier]->phis.push_back(std::move(phi));
+      insertedPhis[frontier] = value;
+      if (queued.insert(frontier).second) work.push_back(frontier);
+    }
+  }
+
+  std::unordered_map<std::string, CfgValue> replacements;
+  std::vector<CfgValue> values = {initial};
+  std::function<void(std::size_t)> rename = [&](std::size_t blockId) {
+    std::size_t oldSize = values.size();
+    auto phi = insertedPhis.find(blockId);
+    if (phi != insertedPhis.end()) values.push_back(phi->second);
+
+    auto& instructions = function.blocks[blockId]->instructions;
+    for (auto instruction = instructions.begin(); instruction != instructions.end();) {
+      for (CfgValue& operand : instruction->operands) {
+        operand = resolveValue(operand, replacements);
+      }
+      if (instruction->opcode == "load" && instruction->operands.size() == 1 &&
+          instruction->operands[0].name == symbol) {
+        replacements[instruction->resultValue.name] = values.back();
+        instruction = instructions.erase(instruction);
+        continue;
+      }
+      if (instruction->opcode == "store" && instruction->operands.size() == 2 &&
+          instruction->operands[1].name == symbol) {
+        values.push_back(resolveValue(instruction->operands[0], replacements));
+        instruction = instructions.erase(instruction);
+        continue;
+      }
+      ++instruction;
+    }
+
+    CfgValue outgoing = values.back();
+    for (std::size_t successor : function.blocks[blockId]->successors) {
+      auto successorPhi = insertedPhis.find(successor);
+      if (successorPhi == insertedPhis.end()) continue;
+      auto& phis = function.blocks[successor]->phis;
+      auto target = std::find_if(phis.begin(), phis.end(), [&](const CfgPhi& candidate) {
+        return candidate.result.name == successorPhi->second.name;
+      });
+      target->incoming.push_back({outgoing, blockId});
+    }
+    if (function.blocks[blockId]->terminator.kind == CfgTerminatorKind::Return) {
+      CfgInstruction flush;
+      flush.loc = function.blocks[blockId]->terminator.loc;
+      flush.opcode = "store";
+      flush.operands = {outgoing, {"ptr", symbol}};
+      instructions.push_back(std::move(flush));
+    }
+    for (std::size_t child : children[blockId]) rename(child);
+    values.resize(oldSize);
+  };
+  rename(0);
+  rewriteFunction(function, replacements);
+  (void)loadCount;
+  return true;
+}
+
+bool runGlobalScalarLocalization(CfgModule& module) {
+  bool changed = false;
+  for (CfgFunction& function : module.functions) {
+    for (const CfgGlobal& global : module.globals) {
+      if (global.isConst || global.type.isArray() || global.type.isVoid()) continue;
+      std::string type = global.type.scalar == ScalarKind::Float ? "float" : "i32";
+      changed |= promoteDirectGlobal(function, "@" + global.name, type);
+    }
+  }
+  return changed;
+}
+
 std::unordered_set<std::size_t> naturalLoop(const CfgFunction& function, std::size_t header,
                                             std::size_t tail) {
   std::unordered_set<std::size_t> blocks = {header, tail};
@@ -1135,6 +1327,7 @@ void CfgOptimizationPipeline::run(CfgModule& module) {
       }
     }
   }
+  runGlobalScalarLocalization(module);
   for (CfgFunction& function : module.functions) {
     for (int round = 0; round < 4; ++round) {
       bool changed = false;
