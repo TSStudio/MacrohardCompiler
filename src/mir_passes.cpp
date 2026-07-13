@@ -3313,15 +3313,23 @@ bool tryPartialUnrollDivisionLoop(MirStmt& stmt) {
   if (stmtContainsLoop(*stmt.body) || !stmtContainsIntegerDivision(*stmt.body)) return false;
   MirStmtPtr first = std::move(stmt.body);
   MirStmtPtr second = cloneMirStmt(*first);
+  MirStmtPtr third = cloneMirStmt(*first);
+  MirStmtPtr fourth = cloneMirStmt(*first);
   first->metadata["partial_unroll_iteration"] = "0";
   second->metadata["partial_unroll_iteration"] = "1";
+  third->metadata["partial_unroll_iteration"] = "2";
+  fourth->metadata["partial_unroll_iteration"] = "3";
   stmt.body = std::make_unique<MirStmt>();
   stmt.body->kind = MirStmtKind::Block;
   stmt.body->loc = stmt.loc;
   stmt.body->statements.push_back(std::move(first));
   stmt.body->statements.push_back(makePartialUnrollGuard(stmt));
   stmt.body->statements.push_back(std::move(second));
-  stmt.metadata["partial_unroll"] = "2-division";
+  stmt.body->statements.push_back(makePartialUnrollGuard(stmt));
+  stmt.body->statements.push_back(std::move(third));
+  stmt.body->statements.push_back(makePartialUnrollGuard(stmt));
+  stmt.body->statements.push_back(std::move(fourth));
+  stmt.metadata["partial_unroll"] = "4-division";
   return true;
 }
 
