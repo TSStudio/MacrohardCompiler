@@ -3456,6 +3456,13 @@ std::set<std::string> presetPasses(int level) {
 
 }  // namespace
 
+std::vector<std::string> availableMirPasses() { return allPassOrder(); }
+
+bool mirPassEnabledAtLevel(const std::string& name, int optLevel) {
+  std::set<std::string> enabled = presetPasses(optLevel);
+  return enabled.find(name) != enabled.end();
+}
+
 MirPassPipeline::MirPassPipeline(MirPassConfig config) : config_(std::move(config)) {
   std::set<std::string> selected = presetPasses(config_.optLevel);
   for (const std::string& pass : config_.enable) {

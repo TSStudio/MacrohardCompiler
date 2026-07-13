@@ -14,6 +14,9 @@ struct MirPassConfig {
   std::vector<std::string> disable;
 };
 
+std::vector<std::string> availableMirPasses();
+bool mirPassEnabledAtLevel(const std::string& name, int optLevel);
+
 class MirPass {
  public:
   virtual ~MirPass() = default;
@@ -33,4 +36,3 @@ class MirPassPipeline {
 };
 
 }  // namespace mc
-

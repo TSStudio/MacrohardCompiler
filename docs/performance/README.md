@@ -8,6 +8,12 @@ Local Apple Silicon measurements are stored separately under `local/`. They are 
 signals only and must not be mixed with official Cortex-A53 times. Each optimization round should
 record a before/after pair produced on the same machine with the same timeout and test inputs.
 
+Run `scripts/ablate_mir_passes.sh` to benchmark every available MIR pass by enabling the complete
+pass set and disabling one pass at a time. Each case runs three times by default and the script
+writes detailed and per-pass summary CSV files. Set `ABLATE_SCOPE=preset` to test only passes in
+the production O1 preset; `CASE_FILTER` and `PASS_FILTER` accept awk regular expressions for
+short directed runs.
+
 Files:
 
 - `official_run_01_baseline.csv`: first saved report, 53 AC and 7 TLE.
