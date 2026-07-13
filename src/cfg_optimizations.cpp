@@ -597,6 +597,59 @@ bool runLocalCse(CfgFunction& function) {
   return changed;
 }
 
+bool sameValue(const CfgValue& lhs, const CfgValue& rhs) {
+  return lhs.type == rhs.type && lhs.name == rhs.name;
+}
+
+bool runLocalMemoryForwarding(CfgFunction& function) {
+  bool changed = false;
+  std::unordered_map<std::string, CfgValue> replacements;
+  for (auto& block : function.blocks) {
+    std::unordered_map<std::string, CfgValue> available;
+    auto& instructions = block->instructions;
+    for (auto instruction = instructions.begin(); instruction != instructions.end();) {
+      for (CfgValue& operand : instruction->operands) {
+        auto replacement = replacements.find(operand.name);
+        if (replacement != replacements.end()) operand = replacement->second;
+      }
+      if (instruction->opcode == "load" && instruction->operands.size() == 1) {
+        const std::string& pointer = instruction->operands[0].name;
+        auto found = available.find(pointer);
+        if (found != available.end() && found->second.type == instruction->resultValue.type) {
+          replacements[instruction->resultValue.name] = found->second;
+          instruction = instructions.erase(instruction);
+          changed = true;
+          continue;
+        }
+        available[pointer] = instruction->resultValue;
+      } else if (instruction->opcode == "store" && instruction->operands.size() == 2) {
+        const CfgValue stored = instruction->operands[0];
+        const std::string pointer = instruction->operands[1].name;
+        auto found = available.find(pointer);
+        if (found != available.end() && sameValue(found->second, stored)) {
+          instruction = instructions.erase(instruction);
+          changed = true;
+          continue;
+        }
+        for (auto value = available.begin(); value != available.end();) {
+          if (!sameValue(value->second, stored))
+            value = available.erase(value);
+          else
+            ++value;
+        }
+        available[pointer] = stored;
+      } else if (instruction->opcode == "call" || instruction->opcode == "memset" ||
+                 instruction->opcode == "vector_muladd_i32" ||
+                 instruction->opcode == "vector_fill2_i32") {
+        available.clear();
+      }
+      ++instruction;
+    }
+  }
+  if (changed) rewriteFunction(function, replacements);
+  return changed;
+}
+
 void countValue(const CfgValue& value, std::unordered_map<std::string, std::size_t>& uses) {
   if (isNamedValue(value)) ++uses[value.name];
 }
@@ -1091,6 +1144,7 @@ void CfgOptimizationPipeline::run(CfgModule& module) {
       changed |= runStrengthReduction(function);
       changed |= runRemainderTestSimplify(function);
       changed |= runLocalCse(function);
+      changed |= runLocalMemoryForwarding(function);
       changed |= analyzeLoopsAndLicm(function);
       changed |= runPointerInductionStrengthReduction(function);
       changed |= runInductionStrengthReduction(function);

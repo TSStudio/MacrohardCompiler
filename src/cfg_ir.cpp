@@ -472,6 +472,7 @@ class FunctionLowerer {
   void bind(Binding binding);
 
   CfgValue lowerExpr(const MirExpr& expr);
+  bool isSpeculatableIntegerExpr(const MirExpr& expr) const;
   CfgValue lowerBinary(const MirExpr& expr, CfgValue lhs);
   CfgValue lowerLogical(const MirExpr& expr, CfgValue lhs);
   CfgValue lowerCall(const MirExpr& expr);
@@ -1079,6 +1080,36 @@ CfgValue FunctionLowerer::lowerCall(const MirExpr& expr) {
   return result;
 }
 
+bool FunctionLowerer::isSpeculatableIntegerExpr(const MirExpr& expr) const {
+  if (expr.type.scalar != ScalarKind::Int) return false;
+  switch (expr.kind) {
+    case MirExprKind::Const:
+      return true;
+    case MirExprKind::Load: {
+      if (!expr.address || !expr.address->indices.empty()) return false;
+      const Binding* binding = lookup(expr.address->name);
+      return binding && binding->storage == BindingStorage::ScalarSsa;
+    }
+    case MirExprKind::Unary:
+      return expr.operands.size() == 1 &&
+             isSpeculatableIntegerExpr(*expr.operands.front());
+    case MirExprKind::Binary:
+      if (expr.op == "/" || expr.op == "%" || expr.op == "&&" || expr.op == "||" ||
+          expr.operands.size() != 2) {
+        return false;
+      }
+      return isSpeculatableIntegerExpr(*expr.operands[0]) &&
+             isSpeculatableIntegerExpr(*expr.operands[1]);
+    case MirExprKind::Select:
+      return expr.operands.size() == 3 &&
+             isSpeculatableIntegerExpr(*expr.operands[0]) &&
+             isSpeculatableIntegerExpr(*expr.operands[1]) &&
+             isSpeculatableIntegerExpr(*expr.operands[2]);
+    default:
+      return false;
+  }
+}
+
 CfgValue FunctionLowerer::lowerExpr(const MirExpr& expr) {
   switch (expr.kind) {
     case MirExprKind::Const:
@@ -1143,6 +1174,20 @@ CfgValue FunctionLowerer::lowerExpr(const MirExpr& expr) {
     case MirExprKind::Select: {
       if (expr.operands.size() != 3) throw std::runtime_error("MIR Select expects 3 operands");
       CfgValue condition = toBoolean(lowerExpr(*expr.operands[0]), expr.operands[0]->loc);
+      if (isSpeculatableIntegerExpr(*expr.operands[1]) &&
+          isSpeculatableIntegerExpr(*expr.operands[2])) {
+        CfgValue thenValue = castTo(lowerExpr(*expr.operands[1]), "i32",
+                                    expr.operands[1]->loc);
+        CfgValue elseValue = castTo(lowerExpr(*expr.operands[2]), "i32",
+                                    expr.operands[2]->loc);
+        CfgValue result = emitValue(
+            "i32", "select",
+            "select i1 " + condition.name + ", i32 " + thenValue.name + ", i32 " +
+                elseValue.name,
+            expr.loc);
+        lastInstruction().operands = {condition, thenValue, elseValue};
+        return result;
+      }
       std::size_t thenBlock = createBlock("select.then");
       std::size_t elseBlock = createBlock("select.else");
       std::size_t mergeBlock = createBlock("select.end");
@@ -1566,6 +1611,10 @@ std::string formatCfgInstruction(const CfgInstruction& instruction) {
         << instruction.operands.at(1).name;
   } else if (instruction.opcode == "fneg") {
     out << "fneg float " << instruction.operands.at(0).name;
+  } else if (instruction.opcode == "select") {
+    out << "select i1 " << instruction.operands.at(0).name << ", "
+        << instruction.resultValue.type << ' ' << instruction.operands.at(1).name << ", "
+        << instruction.resultValue.type << ' ' << instruction.operands.at(2).name;
   } else if (instruction.opcode == "shl") {
     out << "shl i32 " << instruction.operands.at(0).name << ", "
         << instruction.operands.at(1).name;

@@ -416,6 +416,25 @@ class FunctionSelector {
     }
   }
 
+  void selectSelect(const CfgInstruction& instruction, const CfgInstruction* comparison,
+                    int blockId) {
+    MachineInstruction& selected =
+        append(blockId, MachineOpcode::Select32, definitionFor(instruction), instruction.loc);
+    if (comparison) {
+      selected.predicate = comparison->symbol;
+      for (const CfgValue& value : comparison->operands) {
+        selected.operands.push_back(operand(value, blockId, true, comparison->loc));
+      }
+    } else {
+      selected.operands.push_back(operand(instruction.operands.at(0), blockId, true,
+                                          instruction.loc));
+    }
+    selected.operands.push_back(
+        operand(instruction.operands.at(1), blockId, true, instruction.loc));
+    selected.operands.push_back(
+        operand(instruction.operands.at(2), blockId, true, instruction.loc));
+  }
+
   void selectMulAdd(const CfgInstruction& multiply, const CfgInstruction& add, int blockId,
                     bool subtract) {
     MachineInstruction& selected =
@@ -513,6 +532,7 @@ class FunctionSelector {
       return;
     }
     if (instruction.opcode == "call") return selectCall(instruction, blockId);
+    if (instruction.opcode == "select") return selectSelect(instruction, nullptr, blockId);
     if (instruction.opcode == "add") return selectSimple(instruction, blockId, MachineOpcode::Add32);
     if (instruction.opcode == "sub") return selectSimple(instruction, blockId, MachineOpcode::Sub32);
     if (instruction.opcode == "mul") {
@@ -619,6 +639,23 @@ class FunctionSelector {
     std::unordered_map<const CfgInstruction*, const CfgInstruction*> fusedMultiplyAdds;
     std::unordered_set<const CfgInstruction*> fusedMultiplySubtracts;
     std::unordered_set<const CfgInstruction*> fusedMultiplies;
+    std::unordered_map<const CfgInstruction*, const CfgInstruction*> fusedSelectComparisons;
+    std::unordered_set<const CfgInstruction*> comparisonsUsedBySelect;
+    for (const CfgInstruction& select : cfgBlock.instructions) {
+      if (select.opcode != "select" || select.operands.size() != 3 ||
+          cfgUseCount(select.operands[0].name) != 1) {
+        continue;
+      }
+      auto comparison = std::find_if(
+          cfgBlock.instructions.begin(), cfgBlock.instructions.end(),
+          [&](const CfgInstruction& candidate) {
+            return (candidate.opcode == "icmp" || candidate.opcode == "fcmp") &&
+                   candidate.resultValue.name == select.operands[0].name;
+          });
+      if (comparison == cfgBlock.instructions.end() || comparison->opcode != "icmp") continue;
+      fusedSelectComparisons[&select] = &*comparison;
+      comparisonsUsedBySelect.insert(&*comparison);
+    }
     for (std::size_t i = 1; i < cfgBlock.instructions.size(); ++i) {
       const CfgInstruction& multiply = cfgBlock.instructions[i - 1];
       const CfgInstruction& add = cfgBlock.instructions[i];
@@ -639,7 +676,13 @@ class FunctionSelector {
     }
     for (const CfgInstruction& instruction : cfgBlock.instructions) {
       if (&instruction == fusedComparison || &instruction == fusedBitTest) continue;
+      if (comparisonsUsedBySelect.find(&instruction) != comparisonsUsedBySelect.end()) continue;
       if (fusedMultiplies.find(&instruction) != fusedMultiplies.end()) continue;
+      auto selectComparison = fusedSelectComparisons.find(&instruction);
+      if (selectComparison != fusedSelectComparisons.end()) {
+        selectSelect(instruction, selectComparison->second, blockId);
+        continue;
+      }
       auto fused = fusedMultiplyAdds.find(&instruction);
       if (fused != fusedMultiplyAdds.end()) {
         selectMulAdd(*fused->second, instruction, blockId,

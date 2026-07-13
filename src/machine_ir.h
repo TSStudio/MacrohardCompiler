@@ -78,6 +78,7 @@ enum class MachineOpcode {
   FloatNeg32,
   IntCompare32,
   FloatCompare32,
+  Select32,
   SignedIntToFloat32,
   Float32ToSignedInt,
   Float32ToFloat64,

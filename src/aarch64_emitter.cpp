@@ -571,6 +571,26 @@ class FunctionEmitter {
     commitDefinition(instruction.definition, destination);
   }
 
+  void emitSelect(const MachineInstruction& instruction) {
+    std::size_t valueOffset = instruction.predicate.empty() ? 1 : 2;
+    if (instruction.predicate.empty()) {
+      std::string condition = readOperand(instruction.operands.at(0), 0);
+      out_ << "  cmp " << condition << ", #0\n";
+    } else {
+      std::string lhs = readOperand(instruction.operands.at(0), 0);
+      std::string rhs = readOperand(instruction.operands.at(1), 1);
+      out_ << "  cmp " << lhs << ", " << rhs << '\n';
+    }
+    std::string trueValue = readOperand(instruction.operands.at(valueOffset), 1);
+    std::string falseValue = readOperand(instruction.operands.at(valueOffset + 1), 2);
+    std::string destination = definitionRegister(instruction.definition);
+    out_ << "  csel " << destination << ", " << trueValue << ", " << falseValue
+         << ", " << (instruction.predicate.empty() ? "ne"
+                                                   : intCondition(instruction.predicate))
+         << '\n';
+    commitDefinition(instruction.definition, destination);
+  }
+
   void emitLoadStore(const MachineInstruction& instruction, bool load, bool floating,
                      bool wide) {
     MachineValueClass cls = floating ? (wide ? MachineValueClass::Fpr64 : MachineValueClass::Fpr32)
@@ -980,6 +1000,8 @@ class FunctionEmitter {
         return emitCompare(instruction, false);
       case MachineOpcode::FloatCompare32:
         return emitCompare(instruction, true);
+      case MachineOpcode::Select32:
+        return emitSelect(instruction);
       case MachineOpcode::SignedIntToFloat32: {
         std::string source = readOperand(instruction.operands.front(), 0);
         std::string destination = definitionRegister(instruction.definition);
