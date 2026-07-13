@@ -10,6 +10,8 @@ timeout_seconds=${RUN_TIMEOUT:-30}
 repetitions=${RUN_REPETITIONS:-3}
 case_filter=${CASE_FILTER:-}
 pass_filter=${PASS_FILTER:-}
+start_pass=${START_PASS:-}
+start_case=${START_CASE:-}
 label=${ABLATION_LABEL:-mir_pass_ablation}
 detail_csv=${RESULT_CSV:-"$root_dir/docs/performance/local/${label}.csv"}
 summary_csv=${SUMMARY_CSV:-"$root_dir/docs/performance/local/${label}_summary.csv"}
@@ -25,6 +27,10 @@ if [[ "$scope" != all && "$scope" != preset ]]; then
 fi
 if [[ "$repetitions" -lt 1 ]]; then
   echo "error: RUN_REPETITIONS must be positive" >&2
+  exit 2
+fi
+if [[ -z "$start_pass" && -n "$start_case" ]]; then
+  echo "error: START_CASE requires START_PASS" >&2
   exit 2
 fi
 
@@ -43,6 +49,19 @@ if [[ ! -s "$passes" ]]; then
   exit 2
 fi
 
+if [[ -n "$start_pass" ]]; then
+  remaining_passes="$work_root/remaining-passes.txt"
+  awk -v start="$start_pass" '
+    $0 == start { found = 1 }
+    found { print }
+  ' "$passes" >"$remaining_passes"
+  if [[ ! -s "$remaining_passes" || "$(head -n 1 "$remaining_passes")" != "$start_pass" ]]; then
+    echo "error: START_PASS is not in the selected pass set: $start_pass" >&2
+    exit 2
+  fi
+  passes="$remaining_passes"
+fi
+
 all_enabled=$(awk 'BEGIN { first = 1 } { if (!first) printf ","; printf "%s", $0; first = 0 } END { print "" }' "$enabled_passes")
 cases="$work_root/cases.txt"
 find "$root_dir/cases/performance" -maxdepth 1 -name '*.sy' | sort | awk \
@@ -54,14 +73,36 @@ fi
 
 pass_count=$(wc -l <"$passes" | tr -d '[:space:]')
 case_count=$(wc -l <"$cases" | tr -d '[:space:]')
-total=$(((pass_count + 1) * case_count))
+first_case_count=$case_count
+if [[ -n "$start_case" ]]; then
+  first_case_count=$(awk -v start="$start_case" '
+    { name = $0; sub(/^.*\//, "", name); sub(/\.sy$/, "", name) }
+    name == start { found = 1 }
+    found { count++ }
+    END { print count + 0 }
+  ' "$cases")
+  if [[ "$first_case_count" -eq 0 ]]; then
+    echo "error: START_CASE was not found: $start_case" >&2
+    exit 2
+  fi
+fi
+if [[ -n "$start_pass" ]]; then
+  total=$(((pass_count - 1) * case_count + first_case_count))
+else
+  total=$(((pass_count + 1) * case_count))
+fi
 current=0
 failed=0
 
-header='variant,disabled_pass,case,status,compile_seconds'
-for ((run = 1; run <= repetitions; ++run)); do header+=",run${run}_seconds"; done
-header+=',mean_seconds,exit_code,output_match'
-printf '%s\n' "$header" >"$detail_csv"
+if [[ -z "$start_pass" ]]; then
+  header='variant,disabled_pass,case,status,compile_seconds'
+  for ((run = 1; run <= repetitions; ++run)); do header+=",run${run}_seconds"; done
+  header+=',mean_seconds,exit_code,output_match'
+  printf '%s\n' "$header" >"$detail_csv"
+elif [[ ! -f "$detail_csv" ]]; then
+  echo "error: resume detail CSV does not exist: $detail_csv" >&2
+  exit 2
+fi
 
 run_variant() {
   local variant=$1
@@ -70,9 +111,13 @@ run_variant() {
   mkdir -p "$variant_dir"
 
   while IFS= read -r source; do
-    current=$((current + 1))
     local name
     name=$(basename "${source%.sy}")
+    if [[ "$disabled" == "$start_pass" && -n "$start_case" && "$name" != "$start_case" &&
+          $current -eq 0 ]]; then
+      continue
+    fi
+    current=$((current + 1))
     local expected=${source%.sy}.out
     local input=${source%.sy}.in
     local assembly="$variant_dir/$name.s"
@@ -158,7 +203,7 @@ run_variant() {
   done <"$cases"
 }
 
-run_variant baseline ''
+if [[ -z "$start_pass" ]]; then run_variant baseline ''; fi
 while IFS= read -r pass; do run_variant "without_$pass" "$pass"; done <"$passes"
 
 mean_column=$((6 + repetitions))
@@ -182,5 +227,8 @@ awk -F, -v mean_column="$mean_column" '
 echo "details=$detail_csv"
 echo "summary=$summary_csv"
 echo "passes=$pass_count cases=$case_count repetitions=$repetitions failed=$failed"
+if [[ -n "$start_pass" ]]; then
+  echo "resumed_from_pass=$start_pass resumed_from_case=${start_case:-first}"
+fi
 echo "geometric_pass_benefit > 1 means disabling the pass made programs slower"
 [[ $failed -eq 0 ]]

@@ -13,6 +13,10 @@ pass set and disabling one pass at a time. Each case runs three times by default
 writes detailed and per-pass summary CSV files. Set `ABLATE_SCOPE=preset` to test only passes in
 the production O1 preset; `CASE_FILTER` and `PASS_FILTER` accept awk regular expressions for
 short directed runs.
+Interrupted runs can resume without replacing the existing detail CSV by setting `START_PASS`.
+Set `START_CASE` as well to resume partway through that first pass; later passes still run every
+selected case. Both values are exact pass/case names, for example
+`START_PASS=vectorize-muladd START_CASE=03_sort1`.
 
 Files:
 
