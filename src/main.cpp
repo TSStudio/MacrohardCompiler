@@ -257,7 +257,9 @@ int main(int argc, char** argv) {
                            [&](std::ostream& out) { mc::writeLlvmIr(out, cfg); });
       } else {
         mc::MachineModule machine = mc::selectAArch64Instructions(cfg, options.target);
+        if (options.optLevel > 0) mc::optimizeAArch64Machine(machine);
         mc::allocateAArch64Registers(machine);
+        if (options.optLevel > 0) mc::scheduleAArch64Machine(machine);
         writeBackendOutput(options.output,
                            [&](std::ostream& out) { mc::writeAArch64Assembly(out, machine); });
       }

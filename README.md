@@ -103,7 +103,8 @@ COMPILER_OPT_LEVEL=1 RUN_TIMEOUT=20 scripts/run_apple_asm_tests.sh
 
 标准全量回归由 `run_full_tests.sh` 执行：`functional` 与 `h_functional` 使用 O0，
 `performance` 使用 O1，并采用 30 秒单例上限。测试脚本逐例显示 `current/total`
-进度；可用 `FUNCTIONAL_TIMEOUT` 和 `PERFORMANCE_TIMEOUT` 覆盖默认上限。
+进度；功能测试默认 4 路并发，性能测试保持单线程。可用 `FUNCTIONAL_JOBS`、
+`FUNCTIONAL_TIMEOUT` 和 `PERFORMANCE_TIMEOUT` 覆盖默认配置。
 
 `HOST_OPT_LEVEL` 只控制 Clang 如何生成本机测试程序，不会改变编译器产生的 `.ll`，
 也不会用于 `compiler -S`。每个用例的标准输出、标准错误、实际结果和失败 diff 按

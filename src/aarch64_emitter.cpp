@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
+#include <cstdlib>
 #include <iomanip>
 #include <ostream>
 #include <sstream>
@@ -101,7 +102,15 @@ class FunctionEmitter {
     emitPrologue();
     for (const MachineBlock& block : function_.blocks) {
       out_ << blockLabel(block.id) << ":\n";
-      for (const MachineInstruction& instruction : block.instructions) emitInstruction(instruction);
+      for (std::size_t index = 0; index < block.instructions.size();) {
+        if (index + 1 < block.instructions.size() &&
+            emitLoadStorePair(block.instructions[index], block.instructions[index + 1])) {
+          index += 2;
+        } else {
+          emitInstruction(block.instructions[index]);
+          ++index;
+        }
+      }
       emitTerminator(block.terminator, block.id);
     }
     out_ << epilogueLabel() << ":\n";
@@ -330,6 +339,118 @@ class FunctionEmitter {
     }
     emitAddOffset("x17", base, offset);
     return {"[x17]", false};
+  }
+
+  bool sameOperand(const MachineOperand& lhs, const MachineOperand& rhs) const {
+    if (lhs.kind != rhs.kind || lhs.valueClass != rhs.valueClass) return false;
+    switch (lhs.kind) {
+      case MachineOperandKind::VirtualRegister:
+        return lhs.virtualRegister == rhs.virtualRegister;
+      case MachineOperandKind::Symbol:
+        return lhs.symbol == rhs.symbol;
+      case MachineOperandKind::StackObject:
+        return lhs.stackObject == rhs.stackObject;
+      case MachineOperandKind::IntegerImmediate:
+        return lhs.integer == rhs.integer;
+      case MachineOperandKind::FloatImmediate:
+        return lhs.bits == rhs.bits;
+      case MachineOperandKind::Invalid:
+        return true;
+    }
+    return false;
+  }
+
+  MemoryReference pairMemoryReference(const MachineAddress& address, std::size_t accessSize) {
+    std::string base;
+    std::int64_t offset = address.offset;
+    if (address.base.kind == MachineOperandKind::StackObject) {
+      const MachineStackObject& object =
+          function_.stackObjects.at(static_cast<std::size_t>(address.base.stackObject));
+      base = "sp";
+      offset += static_cast<std::int64_t>(object.offset);
+    } else if (address.base.kind == MachineOperandKind::Symbol) {
+      emitGlobalAddress("x17", address.base.symbol);
+      base = "x17";
+    } else if (address.base.kind == MachineOperandKind::VirtualRegister) {
+      base = readOperand(address.base, 7);
+    } else {
+      throw std::runtime_error("invalid paired machine memory base");
+    }
+    std::int64_t scaled = offset / static_cast<std::int64_t>(accessSize);
+    if (offset % static_cast<std::int64_t>(accessSize) == 0 && scaled >= -64 && scaled <= 63) {
+      return {"[" + base + ", #" + std::to_string(offset) + "]", false};
+    }
+    emitAddOffset("x17", base, offset);
+    return {"[x17]", false};
+  }
+
+  bool emitLoadStorePair(const MachineInstruction& first,
+                         const MachineInstruction& second) {
+    bool load = false;
+    bool floating = false;
+    bool wide = false;
+    switch (first.opcode) {
+      case MachineOpcode::Load32:
+        load = true;
+        break;
+      case MachineOpcode::Load64:
+        load = wide = true;
+        break;
+      case MachineOpcode::LoadFloat32:
+        load = floating = true;
+        break;
+      case MachineOpcode::LoadFloat64:
+        load = floating = wide = true;
+        break;
+      case MachineOpcode::Store32:
+        break;
+      case MachineOpcode::Store64:
+        wide = true;
+        break;
+      case MachineOpcode::StoreFloat32:
+        floating = true;
+        break;
+      case MachineOpcode::StoreFloat64:
+        floating = wide = true;
+        break;
+      default:
+        return false;
+    }
+    if (second.opcode != first.opcode || !sameOperand(first.address.base, second.address.base)) {
+      return false;
+    }
+    const std::int64_t accessSize = wide ? 8 : 4;
+    if (std::llabs(second.address.offset - first.address.offset) != accessSize) return false;
+
+    const MachineInstruction* low = &first;
+    const MachineInstruction* high = &second;
+    if (first.address.offset > second.address.offset) std::swap(low, high);
+    MachineValueClass cls = floating ? (wide ? MachineValueClass::Fpr64 : MachineValueClass::Fpr32)
+                                     : (wide ? MachineValueClass::Gpr64 : MachineValueClass::Gpr32);
+    std::string lowRegister;
+    std::string highRegister;
+    if (load) {
+      const MachineRegisterLocation& lowLocation = function_.allocation.at(
+          static_cast<std::size_t>(low->definition));
+      const MachineRegisterLocation& highLocation = function_.allocation.at(
+          static_cast<std::size_t>(high->definition));
+      if (lowLocation.spilled || highLocation.spilled) return false;
+      lowRegister = physicalName(low->definition);
+      highRegister = physicalName(high->definition);
+      if (lowRegister == highRegister) return false;
+    } else {
+      lowRegister = readOperand(low->operands.front(), 0);
+      highRegister = readOperand(high->operands.front(), 1);
+    }
+    MemoryReference reference = pairMemoryReference(low->address, static_cast<std::size_t>(accessSize));
+    out_ << "  " << (load ? "ldp " : "stp ") << lowRegister << ", " << highRegister << ", "
+         << reference.text << '\n';
+    if (load) {
+      commitDefinition(low->definition, lowRegister);
+      commitDefinition(high->definition, highRegister);
+    }
+    (void)cls;
+    return true;
   }
 
   MemoryReference spillReference(int virtualRegister) {
@@ -1150,7 +1271,18 @@ class FunctionEmitter {
       out_ << "  mov x29, sp\n";
     }
     emitStackAdjust(true, function_.frameSize);
-    for (std::size_t i = 0; i < function_.usedGprColors.size(); ++i) {
+    std::size_t i = 0;
+    for (; i + 1 < function_.usedGprColors.size(); i += 2) {
+      std::size_t offset = function_.gprSaveOffsets[i];
+      std::string address = "[sp, #" + std::to_string(offset) + "]";
+      if (offset > 504 || offset % 8 != 0) {
+        emitAddOffset("x17", "sp", static_cast<std::int64_t>(offset));
+        address = "[x17]";
+      }
+      out_ << "  stp x" << physicalGpr(function_.usedGprColors[i]) << ", x"
+           << physicalGpr(function_.usedGprColors[i + 1]) << ", " << address << '\n';
+    }
+    for (; i < function_.usedGprColors.size(); ++i) {
       MachineAddress address;
       address.base.kind = MachineOperandKind::StackObject;
       address.base.stackObject = -1;
@@ -1163,7 +1295,18 @@ class FunctionEmitter {
         out_ << "  str x" << physicalGpr(function_.usedGprColors[i]) << ", [x17]\n";
       }
     }
-    for (std::size_t i = 0; i < function_.usedFprColors.size(); ++i) {
+    i = 0;
+    for (; i + 1 < function_.usedFprColors.size(); i += 2) {
+      std::size_t offset = function_.fprSaveOffsets[i];
+      std::string address = "[sp, #" + std::to_string(offset) + "]";
+      if (offset > 504 || offset % 8 != 0) {
+        emitAddOffset("x17", "sp", static_cast<std::int64_t>(offset));
+        address = "[x17]";
+      }
+      out_ << "  stp d" << physicalFpr(function_.usedFprColors[i]) << ", d"
+           << physicalFpr(function_.usedFprColors[i + 1]) << ", " << address << '\n';
+    }
+    for (; i < function_.usedFprColors.size(); ++i) {
       std::size_t offset = function_.fprSaveOffsets[i];
       if (offset <= 32760 && offset % 8 == 0) {
         out_ << "  str d" << physicalFpr(function_.usedFprColors[i]) << ", [sp, #" << offset
@@ -1198,7 +1341,18 @@ class FunctionEmitter {
   }
 
   void emitEpilogue() {
-    for (std::size_t i = function_.usedFprColors.size(); i-- > 0;) {
+    std::size_t i = 0;
+    for (; i + 1 < function_.usedFprColors.size(); i += 2) {
+      std::size_t offset = function_.fprSaveOffsets[i];
+      std::string address = "[sp, #" + std::to_string(offset) + "]";
+      if (offset > 504 || offset % 8 != 0) {
+        emitAddOffset("x17", "sp", static_cast<std::int64_t>(offset));
+        address = "[x17]";
+      }
+      out_ << "  ldp d" << physicalFpr(function_.usedFprColors[i]) << ", d"
+           << physicalFpr(function_.usedFprColors[i + 1]) << ", " << address << '\n';
+    }
+    for (; i < function_.usedFprColors.size(); ++i) {
       std::size_t offset = function_.fprSaveOffsets[i];
       if (offset <= 32760 && offset % 8 == 0) {
         out_ << "  ldr d" << physicalFpr(function_.usedFprColors[i]) << ", [sp, #" << offset
@@ -1208,7 +1362,18 @@ class FunctionEmitter {
         out_ << "  ldr d" << physicalFpr(function_.usedFprColors[i]) << ", [x17]\n";
       }
     }
-    for (std::size_t i = function_.usedGprColors.size(); i-- > 0;) {
+    i = 0;
+    for (; i + 1 < function_.usedGprColors.size(); i += 2) {
+      std::size_t offset = function_.gprSaveOffsets[i];
+      std::string address = "[sp, #" + std::to_string(offset) + "]";
+      if (offset > 504 || offset % 8 != 0) {
+        emitAddOffset("x17", "sp", static_cast<std::int64_t>(offset));
+        address = "[x17]";
+      }
+      out_ << "  ldp x" << physicalGpr(function_.usedGprColors[i]) << ", x"
+           << physicalGpr(function_.usedGprColors[i + 1]) << ", " << address << '\n';
+    }
+    for (; i < function_.usedGprColors.size(); ++i) {
       std::size_t offset = function_.gprSaveOffsets[i];
       if (offset <= 32760 && offset % 8 == 0) {
         out_ << "  ldr x" << physicalGpr(function_.usedGprColors[i]) << ", [sp, #" << offset

@@ -24,6 +24,7 @@ add_executable(compiler
   src/ir.cpp
   src/instruction_selection.cpp
   src/lexer.cpp
+  src/machine_optimizations.cpp
   src/main.cpp
   src/mir_passes.cpp
   src/parser.cpp

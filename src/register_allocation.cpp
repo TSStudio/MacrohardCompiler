@@ -423,41 +423,50 @@ std::size_t nonCoalescedCopyCount(const MachineFunction& function) {
 
 }  // namespace
 
-void allocateAArch64Registers(MachineModule& module) {
-  for (MachineFunction& function : module.functions) {
-    bool hasStackParameter = false;
-    for (const MachineBlock& block : function.blocks) {
-      for (const MachineInstruction& instruction : block.instructions) {
-        if (instruction.opcode == MachineOpcode::ParameterStack) hasStackParameter = true;
-      }
+void allocateAArch64Function(MachineFunction& function, AArch64Target target) {
+  bool hasStackParameter = false;
+  for (const MachineBlock& block : function.blocks) {
+    for (const MachineInstruction& instruction : block.instructions) {
+      if (instruction.opcode == MachineOpcode::ParameterStack) hasStackParameter = true;
     }
-    function.callerSavedAllocation = false;
-    function.allocation.resize(function.virtualRegisters.size());
-    AllocationGraph graph = buildGraph(function);
+  }
+  function.callerSavedAllocation = false;
+  function.allocation.assign(function.virtualRegisters.size(), MachineRegisterLocation{});
+  function.spillOffsets.clear();
+  function.usedGprColors.clear();
+  function.usedFprColors.clear();
+  function.gprSaveOffsets.clear();
+  function.fprSaveOffsets.clear();
+  AllocationGraph graph = buildGraph(function);
+  colorBank(function, graph, true);
+  colorBank(function, graph, false);
+  std::vector<MachineRegisterLocation> calleeAllocation = function.allocation;
+  std::size_t calleeSpills = spillCount(function);
+  double calleeSpillCost = weightedSpillCost(function);
+  std::size_t calleeCopies = nonCoalescedCopyCount(function);
+  if (!hasStackParameter) {
+    function.callerSavedAllocation = true;
+    function.allocation.assign(function.virtualRegisters.size(), MachineRegisterLocation{});
     colorBank(function, graph, true);
     colorBank(function, graph, false);
-    std::vector<MachineRegisterLocation> calleeAllocation = function.allocation;
-    std::size_t calleeSpills = spillCount(function);
-    double calleeSpillCost = weightedSpillCost(function);
-    std::size_t calleeCopies = nonCoalescedCopyCount(function);
-    if (!hasStackParameter) {
-      function.callerSavedAllocation = true;
-      function.allocation.assign(function.virtualRegisters.size(), MachineRegisterLocation{});
-      colorBank(function, graph, true);
-      colorBank(function, graph, false);
-      std::size_t callerSpills = spillCount(function);
-      double callerSpillCost = weightedSpillCost(function);
-      std::size_t callerCopies = nonCoalescedCopyCount(function);
-      bool improvesSpills = callerSpillCost + 0.001 < calleeSpillCost;
-      bool equalSpills = std::abs(callerSpillCost - calleeSpillCost) <= 0.001;
-      if (!improvesSpills &&
-          !(equalSpills && (callerSpills < calleeSpills ||
-                            (callerSpills == calleeSpills && callerCopies <= calleeCopies)))) {
-        function.callerSavedAllocation = false;
-        function.allocation = std::move(calleeAllocation);
-      }
+    std::size_t callerSpills = spillCount(function);
+    double callerSpillCost = weightedSpillCost(function);
+    std::size_t callerCopies = nonCoalescedCopyCount(function);
+    bool improvesSpills = callerSpillCost + 0.001 < calleeSpillCost;
+    bool equalSpills = std::abs(callerSpillCost - calleeSpillCost) <= 0.001;
+    if (!improvesSpills &&
+        !(equalSpills && (callerSpills < calleeSpills ||
+                          (callerSpills == calleeSpills && callerCopies <= calleeCopies)))) {
+      function.callerSavedAllocation = false;
+      function.allocation = std::move(calleeAllocation);
     }
-    layoutFrame(function, module.target);
+  }
+  layoutFrame(function, target);
+}
+
+void allocateAArch64Registers(MachineModule& module) {
+  for (MachineFunction& function : module.functions) {
+    allocateAArch64Function(function, module.target);
   }
 }
 

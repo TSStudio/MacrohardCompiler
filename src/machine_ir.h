@@ -194,6 +194,9 @@ struct MachineModule {
 };
 
 MachineModule selectAArch64Instructions(const CfgModule& cfg, AArch64Target target);
+void optimizeAArch64Machine(MachineModule& module);
+void scheduleAArch64Machine(MachineModule& module);
+void allocateAArch64Function(MachineFunction& function, AArch64Target target);
 void allocateAArch64Registers(MachineModule& module);
 void writeAArch64Assembly(std::ostream& out, const MachineModule& module);
 
