@@ -581,6 +581,92 @@ void removeCoalescedCopies(MachineFunction& function) {
   }
 }
 
+void foldPostAllocationSelectDiamonds(MachineFunction& function) {
+  FlowInfo flow = analyzeFlow(function);
+  for (MachineBlock& block : function.blocks) {
+    MachineTerminator& terminator = block.terminator;
+    if (terminator.kind != MachineTerminatorKind::CompareBranch ||
+        terminator.floatingCompare || terminator.compareOperands.size() != 2 ||
+        terminator.trueTarget == terminator.falseTarget) {
+      continue;
+    }
+    int trueId = terminator.trueTarget;
+    int falseId = terminator.falseTarget;
+    if (trueId < 0 || falseId < 0 ||
+        static_cast<std::size_t>(trueId) >= function.blocks.size() ||
+        static_cast<std::size_t>(falseId) >= function.blocks.size() ||
+        flow.predecessors[static_cast<std::size_t>(trueId)].size() != 1 ||
+        flow.predecessors[static_cast<std::size_t>(falseId)].size() != 1) {
+      continue;
+    }
+    MachineBlock& trueBlock = function.blocks[static_cast<std::size_t>(trueId)];
+    MachineBlock& falseBlock = function.blocks[static_cast<std::size_t>(falseId)];
+    if (trueBlock.instructions.empty() && falseBlock.instructions.empty() &&
+        trueBlock.terminator.kind == MachineTerminatorKind::Return &&
+        falseBlock.terminator.kind == MachineTerminatorKind::Return &&
+        trueBlock.terminator.returnValue.kind != MachineOperandKind::Invalid &&
+        falseBlock.terminator.returnValue.kind != MachineOperandKind::Invalid &&
+        trueBlock.terminator.returnValue.valueClass == MachineValueClass::Gpr32 &&
+        falseBlock.terminator.returnValue.valueClass == MachineValueClass::Gpr32) {
+      const MachineOperand& trueValue = trueBlock.terminator.returnValue;
+      const MachineOperand& falseValue = falseBlock.terminator.returnValue;
+      const MachineOperand* destinationValue =
+          trueValue.kind == MachineOperandKind::VirtualRegister
+              ? &trueValue
+              : (falseValue.kind == MachineOperandKind::VirtualRegister ? &falseValue : nullptr);
+      if (destinationValue) {
+        MachineInstruction select;
+        select.loc = terminator.loc;
+        select.opcode = MachineOpcode::Select32;
+        select.definition = destinationValue->virtualRegister;
+        select.predicate = terminator.predicate;
+        select.operands = {terminator.compareOperands[0], terminator.compareOperands[1],
+                           trueValue, falseValue};
+        block.instructions.push_back(std::move(select));
+        terminator.kind = MachineTerminatorKind::Return;
+        terminator.returnValue = *destinationValue;
+        terminator.trueTarget = -1;
+        terminator.falseTarget = -1;
+        terminator.compareOperands.clear();
+        rebuildMachineSuccessors(block);
+        continue;
+      }
+    }
+    if (trueBlock.instructions.size() != 1 || falseBlock.instructions.size() != 1 ||
+        trueBlock.terminator.kind != MachineTerminatorKind::Branch ||
+        falseBlock.terminator.kind != MachineTerminatorKind::Branch ||
+        trueBlock.terminator.target != falseBlock.terminator.target) {
+      continue;
+    }
+    const MachineInstruction& trueCopy = trueBlock.instructions.front();
+    const MachineInstruction& falseCopy = falseBlock.instructions.front();
+    if (trueCopy.opcode != MachineOpcode::Copy || falseCopy.opcode != MachineOpcode::Copy ||
+        trueCopy.definition < 0 || trueCopy.definition != falseCopy.definition ||
+        trueCopy.operands.size() != 1 || falseCopy.operands.size() != 1 ||
+        function.virtualRegisters[static_cast<std::size_t>(trueCopy.definition)] !=
+            MachineValueClass::Gpr32) {
+      continue;
+    }
+
+    MachineInstruction select;
+    select.loc = terminator.loc;
+    select.opcode = MachineOpcode::Select32;
+    select.definition = trueCopy.definition;
+    select.predicate = terminator.predicate;
+    select.operands = {terminator.compareOperands[0], terminator.compareOperands[1],
+                       trueCopy.operands[0], falseCopy.operands[0]};
+    block.instructions.push_back(std::move(select));
+    terminator.kind = MachineTerminatorKind::Branch;
+    terminator.target = trueBlock.terminator.target;
+    terminator.trueTarget = -1;
+    terminator.falseTarget = -1;
+    terminator.compareOperands.clear();
+    rebuildMachineSuccessors(block);
+    trueBlock.instructions.clear();
+    falseBlock.instructions.clear();
+  }
+}
+
 bool definitionConflictsWithUses(const MachineFunction& function, int definition,
                                  const std::vector<int>& uses) {
   return std::any_of(uses.begin(), uses.end(), [&](int use) {
@@ -949,6 +1035,7 @@ void optimizeAArch64Machine(MachineModule& module) {
 
 void scheduleAArch64Machine(MachineModule& module) {
   for (MachineFunction& function : module.functions) {
+    foldPostAllocationSelectDiamonds(function);
     removeCoalescedCopies(function);
     simplifyMachineControlFlow(function);
     FlowInfo flow = analyzeFlow(function);

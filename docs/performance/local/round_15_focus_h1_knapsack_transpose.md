@@ -12,6 +12,9 @@ Target cases: `h-1-*`, `knapsack_naive-*`, and `transpose0`.
   globals. `lim` is held in a register throughout the timed `h-1` loop.
 - Thread empty machine blocks, remove unreachable blocks and coalesced copies, and omit
   unconditional branches to fallthrough blocks.
+- Propagate nonzero scalar-parameter facts from terminating guards and remove redundant
+  recursive base checks.
+- Fold post-allocation copy/return diamonds to `csel` without introducing new live ranges.
 - Use AArch64 compare immediates, two-instruction signed division by two, and shifted-add
   lowering for `3*x+1`, `5*x+c`, and `9*x+c` multiply-adds.
 - Eliminate load-copy-store-back sequences in Structured MIR.
@@ -24,7 +27,7 @@ Measurements are minima on Apple Silicon. They are useful for regression screeni
 A53 performance model. See `round_15_focus_h1_knapsack_transpose.csv` for the raw comparison.
 
 - `h-1-01`: 9.10s -> 7.44s, 1.223x.
-- `knapsack_naive-1`: 79,636us -> 76,331us, 1.043x over 20 runs.
+- `knapsack_naive-1`: 79,251us -> 60,499us, 1.310x over 30 runs.
 - `transpose0`: 0.22s -> 0.22s. The generated hot loop nevertheless drops one store per copied
   element, and initialization no longer executes a scalar branch for every element.
 

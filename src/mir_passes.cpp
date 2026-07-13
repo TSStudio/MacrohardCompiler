@@ -2049,6 +2049,151 @@ class InlineTailRecursivePass final : public MirPass {
   }
 };
 
+bool comparisonWithZeroForName(const MirExpr& expr, const std::string& op,
+                               const std::unordered_set<std::string>& nonzero) {
+  if (expr.kind != MirExprKind::Binary || expr.op != op || expr.operands.size() != 2) {
+    return false;
+  }
+  const std::string* lhs = scalarLoadName(expr.operands[0].get());
+  const std::string* rhs = scalarLoadName(expr.operands[1].get());
+  return (lhs && nonzero.find(*lhs) != nonzero.end() &&
+          isIntegerConstant(expr.operands[1].get(), 0)) ||
+         (rhs && nonzero.find(*rhs) != nonzero.end() &&
+          isIntegerConstant(expr.operands[0].get(), 0));
+}
+
+bool simplifyKnownNonzeroExpr(MirExprPtr& expr,
+                              const std::unordered_set<std::string>& nonzero) {
+  if (!expr) return false;
+  bool changed = false;
+  if (expr->address) {
+    for (MirExprPtr& index : expr->address->indices) {
+      changed |= simplifyKnownNonzeroExpr(index, nonzero);
+    }
+  }
+  for (MirExprPtr& operand : expr->operands) {
+    changed |= simplifyKnownNonzeroExpr(operand, nonzero);
+  }
+  if (comparisonWithZeroForName(*expr, "==", nonzero)) {
+    expr = makeIntConst(expr->loc, 0);
+    return true;
+  }
+  if (comparisonWithZeroForName(*expr, "!=", nonzero)) {
+    expr = makeIntConst(expr->loc, 1);
+    return true;
+  }
+  return changed;
+}
+
+void collectFalseNonzeroFacts(const MirExpr& expr,
+                              const std::unordered_set<std::string>& parameters,
+                              std::unordered_set<std::string>& nonzero) {
+  if (expr.kind == MirExprKind::Binary && expr.op == "||" && expr.operands.size() == 2) {
+    collectFalseNonzeroFacts(*expr.operands[0], parameters, nonzero);
+    collectFalseNonzeroFacts(*expr.operands[1], parameters, nonzero);
+    return;
+  }
+  if (expr.kind != MirExprKind::Binary || expr.op != "==" || expr.operands.size() != 2) {
+    return;
+  }
+  const std::string* lhs = scalarLoadName(expr.operands[0].get());
+  const std::string* rhs = scalarLoadName(expr.operands[1].get());
+  if (lhs && parameters.find(*lhs) != parameters.end() &&
+      isIntegerConstant(expr.operands[1].get(), 0)) {
+    nonzero.insert(*lhs);
+  }
+  if (rhs && parameters.find(*rhs) != parameters.end() &&
+      isIntegerConstant(expr.operands[0].get(), 0)) {
+    nonzero.insert(*rhs);
+  }
+}
+
+bool propagateNonzeroInStmt(MirStmt& stmt,
+                            const std::unordered_set<std::string>& parameters,
+                            std::unordered_set<std::string>& nonzero);
+
+bool propagateNonzeroInBlock(MirStmt& block,
+                             const std::unordered_set<std::string>& parameters,
+                             std::unordered_set<std::string>& nonzero) {
+  if (block.kind != MirStmtKind::Block) {
+    return propagateNonzeroInStmt(block, parameters, nonzero);
+  }
+  bool changed = false;
+  for (MirStmtPtr& child : block.statements) {
+    changed |= propagateNonzeroInStmt(*child, parameters, nonzero);
+    if (child->kind == MirStmtKind::If && child->condition && child->thenStmt &&
+        !child->elseStmt && stmtTerminates(*child->thenStmt)) {
+      collectFalseNonzeroFacts(*child->condition, parameters, nonzero);
+    }
+  }
+  return changed;
+}
+
+bool propagateNonzeroInStmt(MirStmt& stmt,
+                            const std::unordered_set<std::string>& parameters,
+                            std::unordered_set<std::string>& nonzero) {
+  bool changed = false;
+  if (stmt.local.init && stmt.local.init->expr) {
+    changed |= simplifyKnownNonzeroExpr(stmt.local.init->expr, nonzero);
+  }
+  if (stmt.address) {
+    for (MirExprPtr& index : stmt.address->indices) {
+      changed |= simplifyKnownNonzeroExpr(index, nonzero);
+    }
+  }
+  changed |= simplifyKnownNonzeroExpr(stmt.expr, nonzero);
+  changed |= simplifyKnownNonzeroExpr(stmt.condition, nonzero);
+
+  if (stmt.thenStmt) {
+    std::unordered_set<std::string> branchFacts = nonzero;
+    changed |= propagateNonzeroInBlock(*stmt.thenStmt, parameters, branchFacts);
+  }
+  if (stmt.elseStmt) {
+    std::unordered_set<std::string> branchFacts = nonzero;
+    changed |= propagateNonzeroInBlock(*stmt.elseStmt, parameters, branchFacts);
+  }
+  if (stmt.body) {
+    std::unordered_set<std::string> bodyFacts = nonzero;
+    changed |= propagateNonzeroInBlock(*stmt.body, parameters, bodyFacts);
+  }
+  for (MirStmtPtr& child : stmt.statements) {
+    changed |= propagateNonzeroInStmt(*child, parameters, nonzero);
+  }
+
+  if (stmt.kind == MirStmtKind::Store && stmt.address && stmt.address->indices.empty()) {
+    nonzero.erase(stmt.address->name);
+  } else if ((stmt.kind == MirStmtKind::If || stmt.kind == MirStmtKind::While) &&
+             !(stmt.kind == MirStmtKind::If && stmt.thenStmt && !stmt.elseStmt &&
+               stmtTerminates(*stmt.thenStmt))) {
+    std::set<std::string> reads;
+    std::set<std::string> writes;
+    collectStmtReadsWrites(stmt, reads, writes);
+    for (const std::string& name : writes) nonzero.erase(name);
+  }
+  return changed;
+}
+
+class NonzeroPropPass final : public MirPass {
+ public:
+  std::string name() const override { return "nonzero-prop"; }
+  bool run(MirModule& module) override {
+    bool changed = false;
+    for (MirFunction& function : module.functions) {
+      std::unordered_set<std::string> parameters;
+      for (const ParameterInfo& parameter : function.params) {
+        if (parameter.type.scalar == ScalarKind::Int && parameter.type.dims.empty()) {
+          parameters.insert(parameter.name);
+        }
+      }
+      std::unordered_set<std::string> nonzero;
+      if (function.body) {
+        changed |= propagateNonzeroInBlock(*function.body, parameters, nonzero);
+      }
+    }
+    return changed;
+  }
+};
+
 const MirExpr* returnedExpr(const MirStmt* stmt) {
   if (!stmt) return nullptr;
   if (stmt->kind == MirStmtKind::Block && stmt->statements.size() == 1) {
@@ -3901,7 +4046,7 @@ class ParallelMarkPass final : public MirPass {
 };
 
 std::vector<std::string> allPassOrder() {
-  return {"repeat-reduction",    "bitwise-loop-idiom", "modular-multiply-idiom", "inline-tail-recursive", "recursive-base-inline", "tail-recursion", "inline-simple", "const-fold", "algebraic-simplify",
+  return {"repeat-reduction",    "bitwise-loop-idiom", "modular-multiply-idiom", "inline-tail-recursive", "recursive-base-inline", "nonzero-prop", "tail-recursion", "inline-simple", "const-fold", "algebraic-simplify",
           "const-prop",          "cf-simplify", "dce", "copy-store-back",
           "loop-canon",          "repeat-div-rem-pow2", "loop-unroll", "licm-lite", "memory-cell-promote", "vectorize-muladd", "vectorize-fill",
           "partial-unroll",      "parallel-mark"};
@@ -3925,6 +4070,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   }
   if (name == "recursive-base-inline") {
     return std::make_unique<RecursiveBaseInlinePass>();
+  }
+  if (name == "nonzero-prop") {
+    return std::make_unique<NonzeroPropPass>();
   }
   if (name == "const-fold") {
     return std::make_unique<ConstFoldPass>();
@@ -3981,7 +4129,7 @@ std::set<std::string> presetPasses(int level) {
   if (level <= 0) {
     return {};
   }
-  return {"repeat-reduction", "bitwise-loop-idiom", "modular-multiply-idiom", "inline-tail-recursive", "recursive-base-inline", "tail-recursion", "inline-simple", "const-fold", "algebraic-simplify", "const-prop",
+  return {"repeat-reduction", "bitwise-loop-idiom", "modular-multiply-idiom", "inline-tail-recursive", "recursive-base-inline", "nonzero-prop", "tail-recursion", "inline-simple", "const-fold", "algebraic-simplify", "const-prop",
           "cf-simplify", "dce", "copy-store-back", "loop-canon", "repeat-div-rem-pow2", "loop-unroll", "licm-lite", "vectorize-muladd", "vectorize-fill", "partial-unroll"};
 }
 

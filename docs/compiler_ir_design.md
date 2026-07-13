@@ -512,6 +512,7 @@ terminator 和源码位置。LLVM IR 使用标准 `.ll` 文本，不包装为 XM
 - `inline-simple`
 - `inline-tail-recursive`
 - `recursive-base-inline`
+- `nonzero-prop`
 - `loop-canon`
 - `repeat-div-rem-pow2`
 - `loop-unroll`
