@@ -3450,8 +3450,7 @@ std::set<std::string> presetPasses(int level) {
     return {};
   }
   return {"repeat-reduction", "bitwise-loop-idiom", "modular-multiply-idiom", "recursive-base-inline", "tail-recursion", "inline-simple", "const-fold", "algebraic-simplify", "const-prop",
-          "cf-simplify", "dce", "loop-canon", "repeat-div-rem-pow2", "loop-unroll", "licm-lite", "vectorize-muladd", "vectorize-fill",
-          "parallel-mark"};
+          "cf-simplify", "dce", "loop-canon", "repeat-div-rem-pow2", "loop-unroll", "licm-lite", "vectorize-muladd", "vectorize-fill"};
 }
 
 }  // namespace

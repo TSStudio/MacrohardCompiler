@@ -18,6 +18,11 @@ Set `START_CASE` as well to resume partway through that first pass; later passes
 selected case. Both values are exact pass/case names, for example
 `START_PASS=vectorize-muladd START_CASE=03_sort1`.
 
+Use `scripts/analyze_mir_ablation.sh DETAIL_CSV` to recalculate pass benefits from the minimum
+of each case's repeated runs. This avoids charging one cold first run to every measurement.
+`MIN_BASELINE_SECONDS=0.5` excludes short, startup-dominated cases. The analyzer writes both a
+per-pass summary and per-case ratios; values greater than 1 mean that enabling the pass helped.
+
 Files:
 
 - `official_run_01_baseline.csv`: first saved report, 53 AC and 7 TLE.
