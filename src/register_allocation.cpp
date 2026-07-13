@@ -1,6 +1,7 @@
 #include "machine_ir.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <queue>
@@ -16,6 +17,7 @@ constexpr int kGprColorCount = 9;
 constexpr int kLeafCallerSavedGprColorCount = 10;
 constexpr int kLeafGprColorCount = 20;
 constexpr int kFprColorCount = 8;
+constexpr int kMixedFprColorCount = 16;
 
 bool isGpr(MachineValueClass valueClass) {
   return valueClass == MachineValueClass::Gpr32 || valueClass == MachineValueClass::Gpr64;
@@ -109,6 +111,7 @@ void addInterference(std::vector<std::unordered_set<int>>& graph,
 struct AllocationGraph {
   std::vector<std::unordered_set<int>> interference;
   std::vector<std::unordered_set<int>> preferences;
+  std::vector<bool> liveAcrossCall;
 };
 
 AllocationGraph buildGraph(const MachineFunction& function) {
@@ -154,6 +157,7 @@ AllocationGraph buildGraph(const MachineFunction& function) {
   AllocationGraph result;
   result.interference.resize(registerCount);
   result.preferences.resize(registerCount);
+  result.liveAcrossCall.resize(registerCount, false);
   for (const MachineBlock& block : function.blocks) {
     BitSet live = liveOut[block.id];
     for (int use : terminatorUses(block.terminator)) live.set(use);
@@ -161,6 +165,11 @@ AllocationGraph buildGraph(const MachineFunction& function) {
       const MachineInstruction& instruction = block.instructions[reverse];
       std::vector<int> uses = instructionUses(instruction);
       int definition = instruction.definition;
+      if (instruction.opcode == MachineOpcode::Call) {
+        live.forEach([&](int value) {
+          if (value != definition) result.liveAcrossCall[static_cast<std::size_t>(value)] = true;
+        });
+      }
       int copySource = -1;
       if (instruction.opcode == MachineOpcode::Copy && uses.size() == 1) {
         copySource = uses.front();
@@ -188,7 +197,13 @@ void colorBank(MachineFunction& function, const AllocationGraph& graph, bool gpr
   int registerCount = static_cast<int>(function.virtualRegisters.size());
   int colorCount = gprBank ? (function.callerSavedAllocation ? kLeafGprColorCount
                                                              : kGprColorCount)
-                           : kFprColorCount;
+                           : (function.callerSavedAllocation ? kMixedFprColorCount
+                                                             : kFprColorCount);
+  auto firstAllowedColor = [&](int value) {
+    if (!function.callerSavedAllocation || !graph.liveAcrossCall[value]) return 0;
+    return gprBank ? kLeafCallerSavedGprColorCount : kFprColorCount;
+  };
+  auto allowedColorCount = [&](int value) { return colorCount - firstAllowedColor(value); };
   std::vector<bool> active(registerCount, false);
   std::vector<int> degree(registerCount, 0);
   std::queue<int> lowDegree;
@@ -201,7 +216,7 @@ void colorBank(MachineFunction& function, const AllocationGraph& graph, bool gpr
     ++remaining;
   }
   for (int value = 0; value < registerCount; ++value) {
-    if (active[value] && degree[value] < colorCount) lowDegree.push(value);
+    if (active[value] && degree[value] < allowedColorCount(value)) lowDegree.push(value);
   }
 
   std::vector<int> stack;
@@ -211,7 +226,7 @@ void colorBank(MachineFunction& function, const AllocationGraph& graph, bool gpr
     while (!lowDegree.empty()) {
       int candidate = lowDegree.front();
       lowDegree.pop();
-      if (active[candidate] && degree[candidate] < colorCount) {
+      if (active[candidate] && degree[candidate] < allowedColorCount(candidate)) {
         selected = candidate;
         break;
       }
@@ -234,7 +249,7 @@ void colorBank(MachineFunction& function, const AllocationGraph& graph, bool gpr
     for (int neighbor : graph.interference[selected]) {
       if (!active[neighbor]) continue;
       --degree[neighbor];
-      if (degree[neighbor] == colorCount - 1) lowDegree.push(neighbor);
+      if (degree[neighbor] < allowedColorCount(neighbor)) lowDegree.push(neighbor);
     }
   }
 
@@ -242,6 +257,9 @@ void colorBank(MachineFunction& function, const AllocationGraph& graph, bool gpr
     int value = stack.back();
     stack.pop_back();
     std::vector<bool> unavailable(static_cast<std::size_t>(colorCount), false);
+    for (int candidate = 0; candidate < firstAllowedColor(value); ++candidate) {
+      unavailable[static_cast<std::size_t>(candidate)] = true;
+    }
     for (int neighbor : graph.interference[value]) {
       const MachineRegisterLocation& location = function.allocation[neighbor];
       if (!location.spilled && location.physicalRegister >= 0 &&
@@ -343,6 +361,9 @@ void layoutFrame(MachineFunction& function, AArch64Target target) {
     for (int color : gprColors) {
       if (color >= kLeafCallerSavedGprColorCount) function.usedGprColors.push_back(color);
     }
+    for (int color : fprColors) {
+      if (color >= kFprColorCount) function.usedFprColors.push_back(color);
+    }
   }
   std::sort(function.usedGprColors.begin(), function.usedGprColors.end());
   std::sort(function.usedFprColors.begin(), function.usedFprColors.end());
@@ -366,6 +387,16 @@ std::size_t spillCount(const MachineFunction& function) {
   return static_cast<std::size_t>(std::count_if(
       function.allocation.begin(), function.allocation.end(),
       [](const MachineRegisterLocation& location) { return location.spilled; }));
+}
+
+double weightedSpillCost(const MachineFunction& function) {
+  double cost = 0.0;
+  for (std::size_t value = 0; value < function.allocation.size(); ++value) {
+    if (function.allocation[value].spilled) {
+      cost += std::max(1.0, function.spillWeights[value]);
+    }
+  }
+  return cost;
 }
 
 std::size_t nonCoalescedCopyCount(const MachineFunction& function) {
@@ -394,13 +425,10 @@ std::size_t nonCoalescedCopyCount(const MachineFunction& function) {
 
 void allocateAArch64Registers(MachineModule& module) {
   for (MachineFunction& function : module.functions) {
-    bool leaf = true;
+    bool hasStackParameter = false;
     for (const MachineBlock& block : function.blocks) {
       for (const MachineInstruction& instruction : block.instructions) {
-        if (instruction.opcode == MachineOpcode::Call ||
-            instruction.opcode == MachineOpcode::ParameterStack) {
-          leaf = false;
-        }
+        if (instruction.opcode == MachineOpcode::ParameterStack) hasStackParameter = true;
       }
     }
     function.callerSavedAllocation = false;
@@ -410,16 +438,21 @@ void allocateAArch64Registers(MachineModule& module) {
     colorBank(function, graph, false);
     std::vector<MachineRegisterLocation> calleeAllocation = function.allocation;
     std::size_t calleeSpills = spillCount(function);
+    double calleeSpillCost = weightedSpillCost(function);
     std::size_t calleeCopies = nonCoalescedCopyCount(function);
-    if (leaf) {
+    if (!hasStackParameter) {
       function.callerSavedAllocation = true;
       function.allocation.assign(function.virtualRegisters.size(), MachineRegisterLocation{});
       colorBank(function, graph, true);
       colorBank(function, graph, false);
       std::size_t callerSpills = spillCount(function);
+      double callerSpillCost = weightedSpillCost(function);
       std::size_t callerCopies = nonCoalescedCopyCount(function);
-      if (callerSpills > calleeSpills ||
-          (callerSpills == calleeSpills && callerCopies > calleeCopies)) {
+      bool improvesSpills = callerSpillCost + 0.001 < calleeSpillCost;
+      bool equalSpills = std::abs(callerSpillCost - calleeSpillCost) <= 0.001;
+      if (!improvesSpills &&
+          !(equalSpills && (callerSpills < calleeSpills ||
+                            (callerSpills == calleeSpills && callerCopies <= calleeCopies)))) {
         function.callerSavedAllocation = false;
         function.allocation = std::move(calleeAllocation);
       }

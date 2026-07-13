@@ -446,7 +446,15 @@ class FunctionEmitter {
     for (std::size_t i = 0; i < call.operands.size(); ++i) {
       if (!locations[i].inRegister) continue;
       MachineValueClass cls = call.operands[i].valueClass;
-      std::string source = readOperand(call.operands[i], 0);
+      std::string source =
+          readOperand(call.operands[i], abiScratchIndex(locations[i].index));
+      std::string temporary = abiScratchName(cls, locations[i].index);
+      moveRegister(temporary, source, cls);
+    }
+    for (std::size_t i = 0; i < call.operands.size(); ++i) {
+      if (!locations[i].inRegister) continue;
+      MachineValueClass cls = call.operands[i].valueClass;
+      std::string source = abiScratchName(cls, locations[i].index);
       std::string destination = isGpr(cls) ? gprName(locations[i].index, cls)
                                            : fprName(locations[i].index, cls);
       moveRegister(destination, source, cls);
