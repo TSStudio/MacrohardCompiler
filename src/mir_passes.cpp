@@ -3229,6 +3229,130 @@ class VectorizeFillPass final : public MirPass {
   }
 };
 
+bool partiallyUnrollStmt(MirStmt& stmt);
+
+bool partiallyUnrollChildren(MirStmt& stmt) {
+  bool changed = false;
+  if (stmt.thenStmt) changed |= partiallyUnrollStmt(*stmt.thenStmt);
+  if (stmt.elseStmt) changed |= partiallyUnrollStmt(*stmt.elseStmt);
+  if (stmt.body) changed |= partiallyUnrollStmt(*stmt.body);
+  for (MirStmtPtr& child : stmt.statements) {
+    changed |= partiallyUnrollStmt(*child);
+  }
+  return changed;
+}
+
+bool exprContainsIntegerDivision(const MirExpr* expr) {
+  if (!expr) return false;
+  if (expr->kind == MirExprKind::Binary && expr->op == "/" &&
+      expr->type.scalar == ScalarKind::Int) {
+    return true;
+  }
+  if (expr->address) {
+    for (const MirExprPtr& index : expr->address->indices) {
+      if (exprContainsIntegerDivision(index.get())) return true;
+    }
+  }
+  for (const MirExprPtr& operand : expr->operands) {
+    if (exprContainsIntegerDivision(operand.get())) return true;
+  }
+  return false;
+}
+
+bool stmtContainsIntegerDivision(const MirStmt& stmt) {
+  if (exprContainsIntegerDivision(stmt.expr.get()) ||
+      exprContainsIntegerDivision(stmt.secondaryExpr.get()) ||
+      exprContainsIntegerDivision(stmt.condition.get())) {
+    return true;
+  }
+  if (stmt.local.init && stmt.local.init->expr &&
+      exprContainsIntegerDivision(stmt.local.init->expr.get())) {
+    return true;
+  }
+  if (stmt.thenStmt && stmtContainsIntegerDivision(*stmt.thenStmt)) return true;
+  if (stmt.elseStmt && stmtContainsIntegerDivision(*stmt.elseStmt)) return true;
+  if (stmt.body && stmtContainsIntegerDivision(*stmt.body)) return true;
+  for (const MirStmtPtr& child : stmt.statements) {
+    if (stmtContainsIntegerDivision(*child)) return true;
+  }
+  return false;
+}
+
+bool stmtContainsLoop(const MirStmt& stmt) {
+  if (stmt.kind == MirStmtKind::While) return true;
+  if (stmt.thenStmt && stmtContainsLoop(*stmt.thenStmt)) return true;
+  if (stmt.elseStmt && stmtContainsLoop(*stmt.elseStmt)) return true;
+  if (stmt.body && stmtContainsLoop(*stmt.body)) return true;
+  for (const MirStmtPtr& child : stmt.statements) {
+    if (stmtContainsLoop(*child)) return true;
+  }
+  return false;
+}
+
+MirStmtPtr makePartialUnrollGuard(const MirStmt& loop) {
+  auto inverted = std::make_unique<MirExpr>();
+  inverted->kind = MirExprKind::Unary;
+  inverted->loc = loop.condition->loc;
+  inverted->type = Type::intType();
+  inverted->op = "!";
+  inverted->operands.push_back(cloneMirExpr(*loop.condition));
+
+  auto stop = std::make_unique<MirStmt>();
+  stop->kind = MirStmtKind::Break;
+  stop->loc = loop.loc;
+  auto guard = std::make_unique<MirStmt>();
+  guard->kind = MirStmtKind::If;
+  guard->loc = loop.loc;
+  guard->condition = std::move(inverted);
+  guard->thenStmt = std::move(stop);
+  guard->metadata["partial_unroll_guard"] = "true";
+  return guard;
+}
+
+bool tryPartialUnrollDivisionLoop(MirStmt& stmt) {
+  if (stmtContainsLoop(*stmt.body) || !stmtContainsIntegerDivision(*stmt.body)) return false;
+  MirStmtPtr first = std::move(stmt.body);
+  MirStmtPtr second = cloneMirStmt(*first);
+  first->metadata["partial_unroll_iteration"] = "0";
+  second->metadata["partial_unroll_iteration"] = "1";
+  stmt.body = std::make_unique<MirStmt>();
+  stmt.body->kind = MirStmtKind::Block;
+  stmt.body->loc = stmt.loc;
+  stmt.body->statements.push_back(std::move(first));
+  stmt.body->statements.push_back(makePartialUnrollGuard(stmt));
+  stmt.body->statements.push_back(std::move(second));
+  stmt.metadata["partial_unroll"] = "2-division";
+  return true;
+}
+
+bool partiallyUnrollStmt(MirStmt& stmt) {
+  bool changed = partiallyUnrollChildren(stmt);
+  if (stmt.kind != MirStmtKind::While || !stmt.body ||
+      stmt.body->kind != MirStmtKind::Block || stmt.metadata["canonical"] != "true" ||
+      !stmt.metadata["partial_unroll"].empty() || stmtHasBreakOrContinue(*stmt.body) ||
+      stmtHasCall(*stmt.body) || statementCost(*stmt.body) > 96) {
+    return changed;
+  }
+  const std::string induction = stmt.metadata["induction"];
+  if (induction.empty() || scalarStoreCount(*stmt.body, induction) != 1 || !stmt.condition ||
+      exprHasSideEffects(*stmt.condition)) {
+    return changed;
+  }
+  return tryPartialUnrollDivisionLoop(stmt) || changed;
+}
+
+class PartialUnrollPass final : public MirPass {
+ public:
+  std::string name() const override { return "partial-unroll"; }
+  bool run(MirModule& module) override {
+    bool changed = false;
+    for (MirFunction& function : module.functions) {
+      if (function.body) changed |= partiallyUnrollStmt(*function.body);
+    }
+    return changed;
+  }
+};
+
 struct ParallelAccess {
   const MirAddress* address = nullptr;
   bool write = false;
@@ -3381,7 +3505,7 @@ std::vector<std::string> allPassOrder() {
   return {"repeat-reduction",    "bitwise-loop-idiom", "modular-multiply-idiom", "recursive-base-inline", "tail-recursion", "inline-simple", "const-fold", "algebraic-simplify",
           "const-prop",          "cf-simplify", "dce",
           "loop-canon",          "repeat-div-rem-pow2", "loop-unroll", "licm-lite", "memory-cell-promote", "vectorize-muladd", "vectorize-fill",
-          "parallel-mark"};
+          "partial-unroll",      "parallel-mark"};
 }
 
 std::unique_ptr<MirPass> makePass(const std::string& name) {
@@ -3439,6 +3563,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   if (name == "vectorize-fill") {
     return std::make_unique<VectorizeFillPass>();
   }
+  if (name == "partial-unroll") {
+    return std::make_unique<PartialUnrollPass>();
+  }
   if (name == "parallel-mark") {
     return std::make_unique<ParallelMarkPass>();
   }
@@ -3450,7 +3577,7 @@ std::set<std::string> presetPasses(int level) {
     return {};
   }
   return {"repeat-reduction", "bitwise-loop-idiom", "modular-multiply-idiom", "recursive-base-inline", "tail-recursion", "inline-simple", "const-fold", "algebraic-simplify", "const-prop",
-          "cf-simplify", "dce", "loop-canon", "repeat-div-rem-pow2", "loop-unroll", "licm-lite", "vectorize-muladd", "vectorize-fill"};
+          "cf-simplify", "dce", "loop-canon", "repeat-div-rem-pow2", "loop-unroll", "licm-lite", "vectorize-muladd", "vectorize-fill", "partial-unroll"};
 }
 
 }  // namespace

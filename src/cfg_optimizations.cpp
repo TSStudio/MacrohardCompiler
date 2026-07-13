@@ -602,11 +602,89 @@ bool sameValue(const CfgValue& lhs, const CfgValue& rhs) {
   return lhs.type == rhs.type && lhs.name == rhs.name;
 }
 
+using PointerRoots = std::unordered_map<std::string, std::string>;
+
+PointerRoots computePointerRoots(const CfgFunction& function) {
+  PointerRoots roots;
+  for (const CfgParameter& parameter : function.params) {
+    if (parameter.value.type == "ptr") roots[parameter.value.name] = "external";
+  }
+  for (const CfgInstruction& instruction : function.entryPrologue) {
+    if (instruction.opcode == "alloca" && instruction.resultValue.type == "ptr") {
+      roots[instruction.resultValue.name] = "stack:" + instruction.resultValue.name;
+    }
+  }
+
+  bool changed = true;
+  while (changed) {
+    changed = false;
+    auto rootFor = [&](const CfgValue& value) -> std::string {
+      if (value.type != "ptr") return {};
+      if (!value.name.empty() && value.name.front() == '@') return "global:" + value.name;
+      auto found = roots.find(value.name);
+      return found == roots.end() ? std::string{} : found->second;
+    };
+    for (const auto& block : function.blocks) {
+      for (const CfgPhi& phi : block->phis) {
+        if (phi.result.type != "ptr" || roots.find(phi.result.name) != roots.end()) continue;
+        std::string common;
+        bool known = !phi.incoming.empty();
+        for (const CfgPhiIncoming& incoming : phi.incoming) {
+          std::string root = rootFor(incoming.value);
+          if (root.empty() || (!common.empty() && root != common)) {
+            known = false;
+            break;
+          }
+          common = std::move(root);
+        }
+        if (known && !common.empty()) {
+          roots[phi.result.name] = std::move(common);
+          changed = true;
+        }
+      }
+      for (const CfgInstruction& instruction : block->instructions) {
+        if (instruction.opcode != "getelementptr" || instruction.resultValue.type != "ptr" ||
+            instruction.operands.empty() ||
+            roots.find(instruction.resultValue.name) != roots.end()) {
+          continue;
+        }
+        std::string root = rootFor(instruction.operands.front());
+        if (!root.empty()) {
+          roots[instruction.resultValue.name] = std::move(root);
+          changed = true;
+        }
+      }
+    }
+  }
+  return roots;
+}
+
+std::string pointerRoot(const CfgValue& pointer, const PointerRoots& roots) {
+  if (!pointer.name.empty() && pointer.name.front() == '@') return "global:" + pointer.name;
+  auto found = roots.find(pointer.name);
+  return found == roots.end() ? std::string{} : found->second;
+}
+
+bool pointersMayAlias(const CfgValue& lhs, const CfgValue& rhs, const PointerRoots& roots) {
+  if (lhs.name == rhs.name) return true;
+  std::string lhsRoot = pointerRoot(lhs, roots);
+  std::string rhsRoot = pointerRoot(rhs, roots);
+  if (lhsRoot.empty() || rhsRoot.empty()) return true;
+  if (lhsRoot == rhsRoot) return true;
+  bool lhsStack = lhsRoot.rfind("stack:", 0) == 0;
+  bool rhsStack = rhsRoot.rfind("stack:", 0) == 0;
+  if (lhsStack || rhsStack) return false;
+  bool lhsGlobal = lhsRoot.rfind("global:", 0) == 0;
+  bool rhsGlobal = rhsRoot.rfind("global:", 0) == 0;
+  return !(lhsGlobal && rhsGlobal);
+}
+
 bool runLocalMemoryForwarding(CfgFunction& function) {
   bool changed = false;
+  PointerRoots roots = computePointerRoots(function);
   std::unordered_map<std::string, CfgValue> replacements;
   for (auto& block : function.blocks) {
-    std::unordered_map<std::string, CfgValue> available;
+    std::unordered_map<std::string, std::pair<CfgValue, CfgValue>> available;
     auto& instructions = block->instructions;
     for (auto instruction = instructions.begin(); instruction != instructions.end();) {
       for (CfgValue& operand : instruction->operands) {
@@ -616,30 +694,32 @@ bool runLocalMemoryForwarding(CfgFunction& function) {
       if (instruction->opcode == "load" && instruction->operands.size() == 1) {
         const std::string& pointer = instruction->operands[0].name;
         auto found = available.find(pointer);
-        if (found != available.end() && found->second.type == instruction->resultValue.type) {
-          replacements[instruction->resultValue.name] = found->second;
+        if (found != available.end() &&
+            found->second.second.type == instruction->resultValue.type) {
+          replacements[instruction->resultValue.name] = found->second.second;
           instruction = instructions.erase(instruction);
           changed = true;
           continue;
         }
-        available[pointer] = instruction->resultValue;
+        available[pointer] = {instruction->operands[0], instruction->resultValue};
       } else if (instruction->opcode == "store" && instruction->operands.size() == 2) {
         const CfgValue stored = instruction->operands[0];
-        const std::string pointer = instruction->operands[1].name;
-        auto found = available.find(pointer);
-        if (found != available.end() && sameValue(found->second, stored)) {
+        const CfgValue pointer = instruction->operands[1];
+        auto found = available.find(pointer.name);
+        if (found != available.end() && sameValue(found->second.second, stored)) {
           instruction = instructions.erase(instruction);
           changed = true;
           continue;
         }
         for (auto value = available.begin(); value != available.end();) {
-          if (!sameValue(value->second, stored))
+          if (pointersMayAlias(value->second.first, pointer, roots))
             value = available.erase(value);
           else
             ++value;
         }
-        available[pointer] = stored;
-      } else if (instruction->opcode == "call" || instruction->opcode == "memset" ||
+        available[pointer.name] = {pointer, stored};
+      } else if ((instruction->opcode == "call" && !instruction->pureCall) ||
+                 instruction->opcode == "memset" ||
                  instruction->opcode == "vector_muladd_i32" ||
                  instruction->opcode == "vector_fill2_i32") {
         available.clear();
