@@ -79,7 +79,8 @@ bool isPure(const CfgInstruction& instruction) {
          instruction.opcode != "store" &&
          instruction.opcode != "memset" &&
          instruction.opcode != "vector_muladd_i32" &&
-         instruction.opcode != "vector_fill2_i32";
+         instruction.opcode != "vector_fill2_i32" &&
+         instruction.opcode != "vector_iota_fill_i32";
 }
 
 bool isHoistable(const CfgInstruction& instruction) {
@@ -721,7 +722,8 @@ bool runLocalMemoryForwarding(CfgFunction& function) {
       } else if ((instruction->opcode == "call" && !instruction->pureCall) ||
                  instruction->opcode == "memset" ||
                  instruction->opcode == "vector_muladd_i32" ||
-                 instruction->opcode == "vector_fill2_i32") {
+                 instruction->opcode == "vector_fill2_i32" ||
+                 instruction->opcode == "vector_iota_fill_i32") {
         available.clear();
       }
       ++instruction;
@@ -844,12 +846,20 @@ std::vector<std::unordered_set<std::size_t>> dominanceFrontiers(
   return frontiers;
 }
 
-bool functionHasImpureCall(const CfgFunction& function) {
+bool runtimeCallPreservesScalarGlobals(const std::string& name) {
+  static const std::unordered_set<std::string> runtime = {
+      "getint",          "getch",          "getfloat",       "getarray",
+      "getfarray",       "putint",         "putch",          "putfloat",
+      "putarray",        "putfarray",      "putf",           "_sysy_starttime",
+      "_sysy_stoptime"};
+  return runtime.find(name) != runtime.end();
+}
+
+bool functionHasScalarGlobalClobber(const CfgFunction& function) {
   for (const auto& block : function.blocks) {
     for (const CfgInstruction& instruction : block->instructions) {
-      if (instruction.opcode == "call" || instruction.opcode == "memset" ||
-          instruction.opcode == "vector_muladd_i32" ||
-          instruction.opcode == "vector_fill2_i32") {
+      if (instruction.opcode == "call" &&
+          !runtimeCallPreservesScalarGlobals(instruction.symbol)) {
         return true;
       }
     }
@@ -880,12 +890,12 @@ bool directScalarGlobalUsesOnly(const CfgFunction& function, const std::string& 
       }
     }
   }
-  return storeCount != 0;
+  return loadCount != 0 || storeCount != 0;
 }
 
 bool promoteDirectGlobal(CfgFunction& function, const std::string& symbol,
                          const std::string& valueType) {
-  if (functionHasImpureCall(function)) return false;
+  if (functionHasScalarGlobalClobber(function)) return false;
   std::size_t loadCount = 0;
   std::size_t storeCount = 0;
   std::unordered_set<std::size_t> definitionBlocks;
@@ -965,7 +975,8 @@ bool promoteDirectGlobal(CfgFunction& function, const std::string& symbol,
       });
       target->incoming.push_back({outgoing, blockId});
     }
-    if (function.blocks[blockId]->terminator.kind == CfgTerminatorKind::Return) {
+    if (storeCount != 0 &&
+        function.blocks[blockId]->terminator.kind == CfgTerminatorKind::Return) {
       CfgInstruction flush;
       flush.loc = function.blocks[blockId]->terminator.loc;
       flush.opcode = "store";
@@ -1371,7 +1382,8 @@ void CfgOptimizationPipeline::run(CfgModule& module) {
         for (const CfgInstruction& instruction : block->instructions) {
           if (instruction.opcode == "store" || instruction.opcode == "memset" ||
               instruction.opcode == "vector_muladd_i32" ||
-              instruction.opcode == "vector_fill2_i32") {
+              instruction.opcode == "vector_fill2_i32" ||
+              instruction.opcode == "vector_iota_fill_i32") {
             pure = false;
             break;
           }

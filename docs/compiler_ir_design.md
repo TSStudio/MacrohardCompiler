@@ -508,8 +508,16 @@ terminator 和源码位置。LLVM IR 使用标准 `.ll` 文本，不包装为 XM
 - `const-prop`
 - `cf-simplify`
 - `dce`
+- `copy-store-back`
 - `inline-simple`
+- `inline-tail-recursive`
+- `recursive-base-inline`
 - `loop-canon`
+- `repeat-div-rem-pow2`
 - `loop-unroll`
 - `licm-lite`
+- `memory-cell-promote`
+- `vectorize-muladd`
+- `vectorize-fill`
+- `partial-unroll`
 - `parallel-mark`

@@ -1410,6 +1410,31 @@ void FunctionLowerer::lowerVectorMulAdd(const MirStmt& stmt) {
 }
 
 void FunctionLowerer::lowerVectorFill(const MirStmt& stmt) {
+  auto mode = stmt.metadata.find("mode");
+  if (mode != stmt.metadata.end() && mode->second == "periodic-iota") {
+    if (!stmt.address || !stmt.condition || !stmt.secondaryExpr || !stmt.expr) {
+      throw std::runtime_error("incomplete periodic iota fill MIR statement");
+    }
+    AddressResult destination = lowerAddress(*stmt.address);
+    CfgValue replacement = castTo(lowerExpr(*stmt.condition), "i32", stmt.loc);
+    CfgValue period = castTo(lowerExpr(*stmt.secondaryExpr), "i32", stmt.loc);
+    CfgValue count = castTo(lowerExpr(*stmt.expr), "i32", stmt.loc);
+    CfgValue result = emitValue(
+        "i32", "vector_iota_fill_i32",
+        "call i32 @__macrohard.vector.iota.fill.i32(ptr " + destination.pointer.name +
+            ", i32 " + count.name + ", i32 " + replacement.name + ", i32 " +
+            period.name + ")",
+        stmt.loc);
+    lastInstruction().operands = {destination.pointer, count, replacement, period};
+    auto induction = stmt.metadata.find("induction");
+    if (induction == stmt.metadata.end()) return;
+    const Binding* binding = lookup(induction->second);
+    if (!binding || binding->storage != BindingStorage::ScalarSsa) {
+      throw std::runtime_error("periodic iota fill induction is not an SSA scalar");
+    }
+    writeVariable(binding->variable, *current_, std::move(result));
+    return;
+  }
   if (!stmt.address || !stmt.sourceAddress || !stmt.condition || !stmt.secondaryExpr ||
       !stmt.expr) {
     throw std::runtime_error("incomplete vector fill MIR statement");
@@ -1589,6 +1614,11 @@ std::string formatCfgInstruction(const CfgInstruction& instruction) {
         << ", ptr " << instruction.operands.at(1).name << ", i32 "
         << instruction.operands.at(2).name << ", i32 " << instruction.operands.at(3).name
         << ", i32 " << instruction.operands.at(4).name << ')';
+  } else if (instruction.opcode == "vector_iota_fill_i32") {
+    out << "call i32 @__macrohard.vector.iota.fill.i32(ptr "
+        << instruction.operands.at(0).name << ", i32 " << instruction.operands.at(1).name
+        << ", i32 " << instruction.operands.at(2).name << ", i32 "
+        << instruction.operands.at(3).name << ')';
   } else if (instruction.opcode == "repeat_div_rem_pow2") {
     out << "call i32 @__macrohard.repeat.divrem.pow2(i32 "
         << instruction.operands.at(0).name << ", i32 " << instruction.operands.at(1).name
@@ -1779,12 +1809,14 @@ void writeLlvmIr(std::ostream& out, const CfgModule& module) {
 
   bool usesVectorMulAdd = false;
   bool usesVectorFill = false;
+  bool usesVectorIotaFill = false;
   bool usesRepeatDivRem = false;
   for (const CfgFunction& function : module.functions) {
     for (const auto& block : function.blocks) {
       for (const CfgInstruction& instruction : block->instructions) {
         usesVectorMulAdd |= instruction.opcode == "vector_muladd_i32";
         usesVectorFill |= instruction.opcode == "vector_fill2_i32";
+        usesVectorIotaFill |= instruction.opcode == "vector_iota_fill_i32";
         usesRepeatDivRem |= instruction.opcode == "repeat_div_rem_pow2";
       }
     }
@@ -1827,6 +1859,27 @@ void writeLlvmIr(std::ostream& out, const CfgModule& module) {
            "  %p1 = getelementptr inbounds i32, ptr %dst1, i32 %i\n"
            "  store i32 %value0, ptr %p0\n"
            "  store i32 %value1, ptr %p1\n"
+           "  %next = add i32 %i, 1\n"
+           "  br label %loop\n"
+           "exit:\n"
+           "  ret i32 %i\n"
+           "}\n\n";
+  }
+  if (usesVectorIotaFill) {
+    out << "define internal i32 @__macrohard.vector.iota.fill.i32(ptr %dst, i32 %count, "
+           "i32 %replacement, i32 %period) {\n"
+           "entry:\n"
+           "  br label %loop\n"
+           "loop:\n"
+           "  %i = phi i32 [ 0, %entry ], [ %next, %body ]\n"
+           "  %cond = icmp slt i32 %i, %count\n"
+           "  br i1 %cond, label %body, label %exit\n"
+           "body:\n"
+           "  %rem = srem i32 %i, %period\n"
+           "  %replace = icmp eq i32 %rem, 0\n"
+           "  %value = select i1 %replace, i32 %replacement, i32 %i\n"
+           "  %p = getelementptr inbounds i32, ptr %dst, i32 %i\n"
+           "  store i32 %value, ptr %p\n"
            "  %next = add i32 %i, 1\n"
            "  br label %loop\n"
            "exit:\n"

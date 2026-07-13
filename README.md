@@ -178,10 +178,14 @@ Parser 当前覆盖 SysY2022 初赛公开用例中的主要语法：
 当前语义阶段已覆盖符号表、类型检查、函数调用检查、常量表达式求值、数组维度检查、初始化器检查和 `break`/`continue` 上下文检查。LLVM IR lowering 已覆盖标量 SSA、phi、结构化控制流、短路逻辑、数组寻址、初始化器、隐式数值转换和 SysY runtime 声明。手写 AArch64 后端已覆盖 phi 消除、指令选择、图着色寄存器分配、合并、spill、栈帧和 Linux/Apple 两套目标汇编格式。
 
 MacroIR 已经是独立的内存类模型，并支持结构化 MIR pass pipeline。当前 pass 包括
-`repeat-reduction`、`bitwise-loop-idiom`、`modular-multiply-idiom`、`tail-recursion`、`const-fold`、
-`algebraic-simplify`、`const-prop`、`cf-simplify`、`dce`、`inline-simple`、
-`loop-canon`、`loop-unroll`、`licm-lite` 和 `parallel-mark`。SSA CFG 的 O1 管线包括
+`repeat-reduction`、`bitwise-loop-idiom`、`modular-multiply-idiom`、`inline-tail-recursive`、
+`recursive-base-inline`、`tail-recursion`、`inline-simple`、`const-fold`、
+`algebraic-simplify`、`const-prop`、`cf-simplify`、`dce`、`copy-store-back`、
+`loop-canon`、`repeat-div-rem-pow2`、`loop-unroll`、`licm-lite`、
+`memory-cell-promote`、`vectorize-muladd`、`vectorize-fill`、`partial-unroll` 和
+`parallel-mark`。SSA CFG 的 O1 管线包括
 lattice SCCP、trivial phi 消除、代数化简、局部 CSE、DCE、自然循环与归纳变量分析、
 LICM、常量乘法强度削减、派生归纳变量与指针归纳变量强度削减。AArch64 后端还会把
 有符号常数除法和取模降为移位或 magic-number 高半乘法序列，并执行比较分支融合、
-fallthrough 布局、位测试分支、`madd`/`msub` 选择和叶函数 frame record 省略。
+fallthrough 布局、空块穿透、位测试分支、`madd`/`msub` 选择、NEON 周期 iota fill 和
+叶函数 frame record 省略。

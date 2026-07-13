@@ -628,8 +628,12 @@ class FunctionEmitter {
                                  : static_cast<std::uint64_t>(divisor);
     if ((absolute & (absolute - 1U)) == 0) {
       int shift = exactLog2(absolute);
-      out_ << "  asr w14, " << dividend << ", #31\n";
-      out_ << "  add w14, " << dividend << ", w14, lsr #" << (32 - shift) << '\n';
+      if (shift == 1) {
+        out_ << "  add w14, " << dividend << ", " << dividend << ", lsr #31\n";
+      } else {
+        out_ << "  asr w14, " << dividend << ", #31\n";
+        out_ << "  add w14, " << dividend << ", w14, lsr #" << (32 - shift) << '\n';
+      }
       out_ << "  asr w14, w14, #" << shift << '\n';
       if (divisor < 0) out_ << "  neg w14, w14\n";
       return;
@@ -690,7 +694,11 @@ class FunctionEmitter {
 
   void emitCompare(const MachineInstruction& instruction, bool floating) {
     std::string lhs = readOperand(instruction.operands.at(0), 0);
-    std::string rhs = readOperand(instruction.operands.at(1), 1);
+    const MachineOperand& rhsOperand = instruction.operands.at(1);
+    std::string rhs = !floating && rhsOperand.kind == MachineOperandKind::IntegerImmediate &&
+                              rhsOperand.integer >= 0 && rhsOperand.integer <= 4095
+                          ? "#" + std::to_string(rhsOperand.integer)
+                          : readOperand(rhsOperand, 1);
     out_ << "  " << (floating ? "fcmp " : "cmp ") << lhs << ", " << rhs << '\n';
     std::string destination = definitionRegister(instruction.definition);
     out_ << "  cset " << destination << ", "
@@ -707,7 +715,11 @@ class FunctionEmitter {
       out_ << "  cmp " << condition << ", #0\n";
     } else {
       std::string lhs = readOperand(instruction.operands.at(0), 0);
-      std::string rhs = readOperand(instruction.operands.at(1), 1);
+      const MachineOperand& rhsOperand = instruction.operands.at(1);
+      std::string rhs = rhsOperand.kind == MachineOperandKind::IntegerImmediate &&
+                                rhsOperand.integer >= 0 && rhsOperand.integer <= 4095
+                            ? "#" + std::to_string(rhsOperand.integer)
+                            : readOperand(rhsOperand, 1);
       out_ << "  cmp " << lhs << ", " << rhs << '\n';
     }
     std::string trueValue = readOperand(instruction.operands.at(valueOffset), 1);
@@ -876,6 +888,72 @@ class FunctionEmitter {
     commitDefinition(instruction.definition, destination);
   }
 
+  void emitVectorIotaFill(const MachineInstruction& instruction) {
+    std::string pointer = readOperand(instruction.operands.at(0), 0);
+    std::string count = readOperand(instruction.operands.at(1), 1);
+    std::string replacement = readOperand(instruction.operands.at(2), 2);
+    std::int64_t period = instruction.operands.at(3).integer;
+    if (pointer != "x9") out_ << "  mov x9, " << pointer << '\n';
+    if (count != "w10") out_ << "  mov w10, " << count << '\n';
+    if (replacement != "w11") out_ << "  mov w11, " << replacement << '\n';
+
+    std::string zero = localLabel("iota_zero");
+    std::string tail = localLabel("iota_tail");
+    std::string vectorLoop = localLabel("iota_vector_loop");
+    std::string tailLoop = localLabel("iota_tail_loop");
+    std::string done = localLabel("iota_done");
+    out_ << "  cmp w10, #0\n";
+    out_ << "  b.le " << zero << '\n';
+    out_ << "  mov w12, w10\n";
+    out_ << "  mov w13, wzr\n";
+    out_ << "  cmp w12, #8\n";
+    out_ << "  b.lt " << tail << '\n';
+    out_ << "  movi v16.4s, #0\n";
+    out_ << "  mov w14, #1\n";
+    out_ << "  ins v16.s[1], w14\n";
+    out_ << "  mov w14, #2\n";
+    out_ << "  ins v16.s[2], w14\n";
+    out_ << "  mov w14, #3\n";
+    out_ << "  ins v16.s[3], w14\n";
+    out_ << "  movi v17.4s, #4\n";
+    out_ << "  add v17.4s, v16.4s, v17.4s\n";
+    emitLoadInteger("w14", static_cast<std::uint32_t>(period - 1), false);
+    out_ << "  dup v21.4s, w14\n";
+    out_ << "  dup v22.4s, w11\n";
+    out_ << "  movi v23.4s, #8\n";
+    out_ << vectorLoop << ":\n";
+    out_ << "  and v19.16b, v16.16b, v21.16b\n";
+    out_ << "  and v20.16b, v17.16b, v21.16b\n";
+    out_ << "  cmeq v19.4s, v19.4s, #0\n";
+    out_ << "  cmeq v20.4s, v20.4s, #0\n";
+    out_ << "  bsl v19.16b, v22.16b, v16.16b\n";
+    out_ << "  bsl v20.16b, v22.16b, v17.16b\n";
+    out_ << "  stp q19, q20, [x9], #32\n";
+    out_ << "  add v16.4s, v16.4s, v23.4s\n";
+    out_ << "  add v17.4s, v17.4s, v23.4s\n";
+    out_ << "  add w13, w13, #8\n";
+    out_ << "  sub w12, w12, #8\n";
+    out_ << "  cmp w12, #8\n";
+    out_ << "  b.ge " << vectorLoop << '\n';
+    out_ << tail << ":\n";
+    out_ << "  cbz w12, " << done << '\n';
+    emitLoadInteger("w14", static_cast<std::uint32_t>(period - 1), false);
+    out_ << tailLoop << ":\n";
+    out_ << "  tst w13, w14\n";
+    out_ << "  csel w15, w11, w13, eq\n";
+    out_ << "  str w15, [x9], #4\n";
+    out_ << "  add w13, w13, #1\n";
+    out_ << "  subs w12, w12, #1\n";
+    out_ << "  b.ne " << tailLoop << '\n';
+    out_ << "  b " << done << '\n';
+    out_ << zero << ":\n";
+    out_ << "  mov w13, wzr\n";
+    out_ << done << ":\n";
+    std::string destination = definitionRegister(instruction.definition);
+    moveRegister(destination, "w13", MachineValueClass::Gpr32);
+    commitDefinition(instruction.definition, destination);
+  }
+
   void emitRepeatDivRemPow2(const MachineInstruction& instruction) {
     std::string value = readOperand(instruction.operands.at(0), 0);
     if (value != "w9") out_ << "  mov w9, " << value << '\n';
@@ -970,6 +1048,9 @@ class FunctionEmitter {
       case MachineOpcode::VectorFill2I32:
         emitVectorFill(instruction);
         return;
+      case MachineOpcode::VectorIotaFillI32:
+        emitVectorIotaFill(instruction);
+        return;
       case MachineOpcode::RepeatDivRemPow2:
         emitRepeatDivRemPow2(instruction);
         return;
@@ -995,6 +1076,33 @@ class FunctionEmitter {
       case MachineOpcode::Mul32:
         return emitBinary(instruction, "mul");
       case MachineOpcode::MulAdd32: {
+        const MachineOperand& first = instruction.operands.at(0);
+        const MachineOperand& second = instruction.operands.at(1);
+        const MachineOperand& addendOperand = instruction.operands.at(2);
+        const MachineOperand* multiplier = nullptr;
+        const MachineOperand* variable = nullptr;
+        if (first.kind == MachineOperandKind::IntegerImmediate) {
+          multiplier = &first;
+          variable = &second;
+        } else if (second.kind == MachineOperandKind::IntegerImmediate) {
+          multiplier = &second;
+          variable = &first;
+        }
+        if (multiplier && addendOperand.kind == MachineOperandKind::IntegerImmediate &&
+            (multiplier->integer == 3 || multiplier->integer == 5 ||
+             multiplier->integer == 9) &&
+            addendOperand.integer >= 0 && addendOperand.integer <= 4095) {
+          std::string source = readOperand(*variable, 0);
+          std::string destination = definitionRegister(instruction.definition);
+          out_ << "  add " << destination << ", " << source << ", " << source << ", lsl #"
+               << exactLog2(static_cast<std::uint64_t>(multiplier->integer - 1)) << '\n';
+          if (addendOperand.integer != 0) {
+            out_ << "  add " << destination << ", " << destination << ", #"
+                 << addendOperand.integer << '\n';
+          }
+          commitDefinition(instruction.definition, destination);
+          return;
+        }
         std::string lhs = readOperand(instruction.operands.at(0), 0);
         std::string rhs = readOperand(instruction.operands.at(1), 1);
         std::string addend = readOperand(instruction.operands.at(2), 3);
@@ -1177,7 +1285,9 @@ class FunctionEmitter {
     int fallthrough = blockId + 1;
     switch (terminator.kind) {
       case MachineTerminatorKind::Branch:
-        out_ << "  b " << blockLabel(terminator.target) << '\n';
+        if (terminator.target != fallthrough) {
+          out_ << "  b " << blockLabel(terminator.target) << '\n';
+        }
         return;
       case MachineTerminatorKind::CondBranch: {
         std::string condition = readOperand(terminator.condition, 0);
@@ -1198,7 +1308,12 @@ class FunctionEmitter {
       }
       case MachineTerminatorKind::CompareBranch: {
         std::string lhs = readOperand(terminator.compareOperands.at(0), 0);
-        std::string rhs = readOperand(terminator.compareOperands.at(1), 1);
+        const MachineOperand& rhsOperand = terminator.compareOperands.at(1);
+        std::string rhs = !terminator.floatingCompare &&
+                                  rhsOperand.kind == MachineOperandKind::IntegerImmediate &&
+                                  rhsOperand.integer >= 0 && rhsOperand.integer <= 4095
+                              ? "#" + std::to_string(rhsOperand.integer)
+                              : readOperand(rhsOperand, 1);
         out_ << "  " << (terminator.floatingCompare ? "fcmp " : "cmp ") << lhs << ", "
              << rhs << '\n';
         std::string condition = terminator.floatingCompare

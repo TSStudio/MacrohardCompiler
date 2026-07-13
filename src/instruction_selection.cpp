@@ -521,6 +521,15 @@ class FunctionSelector {
       }
       return;
     }
+    if (instruction.opcode == "vector_iota_fill_i32") {
+      MachineInstruction& selected =
+          append(blockId, MachineOpcode::VectorIotaFillI32, definitionFor(instruction),
+                 instruction.loc);
+      for (const CfgValue& value : instruction.operands) {
+        selected.operands.push_back(operand(value, blockId, true, instruction.loc));
+      }
+      return;
+    }
     if (instruction.opcode == "repeat_div_rem_pow2") {
       MachineInstruction& selected =
           append(blockId, MachineOpcode::RepeatDivRemPow2, definitionFor(instruction),

@@ -17,6 +17,98 @@ bool isGpr(MachineValueClass cls) {
   return cls == MachineValueClass::Gpr32 || cls == MachineValueClass::Gpr64;
 }
 
+void rebuildMachineSuccessors(MachineBlock& block) {
+  block.successors.clear();
+  switch (block.terminator.kind) {
+    case MachineTerminatorKind::Branch:
+      block.successors.push_back(block.terminator.target);
+      return;
+    case MachineTerminatorKind::CondBranch:
+    case MachineTerminatorKind::CompareBranch:
+    case MachineTerminatorKind::TestBitBranch:
+      block.successors.push_back(block.terminator.trueTarget);
+      if (block.terminator.falseTarget != block.terminator.trueTarget) {
+        block.successors.push_back(block.terminator.falseTarget);
+      }
+      return;
+    case MachineTerminatorKind::Return:
+    case MachineTerminatorKind::Unreachable:
+      return;
+  }
+}
+
+void simplifyMachineControlFlow(MachineFunction& function) {
+  auto forwardedTarget = [&](int target) {
+    std::unordered_set<int> visited;
+    while (target >= 0 && static_cast<std::size_t>(target) < function.blocks.size() &&
+           visited.insert(target).second) {
+      const MachineBlock& block = function.blocks[static_cast<std::size_t>(target)];
+      if (!block.instructions.empty() ||
+          block.terminator.kind != MachineTerminatorKind::Branch ||
+          block.terminator.target == target) {
+        break;
+      }
+      target = block.terminator.target;
+    }
+    return target;
+  };
+
+  for (MachineBlock& block : function.blocks) {
+    switch (block.terminator.kind) {
+      case MachineTerminatorKind::Branch:
+        block.terminator.target = forwardedTarget(block.terminator.target);
+        break;
+      case MachineTerminatorKind::CondBranch:
+      case MachineTerminatorKind::CompareBranch:
+      case MachineTerminatorKind::TestBitBranch:
+        block.terminator.trueTarget = forwardedTarget(block.terminator.trueTarget);
+        block.terminator.falseTarget = forwardedTarget(block.terminator.falseTarget);
+        break;
+      case MachineTerminatorKind::Return:
+      case MachineTerminatorKind::Unreachable:
+        break;
+    }
+    rebuildMachineSuccessors(block);
+  }
+
+  std::vector<bool> reachable(function.blocks.size(), false);
+  std::vector<int> work;
+  if (!function.blocks.empty()) work.push_back(0);
+  while (!work.empty()) {
+    int id = work.back();
+    work.pop_back();
+    if (id < 0 || static_cast<std::size_t>(id) >= reachable.size() || reachable[id]) continue;
+    reachable[id] = true;
+    for (int successor : function.blocks[static_cast<std::size_t>(id)].successors) {
+      work.push_back(successor);
+    }
+  }
+
+  std::vector<int> mapping(function.blocks.size(), -1);
+  std::vector<MachineBlock> compact;
+  compact.reserve(function.blocks.size());
+  for (std::size_t old = 0; old < function.blocks.size(); ++old) {
+    if (!reachable[old]) continue;
+    mapping[old] = static_cast<int>(compact.size());
+    compact.push_back(std::move(function.blocks[old]));
+  }
+  for (MachineBlock& block : compact) {
+    block.id = mapping[static_cast<std::size_t>(block.id)];
+    if (block.terminator.kind == MachineTerminatorKind::Branch) {
+      block.terminator.target = mapping[static_cast<std::size_t>(block.terminator.target)];
+    } else if (block.terminator.kind == MachineTerminatorKind::CondBranch ||
+               block.terminator.kind == MachineTerminatorKind::CompareBranch ||
+               block.terminator.kind == MachineTerminatorKind::TestBitBranch) {
+      block.terminator.trueTarget =
+          mapping[static_cast<std::size_t>(block.terminator.trueTarget)];
+      block.terminator.falseTarget =
+          mapping[static_cast<std::size_t>(block.terminator.falseTarget)];
+    }
+    rebuildMachineSuccessors(block);
+  }
+  function.blocks = std::move(compact);
+}
+
 void collectOperand(const MachineOperand& operand, std::vector<int>& uses) {
   if (operand.kind == MachineOperandKind::VirtualRegister) {
     uses.push_back(operand.virtualRegister);
@@ -96,6 +188,7 @@ bool isMemoryBarrier(const MachineInstruction& instruction) {
          instruction.opcode == MachineOpcode::Call ||
          instruction.opcode == MachineOpcode::VectorMulAddI32 ||
          instruction.opcode == MachineOpcode::VectorFill2I32 ||
+         instruction.opcode == MachineOpcode::VectorIotaFillI32 ||
          instruction.opcode == MachineOpcode::RepeatDivRemPow2;
 }
 
@@ -463,6 +556,31 @@ bool sameAllocatedRegister(const MachineFunction& function, int lhs, int rhs) {
          lhsLocation.physicalRegister == rhsLocation.physicalRegister;
 }
 
+void removeCoalescedCopies(MachineFunction& function) {
+  for (MachineBlock& block : function.blocks) {
+    block.instructions.erase(
+        std::remove_if(block.instructions.begin(), block.instructions.end(),
+                       [&](const MachineInstruction& instruction) {
+                         if (instruction.opcode != MachineOpcode::Copy ||
+                             instruction.definition < 0 || instruction.operands.size() != 1 ||
+                             instruction.operands.front().kind !=
+                                 MachineOperandKind::VirtualRegister) {
+                           return false;
+                         }
+                         if (function.virtualRegisters[static_cast<std::size_t>(
+                                 instruction.definition)] !=
+                             function.virtualRegisters[static_cast<std::size_t>(
+                                 instruction.operands.front().virtualRegister)]) {
+                           return false;
+                         }
+                         return sameAllocatedRegister(
+                             function, instruction.definition,
+                             instruction.operands.front().virtualRegister);
+                       }),
+        block.instructions.end());
+  }
+}
+
 bool definitionConflictsWithUses(const MachineFunction& function, int definition,
                                  const std::vector<int>& uses) {
   return std::any_of(uses.begin(), uses.end(), [&](int use) {
@@ -820,6 +938,7 @@ void splitHighPressureLiveThroughValues(MachineFunction& function,
 
 void optimizeAArch64Machine(MachineModule& module) {
   for (MachineFunction& function : module.functions) {
+    simplifyMachineControlFlow(function);
     sinkPureComputations(function);
     FlowInfo flow = analyzeFlow(function);
     std::vector<MachineLoop> loops = findNaturalLoops(function, flow);
@@ -830,6 +949,8 @@ void optimizeAArch64Machine(MachineModule& module) {
 
 void scheduleAArch64Machine(MachineModule& module) {
   for (MachineFunction& function : module.functions) {
+    removeCoalescedCopies(function);
+    simplifyMachineControlFlow(function);
     FlowInfo flow = analyzeFlow(function);
     std::vector<MachineLoop> loops = findNaturalLoops(function, flow);
     if (loops.empty()) continue;

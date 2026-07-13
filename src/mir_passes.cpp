@@ -1791,6 +1791,264 @@ class TailRecursionPass final : public MirPass {
   }
 };
 
+bool validateTailInlineExpr(const MirExpr& expr, const std::string& functionName,
+                            bool directTailPosition, bool& hasSelfCall) {
+  if (expr.kind == MirExprKind::Call) {
+    if (expr.callee != functionName || !directTailPosition) return false;
+    hasSelfCall = true;
+    for (const MirExprPtr& argument : expr.operands) {
+      if (exprHasSideEffects(*argument)) return false;
+    }
+    return true;
+  }
+  if (expr.address) {
+    for (const MirExprPtr& index : expr.address->indices) {
+      if (!validateTailInlineExpr(*index, functionName, false, hasSelfCall)) return false;
+    }
+  }
+  for (const MirExprPtr& operand : expr.operands) {
+    if (!validateTailInlineExpr(*operand, functionName, false, hasSelfCall)) return false;
+  }
+  return true;
+}
+
+bool validateTailInlineStmt(const MirStmt& stmt, const std::string& functionName,
+                            bool& hasSelfCall, std::size_t& statementCount) {
+  if (++statementCount > 40) return false;
+  if (stmt.kind == MirStmtKind::Local || stmt.kind == MirStmtKind::Store ||
+      stmt.kind == MirStmtKind::Eval || stmt.kind == MirStmtKind::While ||
+      stmt.kind == MirStmtKind::Break || stmt.kind == MirStmtKind::Continue ||
+      stmt.kind == MirStmtKind::VectorMulAdd || stmt.kind == MirStmtKind::VectorFill) {
+    return false;
+  }
+  if (stmt.condition &&
+      !validateTailInlineExpr(*stmt.condition, functionName, false, hasSelfCall)) {
+    return false;
+  }
+  if (stmt.kind == MirStmtKind::Return) {
+    return stmt.expr && validateTailInlineExpr(*stmt.expr, functionName, true, hasSelfCall);
+  }
+  if (stmt.thenStmt &&
+      !validateTailInlineStmt(*stmt.thenStmt, functionName, hasSelfCall, statementCount)) {
+    return false;
+  }
+  if (stmt.elseStmt &&
+      !validateTailInlineStmt(*stmt.elseStmt, functionName, hasSelfCall, statementCount)) {
+    return false;
+  }
+  for (const MirStmtPtr& child : stmt.statements) {
+    if (!validateTailInlineStmt(*child, functionName, hasSelfCall, statementCount)) return false;
+  }
+  return true;
+}
+
+void renameTailInlineExpr(MirExpr& expr,
+                          const std::unordered_map<std::string, std::string>& names) {
+  if (expr.address) {
+    auto found = names.find(expr.address->name);
+    if (found != names.end()) expr.address->name = found->second;
+    for (MirExprPtr& index : expr.address->indices) renameTailInlineExpr(*index, names);
+  }
+  for (MirExprPtr& operand : expr.operands) renameTailInlineExpr(*operand, names);
+}
+
+void renameTailInlineStmt(MirStmt& stmt,
+                          const std::unordered_map<std::string, std::string>& names) {
+  if (stmt.address) {
+    auto found = names.find(stmt.address->name);
+    if (found != names.end()) stmt.address->name = found->second;
+    for (MirExprPtr& index : stmt.address->indices) renameTailInlineExpr(*index, names);
+  }
+  if (stmt.expr) renameTailInlineExpr(*stmt.expr, names);
+  if (stmt.condition) renameTailInlineExpr(*stmt.condition, names);
+  if (stmt.thenStmt) renameTailInlineStmt(*stmt.thenStmt, names);
+  if (stmt.elseStmt) renameTailInlineStmt(*stmt.elseStmt, names);
+  if (stmt.body) renameTailInlineStmt(*stmt.body, names);
+  for (MirStmtPtr& child : stmt.statements) renameTailInlineStmt(*child, names);
+}
+
+MirStmtPtr makeInitializedScalarLocal(SourceLocation loc, const std::string& name,
+                                      const Type& type, MirExprPtr value) {
+  auto local = std::make_unique<MirStmt>();
+  local->kind = MirStmtKind::Local;
+  local->loc = loc;
+  local->local.loc = loc;
+  local->local.name = name;
+  local->local.type = type;
+  local->local.init = std::make_unique<MirInit>();
+  local->local.init->kind = MirInitKind::Expr;
+  local->local.init->loc = loc;
+  local->local.init->expr = std::move(value);
+  return local;
+}
+
+void rewriteTailInlineReturns(MirStmtPtr& stmt, const MirFunction& function,
+                              const std::vector<std::string>& parameters,
+                              const std::string& result, std::size_t& temporary) {
+  if (!stmt) return;
+  if (stmt->kind == MirStmtKind::Return && stmt->expr) {
+    SourceLocation loc = stmt->loc;
+    auto block = std::make_unique<MirStmt>();
+    block->kind = MirStmtKind::Block;
+    block->loc = loc;
+    if (stmt->expr->kind == MirExprKind::Call && stmt->expr->callee == function.name) {
+      std::vector<std::string> values;
+      for (std::size_t i = 0; i < parameters.size(); ++i) {
+        std::string name = result + "_next_" + std::to_string(temporary++) + "_" +
+                           std::to_string(i);
+        values.push_back(name);
+        block->statements.push_back(makeInitializedScalarLocal(
+            loc, name, function.params[i].type, std::move(stmt->expr->operands[i])));
+      }
+      for (std::size_t i = 0; i < parameters.size(); ++i) {
+        block->statements.push_back(makeScalarStore(
+            loc, parameters[i], function.params[i].type,
+            makeScalarLoad(loc, values[i], function.params[i].type)));
+      }
+      auto nextIteration = std::make_unique<MirStmt>();
+      nextIteration->kind = MirStmtKind::Continue;
+      nextIteration->loc = loc;
+      block->statements.push_back(std::move(nextIteration));
+    } else {
+      block->statements.push_back(
+          makeScalarStore(loc, result, function.returnType, std::move(stmt->expr)));
+      auto exit = std::make_unique<MirStmt>();
+      exit->kind = MirStmtKind::Break;
+      exit->loc = loc;
+      block->statements.push_back(std::move(exit));
+    }
+    stmt = std::move(block);
+    return;
+  }
+  if (stmt->thenStmt) rewriteTailInlineReturns(stmt->thenStmt, function, parameters, result, temporary);
+  if (stmt->elseStmt) rewriteTailInlineReturns(stmt->elseStmt, function, parameters, result, temporary);
+  for (MirStmtPtr& child : stmt->statements) {
+    rewriteTailInlineReturns(child, function, parameters, result, temporary);
+  }
+}
+
+struct TailInlineCandidate {
+  const MirFunction* function = nullptr;
+};
+
+bool inlineTailCallExpr(
+    MirExprPtr& expr,
+    const std::unordered_map<std::string, TailInlineCandidate>& candidates,
+    std::vector<MirStmtPtr>& prefix, std::size_t& unique, bool conditional = false) {
+  if (!expr) return false;
+  bool nextConditional = conditional || expr->kind == MirExprKind::Select ||
+                         (expr->kind == MirExprKind::Binary &&
+                          (expr->op == "&&" || expr->op == "||"));
+  if (expr->kind != MirExprKind::Call) {
+    if (expr->address) {
+      for (MirExprPtr& index : expr->address->indices) {
+        if (inlineTailCallExpr(index, candidates, prefix, unique, nextConditional)) return true;
+      }
+    }
+    for (MirExprPtr& operand : expr->operands) {
+      if (inlineTailCallExpr(operand, candidates, prefix, unique, nextConditional)) return true;
+    }
+    return false;
+  }
+  auto found = candidates.find(expr->callee);
+  if (conditional || found == candidates.end() ||
+      found->second.function->params.size() != expr->operands.size()) {
+    return false;
+  }
+  for (const MirExprPtr& argument : expr->operands) {
+    if (exprHasSideEffects(*argument)) return false;
+  }
+
+  const MirFunction& function = *found->second.function;
+  SourceLocation loc = expr->loc;
+  std::string stem = "__mc_tail_inline_" + function.name + "_" + std::to_string(unique++);
+  std::string result = stem + "_result";
+  prefix.push_back(makeInitializedScalarLocal(loc, result, function.returnType,
+                                               makeIntConst(loc, 0)));
+  std::unordered_map<std::string, std::string> renamed;
+  std::vector<std::string> parameters;
+  for (std::size_t i = 0; i < function.params.size(); ++i) {
+    std::string name = stem + "_arg_" + std::to_string(i);
+    renamed[function.params[i].name] = name;
+    parameters.push_back(name);
+    prefix.push_back(makeInitializedScalarLocal(
+        loc, name, function.params[i].type, std::move(expr->operands[i])));
+  }
+  MirStmtPtr body = cloneMirStmt(*function.body);
+  renameTailInlineStmt(*body, renamed);
+  std::size_t temporary = 0;
+  rewriteTailInlineReturns(body, function, parameters, result, temporary);
+  auto loop = std::make_unique<MirStmt>();
+  loop->kind = MirStmtKind::While;
+  loop->loc = loc;
+  loop->condition = makeIntConst(loc, 1);
+  loop->body = std::move(body);
+  loop->metadata["tail_call_inline"] = function.name;
+  prefix.push_back(std::move(loop));
+  expr = makeScalarLoad(loc, result, function.returnType);
+  return true;
+}
+
+bool inlineTailCallsInBlock(
+    MirStmt& block, const std::unordered_map<std::string, TailInlineCandidate>& candidates,
+    std::size_t& unique) {
+  if (block.kind != MirStmtKind::Block) return false;
+  bool changed = false;
+  std::vector<MirStmtPtr> next;
+  for (MirStmtPtr& stmt : block.statements) {
+    std::vector<MirStmtPtr> prefix;
+    if (stmt->local.init && stmt->local.init->expr) {
+      changed |= inlineTailCallExpr(stmt->local.init->expr, candidates, prefix, unique);
+    }
+    if (stmt->expr) changed |= inlineTailCallExpr(stmt->expr, candidates, prefix, unique);
+    if (stmt->condition && stmt->kind != MirStmtKind::While) {
+      changed |= inlineTailCallExpr(stmt->condition, candidates, prefix, unique);
+    }
+    for (MirStmtPtr& inserted : prefix) next.push_back(std::move(inserted));
+    if (stmt->thenStmt) changed |= inlineTailCallsInBlock(*stmt->thenStmt, candidates, unique);
+    if (stmt->elseStmt) changed |= inlineTailCallsInBlock(*stmt->elseStmt, candidates, unique);
+    if (stmt->body) changed |= inlineTailCallsInBlock(*stmt->body, candidates, unique);
+    next.push_back(std::move(stmt));
+  }
+  block.statements = std::move(next);
+  return changed;
+}
+
+class InlineTailRecursivePass final : public MirPass {
+ public:
+  std::string name() const override { return "inline-tail-recursive"; }
+  bool run(MirModule& module) override {
+    std::unordered_map<std::string, TailInlineCandidate> candidates;
+    for (const MirFunction& function : module.functions) {
+      bool hasSelfCall = false;
+      std::size_t statementCount = 0;
+      bool hasArrayParameter =
+          std::any_of(function.params.begin(), function.params.end(),
+                      [](const ParameterInfo& parameter) { return parameter.type.isArray(); });
+      if (function.returnType.scalar == ScalarKind::Int && function.returnType.dims.empty() &&
+          !hasArrayParameter && function.body && stmtTerminates(*function.body) &&
+          validateTailInlineStmt(*function.body, function.name, hasSelfCall, statementCount) &&
+          hasSelfCall) {
+        candidates[function.name] = {&function};
+      }
+    }
+    bool changed = false;
+    std::size_t unique = 0;
+    for (MirFunction& function : module.functions) {
+      auto self = candidates.find(function.name);
+      if (self == candidates.end()) {
+        if (function.body) changed |= inlineTailCallsInBlock(*function.body, candidates, unique);
+        continue;
+      }
+      TailInlineCandidate saved = self->second;
+      candidates.erase(self);
+      if (function.body) changed |= inlineTailCallsInBlock(*function.body, candidates, unique);
+      candidates.emplace(function.name, saved);
+    }
+    return changed;
+  }
+};
+
 const MirExpr* returnedExpr(const MirStmt* stmt) {
   if (!stmt) return nullptr;
   if (stmt->kind == MirStmtKind::Block && stmt->statements.size() == 1) {
@@ -2313,7 +2571,7 @@ bool markLoopCanonInBlock(MirStmt& block) {
           break;
         }
         if (candidate->kind != MirStmtKind::Local && candidate->kind != MirStmtKind::Store &&
-            candidate->kind != MirStmtKind::Nop) {
+            candidate->kind != MirStmtKind::Eval && candidate->kind != MirStmtKind::Nop) {
           break;
         }
       }
@@ -2698,6 +2956,66 @@ bool sameVectorExpr(const MirExpr& lhs, const MirExpr& rhs) {
   }
   return true;
 }
+
+bool isScalarLoadOfName(const MirExpr* expr, const std::string& name) {
+  return expr && expr->kind == MirExprKind::Load && expr->address &&
+         expr->address->indices.empty() && expr->address->name == name;
+}
+
+bool eliminateCopyStoreBackInBlock(MirStmt& block) {
+  if (block.kind != MirStmtKind::Block) return false;
+  bool changed = false;
+  for (MirStmtPtr& child : block.statements) {
+    if (child->thenStmt) changed |= eliminateCopyStoreBackInBlock(*child->thenStmt);
+    if (child->elseStmt) changed |= eliminateCopyStoreBackInBlock(*child->elseStmt);
+    if (child->body) changed |= eliminateCopyStoreBackInBlock(*child->body);
+    changed |= eliminateCopyStoreBackInBlock(*child);
+  }
+
+  auto& statements = block.statements;
+  for (std::size_t i = 0; i + 2 < statements.size();) {
+    MirStmt& saved = *statements[i];
+    MirStmt& copied = *statements[i + 1];
+    MirStmt& restored = *statements[i + 2];
+    const MirExpr* savedValue =
+        saved.kind == MirStmtKind::Local && saved.local.init &&
+                saved.local.init->kind == MirInitKind::Expr
+            ? saved.local.init->expr.get()
+            : nullptr;
+    const MirAddress* source =
+        savedValue && savedValue->kind == MirExprKind::Load ? savedValue->address.get() : nullptr;
+    const MirAddress* copiedValue =
+        copied.expr && copied.expr->kind == MirExprKind::Load ? copied.expr->address.get() : nullptr;
+    if (!source || !copiedValue || copied.kind != MirStmtKind::Store || !copied.address ||
+        restored.kind != MirStmtKind::Store || !restored.address ||
+        !isScalarLoadOfName(restored.expr.get(), saved.local.name) ||
+        addressHasSideEffects(*source) || addressHasSideEffects(*copied.address) ||
+        addressHasSideEffects(*restored.address) ||
+        !sameVectorAddress(*source, *copiedValue) ||
+        !sameVectorAddress(*source, *restored.address)) {
+      ++i;
+      continue;
+    }
+
+    copied.expr = makeScalarLoad(copied.expr->loc, saved.local.name, saved.local.type);
+    statements.erase(statements.begin() + static_cast<std::ptrdiff_t>(i + 2));
+    changed = true;
+    i += 2;
+  }
+  return changed;
+}
+
+class CopyStoreBackPass final : public MirPass {
+ public:
+  std::string name() const override { return "copy-store-back"; }
+  bool run(MirModule& module) override {
+    bool changed = false;
+    for (MirFunction& function : module.functions) {
+      if (function.body) changed |= eliminateCopyStoreBackInBlock(*function.body);
+    }
+    return changed;
+  }
+};
 
 struct ScalarAffineExpr {
   std::string base;
@@ -3208,6 +3526,78 @@ bool tryVectorizeFill(MirStmtPtr& loop) {
   return true;
 }
 
+const MirStmt* unwrapSingleStatement(const MirStmt* stmt) {
+  if (!stmt) return nullptr;
+  if (stmt->kind != MirStmtKind::Block) return stmt;
+  return stmt->statements.size() == 1 ? stmt->statements.front().get() : nullptr;
+}
+
+bool matchPeriodicIotaCondition(const MirExpr* condition, const std::string& induction,
+                                std::int64_t& period) {
+  if (!condition || condition->kind != MirExprKind::Binary || condition->op != "==" ||
+      condition->operands.size() != 2 || !isIntegerConstant(condition->operands[1].get(), 0)) {
+    return false;
+  }
+  const MirExpr* remainder = condition->operands[0].get();
+  if (!remainder || remainder->kind != MirExprKind::Binary || remainder->op != "%" ||
+      remainder->operands.size() != 2 || !isLoadOf(remainder->operands[0].get(), induction) ||
+      !isScalarConst(*remainder->operands[1])) {
+    return false;
+  }
+  period = intValue(*remainder->operands[1]);
+  return period >= 2 && period <= 256 && (period & (period - 1)) == 0;
+}
+
+bool tryVectorizePeriodicIotaFill(MirStmtPtr& loop) {
+  if (!loop || loop->kind != MirStmtKind::While || !loop->condition || !loop->body ||
+      loop->body->kind != MirStmtKind::Block || loop->body->statements.size() != 3 ||
+      loop->metadata["canonical"] != "true" || loop->metadata["lower"] != "0" ||
+      loop->metadata["step"] != "1" || loop->metadata["bound_op"] != "<") {
+    return false;
+  }
+  const std::string induction = loop->metadata["induction"];
+  if (induction.empty() || loop->condition->kind != MirExprKind::Binary ||
+      loop->condition->operands.size() != 2 ||
+      !isLoadOf(loop->condition->operands[0].get(), induction) ||
+      exprHasSideEffects(*loop->condition->operands[1])) {
+    return false;
+  }
+  const MirStmt& initial = *loop->body->statements[0];
+  const MirStmt& overrideIf = *loop->body->statements[1];
+  const MirStmt& update = *loop->body->statements[2];
+  const MirStmt* overrideStore =
+      overrideIf.kind == MirStmtKind::If && !overrideIf.elseStmt
+          ? unwrapSingleStatement(overrideIf.thenStmt.get())
+          : nullptr;
+  std::int64_t period = 0;
+  std::string step;
+  if (initial.kind != MirStmtKind::Store || !initial.address ||
+      !isLoadOf(initial.expr.get(), induction) ||
+      !continuousVectorAddress(*initial.address, induction) || !overrideStore ||
+      overrideStore->kind != MirStmtKind::Store || !overrideStore->address ||
+      !sameVectorAddress(*initial.address, *overrideStore->address) ||
+      !overrideStore->expr || !isScalarConst(*overrideStore->expr) ||
+      !matchPeriodicIotaCondition(overrideIf.condition.get(), induction, period) ||
+      update.kind != MirStmtKind::Store ||
+      !isScalarAddressOf(update.address.get(), induction) ||
+      !matchStepExpr(update.expr.get(), induction, step) || step != "1") {
+    return false;
+  }
+
+  MirStmtPtr vector = std::make_unique<MirStmt>();
+  vector->kind = MirStmtKind::VectorFill;
+  vector->loc = loop->loc;
+  vector->address = vectorBaseAddress(*initial.address);
+  vector->condition = cloneMirExpr(*overrideStore->expr);
+  vector->secondaryExpr = makeIntConst(loop->loc, period);
+  vector->expr = cloneMirExpr(*loop->condition->operands[1]);
+  vector->metadata["induction"] = induction;
+  vector->metadata["mode"] = "periodic-iota";
+  vector->metadata["vector_width"] = "8";
+  loop = std::move(vector);
+  return true;
+}
+
 bool vectorizeFillStmt(MirStmtPtr& stmt) {
   if (!stmt) return false;
   bool changed = false;
@@ -3215,6 +3605,7 @@ bool vectorizeFillStmt(MirStmtPtr& stmt) {
   if (stmt->elseStmt) changed |= vectorizeFillStmt(stmt->elseStmt);
   if (stmt->body) changed |= vectorizeFillStmt(stmt->body);
   for (MirStmtPtr& child : stmt->statements) changed |= vectorizeFillStmt(child);
+  changed |= tryVectorizePeriodicIotaFill(stmt);
   changed |= tryVectorizeFill(stmt);
   return changed;
 }
@@ -3510,8 +3901,8 @@ class ParallelMarkPass final : public MirPass {
 };
 
 std::vector<std::string> allPassOrder() {
-  return {"repeat-reduction",    "bitwise-loop-idiom", "modular-multiply-idiom", "recursive-base-inline", "tail-recursion", "inline-simple", "const-fold", "algebraic-simplify",
-          "const-prop",          "cf-simplify", "dce",
+  return {"repeat-reduction",    "bitwise-loop-idiom", "modular-multiply-idiom", "inline-tail-recursive", "recursive-base-inline", "tail-recursion", "inline-simple", "const-fold", "algebraic-simplify",
+          "const-prop",          "cf-simplify", "dce", "copy-store-back",
           "loop-canon",          "repeat-div-rem-pow2", "loop-unroll", "licm-lite", "memory-cell-promote", "vectorize-muladd", "vectorize-fill",
           "partial-unroll",      "parallel-mark"};
 }
@@ -3528,6 +3919,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   }
   if (name == "tail-recursion") {
     return std::make_unique<TailRecursionPass>();
+  }
+  if (name == "inline-tail-recursive") {
+    return std::make_unique<InlineTailRecursivePass>();
   }
   if (name == "recursive-base-inline") {
     return std::make_unique<RecursiveBaseInlinePass>();
@@ -3546,6 +3940,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   }
   if (name == "dce") {
     return std::make_unique<DcePass>();
+  }
+  if (name == "copy-store-back") {
+    return std::make_unique<CopyStoreBackPass>();
   }
   if (name == "inline-simple") {
     return std::make_unique<InlineSimplePass>();
@@ -3584,8 +3981,8 @@ std::set<std::string> presetPasses(int level) {
   if (level <= 0) {
     return {};
   }
-  return {"repeat-reduction", "bitwise-loop-idiom", "modular-multiply-idiom", "recursive-base-inline", "tail-recursion", "inline-simple", "const-fold", "algebraic-simplify", "const-prop",
-          "cf-simplify", "dce", "loop-canon", "repeat-div-rem-pow2", "loop-unroll", "licm-lite", "vectorize-muladd", "vectorize-fill", "partial-unroll"};
+  return {"repeat-reduction", "bitwise-loop-idiom", "modular-multiply-idiom", "inline-tail-recursive", "recursive-base-inline", "tail-recursion", "inline-simple", "const-fold", "algebraic-simplify", "const-prop",
+          "cf-simplify", "dce", "copy-store-back", "loop-canon", "repeat-div-rem-pow2", "loop-unroll", "licm-lite", "vectorize-muladd", "vectorize-fill", "partial-unroll"};
 }
 
 }  // namespace
