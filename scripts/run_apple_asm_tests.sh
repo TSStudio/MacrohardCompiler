@@ -11,6 +11,7 @@ test_suites=${TEST_SUITES:-"functional h_functional performance"}
 compiler_opt_level=${COMPILER_OPT_LEVEL:-0}
 run_jobs=${RUN_JOBS:-1}
 result_root="$root_dir/build/asm-tests/compiler-O$compiler_opt_level"
+test_report_csv=${TEST_REPORT_CSV:-"$result_root/report.csv"}
 
 case "$run_jobs" in
   ''|*[!0-9]*|0)
@@ -65,6 +66,7 @@ run_case() {
     stderr_file="$output_dir/$name.stderr"
     actual="$output_dir/$name.actual"
     diff_file="$output_dir/$name.diff"
+    time_file="$output_dir/$name.time"
     input=${source%.sy}.in
     status_file="$status_dir/$current.status"
 
@@ -82,10 +84,12 @@ run_case() {
     fi
 
     if [[ -f "$input" ]]; then
-      perl -e '$seconds = shift; alarm $seconds; exec @ARGV' "$timeout_seconds" \
+      /usr/bin/time -p -o "$time_file" \
+        perl -e '$seconds = shift; alarm $seconds; exec @ARGV' "$timeout_seconds" \
         "$executable" <"$input" >"$stdout_file" 2>>"$stderr_file"
     else
-      perl -e '$seconds = shift; alarm $seconds; exec @ARGV' "$timeout_seconds" \
+      /usr/bin/time -p -o "$time_file" \
+        perl -e '$seconds = shift; alarm $seconds; exec @ARGV' "$timeout_seconds" \
         "$executable" </dev/null >"$stdout_file" 2>>"$stderr_file"
     fi
     return_code=$?
@@ -145,9 +149,48 @@ if [[ $total -lt $case_total ]]; then
   total=$case_total
 fi
 
+mkdir -p "$(dirname "$test_report_csv")"
+printf 'case,status,run_seconds,wall_seconds,measurement,output_match\n' >"$test_report_csv"
+while IFS=$'\t' read -r index suite expected; do
+  source=${expected%.out}.sy
+  relative=${source#"$root_dir/cases/"}
+  stem=${relative%.sy}
+  case_dir=$(dirname "$stem")
+  name=$(basename "$stem")
+  output_dir="$result_root/$case_dir"
+  status_file="$status_dir/$index.status"
+  stderr_file="$output_dir/$name.stderr"
+  time_file="$output_dir/$name.time"
+  status=missing
+  [[ -f "$status_file" ]] && status=$(<"$status_file")
+  wall_seconds=0
+  if [[ -f "$time_file" ]]; then
+    wall_seconds=$(awk '$1 == "real" { print $2 }' "$time_file")
+  fi
+  run_seconds=""
+  if [[ -f "$stderr_file" ]]; then
+    run_seconds=$(perl -ne '
+      if (/:\s*(\d+)H-(\d+)M-(\d+)S-(\d+)us/) {
+        $last = $1 * 3600 + $2 * 60 + $3 + $4 / 1000000;
+      }
+      END { printf "%.6f", $last if defined $last }
+    ' "$stderr_file")
+  fi
+  measurement=program_timer
+  if [[ -z "$run_seconds" ]]; then
+    run_seconds=$wall_seconds
+    measurement=wall
+  fi
+  output_match=false
+  if [[ "$status" == passed || "$status" == normalized ]]; then output_match=true; fi
+  printf '%s,%s,%s,%s,%s,%s\n' "$stem" "$status" "$run_seconds" "$wall_seconds" \
+    "$measurement" "$output_match" >>"$test_report_csv"
+done <"$manifest"
+
 echo
 echo "total=$total passed=$passed failed=$failed timeout=$timed_out normalized=$normalized"
 echo "compiler_opt_level=O$compiler_opt_level"
 echo "results=$result_root"
+echo "report=$test_report_csv"
 
 [[ $failed -eq 0 && $timed_out -eq 0 ]]

@@ -1,0 +1,5 @@
+case,baseline_min_seconds,current_min_seconds,local_speedup,decision,a53_evidence
+shuffle1,0.71,0.72,0.986,keep,"M5 neutral; removes per-element calls and repeated global base/scalar loads without hot-loop spills"
+transpose0,0.23,0.16,1.438,keep,"clamps monotonic inner bound and folds indexed addressing"
+transpose1,0.30,0.21,1.429,keep,"clamps monotonic inner bound and folds indexed addressing"
+transpose2,0.55,0.26,2.115,keep,"clamps monotonic inner bound and folds indexed addressing"

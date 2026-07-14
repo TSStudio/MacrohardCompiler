@@ -386,6 +386,9 @@ class FunctionEmitter {
 
   bool emitLoadStorePair(const MachineInstruction& first,
                          const MachineInstruction& second) {
+    if (first.predicate == "indexed-sxtw" || second.predicate == "indexed-sxtw") {
+      return false;
+    }
     bool load = false;
     bool floating = false;
     bool wide = false;
@@ -736,7 +739,17 @@ class FunctionEmitter {
                      bool wide) {
     MachineValueClass cls = floating ? (wide ? MachineValueClass::Fpr64 : MachineValueClass::Fpr32)
                                      : (wide ? MachineValueClass::Gpr64 : MachineValueClass::Gpr32);
-    MemoryReference reference = memoryReference(instruction.address, wide ? 8 : 4);
+    MemoryReference reference;
+    if (instruction.predicate == "indexed-sxtw") {
+      std::string base = readOperand(instruction.address.base, 7);
+      const MachineOperand& indexOperand = instruction.operands.at(load ? 0 : 1);
+      std::string index = readOperand(indexOperand, 6);
+      reference = {"[" + base + ", " + index + ", sxtw #" +
+                       std::to_string(instruction.immediate) + "]",
+                   false};
+    } else {
+      reference = memoryReference(instruction.address, wide ? 8 : 4);
+    }
     std::string mnemonic = reference.unscaled ? (load ? "ldur" : "stur")
                                               : (load ? "ldr" : "str");
     if (load) {

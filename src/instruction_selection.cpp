@@ -84,6 +84,8 @@ std::uint64_t edgeKey(int predecessor, int successor) {
 struct AddressAlias {
   MachineOperand base;
   std::int64_t offset = 0;
+  MachineOperand index;
+  int indexShift = -1;
 };
 
 class FunctionSelector {
@@ -185,6 +187,30 @@ class FunctionSelector {
 
   MachineOperand materializeAddress(const AddressAlias& address, int blockId,
                                     SourceLocation loc) {
+    if (address.index.kind != MachineOperandKind::Invalid) {
+      MachineOperand base = materializeAddress({address.base, 0, {}, -1}, blockId, loc);
+      int extended = newVirtual(MachineValueClass::Gpr64);
+      MachineInstruction& extend =
+          append(blockId, MachineOpcode::SignExtend32To64, extended, loc);
+      extend.operands = {address.index};
+      noteUse(address.index);
+      MachineOperand extendedOperand;
+      extendedOperand.kind = MachineOperandKind::VirtualRegister;
+      extendedOperand.valueClass = MachineValueClass::Gpr64;
+      extendedOperand.virtualRegister = extended;
+      int next = newVirtual(MachineValueClass::Gpr64);
+      MachineInstruction& add = append(blockId, MachineOpcode::AddShift64, next, loc);
+      add.operands = {base, extendedOperand};
+      add.immediate = address.indexShift;
+      noteUse(base);
+      noteUse(extendedOperand);
+      MachineOperand result;
+      result.kind = MachineOperandKind::VirtualRegister;
+      result.valueClass = MachineValueClass::Gpr64;
+      result.virtualRegister = next;
+      if (address.offset == 0) return result;
+      return materializeAddress({result, address.offset, {}, -1}, blockId, loc);
+    }
     if (address.base.kind == MachineOperandKind::VirtualRegister && address.offset == 0) {
       noteUse(address.base);
       return address.base;
@@ -218,7 +244,7 @@ class FunctionSelector {
   AddressAlias addressOf(const CfgValue& value) {
     auto found = addresses_.find(value.name);
     if (found != addresses_.end()) return found->second;
-    return {rawOperand(value), 0};
+    return {rawOperand(value), 0, {}, -1};
   }
 
   MachineOperand operand(const CfgValue& value, int blockId, bool materializePointer = true,
@@ -268,7 +294,7 @@ class FunctionSelector {
       base.kind = MachineOperandKind::StackObject;
       base.valueClass = MachineValueClass::Gpr64;
       base.stackObject = id;
-      addresses_[instruction.resultValue.name] = {base, 0};
+      addresses_[instruction.resultValue.name] = {base, 0, {}, -1};
     }
   }
 
@@ -293,7 +319,7 @@ class FunctionSelector {
       operand.kind = MachineOperandKind::VirtualRegister;
       operand.valueClass = MachineValueClass::Gpr64;
       operand.virtualRegister = destination;
-      addresses_[symbol] = {operand, 0};
+      addresses_[symbol] = {operand, 0, {}, -1};
     }
   }
 
@@ -354,8 +380,32 @@ class FunctionSelector {
   void selectGep(const CfgInstruction& instruction, int blockId) {
     AddressAlias base = addressOf(instruction.operands.front());
     std::vector<std::int64_t> strides = gepStrides(instruction);
-    std::int64_t constantOffset = base.offset;
-    MachineOperand current = base.base;
+    std::int64_t foldedOffset = base.offset;
+    std::size_t dynamicCount = 0;
+    std::size_t dynamicPosition = 0;
+    for (std::size_t i = 1; i < instruction.operands.size(); ++i) {
+      if (isIntegerConstant(instruction.operands[i])) {
+        foldedOffset += integerConstant(instruction.operands[i]) * strides[i - 1];
+      } else {
+        ++dynamicCount;
+        dynamicPosition = i;
+      }
+    }
+    if (base.index.kind == MachineOperandKind::Invalid && dynamicCount == 1 &&
+        foldedOffset == 0 && strides[dynamicPosition - 1] == 4) {
+      MachineOperand index = rawOperand(instruction.operands[dynamicPosition]);
+      addresses_[instruction.resultValue.name] = {base.base, 0, index, 2};
+      return;
+    }
+
+    MachineOperand startingBase = base.base;
+    std::int64_t startingOffset = base.offset;
+    if (base.index.kind != MachineOperandKind::Invalid) {
+      startingBase = materializeAddress(base, blockId, instruction.loc);
+      startingOffset = 0;
+    }
+    std::int64_t constantOffset = startingOffset;
+    MachineOperand current = startingBase;
     bool hasDynamic = false;
 
     for (std::size_t i = 1; i < instruction.operands.size(); ++i) {
@@ -366,7 +416,7 @@ class FunctionSelector {
         continue;
       }
       if (!hasDynamic) {
-        current = materializeAddress({current, 0}, blockId, instruction.loc);
+        current = materializeAddress({current, 0, {}, -1}, blockId, instruction.loc);
         hasDynamic = true;
       }
       MachineOperand index32 = operand(index, blockId, true, instruction.loc);
@@ -401,7 +451,7 @@ class FunctionSelector {
       current.valueClass = MachineValueClass::Gpr64;
       current.virtualRegister = next;
     }
-    addresses_[instruction.resultValue.name] = {current, constantOffset};
+    addresses_[instruction.resultValue.name] = {current, constantOffset, {}, -1};
   }
 
   int definitionFor(const CfgInstruction& instruction) {
@@ -457,8 +507,16 @@ class FunctionSelector {
         append(blockId, opcode, store ? -1 : definitionFor(instruction), instruction.loc);
     selected.address = {address.base, address.offset};
     noteUse(address.base);
-    if (store) selected.operands.push_back(operand(instruction.operands.front(), blockId, true,
-                                                   instruction.loc));
+    if (store) {
+      selected.operands.push_back(operand(instruction.operands.front(), blockId, true,
+                                          instruction.loc));
+    }
+    if (address.index.kind != MachineOperandKind::Invalid) {
+      selected.predicate = "indexed-sxtw";
+      selected.immediate = address.indexShift;
+      selected.operands.push_back(address.index);
+      noteUse(address.index);
+    }
   }
 
   void selectCall(const CfgInstruction& instruction, int blockId) {
@@ -504,39 +562,47 @@ class FunctionSelector {
       return;
     }
     if (instruction.opcode == "vector_muladd_i32") {
+      std::vector<MachineOperand> operands;
+      for (const CfgValue& value : instruction.operands) {
+        operands.push_back(operand(value, blockId, true, instruction.loc));
+      }
       MachineInstruction& selected =
           append(blockId, MachineOpcode::VectorMulAddI32, definitionFor(instruction),
                  instruction.loc);
-      for (const CfgValue& value : instruction.operands) {
-        selected.operands.push_back(operand(value, blockId, true, instruction.loc));
-      }
+      selected.operands = std::move(operands);
       return;
     }
     if (instruction.opcode == "vector_fill2_i32") {
+      std::vector<MachineOperand> operands;
+      for (const CfgValue& value : instruction.operands) {
+        operands.push_back(operand(value, blockId, true, instruction.loc));
+      }
       MachineInstruction& selected =
           append(blockId, MachineOpcode::VectorFill2I32, definitionFor(instruction),
                  instruction.loc);
-      for (const CfgValue& value : instruction.operands) {
-        selected.operands.push_back(operand(value, blockId, true, instruction.loc));
-      }
+      selected.operands = std::move(operands);
       return;
     }
     if (instruction.opcode == "vector_iota_fill_i32") {
+      std::vector<MachineOperand> operands;
+      for (const CfgValue& value : instruction.operands) {
+        operands.push_back(operand(value, blockId, true, instruction.loc));
+      }
       MachineInstruction& selected =
           append(blockId, MachineOpcode::VectorIotaFillI32, definitionFor(instruction),
                  instruction.loc);
-      for (const CfgValue& value : instruction.operands) {
-        selected.operands.push_back(operand(value, blockId, true, instruction.loc));
-      }
+      selected.operands = std::move(operands);
       return;
     }
     if (instruction.opcode == "repeat_div_rem_pow2") {
+      std::vector<MachineOperand> operands;
+      for (const CfgValue& value : instruction.operands) {
+        operands.push_back(operand(value, blockId, true, instruction.loc));
+      }
       MachineInstruction& selected =
           append(blockId, MachineOpcode::RepeatDivRemPow2, definitionFor(instruction),
                  instruction.loc);
-      for (const CfgValue& value : instruction.operands) {
-        selected.operands.push_back(operand(value, blockId, true, instruction.loc));
-      }
+      selected.operands = std::move(operands);
       selected.immediate = instruction.immediate;
       return;
     }

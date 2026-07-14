@@ -150,7 +150,8 @@ compiler testcase.sy -S -o testcase.s -O1
 - `runtime/`：仅供本地回归测试链接的 SysY runtime 兼容实现。
 - `scripts/run_llvm_ir_tests.sh`：验证 LLVM IR 并比较公开 `.in/.out`。
 - `scripts/run_apple_asm_tests.sh`：汇编、链接并运行手写 Apple AArch64 `.s`。
-- `scripts/run_full_tests.sh`：按 O0 功能、O1 性能的标准组合运行全量回归。
+- `scripts/run_full_tests.sh`：按 O0 功能、O1 性能的标准组合运行全量回归，并更新
+  `docs/performance/local/latest_full_test.csv`；可用 `FULL_TEST_REPORT` 改写报告路径。
 
 ## 第三方代码
 
@@ -181,11 +182,12 @@ MacroIR 已经是独立的内存类模型，并支持结构化 MIR pass pipeline
 `repeat-reduction`、`bitwise-loop-idiom`、`modular-multiply-idiom`、`inline-tail-recursive`、
 `recursive-base-inline`、`nonzero-prop`、`tail-recursion`、`inline-simple`、`const-fold`、
 `algebraic-simplify`、`const-prop`、`cf-simplify`、`dce`、`copy-store-back`、
-`loop-canon`、`repeat-div-rem-pow2`、`loop-unroll`、`licm-lite`、
+`loop-canon`、`loop-guard-clamp`、`repeat-div-rem-pow2`、`loop-unroll`、`licm-lite`、
 `memory-cell-promote`、`vectorize-muladd`、`vectorize-fill`、`partial-unroll` 和
 `parallel-mark`。SSA CFG 的 O1 管线包括
-lattice SCCP、trivial phi 消除、代数化简、局部 CSE、DCE、自然循环与归纳变量分析、
+lattice SCCP、trivial phi 消除、循环热调用点的受限叶函数内联、代数化简、局部 CSE、
+DCE、自然循环与归纳变量分析、
 LICM、常量乘法强度削减、派生归纳变量与指针归纳变量强度削减。AArch64 后端还会把
 有符号常数除法和取模降为移位或 magic-number 高半乘法序列，并执行比较分支融合、
-fallthrough 布局、空块穿透、位测试分支、`madd`/`msub` 选择、NEON 周期 iota fill 和
-叶函数 frame record 省略。
+fallthrough 布局、空块穿透、位测试分支、`madd`/`msub` 选择、寄存器偏移访存、
+NEON 周期 iota fill 和叶函数 frame record 省略。

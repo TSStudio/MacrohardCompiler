@@ -205,6 +205,7 @@ bool sameOperand(const MachineOperand& lhs, const MachineOperand& rhs) {
 bool areAdjacentMemoryOperations(const MachineInstruction& lhs,
                                  const MachineInstruction& rhs) {
   if (lhs.opcode != rhs.opcode || (!isLoad(lhs) && !isStore(lhs)) ||
+      lhs.predicate == "indexed-sxtw" || rhs.predicate == "indexed-sxtw" ||
       !sameOperand(lhs.address.base, rhs.address.base)) {
     return false;
   }
