@@ -493,7 +493,8 @@ terminator 和源码位置。LLVM IR 使用标准 `.ll` 文本，不包装为 XM
 1. `--parse`：lexer、parser、AST XML。（已实现）
 2. `--check`：符号表、类型检查、常量表达式、内置运行时函数。（已实现）
 3. `--emit-mir`：语义 AST 到 in-memory Structured MacroIR，再输出 XML。（已实现）
-4. Structured MacroIR pass pipeline：`-O0/-O1`、`--mir-opt`、`--mir-disable`。（已实现）
+4. Structured MacroIR pass pipeline：`-O0/-O1`、`--mir-opt`、`--mir-disable`、允许重复
+   invocation 的 `--mir-pipeline`。（已实现）
 5. CFG + SSA：基本块、terminator、sealed-block phi 构造和 CFG verifier。（已实现）
 6. LLVM IR lowering：数值运算、短路逻辑、数组、初始化器和 runtime ABI。（已实现）
 7. 自动并行化分析：循环候选标注已实现；完整依赖、reduction、private/shared 分类待深化。

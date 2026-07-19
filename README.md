@@ -59,7 +59,14 @@ build/compiler --emit-mir input.sy -O1 -o input.mir.xml
 ```sh
 build/compiler --emit-mir input.sy -O1 --mir-disable=licm-lite -o input.mir.xml
 build/compiler --emit-mir input.sy -O0 --mir-opt=const-fold,dce -o input.mir.xml
+build/compiler --emit-mir input.sy -O0 \
+  --mir-pipeline=const-fold,const-prop,const-fold,dce -o input.mir.xml
+build/compiler --list-mir-pipeline -O1
 ```
+
+`--mir-pipeline` 精确指定执行序列，允许同一个 pass 出现多次；`--mir-disable`
+会删除该 pass 的所有 invocation。O1 默认管线也会在关键变换阶段之间重复标量清理、
+LICM 和循环规范化。
 
 输出 SSA CFG 调试 XML：
 

@@ -3150,6 +3150,23 @@ MirStmt* lastStmtInBody(MirStmt* body) {
 
 bool markLoopCanonInBlock(MirStmt& block);
 
+bool clearLoopAnalysisMetadata(MirStmt& stmt) {
+  bool changed = false;
+  if (stmt.kind == MirStmtKind::While) {
+    static const char* keys[] = {"canonical",          "induction",       "lower",
+                                 "bound_op",           "upper",           "step",
+                                 "parallel_candidate", "parallel_reason"};
+    for (const char* key : keys) changed |= stmt.metadata.erase(key) != 0;
+  }
+  if (stmt.thenStmt) changed |= clearLoopAnalysisMetadata(*stmt.thenStmt);
+  if (stmt.elseStmt) changed |= clearLoopAnalysisMetadata(*stmt.elseStmt);
+  if (stmt.body) changed |= clearLoopAnalysisMetadata(*stmt.body);
+  for (MirStmtPtr& child : stmt.statements) {
+    changed |= clearLoopAnalysisMetadata(*child);
+  }
+  return changed;
+}
+
 bool tryMarkLoopCanon(MirStmt& stmt, MirStmt* previous) {
   std::string iv;
   const MirExpr* lower = nullptr;
@@ -3230,6 +3247,7 @@ class LoopCanonPass final : public MirPass {
     bool changed = false;
     for (MirFunction& fn : module.functions) {
       if (fn.body) {
+        changed |= clearLoopAnalysisMetadata(*fn.body);
         changed |= markLoopCanonInBlock(*fn.body);
       }
     }
@@ -4666,11 +4684,50 @@ class ParallelMarkPass final : public MirPass {
   }
 };
 
-std::vector<std::string> allPassOrder() {
-  return {"memoize-pure-recursion", "repeat-reduction",    "bitwise-loop-idiom", "modular-multiply-idiom", "inline-tail-recursive", "recursive-base-inline", "nonzero-prop", "tail-recursion", "inline-simple", "const-fold", "algebraic-simplify",
-          "const-prop",          "cf-simplify", "dce", "copy-store-back",
-          "loop-canon",          "loop-guard-clamp", "repeat-div-rem-pow2", "loop-unroll", "licm-lite", "memory-cell-promote", "vectorize-muladd", "vectorize-fill",
-          "partial-unroll",      "parallel-mark"};
+std::vector<std::string> passRegistry() {
+  return {"memoize-pure-recursion", "repeat-reduction",    "bitwise-loop-idiom",
+          "modular-multiply-idiom", "inline-tail-recursive", "recursive-base-inline",
+          "nonzero-prop",           "tail-recursion",       "inline-simple",
+          "const-fold",             "algebraic-simplify",   "const-prop",
+          "cf-simplify",            "dce",                  "copy-store-back",
+          "loop-canon",             "loop-guard-clamp",     "licm-lite",
+          "repeat-div-rem-pow2",    "loop-unroll",          "memory-cell-promote",
+          "vectorize-muladd",       "vectorize-fill",       "partial-unroll",
+          "parallel-mark"};
+}
+
+void appendScalarCleanup(std::vector<std::string>& schedule) {
+  schedule.insert(schedule.end(), {"const-fold", "algebraic-simplify", "const-prop",
+                                   "const-fold", "algebraic-simplify", "cf-simplify",
+                                   "dce"});
+}
+
+std::vector<std::string> optimizedPassSchedule() {
+  std::vector<std::string> schedule = {
+      "memoize-pure-recursion", "repeat-reduction",     "bitwise-loop-idiom",
+      "modular-multiply-idiom", "inline-tail-recursive", "recursive-base-inline",
+      "nonzero-prop",           "tail-recursion",       "inline-simple"};
+
+  // Scalar propagation and simplification expose work for each other. Three bounded rounds
+  // approach a fixed point without making compile time depend on arbitrary source convergence.
+  for (int round = 0; round < 3; ++round) appendScalarCleanup(schedule);
+
+  schedule.insert(schedule.end(), {"copy-store-back", "const-fold", "algebraic-simplify",
+                                   "dce", "loop-canon", "loop-guard-clamp"});
+
+  // Hoist invariants before any transform that duplicates loop bodies. Multiple LICM rounds
+  // handle chains where one invariant local depends on another newly hoisted local.
+  schedule.insert(schedule.end(), {"licm-lite", "licm-lite", "licm-lite", "const-prop",
+                                   "const-fold", "algebraic-simplify", "cf-simplify", "dce",
+                                   "loop-canon"});
+
+  schedule.insert(schedule.end(), {"repeat-div-rem-pow2", "loop-unroll", "const-prop",
+                                   "const-fold", "algebraic-simplify", "cf-simplify", "dce",
+                                   "loop-canon", "memory-cell-promote", "vectorize-muladd",
+                                   "vectorize-fill", "partial-unroll", "const-fold",
+                                   "algebraic-simplify", "cf-simplify", "dce", "loop-canon",
+                                   "parallel-mark"});
+  return schedule;
 }
 
 std::unique_ptr<MirPass> makePass(const std::string& name) {
@@ -4756,13 +4813,24 @@ std::set<std::string> presetPasses(int level) {
   if (level <= 0) {
     return {};
   }
-  return {"memoize-pure-recursion", "repeat-reduction", "bitwise-loop-idiom", "modular-multiply-idiom", "inline-tail-recursive", "recursive-base-inline", "nonzero-prop", "tail-recursion", "inline-simple", "const-fold", "algebraic-simplify", "const-prop",
-          "cf-simplify", "dce", "copy-store-back", "loop-canon", "loop-guard-clamp", "repeat-div-rem-pow2", "loop-unroll", "licm-lite", "memory-cell-promote", "vectorize-muladd", "vectorize-fill", "partial-unroll"};
+  std::set<std::string> result;
+  for (const std::string& pass : optimizedPassSchedule()) result.insert(pass);
+  result.erase("parallel-mark");
+  return result;
 }
 
 }  // namespace
 
-std::vector<std::string> availableMirPasses() { return allPassOrder(); }
+std::vector<std::string> availableMirPasses() { return passRegistry(); }
+
+std::vector<std::string> defaultMirPassPipeline(int optLevel) {
+  std::set<std::string> selected = presetPasses(optLevel);
+  std::vector<std::string> result;
+  for (const std::string& pass : optimizedPassSchedule()) {
+    if (selected.find(pass) != selected.end()) result.push_back(pass);
+  }
+  return result;
+}
 
 bool mirPassEnabledAtLevel(const std::string& name, int optLevel) {
   std::set<std::string> enabled = presetPasses(optLevel);
@@ -4770,25 +4838,32 @@ bool mirPassEnabledAtLevel(const std::string& name, int optLevel) {
 }
 
 MirPassPipeline::MirPassPipeline(MirPassConfig config) : config_(std::move(config)) {
-  std::set<std::string> selected = presetPasses(config_.optLevel);
-  for (const std::string& pass : config_.enable) {
-    selected.insert(pass);
-  }
-  for (const std::string& pass : config_.disable) {
-    selected.erase(pass);
-  }
-
   for (const std::string& pass : config_.enable) {
     (void)makePass(pass);
   }
   for (const std::string& pass : config_.disable) {
     (void)makePass(pass);
   }
+  for (const std::string& pass : config_.pipeline) {
+    (void)makePass(pass);
+  }
 
-  for (const std::string& pass : allPassOrder()) {
-    if (selected.find(pass) != selected.end()) {
-      passes_.push_back(makePass(pass));
+  std::set<std::string> disabled(config_.disable.begin(), config_.disable.end());
+  std::vector<std::string> schedule;
+  if (!config_.pipeline.empty()) {
+    schedule = config_.pipeline;
+  } else {
+    std::set<std::string> selected = presetPasses(config_.optLevel);
+    selected.insert(config_.enable.begin(), config_.enable.end());
+    std::vector<std::string> templateSchedule =
+        config_.optLevel > 0 ? optimizedPassSchedule() : passRegistry();
+    for (const std::string& pass : templateSchedule) {
+      if (selected.find(pass) != selected.end()) schedule.push_back(pass);
     }
+  }
+
+  for (const std::string& pass : schedule) {
+    if (disabled.find(pass) == disabled.end()) passes_.push_back(makePass(pass));
   }
 }
 

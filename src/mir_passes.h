@@ -12,9 +12,11 @@ struct MirPassConfig {
   int optLevel = 0;
   std::vector<std::string> enable;
   std::vector<std::string> disable;
+  std::vector<std::string> pipeline;
 };
 
 std::vector<std::string> availableMirPasses();
+std::vector<std::string> defaultMirPassPipeline(int optLevel);
 bool mirPassEnabledAtLevel(const std::string& name, int optLevel);
 
 class MirPass {

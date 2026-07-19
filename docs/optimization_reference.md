@@ -54,7 +54,21 @@ build/compiler --emit-mir input.sy -O1 \
   -o input.mir.xml
 ```
 
-选择规则是：先取优化级别的预设，再加入 `--mir-opt`，最后应用 `--mir-disable`。执行顺序始终由编译器固定，用户给出的列表顺序不会破坏 Pass 依赖。
+选择规则是：先取优化级别的预设，再加入 `--mir-opt`，最后应用 `--mir-disable`；禁用
+一个 pass 会移除它在默认序列中的全部 invocation。默认 O1 使用分阶段的固定顺序，
+其中标量清理、LICM 和循环规范化会有界重复。
+
+需要精确实验顺序或重复次数时使用：
+
+```sh
+build/compiler --emit-mir input.sy -O0 \
+  --mir-pipeline=const-fold,const-prop,const-fold,dce \
+  -o input.mir.xml
+```
+
+`--mir-pipeline` 完全替换默认 MIR 序列，列表顺序即执行顺序，允许同名 pass 多次出现；
+它不能与 `--mir-opt` 同时使用，但仍可用 `--mir-disable` 删除某个名称的全部出现。
+`--list-mir-pipeline -O1` 可打印默认序列，包括重复项。
 
 ## 2. 前端和 IR 构造中的性能设计
 
@@ -944,7 +958,7 @@ Apple 目标用于本机链接和功能验证；最终比赛目标仍是 Cortex-
 
 **识别示例：** 超过 8 个整数参数的调用在 Linux 与 Apple 目标上都按各自 ABI 放置 stack arguments；同一全局 `g` 分别使用 ELF relocation 与 `@PAGE/@PAGEOFF`。
 
-## 10. O1 Pass 顺序评估与理论最优排列
+## 10. O1 Pass 顺序与重复策略
 
 本节回答四个问题：当前顺序是什么、当前顺序是否合理、哪些 Pass 值得重复，以及在不考虑编译时间、只从理论优化机会出发时应如何重新排列。
 
@@ -952,36 +966,22 @@ Apple 目标用于本机链接和功能验证；最终比赛目标仍是 Cortex-
 
 #### 10.1.1 Structured MacroIR
 
-当前 O1 的 MIR Pass 每个只由 pipeline 调用一次，固定顺序如下：
+当前 O1 按 10.4 的七阶段序列执行，共 62 次 MIR pass invocation。以下 pass 会按阶段
+重复，其余 pass 只运行一次：
 
 ```text
- 1. memoize-pure-recursion
- 2. repeat-reduction
- 3. bitwise-loop-idiom
- 4. modular-multiply-idiom
- 5. inline-tail-recursive
- 6. recursive-base-inline
- 7. nonzero-prop
- 8. tail-recursion
- 9. inline-simple
-10. const-fold
-11. algebraic-simplify
-12. const-prop
-13. cf-simplify
-14. dce
-15. copy-store-back
-16. loop-canon
-17. loop-guard-clamp
-18. repeat-div-rem-pow2
-19. loop-unroll
-20. licm-lite
-21. memory-cell-promote
-22. vectorize-muladd
-23. vectorize-fill
-24. partial-unroll
+const-fold             10 次
+algebraic-simplify     10 次
+const-prop              5 次
+cf-simplify             6 次
+dce                     7 次
+licm-lite               3 次
+loop-canon              4 次
 ```
 
-显式启用 `parallel-mark` 时，它固定排在第 25 位，即整个 MIR pipeline 的最后。
+显式启用 `parallel-mark` 时，它排在最终 `loop-canon` 之后。`loop-canon` 每次运行都会先
+清除旧 canonical 和 parallel metadata，再重新分析剩余循环，因此重复 invocation 不会
+沿用已经失效的循环结论。
 
 注意，`inline-simple` 自己最多迭代 4 轮，因此虽然 pipeline 只调用它一次，它内部已经能处理一部分“内联后又出现新的可内联调用”的情况。
 
@@ -1036,31 +1036,26 @@ instruction selection
 -> assembly emission and emitter peepholes
 ```
 
-### 10.2 当前顺序是否合理
+### 10.2 顺序依据
 
-结论是：**整体分层和大方向合理，但 MIR 层不是理论 fixed point，局部顺序仍有优化空间；CFG 和后端顺序相对成熟。**
-
-当前顺序合理的部分：
+当前顺序采用有界重复而非无条件重复所有 pass。主要约束如下：
 
 - `memoize-pure-recursion`、bitwise 和 modular-multiply 等结构 idiom 在最前面。它们依赖清晰的源程序形状，过早内联、尾递归消除或 CFG 化会让模式更难识别。
 - `inline-tail-recursive`、`recursive-base-inline` 位于 `tail-recursion` 前，使 base fast path 和 caller 展开有机会先发生，再把剩余 self tail-call 变成 backedge。
 - `inline-simple` 位于常量和代数清理之前，内联暴露出的表达式能立即被简化。
 - `loop-canon` 位于所有依赖 canonical metadata 的循环变换之前。
-- `repeat-div-rem-pow2` 位于 full unroll 之前，否则它要识别的完整循环会被拆散。
+- `repeat-div-rem-pow2` 位于 full unroll 之前，否则它要识别的完整循环会被拆散；
+  `licm-lite` 也位于 unroll 之前，避免复制本可外提的计算。
 - 精确 SIMD idiom 位于通用 `partial-unroll` 前，优先选择数量级更高的 NEON 变换；未向量化的除法循环才走展开 fallback。
 - `parallel-mark` 位于最后，只分析最终剩余循环，不让 metadata 因后续改写失效。
+- 每次 `const-prop` 后继续运行 fold/algebraic/control-flow cleanup，及时消费新常量；大型
+  循环改写后再次清理和 canonicalize。
 - CFG 使用最多 4 轮 fixed point，能够消费 SCCP、LICM、strength reduction、CSE 和 DCE 互相创造的机会。
 - pre-RA 先缩短 live range、建热度权重、再分配寄存器；post-RA 才做依赖真实物理寄存器的 copy 清理和 A53 调度，这一顺序是正确的。
 
-当前顺序不理想或可以改进的部分：
-
-1. **`const-prop` 后没有再次 `const-fold`。** 传播可能把 `x+3` 变成 `2+3`，但 MIR 层不会再折叠成 5。CFG SCCP 最终通常能处理，但位于 CFG 前、依赖 MIR 形状的 `cf-simplify` 和循环 Pass 可能错失机会。
-2. **`const-prop` 后没有再次 `algebraic-simplify`。** 传播出来的 0/1 可能新建 `x+0`、`x*1` 或常量逻辑表达式。
-3. **`cf-simplify` 和 `dce` 只运行一次且太早。** inlining、guard clamp、unroll、LICM 和 memory promotion 都可能产生新的空块、死 local 或不可达语句。
-4. **`loop-unroll` 早于 `licm-lite`。** full unroll 会克隆 body；如果 body 中存在可外提 initializer，当前顺序可能把它复制 2 到 8 份，之后循环已经消失，`licm-lite` 无法补救。
-5. **`licm-lite` 单次运行不一定达到传递闭包。** 若 invariant `b` 依赖另一个本轮才外提的 invariant `a`，第一轮可能只能外提 `a`，第二轮才能外提 `b`。
-6. **循环改写后不重新 canonicalize。** 当前各 Pass 尽量维护 metadata，但控制流简化、外提和局部改写后重新验证 canonical 属性更稳妥，也能发现首次扫描时尚未暴露的循环。
-7. **CFG 中 pointer induction 先于 scalar induction。** 四轮机制意味着第一轮新建 scalar derived induction 后，第二轮 pointer pass 仍可能利用它，所以正确性和最终机会通常不受影响；若只看单轮，先 scalar 再 pointer 更自然。
+具有代码增长或复杂度改写性质的 memoization、inline、unroll、vectorize、partial-unroll
+和专用 idiom 不进入通用重复轮次。这样既让单调清理接近局部 fixed point，也避免重复
+包装和无界代码膨胀。
 
 ### 10.3 哪些 Pass 值得重复
 
@@ -1079,7 +1074,8 @@ instruction selection
 
 这些 Pass 大多单调减少 IR，或把值移向更容易优化的形式。应设置最大轮数和 changed 检查，避免编译时间失控。
 
-若把当前 `loop-canon` 真正改成重复分析 Pass，应在每轮开始时清除或重新验证旧 canonical metadata；仅重复调用现有“只添加标记”的实现不能自动撤销已经失效的标记。
+当前 `loop-canon` 在每轮开始时清除旧 canonical 与 parallel metadata，再重新识别剩余
+循环，因此可以安全地用于阶段间分析刷新。
 
 #### B. 可以重复，但应限轮数或限预算
 
@@ -1102,9 +1098,9 @@ instruction selection
 - register allocation：当前后端没有 spill rewrite 后重新建图的多轮 allocator；盲目重复不会改善已固定的分配。
 - post-RA scheduler：再次调度可能在相同评分下往返或破坏第一次形成的 pair 邻接，不应无条件重复。
 
-### 10.4 理论上更优的 MIR 顺序
+### 10.4 当前采用的 MIR 顺序
 
-下面是一份允许同一 Pass 重复、但仍控制代码增长的建议顺序。它优先保留高层 idiom，随后让标量清理达到小 fixed point，再做循环优化。
+当前实现采用下面的顺序。它允许同一 Pass 重复，同时继续限制代码增长型变换。
 
 ```text
 Phase A: 一次性高层复杂度和递归 idiom
@@ -1169,7 +1165,7 @@ Phase G: 最终清理和分析
   parallel-mark                    # 仅显式启用时
 ```
 
-不存在脱离目标程序分布、编译时间和代码尺寸约束的绝对最优顺序；这里的“理论上更优”指更接近局部 fixed point、较少漏掉可组合机会。与当前顺序相比，最重要的变化不是“多跑所有 Pass”，而是：
+不存在脱离目标程序分布、编译时间和代码尺寸约束的绝对最优顺序。这里最重要的策略不是“多跑所有 Pass”，而是：
 
 - 传播后立即折叠；
 - 控制流变化后立即 DCE；

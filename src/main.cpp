@@ -26,12 +26,15 @@ struct Options {
   bool emitLlvm = false;
   bool assemble = false;
   bool listMirPasses = false;
+  bool listMirPipeline = false;
   int optLevel = 0;
   bool help = false;
   mc::AArch64Target target = mc::AArch64Target::CortexA53Linux;
   bool targetSpecified = false;
   std::vector<std::string> mirOpt;
   std::vector<std::string> mirDisable;
+  std::vector<std::string> mirPipeline;
+  bool mirPipelineSpecified = false;
   std::string input;
   std::string output;
 };
@@ -41,11 +44,13 @@ void printUsage(std::ostream& out) {
       << "  compiler --parse input.sy [-o output.ast.xml]\n"
       << "  compiler --check input.sy\n"
       << "  compiler --emit-mir input.sy [-O0|-O1] [--mir-opt=a,b] [--mir-disable=c] [-o output.mir.xml]\n"
-      << "  compiler --emit-cfg input.sy [-O0|-O1] [--mir-disable=a,b] [-o output.cfg.xml]\n"
-      << "  compiler --emit-llvm input.sy [-O0|-O1] [--mir-disable=a,b] [-o output.ll]\n"
-      << "  compiler -S input.sy [-O0|-O1] [--mir-disable=a,b] -o output.s\n"
+      << "  compiler --emit-mir input.sy --mir-pipeline=a,b,a [-o output.mir.xml]\n"
+      << "  compiler --emit-cfg input.sy [-O0|-O1] [--mir-pipeline=a,b,a] [-o output.cfg.xml]\n"
+      << "  compiler --emit-llvm input.sy [-O0|-O1] [--mir-pipeline=a,b,a] [-o output.ll]\n"
+      << "  compiler -S input.sy [-O0|-O1] [--mir-pipeline=a,b,a] -o output.s\n"
       << "  compiler -S input.sy [-O0|-O1] --target=apple-silicon -o output.s\n"
       << "  compiler --list-mir-passes [-O0|-O1]\n"
+      << "  compiler --list-mir-pipeline [-O0|-O1]\n"
       << "  compiler input.sy --parse [-o output.ast.xml]\n"
       << "\n"
       << "Default assembly target: Cortex-A53 / AArch64 Linux\n";
@@ -88,6 +93,8 @@ Options parseArgs(int argc, char** argv) {
       options.assemble = true;
     } else if (arg == "--list-mir-passes") {
       options.listMirPasses = true;
+    } else if (arg == "--list-mir-pipeline") {
+      options.listMirPipeline = true;
     } else if (arg == "--target=apple-silicon") {
       options.target = mc::AArch64Target::AppleSilicon;
       options.targetSpecified = true;
@@ -105,6 +112,10 @@ Options parseArgs(int argc, char** argv) {
       std::vector<std::string> items =
           splitCommaList(arg.substr(std::string("--mir-disable=").size()));
       options.mirDisable.insert(options.mirDisable.end(), items.begin(), items.end());
+    } else if (arg.rfind("--mir-pipeline=", 0) == 0) {
+      options.mirPipelineSpecified = true;
+      options.mirPipeline =
+          splitCommaList(arg.substr(std::string("--mir-pipeline=").size()));
     } else if (arg == "-o") {
       if (i + 1 >= argc) {
         throw std::runtime_error("missing argument after -o");
@@ -178,9 +189,22 @@ int main(int argc, char** argv) {
       return 0;
     }
 
-    if (options.listMirPasses) {
+    if (options.listMirPasses || options.listMirPipeline) {
+      if (options.listMirPasses && options.listMirPipeline) {
+        throw std::runtime_error("select only one MIR listing action");
+      }
       if (!options.input.empty()) {
-        throw std::runtime_error("--list-mir-passes does not accept an input file");
+        throw std::runtime_error("MIR listing actions do not accept an input file");
+      }
+      if (!options.mirOpt.empty() || !options.mirDisable.empty() ||
+          options.mirPipelineSpecified) {
+        throw std::runtime_error("MIR listing actions do not accept pass selection options");
+      }
+      if (options.listMirPipeline) {
+        for (const std::string& pass : mc::defaultMirPassPipeline(options.optLevel)) {
+          std::cout << pass << '\n';
+        }
+        return 0;
       }
       for (const std::string& pass : mc::availableMirPasses()) {
         std::cout << pass << ','
@@ -208,8 +232,15 @@ int main(int argc, char** argv) {
       throw std::runtime_error("select exactly one compiler action");
     }
     if ((options.parse || options.check) &&
-        (!options.mirOpt.empty() || !options.mirDisable.empty())) {
-      throw std::runtime_error("--mir-opt and --mir-disable require an MIR/backend action");
+        (!options.mirOpt.empty() || !options.mirDisable.empty() ||
+         options.mirPipelineSpecified)) {
+      throw std::runtime_error("MIR pass options require an MIR/backend action");
+    }
+    if (options.mirPipelineSpecified && options.mirPipeline.empty()) {
+      throw std::runtime_error("--mir-pipeline requires at least one pass");
+    }
+    if (options.mirPipelineSpecified && !options.mirOpt.empty()) {
+      throw std::runtime_error("--mir-pipeline cannot be combined with --mir-opt");
     }
     if (options.targetSpecified && !options.assemble) {
       throw std::runtime_error("--target requires -S");
@@ -234,6 +265,7 @@ int main(int argc, char** argv) {
       config.optLevel = options.optLevel;
       config.enable = options.mirOpt;
       config.disable = options.mirDisable;
+      config.pipeline = options.mirPipeline;
       mc::MirPassPipeline pipeline(config);
       pipeline.run(module);
       writeMirOutput(options.output, module);
@@ -243,6 +275,7 @@ int main(int argc, char** argv) {
       mirConfig.optLevel = options.optLevel;
       mirConfig.enable = options.mirOpt;
       mirConfig.disable = options.mirDisable;
+      mirConfig.pipeline = options.mirPipeline;
       mc::MirPassPipeline mirPipeline(mirConfig);
       mirPipeline.run(module);
       mc::CfgModule cfg = mc::lowerStructuredMirToCfg(module);
