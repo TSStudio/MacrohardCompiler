@@ -21,6 +21,11 @@ namespace mc {
 
 namespace {
 
+using Dominators = std::vector<std::vector<std::uint64_t>>;
+
+Dominators computeDominators(const CfgFunction& function);
+bool dominates(const Dominators& dom, std::size_t dominator, std::size_t block);
+
 bool isNamedValue(const CfgValue& value) {
   return !value.name.empty() && value.name.front() == '%';
 }
@@ -735,6 +740,190 @@ bool runLocalMemoryForwarding(CfgFunction& function) {
   return changed;
 }
 
+bool instructionClobbersMemory(const CfgInstruction& instruction) {
+  return instruction.opcode == "store" || instruction.opcode == "memset" ||
+         (instruction.opcode == "call" && !instruction.pureCall) ||
+         instruction.opcode == "vector_muladd_i32" ||
+         instruction.opcode == "vector_fill2_i32" ||
+         instruction.opcode == "vector_iota_fill_i32";
+}
+
+bool runSinglePredecessorCse(CfgFunction& function) {
+  bool changed = false;
+  const Dominators dominators = computeDominators(function);
+  std::unordered_map<std::string, CfgValue> replacements;
+  for (auto& block : function.blocks) {
+    if (block->predecessors.size() != 1) continue;
+    const std::size_t predecessorId = block->predecessors.front();
+    if (predecessorId >= function.blocks.size() || predecessorId == block->id) continue;
+    if (block->terminator.kind == CfgTerminatorKind::Branch &&
+        block->terminator.target < function.blocks.size() &&
+        dominates(dominators, block->terminator.target, block->id)) {
+      continue;
+    }
+
+    std::unordered_map<std::string, CfgValue> expressions;
+    std::unordered_map<std::string, CfgValue> loads;
+    for (const CfgInstruction& source : function.blocks[predecessorId]->instructions) {
+      CfgInstruction instruction = source;
+      for (CfgValue& operand : instruction.operands) {
+        operand = resolveValue(operand, replacements);
+      }
+      if (instructionClobbersMemory(instruction)) loads.clear();
+      if (instruction.opcode == "load" && instruction.operands.size() == 1 &&
+          instruction.resultValue.valid()) {
+        loads[instruction.operands[0].name] = instruction.resultValue;
+      }
+      std::string key = expressionKey(instruction);
+      if (!key.empty() && instruction.resultValue.valid()) {
+        expressions[key] = instruction.resultValue;
+      }
+    }
+
+    auto& instructions = block->instructions;
+    for (auto instruction = instructions.begin(); instruction != instructions.end();) {
+      for (CfgValue& operand : instruction->operands) {
+        operand = resolveValue(operand, replacements);
+      }
+      if (instruction->opcode == "load" && instruction->operands.size() == 1) {
+        auto found = loads.find(instruction->operands[0].name);
+        if (found != loads.end() &&
+            found->second.type == instruction->resultValue.type) {
+          replacements[instruction->resultValue.name] = found->second;
+          instruction = instructions.erase(instruction);
+          changed = true;
+          continue;
+        }
+      }
+
+      std::string key = expressionKey(*instruction);
+      if (!key.empty() && instruction->resultValue.valid()) {
+        auto found = expressions.find(key);
+        if (found != expressions.end()) {
+          replacements[instruction->resultValue.name] = found->second;
+          instruction = instructions.erase(instruction);
+          changed = true;
+          continue;
+        }
+        expressions[key] = instruction->resultValue;
+      }
+      if (instructionClobbersMemory(*instruction)) loads.clear();
+      if (instruction->opcode == "load" && instruction->operands.size() == 1 &&
+          instruction->resultValue.valid()) {
+        loads[instruction->operands[0].name] = instruction->resultValue;
+      }
+      ++instruction;
+    }
+  }
+  if (changed) rewriteFunction(function, replacements);
+  return changed;
+}
+
+bool safeForSmallIfConversion(const CfgInstruction& instruction) {
+  if (!instruction.resultValue.valid() || !isPure(instruction)) return false;
+  static const std::unordered_set<std::string> safe = {
+      "add", "sub", "mul", "and", "or", "xor", "shl", "zext", "sext", "trunc",
+      "sitofp", "fptosi", "fpext", "fneg", "fadd", "fsub", "fmul", "icmp", "fcmp",
+      "getelementptr"};
+  return safe.find(instruction.opcode) != safe.end();
+}
+
+bool runSmallDiamondIfConversion(CfgFunction& function) {
+  bool anyChanged = false;
+  for (;;) {
+    bool changed = false;
+    for (auto& headPointer : function.blocks) {
+      CfgBlock& head = *headPointer;
+      if (head.terminator.kind != CfgTerminatorKind::CondBranch) continue;
+      const std::size_t trueId = head.terminator.trueTarget;
+      const std::size_t falseId = head.terminator.falseTarget;
+      if (trueId >= function.blocks.size() || falseId >= function.blocks.size() ||
+          trueId == falseId) {
+        continue;
+      }
+
+      std::size_t armId = trueId;
+      std::size_t mergeId = falseId;
+      bool armOnTrue = true;
+      if (function.blocks[trueId]->terminator.kind != CfgTerminatorKind::Branch ||
+          function.blocks[trueId]->terminator.target != falseId) {
+        armId = falseId;
+        mergeId = trueId;
+        armOnTrue = false;
+        if (function.blocks[falseId]->terminator.kind != CfgTerminatorKind::Branch ||
+            function.blocks[falseId]->terminator.target != trueId) {
+          continue;
+        }
+      }
+
+      CfgBlock& arm = *function.blocks[armId];
+      CfgBlock& merge = *function.blocks[mergeId];
+      if (arm.predecessors.size() != 1 || arm.predecessors.front() != head.id ||
+          merge.predecessors.size() != 2 || arm.phis.size() != 0 ||
+          arm.instructions.size() > 4) {
+        continue;
+      }
+      if (!std::all_of(arm.instructions.begin(), arm.instructions.end(),
+                       safeForSmallIfConversion)) {
+        continue;
+      }
+
+      struct IncomingPair {
+        CfgPhi phi;
+        CfgValue direct;
+        CfgValue arm;
+      };
+      std::vector<IncomingPair> pairs;
+      bool valid = !merge.phis.empty();
+      for (const CfgPhi& phi : merge.phis) {
+        std::optional<CfgValue> directValue;
+        std::optional<CfgValue> armValue;
+        for (const CfgPhiIncoming& incoming : phi.incoming) {
+          if (incoming.predecessor == head.id)
+            directValue = incoming.value;
+          else if (incoming.predecessor == armId)
+            armValue = incoming.value;
+          else
+            valid = false;
+        }
+        if (!directValue || !armValue) valid = false;
+        if (directValue && armValue) {
+          pairs.push_back({phi, *directValue, *armValue});
+        }
+      }
+      if (!valid) continue;
+
+      const CfgValue condition = head.terminator.condition;
+      for (CfgInstruction& instruction : arm.instructions) {
+        head.instructions.push_back(std::move(instruction));
+      }
+      arm.instructions.clear();
+      for (const IncomingPair& pair : pairs) {
+        CfgInstruction select;
+        select.loc = pair.phi.loc;
+        select.opcode = "select";
+        select.result = pair.phi.result.name;
+        select.resultValue = pair.phi.result;
+        select.operands = armOnTrue
+                              ? std::vector<CfgValue>{condition, pair.arm, pair.direct}
+                              : std::vector<CfgValue>{condition, pair.direct, pair.arm};
+        head.instructions.push_back(std::move(select));
+      }
+      merge.phis.clear();
+      head.terminator.kind = CfgTerminatorKind::Branch;
+      head.terminator.target = mergeId;
+      head.terminator.condition = {};
+      arm.terminator = {};
+      arm.terminator.kind = CfgTerminatorKind::Unreachable;
+      rebuildEdges(function);
+      changed = anyChanged = true;
+      break;
+    }
+    if (!changed) break;
+  }
+  return anyChanged;
+}
+
 void countValue(const CfgValue& value, std::unordered_map<std::string, std::size_t>& uses) {
   if (isNamedValue(value)) ++uses[value.name];
 }
@@ -772,8 +961,6 @@ bool runDce(CfgFunction& function) {
   }
   return anyChanged;
 }
-
-using Dominators = std::vector<std::vector<std::uint64_t>>;
 
 Dominators computeDominators(const CfgFunction& function) {
   std::size_t count = function.blocks.size();
@@ -1282,29 +1469,77 @@ bool runPointerInductionStrengthReduction(CfgFunction& function) {
       }
     }
   }
+  std::unordered_map<std::string, CfgInstruction> definitions;
+  std::unordered_map<std::string, std::unordered_set<std::size_t>> useBlocks;
+  for (const auto& block : function.blocks) {
+    for (const CfgPhi& phi : block->phis) {
+      for (const CfgPhiIncoming& incoming : phi.incoming) {
+        if (isNamedValue(incoming.value)) useBlocks[incoming.value.name].insert(block->id);
+      }
+    }
+    for (const CfgInstruction& instruction : block->instructions) {
+      if (instruction.resultValue.valid()) {
+        definitions[instruction.resultValue.name] = instruction;
+      }
+      for (const CfgValue& operand : instruction.operands) {
+        if (isNamedValue(operand)) useBlocks[operand.name].insert(block->id);
+      }
+    }
+    if (isNamedValue(block->terminator.condition)) {
+      useBlocks[block->terminator.condition.name].insert(block->id);
+    }
+    if (isNamedValue(block->terminator.returnValue)) {
+      useBlocks[block->terminator.returnValue.name].insert(block->id);
+    }
+  }
 
   for (CfgLoopInfo& loop : function.loops) {
     if (!loop.hasPreheader || loop.inductionValue.empty() || loop.step == 0 ||
-        !isConstant(loop.initialValue) || intConstant(loop.initialValue) != 0) {
+        !loop.initialValue.valid()) {
       continue;
     }
     std::unordered_set<std::size_t> loopBlocks(loop.blocks.begin(), loop.blocks.end());
     struct Candidate {
-      std::size_t block = 0;
-      std::string result;
       CfgValue base;
       SourceLocation loc;
       std::int64_t elementStep = 0;
+      std::int32_t indexOffset = 0;
+      Type objectType;
+      bool flag = false;
+      std::vector<std::pair<std::size_t, std::string>> occurrences;
     };
     std::vector<Candidate> candidates;
     for (std::size_t blockId : loop.blocks) {
       for (const CfgInstruction& instruction : function.blocks[blockId]->instructions) {
         if (instruction.opcode != "getelementptr" || instruction.operands.size() != 2 ||
-            instruction.operands[1].name != loop.inductionValue ||
-            !instruction.resultValue.valid()) {
+            !instruction.resultValue.valid() ||
+            instruction.resultValue.name.rfind("%ptriv", 0) == 0) {
           continue;
         }
-        const CfgValue& base = instruction.operands[0];
+        std::int32_t indexOffset = 0;
+        const CfgValue& index = instruction.operands[1];
+        if (index.name != loop.inductionValue) {
+          auto definition = definitions.find(index.name);
+          if (definition == definitions.end() ||
+              (definition->second.opcode != "add" &&
+               definition->second.opcode != "sub") ||
+              definition->second.operands.size() != 2) {
+            continue;
+          }
+          const CfgInstruction& affine = definition->second;
+          if (affine.operands[0].name == loop.inductionValue &&
+              isConstant(affine.operands[1])) {
+            indexOffset = intConstant(affine.operands[1]);
+            if (affine.opcode == "sub") indexOffset = -indexOffset;
+          } else if (affine.opcode == "add" &&
+                     affine.operands[1].name == loop.inductionValue &&
+                     isConstant(affine.operands[0])) {
+            indexOffset = intConstant(affine.operands[0]);
+          } else {
+            continue;
+          }
+        }
+        CfgValue base = resolveValue(instruction.operands[0], replacements);
         auto baseDefinition = definitionBlocks.find(base.name);
         if (baseDefinition != definitionBlocks.end() &&
             loopBlocks.find(baseDefinition->second) != loopBlocks.end()) {
@@ -1320,28 +1555,106 @@ bool runPointerInductionStrengthReduction(CfgFunction& function) {
         }
         std::int64_t byteStep = stride * loop.step;
         if (byteStep % 4 != 0) continue;
-        candidates.push_back(
-            {blockId, instruction.resultValue.name, base, instruction.loc, byteStep / 4});
+        const std::int64_t elementStep = byteStep / 4;
+        const bool startsAtZero = isConstant(loop.initialValue) &&
+                                  intConstant(loop.initialValue) == 0;
+        if (std::abs(elementStep) == 1 &&
+            (!startsAtZero || indexOffset != 0)) {
+          continue;
+        }
+        if (!startsAtZero || indexOffset != 0) {
+          const auto uses = useBlocks.find(instruction.resultValue.name);
+          if (uses == useBlocks.end() || uses->second.size() != 1 ||
+              *uses->second.begin() != blockId) {
+            continue;
+          }
+        }
+        auto existing = candidates.end();
+        if (!startsAtZero || indexOffset != 0) {
+          existing = std::find_if(candidates.begin(), candidates.end(),
+                                  [&](const Candidate& candidate) {
+            return sameValue(candidate.base, base) &&
+                   candidate.elementStep == elementStep &&
+                   candidate.indexOffset == indexOffset &&
+                   candidate.objectType.str() == instruction.objectType.str() &&
+                   candidate.flag == instruction.flag;
+          });
+        }
+        if (existing == candidates.end()) {
+          Candidate candidate;
+          candidate.base = base;
+          candidate.loc = instruction.loc;
+          candidate.elementStep = elementStep;
+          candidate.indexOffset = indexOffset;
+          candidate.objectType = instruction.objectType;
+          candidate.flag = instruction.flag;
+          candidate.occurrences.push_back({blockId, instruction.resultValue.name});
+          candidates.push_back(std::move(candidate));
+        } else {
+          existing->occurrences.push_back({blockId, instruction.resultValue.name});
+        }
       }
     }
 
     for (const Candidate& candidate : candidates) {
-      auto& instructions = function.blocks[candidate.block]->instructions;
-      auto original = std::find_if(instructions.begin(), instructions.end(),
-                                   [&](const CfgInstruction& instruction) {
-                                     return instruction.resultValue.name == candidate.result;
-                                   });
-      if (original == instructions.end()) continue;
+      bool removed = false;
+      for (const auto& occurrence : candidate.occurrences) {
+        const std::size_t blockId = occurrence.first;
+        const std::string& result = occurrence.second;
+        auto& instructions = function.blocks[blockId]->instructions;
+        auto original = std::find_if(instructions.begin(), instructions.end(),
+                                     [&](const CfgInstruction& instruction) {
+          return instruction.resultValue.name == result;
+        });
+        if (original != instructions.end()) {
+          instructions.erase(original);
+          removed = true;
+        }
+      }
+      if (!removed) continue;
+
+      CfgValue initialIndex = loop.initialValue;
+      if (candidate.indexOffset != 0) {
+        if (isConstant(initialIndex)) {
+          initialIndex = intValue(
+              "i32", static_cast<std::int32_t>(
+                         static_cast<std::uint32_t>(intConstant(initialIndex)) +
+                         static_cast<std::uint32_t>(candidate.indexOffset)));
+        } else {
+          CfgValue adjusted{"i32", freshValueName(function, "ptriv.index")};
+          CfgInstruction add;
+          add.loc = candidate.loc;
+          add.opcode = "add";
+          add.result = adjusted.name;
+          add.resultValue = adjusted;
+          add.operands = {initialIndex,
+                          {"i32", std::to_string(candidate.indexOffset)}};
+          function.blocks[loop.preheader]->instructions.push_back(std::move(add));
+          initialIndex = adjusted;
+        }
+      }
+
+      CfgValue initialPointer = candidate.base;
+      if (!isConstant(initialIndex) || intConstant(initialIndex) != 0) {
+        initialPointer = {"ptr", freshValueName(function, "ptriv.init")};
+        CfgInstruction init;
+        init.loc = candidate.loc;
+        init.opcode = "getelementptr";
+        init.result = initialPointer.name;
+        init.resultValue = initialPointer;
+        init.operands = {candidate.base, initialIndex};
+        init.objectType = candidate.objectType;
+        init.flag = candidate.flag;
+        function.blocks[loop.preheader]->instructions.push_back(std::move(init));
+      }
 
       CfgValue pointer{"ptr", freshValueName(function, "ptriv")};
       CfgValue updated{"ptr", freshValueName(function, "ptriv.next")};
       CfgPhi phi;
       phi.loc = candidate.loc;
       phi.result = pointer;
-      phi.incoming = {{candidate.base, loop.preheader}, {updated, loop.latch}};
+      phi.incoming = {{initialPointer, loop.preheader}, {updated, loop.latch}};
       function.blocks[loop.header]->phis.push_back(std::move(phi));
-
-      instructions.erase(original);
 
       CfgInstruction update;
       update.loc = candidate.loc;
@@ -1355,7 +1668,9 @@ bool runPointerInductionStrengthReduction(CfgFunction& function) {
                         pointer.name + ", i32 " + std::to_string(candidate.elementStep);
       function.blocks[loop.latch]->instructions.push_back(std::move(update));
 
-      replacements[candidate.result] = pointer;
+      for (const auto& occurrence : candidate.occurrences) {
+        replacements[occurrence.second] = pointer;
+      }
       loop.derivedInductions.push_back(pointer.name);
       changed = true;
     }
@@ -1652,6 +1967,8 @@ void CfgOptimizationPipeline::run(CfgModule& module) {
       changed |= runRemainderTestSimplify(function);
       changed |= runLocalCse(function);
       changed |= runLocalMemoryForwarding(function);
+      changed |= runSinglePredecessorCse(function);
+      changed |= runSmallDiamondIfConversion(function);
       changed |= analyzeLoopsAndLicm(function);
       changed |= runPointerInductionStrengthReduction(function);
       changed |= runInductionStrengthReduction(function);

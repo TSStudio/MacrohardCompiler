@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
+#include <iterator>
 #include <limits>
 #include <set>
 #include <unordered_set>
@@ -69,6 +70,43 @@ void simplifyMachineControlFlow(MachineFunction& function) {
         break;
     }
     rebuildMachineSuccessors(block);
+  }
+
+  for (;;) {
+    std::vector<std::vector<int>> predecessors(function.blocks.size());
+    for (const MachineBlock& block : function.blocks) {
+      if (block.terminator.kind == MachineTerminatorKind::Unreachable) continue;
+      for (int successor : block.successors) {
+        if (successor >= 0 && static_cast<std::size_t>(successor) < predecessors.size()) {
+          predecessors[static_cast<std::size_t>(successor)].push_back(block.id);
+        }
+      }
+    }
+
+    bool merged = false;
+    for (MachineBlock& block : function.blocks) {
+      if (block.terminator.kind != MachineTerminatorKind::Branch) continue;
+      const int targetId = block.terminator.target;
+      if (targetId < 0 || targetId == block.id ||
+          static_cast<std::size_t>(targetId) >= function.blocks.size() ||
+          predecessors[static_cast<std::size_t>(targetId)].size() != 1) {
+        continue;
+      }
+      MachineBlock& target = function.blocks[static_cast<std::size_t>(targetId)];
+      if (target.terminator.kind == MachineTerminatorKind::Unreachable) continue;
+      block.instructions.insert(block.instructions.end(),
+                                std::make_move_iterator(target.instructions.begin()),
+                                std::make_move_iterator(target.instructions.end()));
+      target.instructions.clear();
+      block.terminator = target.terminator;
+      rebuildMachineSuccessors(block);
+      target.terminator = {};
+      target.terminator.kind = MachineTerminatorKind::Unreachable;
+      target.successors.clear();
+      merged = true;
+      break;
+    }
+    if (!merged) break;
   }
 
   std::vector<bool> reachable(function.blocks.size(), false);
