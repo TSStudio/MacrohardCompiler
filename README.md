@@ -192,3 +192,6 @@ LICM、常量乘法强度削减、派生归纳变量与指针归纳变量强度�
 有符号常数除法和取模降为移位或 magic-number 高半乘法序列，并执行比较分支融合、
 fallthrough 布局、空块穿透、位测试分支、`madd`/`msub` 选择、寄存器偏移访存、
 NEON 周期 iota fill 和叶函数 frame record 省略。
+
+所有已实现优化、匹配边界、管线协同关系和 Cortex-A53 后端性能设计见
+[`docs/optimization_reference.md`](docs/optimization_reference.md)。
