@@ -71,6 +71,8 @@ build/compiler --emit-mir input.sy -O1 \
 
 语义期求值同时承担合法性检查，因此不会为了折叠表达式而跳过除零、类型或数组维度诊断。
 
+**识别示例：** `const int N=2*4; int a[N]={1,2};` 在语义期确定 `N=8`、数组大小和静态 initializer，不生成运行期乘法或逐项初始化代码。
+
 ### 2.2 MacroIR 使用结构化内存对象
 
 MacroIR 使用 `MirModule`、`MirFunction`、`MirStmt`、`MirExpr` 等 C++ 对象表达程序，而不是操作 XML 节点。节点保留类型、源码位置和 metadata。优化可以移动或克隆语义节点，同时避免：
@@ -79,6 +81,8 @@ MacroIR 使用 `MirModule`、`MirFunction`、`MirStmt`、`MirExpr` 等 C++ 对�
 - 依赖 XML 子节点顺序猜测语义；
 - 在每个 Pass 间进行序列化；
 - 把调试格式偶然变成编译器内部 ABI。
+
+**识别示例：** Pass 移动 `MirLocal{name="x", type=i32}` 时直接保留类型和源码位置；只有 `--emit-mir` 才把最终对象树序列化为 XML。
 
 ### 2.3 标量直接进入 SSA
 
@@ -93,6 +97,8 @@ SSA 构造使用 sealed-block 方法：
 
 这样可以减少早期内存流量、缩短 IR，并让 SCCP、CSE、LICM 和归纳变量分析直接工作在 SSA 值上。
 
+**识别示例：** `int x=1; if(c) x=2; return x;` 直接在 merge 块建立 `phi [1,left],[2,right]`，不生成 `alloca x` 及两侧 store。
+
 ### 2.4 短路逻辑和结构化 CFG
 
 `&&`、`||`、`if` 和 `while` lowering 直接建立基本块和 terminator，不先把所有条件物化为整数。后续可以：
@@ -102,13 +108,17 @@ SSA 构造使用 sealed-block 方法：
 - 在小 diamond 上生成 `select/csel`；
 - 保持循环 header、latch、preheader 的结构可分析。
 
+**识别示例：** `a!=0 && b/a>2` 先以 `a!=0` 分支决定是否进入右操作数块，既保留短路语义，也让右侧除法只存在于可执行路径。
+
 ### 2.5 静态数据与批量清零
 
 未显式初始化的全局数组输出到 BSS/zero-initializer，不生成启动期逐元素 store。局部数组需要清零时，CFG 使用 `llvm.memset` 语义节点，后端转为 libc `memset` 调用，而不是手写标量循环。
 
+**识别示例：** `int global[1000000];` 只占 BSS；函数内 `int local[4096]={0};` 生成一次 `memset`，而非 4096 次显式 store。
+
 ## 3. Structured MacroIR Pass
 
-当前可枚举的 MIR Pass 共 25 个。除 `parallel-mark` 外，其余 24 个均在当前 `-O1` 预设中启用。`parallel-mark` 只产生分析 metadata，默认关闭。
+当前可枚举的 MIR Pass 共 25 个。除 `parallel-mark` 外，其余 24 个均在当前 `-O1` 预设中启用。`parallel-mark` 只产生分析 metadata，默认关闭。本节按理论上更理想的处理顺序介绍各项优化；当前代码中的真实顺序单独列在 10.1，二者不要混淆。
 
 ### 3.1 `memoize-pure-recursion`
 
@@ -129,6 +139,18 @@ SSA 构造使用 sealed-block 方法：
 
 **收益：** `knapsack_naive` 从指数递归降到近似 `O(NW)` 个状态，本地计时进入微秒级。
 
+**识别示例：**
+
+```c
+int solve(int i, int cap) {
+  if (i == 0) return 0;
+  return max(solve(i - 1, cap),
+             solve(i - 1, cap - weight[i - 1]) + value[i - 1]);
+}
+```
+
+这里 `(i, cap)` 会在不同递归路径中反复出现；Pass 为这些纯函数状态建立缓存，而不是匹配 `solve` 这个名字。
+
 ### 3.2 `repeat-reduction`
 
 **目的：** 消除“循环体与迭代变量无关，只重复做同一份标量累加”的大循环。
@@ -138,6 +160,17 @@ SSA 构造使用 sealed-block 方法：
 **变换：** 执行一次循环体以算出单次增量，然后生成 `acc += increment * upper`，并把归纳变量更新到上界。对 `upper <= 0` 保留原来的零次执行语义。
 
 **收益：** 把 `O(n)` 重复工作化为 `O(1)`，是 many-matrix 类用例的主要优化之一。
+
+**识别示例：**
+
+```c
+i = 0;
+while (i < n) {
+  acc = acc + (a * b + c);  // a、b、c 在循环中不变
+  i = i + 1;
+}
+// => acc += (a * b + c) * n
+```
 
 ### 3.3 `bitwise-loop-idiom`
 
@@ -149,6 +182,16 @@ SSA 构造使用 sealed-block 方法：
 
 **收益：** 将固定 32 次、含整数除法的循环缩成单条逻辑运算，对 Huffman 类程序收益显著。
 
+**识别示例：**
+
+```c
+while (i < 32) {
+  result = result + ((a % 2) * (b % 2)) * power;
+  a = a / 2; b = b / 2; power = power * 2; i = i + 1;
+}
+// 对已证明非负的输入生成 a & b
+```
+
 ### 3.4 `modular-multiply-idiom`
 
 **目的：** 识别通过递归 doubling 实现的 `(a*b)%m`。
@@ -158,6 +201,17 @@ SSA 构造使用 sealed-block 方法：
 **变换：** 插入 guarded `WideMulMod`，lowering 为 i64 乘法和 i64 取模，再截断回 i32；不满足 guard 时保留原递归。
 
 **收益：** 将 `O(log b)` 的递归、分支和多次模运算替换为短直线序列。
+
+**识别示例：**
+
+```c
+int mulmod(int a, int b, int m) {
+  if (b == 0) return 0;
+  int half = mulmod(a, b / 2, m);
+  return b % 2 ? (half + half + a) % m : (half + half) % m;
+}
+// => 在 guard 成立时使用 ((long)a * b) % m
+```
 
 ### 3.5 `inline-tail-recursive`
 
@@ -169,6 +223,18 @@ SSA 构造使用 sealed-block 方法：
 
 **边界：** 这是针对小型尾递归 helper 的受限内联，不是通用任意函数内联器。
 
+**识别示例：**
+
+```c
+int gcd_step(int a, int b) {
+  if (b == 0) return a;
+  return gcd_step(b, a % b);
+}
+int f(int x, int y) { return gcd_step(x, y); }
+```
+
+Pass 先把小型纯控制流 helper 展进 `f`，使后续 `tail-recursion` 能直接处理其中的 self-call。
+
 ### 3.6 `recursive-base-inline`
 
 **目的：** 避免为了明显成立的递归基例真正进入被调函数。
@@ -178,6 +244,16 @@ SSA 构造使用 sealed-block 方法：
 **变换：** 将普通递归调用包装成 `select(base_condition, base_result, call)`。return 中的 call 暂不改写，以免妨碍后续 `tail-recursion` 形成回边。
 
 **收益：** 消除最深层递归的 call/return、栈帧和参数传递。
+
+**识别示例：**
+
+```c
+int fib_like(int n) {
+  if (n == 0) return 1;
+  return fib_like(n - 1) + fib_like(n - 2);
+}
+// fib_like(x) => x == 0 ? 1 : fib_like(x)
+```
 
 ### 3.7 `nonzero-prop`
 
@@ -192,6 +268,8 @@ if (a == 0 || b == 0) return ...;
 
 **变换：** 将后续 `a == 0`/`a != 0` 折叠为常量。参数被写入或经过不能安全合并事实的控制流后，相关事实失效。
 
+**识别示例：** 上述 guard 后的 `if (a != 0) use(a);` 可直接变为 `use(a)`；若中途有 `a = read()`，则不再折叠。
+
 ### 3.8 `tail-recursion`
 
 **目的：** 将 self tail-call 消成循环，避免递归栈和 call 开销。
@@ -201,6 +279,16 @@ if (a == 0 || b == 0) return ...;
 **变换：** 先将所有新参数求值到临时变量，再统一写回参数并 `continue`；函数体外包一层 `while(1)`。
 
 **正确性：** 临时变量保证参数求值仍然是并行赋值语义，不会因逐个覆盖参数改变后续实参。
+
+**识别示例：**
+
+```c
+int fact(int n, int acc) {
+  if (n == 0) return acc;
+  return fact(n - 1, acc * n);
+}
+// => while (1) { if (n == 0) return acc; (n, acc) = (n-1, acc*n); }
+```
 
 ### 3.9 `inline-simple`
 
@@ -212,9 +300,13 @@ if (a == 0 || b == 0) return ...;
 
 **收益：** 消除 call，并让常量折叠、代数化简和地址计算看到完整表达式。
 
+**识别示例：** `int add1(int x) { return x + 1; }` 的 `add1(4)` 先替换为 `4 + 1`，随后可折叠为 `5`。
+
 ### 3.10 `const-fold`
 
 递归折叠常量 unary、binary、比较、逻辑运算和常量 `select`，同时处理数组下标与初始化器。整数运算遵循目标 i32 语义；不能安全求值的表达式保持不变。
+
+**识别示例：** `x = (2 + 3) * 4; if (7 < 9) ...` 分别化为 `x = 20` 和常量真条件。
 
 ### 3.11 `algebraic-simplify`
 
@@ -226,6 +318,8 @@ if (a == 0 || b == 0) return ...;
 - 逻辑恒等式和 `!!x`。
 
 删除某个 operand 前检查其副作用。例如只有在 `x` 无副作用时，`x*0` 才能直接变为 0。
+
+**识别示例：** `y = (x * 1) + 0;` 化为 `y = x`；`getint() * 0` 不会被错误删成 `0`。
 
 ### 3.12 `const-prop`
 
@@ -239,9 +333,13 @@ if (a == 0 || b == 0) return ...;
 - loop 先收集写集合，杀死 loop 内改写的常量；
 - 正确处理块作用域和同名 shadowing。
 
+**识别示例：** `int a = 4; int b = a + 1;` 化为 `b = 5`；若两句之间出现未知 call，则停止传播 `a`。
+
 ### 3.13 `cf-simplify`
 
 执行常量 `if` 分支选择、删除 `while(0)`、移除 Nop 和空块，并删除 return/break/continue 之后的不可达语句。它保持 Structured MIR，不建立通用 CFG。
+
+**识别示例：** `if (0) putint(1); else putint(2); while (0) work();` 只保留 `putint(2)`。
 
 ### 3.14 `dce`
 
@@ -253,11 +351,13 @@ if (a == 0 || b == 0) return ...;
 
 call、未知内存行为和带副作用 initializer 不会被删除。
 
+**识别示例：** `int unused = 2 + 3; 1 + 2;` 可全部删除；`int unused = getint();` 必须保留输入副作用。
+
 ### 3.15 `copy-store-back`
 
 **目的：** 消除 transpose/copy 代码中的冗余 load-store-back。
 
-识别：
+**识别示例：**
 
 ```c
 tmp = A[idx];
@@ -280,11 +380,13 @@ A[idx] = tmp;
 
 该 Pass 主要写 metadata，不直接改变循环语义。完整展开、guard clamp、向量化、部分展开和并行候选分析都依赖它。
 
+**识别示例：** `i=0; while (i<n) { body; i=i+1; }` 被标注为 `lower=0, upper=n, step=1, bound_op=<`。
+
 ### 3.17 `loop-guard-clamp`
 
 **目的：** 删除循环开头因单调上界导致的空迭代。
 
-识别形如：
+**识别示例：**
 
 ```c
 while (i < bound) {
@@ -298,7 +400,25 @@ while (i < bound) {
 
 **收益：** 避免大量只执行比较、递增和 continue 的迭代，特别适合三角区域遍历。
 
-### 3.18 `repeat-div-rem-pow2`
+### 3.18 `licm-lite`
+
+**目的：** 将循环内纯标量 local initializer 外提到循环前。
+
+**限制：** 整个循环体不能含 call；initializer 无副作用；读取的名字不能被循环写；局部名不能与父块冲突，且该 local 不在循环中被重新 store。
+
+**识别示例：**
+
+```c
+while (i < n) {
+  int stride = width * 4;  // width 在循环中不变
+  sum = sum + a[i * stride];
+  i = i + 1;
+}
+```
+
+`stride` 的计算被移到循环前。这是一版结构化、局部而保守的 LICM；SSA 层还会运行更一般的自然循环 LICM。
+
+### 3.19 `repeat-div-rem-pow2`
 
 **目的：** 折叠“连续除以同一个 2 的幂，最后再取模”的完整 helper 函数。
 
@@ -306,7 +426,15 @@ while (i < bound) {
 
 **变换：** 生成 `RepeatedDivRemPow2(value,count)` 专用 MIR 节点。后端用符号正确的移位/掩码直线代码替代循环和反复除法。
 
-### 3.19 `loop-unroll`
+**识别示例：**
+
+```c
+i = 0;
+while (i < count) { value = value / 8; i = i + 1; }
+return value % 8;
+```
+
+### 3.20 `loop-unroll`
 
 **目的：** 完全展开小常量次数循环。
 
@@ -321,13 +449,7 @@ while (i < bound) {
 
 **变换：** 按 trip count 克隆循环体，保留每次迭代 metadata，删除循环控制。
 
-### 3.20 `licm-lite`
-
-**目的：** 将循环内纯标量 local initializer 外提到循环前。
-
-**限制：** 整个循环体不能含 call；initializer 无副作用；读取的名字不能被循环写；局部名不能与父块冲突，且该 local 不在循环中被重新 store。
-
-这是一版结构化、局部而保守的 LICM。SSA 层还会运行更一般的自然循环 LICM。
+**识别示例：** `for (i=0; i<4; i++) sum += a[i];` 被克隆为四次 load/add，不再保留循环控制。
 
 ### 3.21 `memory-cell-promote`
 
@@ -339,6 +461,8 @@ while (i < bound) {
 
 **收益：** 减少 DP cell 的重复 load/store，让条件更新进入寄存器并有机会降为 `csel`。
 
+**识别示例：** 在一次内层迭代中多次读写 `dp[i][j]`，且别名分析证明其他地址不会覆盖它时，转换为 `cell = dp[i][j]`、若干标量更新、`dp[i][j] = cell`。
+
 ### 3.22 `vectorize-muladd`
 
 **目的：** 将连续 i32 数组上的乘加循环替换为专用 NEON 操作。
@@ -346,6 +470,8 @@ while (i < bound) {
 **识别条件：** canonical `i=0; i<n; i++`，body 只有一条连续 store 和归纳变量更新；表达式匹配 destination load、循环不变 coefficient 和连续 source load 的乘加形式。
 
 **变换：** 生成 `VectorMulAdd`，记录三个基址、count、vector width=4 和 runtime alias guard。AArch64 后端生成 NEON 主循环与标量尾部。
+
+**识别示例：** `for (i=0; i<n; i++) dst[i] = dst[i] * coefficient + src[i];` 生成每次处理 4 个 i32 元素的 NEON 主循环。
 
 ### 3.23 `vectorize-fill`
 
@@ -356,6 +482,8 @@ while (i < bound) {
 
 第一类生成 width=4 的双数组 NEON fill，并保留运行期 alias guard；第二类生成 width=8 的专用周期 iota 向量序列。两者都要求从 0 开始、步长 1、连续最后一维访问和无副作用上界。
 
+**识别示例：** `a[i]=3; b[i]=7;` 的双数组常量填充，或 `a[i]=i; if (i%16==0) a[i]=0;` 的周期 iota 填充。
+
 ### 3.24 `partial-unroll`
 
 **目的：** 对 A53 上整数除法占主导的循环做 guarded factor-4 展开。
@@ -365,6 +493,8 @@ while (i < bound) {
 **变换：** 克隆四份 body，在第 2、3、4 份前插入循环条件 guard，保证非 4 倍 trip count 的语义正确。
 
 **取舍：** 增加约 25% 的相关函数代码体积，换取减少约四分之三的循环回边和更大的调度窗口。当前 factor-4 是在新后端上重新测量后启用的版本。
+
+**识别示例：** `for (i=0; i<n; i++) sum += a[i] / divisor;` 被 guarded 地展开四份，尾部不足四次时逐份检查条件。
 
 ### 3.25 `parallel-mark`
 
@@ -379,9 +509,11 @@ while (i < bound) {
 
 结果写入 `parallel_candidate` 和 `parallel_reason` metadata。当前不会生成线程、OpenMP 或 libc 并行运行库调用，因此它不是运行时并行化实现。
 
+**识别示例：** `for (i=0; i<n; i++) a[i]=b[i]+1;` 可标为候选；`sum += a[i]` 因存在 loop-carried reduction，在当前规则下拒绝。
+
 ## 4. SSA CFG 优化
 
-CFG 优化在 `-O1` 下运行。Pass 不是独立 CLI 开关，而是在每个函数上最多迭代 4 轮直到稳定。模块级 hot leaf inline、纯函数分析和全局标量局部化先运行一次。
+CFG 优化在 `-O1` 下运行。Pass 不是独立 CLI 开关，而是在每个函数上最多迭代 4 轮直到稳定。模块级 hot leaf inline、纯函数分析和全局标量局部化先运行一次。本节的描述顺序采用理论上更理想的排列：先化简并暴露循环，再做循环不变量与归纳变量优化，最后进行 if-conversion 和 DCE。
 
 每轮函数级优化的固定顺序是：trivial phi elimination、SCCP、SSA 代数化简、常数乘法强度削减、remainder-test simplify、局部 CSE、局部内存 forwarding、单前驱跨块 CSE/forwarding、小 diamond if-conversion、循环分析与 LICM、指针归纳变量强度削减、标量归纳变量强度削减、DCE。后一个优化因此可以消费前一个优化暴露出的模式，下一轮再清理新产生的机会。
 
@@ -396,6 +528,8 @@ CFG 优化在 `-O1` 下运行。Pass 不是独立 CLI 开关，而是在每个�
 
 它在 global scalar localization 之前运行，使被内联 helper 对全局标量的访问也能进入 caller SSA。
 
+**识别示例：** `for (...) sum += square(a[i]);` 中，`square` 是短小、无递归的叶函数时，把 `a[i] * a[i]` 直接放进热点循环。
+
 ### 4.2 跨函数纯度分析
 
 模块先假设源函数纯，然后迭代删除以下函数的纯属性：
@@ -405,6 +539,8 @@ CFG 优化在 `-O1` 下运行。Pass 不是独立 CLI 开关，而是在每个�
 - 调用未知或非纯函数。
 
 收敛后给 call 标记 `pureCall`。DCE、CSE 和调度只能删除或跨越被证明为纯的调用；runtime I/O、计时函数和未知调用仍是副作用边界。
+
+**识别示例：** `int square(int x) { return x*x; }` 可标为纯；包含 `putint(x)` 或 `global=x` 的函数不可标为纯。
 
 ### 4.3 全局标量局部化
 
@@ -417,9 +553,13 @@ CFG 优化在 `-O1` 下运行。Pass 不是独立 CLI 开关，而是在每个�
 
 它减少 call-free 大函数中反复访问全局变量的内存流量。存在未知指针别名、外部 clobber 或不受支持的直接访问时拒绝。
 
+**识别示例：** call-free 函数在循环中多次执行 `global_count++` 时，把它变为入口 load、循环内 SSA 更新、出口 store。
+
 ### 4.4 trivial phi elimination
 
 若 phi 除自身引用外只有一个唯一 incoming 值，则用该值替换 phi，并递归清理因此产生的新 trivial phi。它减少 phi elimination 阶段的 copy 和寄存器压力。
+
+**识别示例：** `%x = phi [7, %left], [7, %right]` 直接替换为常量 `7`。
 
 ### 4.5 SCCP：稀疏条件常量传播
 
@@ -439,21 +579,31 @@ Unknown -> Constant -> Overdefined
 
 除零、`INT_MIN/-1` 和不能安全计算的浮点转换不会折叠。
 
+**识别示例：** `%c = icmp eq 2, 2; br %c, T, F` 只保留到 `T` 的边，并使只来自 `F` 的 SSA 值变为不可达。
+
 ### 4.6 SSA 代数化简
 
 处理常见整数恒等式，并额外消除 `zext i1` 后再与 0 比较的布尔往返。替换完成后统一重写 operands、phi 和 terminator。
 
-### 4.7 常数乘法强度削减
+**识别示例：** `%y = add %x, 0` 变为 `%x`；`icmp ne (zext (icmp slt a,b)), 0` 恢复为原始比较结果。
+
+### 4.7 remainder-test simplify
+
+识别只用于零/非零测试的 remainder，特别是 2 的幂除数，将 `%` 计算改为 bit mask 测试。它要求 use count 和比较语义可证明等价，不改变需要实际余数值的表达式。
+
+**识别示例：** `if (x % 8 == 0)` 化为 `if ((x & 7) == 0)`；`y = x % 8` 因需要余数值而不改写。
+
+### 4.8 常数乘法强度削减
 
 将 i32 乘以正 2 的幂替换为 `shl`。更复杂的 3/5/9 倍模式留给 AArch64 emitter 用 shifted-add 选择，避免在 SSA 层过早扩张指令数。
 
-### 4.8 remainder-test simplify
-
-识别只用于零/非零测试的 remainder，特别是 2 的幂除数，将 `%` 计算改为 bit mask 测试。它要求 use count 和比较语义可证明等价，不改变需要实际余数值的表达式。
+**识别示例：** `%y = mul i32 %x, 8` 化为 `%y = shl i32 %x, 3`；乘以 9 暂留给后端选择 `add wY, wX, wX, lsl #3`。
 
 ### 4.9 局部 CSE
 
 在单基本块内以 opcode、类型、predicate 和 operands 构造表达式 key，复用已出现的纯表达式。store/call 等副作用不会被错误合并。
+
+**识别示例：** 同一块中的 `t1=a*b+c; ...; t2=a*b+c;` 在 operands 未改变时让 `t2` 复用 `t1`。
 
 ### 4.10 局部 load forwarding 与 store forwarding
 
@@ -465,11 +615,47 @@ Unknown -> Constant -> Overdefined
 
 别名判断以 pointer root 为基础；无法证明独立时按可能别名处理。
 
+**识别示例：** `store 7, p; x = load p` 让 `x` 直接取 `7`；中间若有可能写 `p` 的 call，则仍执行 load。
+
 ### 4.11 单前驱跨块 CSE/load forwarding
 
 将 CSE 和只读 load forwarding 延伸到唯一前驱块。为了避免错误跨越循环迭代，不从 backedge 前驱继承表达式和内存事实。该优化能清理结构化 lowering 产生的短跳板块，同时不需要完整全局 MemorySSA。
 
-### 4.12 小 diamond if-conversion
+**识别示例：** 前驱块算出 `%x=a+b`，唯一后继再次计算 `a+b` 时复用 `%x`；若该边是 loop backedge 则拒绝继承。
+
+### 4.12 自然循环、支配关系与 SSA LICM
+
+通过 dominator 找 backedge，构造 natural loop、preheader、exit 和 `CfgLoopInfo`。LICM 只外提：
+
+- operands 在循环外定义；
+- 无副作用、不会 trap 或改变内存顺序；
+- 对 load 有足够 alias/clobber 证明；
+- 外提位置支配所有使用。
+
+该层比 `licm-lite` 能处理更一般的 SSA 表达式和 CFG 循环。
+
+**识别示例：** 循环内每轮计算 `stride=width*4`，且 `width` 在循环外定义时，把乘法移动到 preheader。
+
+### 4.13 标量归纳变量强度削减
+
+识别 canonical phi、初值、常量 step 和 latch update。对循环内由归纳变量构成的乘法/加法派生量建立新的递归 SSA 值：在 preheader 计算初值，每轮只加固定增量，避免热循环内重复乘法。
+
+**识别示例：** `offset = i * 12` 在 `i++` 循环中变为 `offset_phi`，每轮执行 `offset_next = offset_phi + 12`。
+
+### 4.14 指针归纳变量强度削减
+
+将每轮重复 GEP 的地址计算转换为 pointer induction：
+
+- preheader 计算初始地址；
+- header phi 选择初始/下一地址；
+- latch 按固定字节步长更新；
+- 循环内访问复用当前指针。
+
+当前实现带 profitability 和活跃区间限制：零基、非零基和 affine index 只有在预计减少地址计算且不会明显扩大跨块寄存器压力时才转换。单位步长、可直接使用 AArch64 indexed addressing 的情况可能保留原 GEP。
+
+**识别示例：** `load a[i*3+base]` 的循环可先算 `&a[base]`，随后每轮把当前指针加 12 字节。
+
+### 4.15 小 diamond if-conversion
 
 识别两个分支都很小、无 call/内存写/异常控制，且 merge phi 为纯标量值的 diamond：
 
@@ -483,35 +669,13 @@ Unknown -> Constant -> Overdefined
 
 改为 SSA `select`，后端进一步生成 AArch64 `csel`。这样消除难预测短分支，但不会把大型分支或带副作用路径改成无条件执行。
 
-### 4.13 自然循环、支配关系与 SSA LICM
-
-通过 dominator 找 backedge，构造 natural loop、preheader、exit 和 `CfgLoopInfo`。LICM 只外提：
-
-- operands 在循环外定义；
-- 无副作用、不会 trap 或改变内存顺序；
-- 对 load 有足够 alias/clobber 证明；
-- 外提位置支配所有使用。
-
-该层比 `licm-lite` 能处理更一般的 SSA 表达式和 CFG 循环。
-
-### 4.14 标量归纳变量强度削减
-
-识别 canonical phi、初值、常量 step 和 latch update。对循环内由归纳变量构成的乘法/加法派生量建立新的递归 SSA 值：在 preheader 计算初值，每轮只加固定增量，避免热循环内重复乘法。
-
-### 4.15 指针归纳变量强度削减
-
-将每轮重复 GEP 的地址计算转换为 pointer induction：
-
-- preheader 计算初始地址；
-- header phi 选择初始/下一地址；
-- latch 按固定字节步长更新；
-- 循环内访问复用当前指针。
-
-当前实现带 profitability 和活跃区间限制：零基、非零基和 affine index 只有在预计减少地址计算且不会明显扩大跨块寄存器压力时才转换。单位步长、可直接使用 AArch64 indexed addressing 的情况可能保留原 GEP。
+**识别示例：** `x = cond ? a : b` 的两臂都只是纯标量值时，diamond 合并为 `select cond,a,b`，最终成为 `csel`。
 
 ### 4.16 SSA DCE
 
 统计 SSA use，反复删除结果无使用的纯指令和无使用的 phi。带副作用 call、store、memset 和未知内存操作始终保留。
+
+**识别示例：** `%tmp = add %a, %b` 若没有任何 use 就删除；无返回值的 `putint` 调用不能删除。
 
 ## 5. 指令选择中的性能设计
 
@@ -529,9 +693,13 @@ Unknown -> Constant -> Overdefined
 
 这减少热循环中的 `sxtw/add/mul`，也缩短临时指针 live range。
 
+**识别示例：** `x = a[i];` 的 i32 下标访问直接选择 `ldr wX, [xBase, wIndex, sxtw #2]`，不先生成独立的扩展和地址加法。
+
 ### 5.2 全局基址复用
 
 函数中使用到的全局符号基址集中在 entry 物化一次，后续地址以该虚拟寄存器为 base。避免在循环或每次访问前重复 `adrp/add`。
+
+**识别示例：** 循环中反复访问 `global_a[i]` 和 `global_a[i+1]` 时，只在 entry 生成一次 `global_a` 的页地址和页内偏移。
 
 ### 5.3 比较与条件分支融合
 
@@ -539,9 +707,13 @@ Unknown -> Constant -> Overdefined
 
 普通布尔条件选择 `cbz/cbnz`；`(x & power_of_two)==0/!=0` 且 mask 只有一个 use 时融合为 `tbz/tbnz`，同时删除独立的 `and` 和比较。
 
+**识别示例：** `if (a < b)` 直接成为 `cmp wA,wB; b.lt target`；`if ((flags&8)==0)` 成为 `tbz wFlags,#3,target`。
+
 ### 5.4 `select` 与比较融合
 
 SSA `select` 若条件来自单 use 的整数比较，MachineIR `Select32` 直接携带比较 operands 和 predicate，输出 `cmp + csel`，不生成中间 i1 值。
+
+**识别示例：** `m = a < b ? a : b;` 选择为 `cmp wA,wB; csel wM,wA,wB,lt`。
 
 ### 5.5 multiply-add/subtract 融合
 
@@ -552,13 +724,19 @@ SSA `select` 若条件来自单 use 的整数比较，MachineIR `Select32` 直�
 
 被融合 multiply 不再单独发射。对 3、5、9 倍再加小立即数的模式，emitter 可能选择 shifted-add 加立即数，避免加载乘数。
 
+**识别示例：** `y=a*b+c` 选择为 `madd wY,wA,wB,wC`，`y=c-a*b` 选择为 `msub`。
+
 ### 5.6 phi edge blocks 与并行 copy
 
 phi 在 predecessor-successor edge 上 lowering 为 copy。必要时创建专用 edge block，避免在一条 predecessor 到多个 successor 的路径上无条件执行错误 copy。寄存器分配用 copy preference 尽量把 phi 两端分到同一物理寄存器，post-RA 再删除已合并 copy。
 
+**识别示例：** merge 块的 `%x = phi [%a,left], [%b,right]` 在两条入边分别放 `%x=%a` 和 `%x=%b`，两份 copy 可由 coalescing 消掉。
+
 ### 5.7 专用向量和循环 idiom MachineOpcode
 
 `VectorMulAddI32`、`VectorFill2I32`、`VectorIotaFillI32` 和 `RepeatDivRemPow2` 保持为高层 MachineOpcode，直到 emitter 才展开。这样避免通用 RA/调度错误拆散专门设计的 NEON 循环，并把它们当作调度 barrier。
+
+**识别示例：** MIR 的 `VectorMulAdd` 不展开成几十条普通 MachineIR，而是选择成一个 `VectorMulAddI32`，最终由 emitter 一次生成完整 guarded NEON loop。
 
 ## 6. MachineIR 优化与活跃区间管理
 
@@ -573,6 +751,8 @@ pre-RA 和 post-RA 都会运行控制流清理：
 
 这减少跳转、phi-copy trampoline，并扩大基本块内调度空间。
 
+**识别示例：** `B1: b B2` 且 `B2` 只有 `B1` 一个前驱时，把 `B2` 指令并入 `B1`；完全不可达的 `B3` 被删除。
+
 ### 6.2 纯计算下沉
 
 对无内存副作用的地址和整数计算，若定义很早、唯一或主要使用很晚，则在不跨越依赖和 barrier 的前提下向 use 靠近。目标是缩短 live range，避免：
@@ -585,9 +765,13 @@ use(x);
 
 中的 `x` 长时间占用寄存器。call、计时调用、内存 barrier 和控制流边界限制移动。
 
+**识别示例：** 上例的 `calculate()` 若实际是若干无副作用整数或地址指令，可移到 `use(x)` 前；若它是 call 或 load，则不按该规则移动。
+
 ### 6.3 Machine 级自然循环与热度权重
 
 MachineIR 重新分析 predecessor、dominator、live-in/live-out 和 natural loop。处于循环内的 use/definition 获得更高 spill weight，嵌套深度越高权重越大。图着色选择 spill candidate 时使用 `weight/degree`，优先保留热循环值。
+
+**识别示例：** 一个值在双重循环内每轮使用，另一个只在冷 exit 使用，即使二者冲突，前者也获得更高权重并优先留在寄存器。
 
 ### 6.4 高压力 live-through splitting
 
@@ -598,6 +782,8 @@ MachineIR 重新分析 predecessor、dominator、live-in/live-out 和 natural lo
 - 重写 exit 支配区域的使用。
 
 它用循环外两次内存操作换取整个热循环少占一个寄存器。只处理有唯一安全 exit 形态的循环，避免引入复杂补偿代码。
+
+**识别示例：** `saved` 在循环前定义、循环体完全不用、退出后才使用时，在 preheader 暂存并于 exit reload，避免它贯穿整个高压力循环。
 
 ## 7. 活跃性分析、寄存器分配与 spill
 
@@ -612,13 +798,19 @@ liveIn[B]  = use[B] union (liveOut[B] - def[B])
 
 随后逆序扫描每个块建立 interference graph。call 处活跃值被标记为 live-across-call，定义和当时 live set 建立冲突边。
 
+**识别示例：** `a=...; b=...; use(a); use(b);` 中 `a` 与 `b` 的 live range 重叠并产生冲突；若 `use(a)` 在 `b` 定义前，二者可共用寄存器。
+
 ### 7.2 分寄存器 bank 图着色
 
 GPR32/GPR64 共用 GPR bank，FPR32/FPR64 共用 FPR bank。简化阶段优先移除 degree 小于可用颜色数的节点；必须猜 spill 时选择 `spillWeight/degree` 最低者。回填颜色时考虑所有已着色冲突邻居。
 
+**识别示例：** 同时活跃的 i32 指针索引和 i64 地址都占用 GPR 颜色；浮点临时值只与 FPR bank 中的活跃值冲突。
+
 ### 7.3 copy coalescing preference
 
 对同 bank 的 `Copy`，在不违反 interference 的前提下记录双向颜色偏好。着色时先尝试 partner 的颜色，从而合并 phi copy、参数 copy 和普通 move。post-RA 再删除源/目标物理寄存器相同的 copy。
+
+**识别示例：** `%dst = Copy %src` 且两者不干涉时都分到 `w9`，这条 copy 最终不发射。
 
 ### 7.4 自适应 caller-saved / mixed allocation
 
@@ -631,6 +823,8 @@ GPR32/GPR64 共用 GPR bank，FPR32/FPR64 共用 FPR bank。简化阶段优先�
 
 这让 call-free 大函数和叶函数能使用更多便宜寄存器，同时避免对有调用函数盲目扩大保存成本。
 
+**识别示例：** call-free 的矩阵内核可选择更多 caller-saved 寄存器而不保存恢复；值跨越 `foo()` 调用时仍限制到可保持集合或 spill。
+
 ### 7.5 spill 与栈布局
 
 无法着色的虚拟寄存器获得 8 字节对齐 spill slot。frame 依次布局：
@@ -642,11 +836,15 @@ GPR32/GPR64 共用 GPR bank，FPR32/FPR64 共用 FPR bank。简化阶段优先�
 
 最终 frame 按 16 字节 ABI 对齐。emitter 在读取 spilled operand 时插入 load，在提交 spilled definition 时插入 store，并使用保留 scratch register，确保 spill 后仍能编码复杂指令。
 
+**识别示例：** 当同一位置活跃值超过可用颜色时，低权重 `%cold` 获得 stack slot；每个 use 前 reload、每个 def 后 store，frame 总大小向上对齐到 16 字节。
+
 ## 8. Post-RA 优化与 Cortex-A53 调度
 
 ### 8.1 post-RA scalar diamond folding
 
 寄存器分配后再次检查简单 select diamond。此时可以依据实际物理寄存器判断 copy 是否真的可消除，并折叠为 `Select32/csel`，随后清理块和跳转。
+
+**识别示例：** 两臂分别只把 `w1`/`w2` copy 到同一 merge 结果寄存器时，改为一条 `csel` 并删除两个短分支块。
 
 ### 8.2 A53 调度模型
 
@@ -662,6 +860,8 @@ Cortex-A53 是双发射、顺序执行核心。调度器仅在 O1、仅对循环
 
 barrier 包括 call、参数 setup、自定义向量操作、计时边界和任何涉及 spilled virtual register 的指令。调度不跨块，不改变 instruction、move、spill 或 frame 数量。
 
+**识别示例：** `ldr w0,[x1]; add w2,w0,w3` 之间若有 ready 的独立 `add w4,w5,w6`，调度后把独立 add 放到 load-use 间隙；不会跨越 call 或块边界。
+
 ### 8.3 双发射启发式
 
 指令被分类为 load/store、普通整数、乘除、浮点等 issue class。选择 ready 指令时倾向：
@@ -675,17 +875,23 @@ barrier 包括 call、参数 setup、自定义向量操作、计时边界和任�
 
 Apple Silicon 本地时间不用于决定该调度器是否启用，因为 Apple 核心是强乱序执行，不能代表 A53 的 load-use 和双发射行为。
 
+**识别示例：** ready 集合中同时有普通整数 `add` 和独立 load 时优先交错发射；两个存在 RAW 的 `add` 不会仅为双发射外观而交换。
+
 ## 9. AArch64 emitter 中的性能实现
 
 ### 9.1 合法立即数和地址偏移
 
 emitter 优先使用 AArch64 指令可编码的立即数和 scaled/unscaled offset。偏移不合法时才用 scratch register 计算完整地址。这样使常量 GEP folding 真正减少指令，而不是把 offset 再物化回来。
 
+**识别示例：** `a[7]` 的 i32 load 直接发射 `ldr w0,[xBase,#28]`；只有超出 load/store offset 编码范围时才先计算地址。
+
 ### 9.2 相邻访存合并为 `ldp/stp`
 
 发射时检查相邻、同类型、同 base、连续 offset 的两个 load 或两个 store。寄存器和地址均满足编码限制时输出 `ldp/stp`。callee-saved 保存恢复也成对使用 `stp/ldp`。
 
 该合并减少指令数和地址生成开销，并适合 A53 的 load/store pipeline。潜在别名顺序在更早调度阶段已被保守保持。
+
+**识别示例：** 相邻的 `ldr w0,[x1,#0]` 与 `ldr w2,[x1,#4]` 在约束满足时合并为 `ldp w0,w2,[x1]`。
 
 ### 9.3 常数有符号除法
 
@@ -699,13 +905,19 @@ emitter 优先使用 AArch64 指令可编码的立即数和 scaled/unscaled offs
 
 这不是“模意义逆元”替代整数除法；magic-number 变换精确保留有符号截零除法语义。
 
+**识别示例：** `x/8` 使用符号修正加算术右移；`x/10` 使用 magic multiplier；`x%d` 在 `d` 为运行期值时仍使用 `sdiv+msub`。
+
 ### 9.4 分支 fallthrough 布局
 
 若 branch target 正好是下一个块，则省略无条件 `b`。条件分支根据 true/false 哪一侧 fallthrough 选择正向或反向 condition，减少一条跳转。大型函数需要长条件跳转时生成安全的 inverted short branch + long `b` 序列。
 
+**识别示例：** `b.eq then; b else; then:` 若 `then` 紧邻当前块，可反转为 `b.ne else` 并自然 fallthrough 到 `then`。
+
 ### 9.5 叶函数 frame record 省略
 
 满足条件的叶函数省略 `x29/x30` frame record 建立和恢复；只保存实际使用的 callee-saved 寄存器。空 frame 的简单叶函数因此可以接近“函数体 + ret”。
+
+**识别示例：** `int add(int a,int b){return a+b;}` 可只发射 `add w0,w0,w1; ret`，不生成 frame record。
 
 ### 9.6 NEON 专用内核
 
@@ -717,6 +929,8 @@ emitter 优先使用 AArch64 指令可编码的立即数和 scaled/unscaled offs
 
 实现使用 128-bit Q register、批量 load/store、`madd`/向量算术和成对 Q store。尾部元素继续用标量路径，保证任意 count 正确。
 
+**识别示例：** `dst[i]=dst[i]*c+src[i]` 每轮以 Q 寄存器处理四个 i32，`n&3` 个剩余元素走标量 cleanup。
+
 ### 9.7 Linux A53 与 Apple Silicon ABI
 
 两个目标共享优化 IR 和大部分 MachineIR，但分别处理：
@@ -727,6 +941,8 @@ emitter 优先使用 AArch64 指令可编码的立即数和 scaled/unscaled offs
 - stack argument 对齐。
 
 Apple 目标用于本机链接和功能验证；最终比赛目标仍是 Cortex-A53 Linux 手写汇编。
+
+**识别示例：** 超过 8 个整数参数的调用在 Linux 与 Apple 目标上都按各自 ABI 放置 stack arguments；同一全局 `g` 分别使用 ELF relocation 与 `@PAGE/@PAGEOFF`。
 
 ## 10. O1 Pass 顺序评估与理论最优排列
 
