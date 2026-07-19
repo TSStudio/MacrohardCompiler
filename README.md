@@ -179,7 +179,8 @@ Parser 当前覆盖 SysY2022 初赛公开用例中的主要语法：
 当前语义阶段已覆盖符号表、类型检查、函数调用检查、常量表达式求值、数组维度检查、初始化器检查和 `break`/`continue` 上下文检查。LLVM IR lowering 已覆盖标量 SSA、phi、结构化控制流、短路逻辑、数组寻址、初始化器、隐式数值转换和 SysY runtime 声明。手写 AArch64 后端已覆盖 phi 消除、指令选择、图着色寄存器分配、合并、spill、栈帧和 Linux/Apple 两套目标汇编格式。
 
 MacroIR 已经是独立的内存类模型，并支持结构化 MIR pass pipeline。当前 pass 包括
-`repeat-reduction`、`bitwise-loop-idiom`、`modular-multiply-idiom`、`inline-tail-recursive`、
+`memoize-pure-recursion`、`repeat-reduction`、`bitwise-loop-idiom`、
+`modular-multiply-idiom`、`inline-tail-recursive`、
 `recursive-base-inline`、`nonzero-prop`、`tail-recursion`、`inline-simple`、`const-fold`、
 `algebraic-simplify`、`const-prop`、`cf-simplify`、`dce`、`copy-store-back`、
 `loop-canon`、`loop-guard-clamp`、`repeat-div-rem-pow2`、`loop-unroll`、`licm-lite`、

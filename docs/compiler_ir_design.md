@@ -503,6 +503,7 @@ terminator 和源码位置。LLVM IR 使用标准 `.ll` 文本，不包装为 XM
 
 当前结构化 MIR pass 包括：
 
+- `memoize-pure-recursion`
 - `const-fold`
 - `algebraic-simplify`
 - `const-prop`

@@ -1703,6 +1703,502 @@ MirStmtPtr makeScalarStore(SourceLocation loc, const std::string& name, const Ty
   return stmt;
 }
 
+constexpr std::int64_t kMemoTableSize = 8192;
+constexpr std::int64_t kMemoMaxProbes = 16;
+
+void collectDeclaredNames(const MirStmt& stmt, std::set<std::string>& names);
+
+void collectMemoCallsExpr(const MirExpr& expr, const std::string& callee,
+                          std::vector<const MirExpr*>& calls, bool& onlyCallee) {
+  if (expr.kind == MirExprKind::Call) {
+    if (expr.callee != callee) {
+      onlyCallee = false;
+    } else {
+      calls.push_back(&expr);
+    }
+  }
+  if (expr.address) {
+    for (const MirExprPtr& index : expr.address->indices) {
+      collectMemoCallsExpr(*index, callee, calls, onlyCallee);
+    }
+  }
+  for (const MirExprPtr& operand : expr.operands) {
+    collectMemoCallsExpr(*operand, callee, calls, onlyCallee);
+  }
+}
+
+void collectMemoCallsInit(const MirInit& init, const std::string& callee,
+                          std::vector<const MirExpr*>& calls, bool& onlyCallee) {
+  if (init.expr) collectMemoCallsExpr(*init.expr, callee, calls, onlyCallee);
+  for (const MirInitPtr& child : init.children) {
+    collectMemoCallsInit(*child, callee, calls, onlyCallee);
+  }
+}
+
+void collectMemoCallsStmt(const MirStmt& stmt, const std::string& callee,
+                          std::vector<const MirExpr*>& calls, bool& onlyCallee) {
+  if (stmt.local.init) collectMemoCallsInit(*stmt.local.init, callee, calls, onlyCallee);
+  if (stmt.address) {
+    for (const MirExprPtr& index : stmt.address->indices) {
+      collectMemoCallsExpr(*index, callee, calls, onlyCallee);
+    }
+  }
+  if (stmt.sourceAddress) {
+    for (const MirExprPtr& index : stmt.sourceAddress->indices) {
+      collectMemoCallsExpr(*index, callee, calls, onlyCallee);
+    }
+  }
+  if (stmt.coefficientAddress) {
+    for (const MirExprPtr& index : stmt.coefficientAddress->indices) {
+      collectMemoCallsExpr(*index, callee, calls, onlyCallee);
+    }
+  }
+  if (stmt.expr) collectMemoCallsExpr(*stmt.expr, callee, calls, onlyCallee);
+  if (stmt.secondaryExpr) {
+    collectMemoCallsExpr(*stmt.secondaryExpr, callee, calls, onlyCallee);
+  }
+  if (stmt.condition) collectMemoCallsExpr(*stmt.condition, callee, calls, onlyCallee);
+  if (stmt.thenStmt) collectMemoCallsStmt(*stmt.thenStmt, callee, calls, onlyCallee);
+  if (stmt.elseStmt) collectMemoCallsStmt(*stmt.elseStmt, callee, calls, onlyCallee);
+  if (stmt.body) collectMemoCallsStmt(*stmt.body, callee, calls, onlyCallee);
+  for (const MirStmtPtr& child : stmt.statements) {
+    collectMemoCallsStmt(*child, callee, calls, onlyCallee);
+  }
+}
+
+bool memoPureStmt(const MirStmt& stmt, const std::string& functionName,
+                  const std::set<std::string>& writableNames) {
+  if (stmt.kind == MirStmtKind::VectorMulAdd || stmt.kind == MirStmtKind::VectorFill ||
+      stmt.kind == MirStmtKind::While || stmt.kind == MirStmtKind::Break ||
+      stmt.kind == MirStmtKind::Continue) {
+    return false;
+  }
+  if (stmt.kind == MirStmtKind::Local && !stmt.local.type.isScalar()) return false;
+  if (stmt.kind == MirStmtKind::Store &&
+      (!stmt.address || !stmt.address->indices.empty() ||
+       writableNames.find(stmt.address->name) == writableNames.end())) {
+    return false;
+  }
+  std::vector<const MirExpr*> calls;
+  bool onlySelf = true;
+  collectMemoCallsStmt(stmt, functionName, calls, onlySelf);
+  if (!onlySelf) return false;
+  if (stmt.thenStmt && !memoPureStmt(*stmt.thenStmt, functionName, writableNames)) return false;
+  if (stmt.elseStmt && !memoPureStmt(*stmt.elseStmt, functionName, writableNames)) return false;
+  if (stmt.body && !memoPureStmt(*stmt.body, functionName, writableNames)) return false;
+  for (const MirStmtPtr& child : stmt.statements) {
+    if (!memoPureStmt(*child, functionName, writableNames)) return false;
+  }
+  return true;
+}
+
+bool matchesParameterLoad(const MirExpr& expr, const std::string& parameter) {
+  const std::string* loaded = scalarLoadName(&expr);
+  return loaded && *loaded == parameter;
+}
+
+bool matchesStrictParameterDecrease(const MirExpr& expr, const std::string& parameter) {
+  if (expr.kind != MirExprKind::Binary || expr.operands.size() != 2) return false;
+  if (expr.op == "-" && matchesParameterLoad(*expr.operands[0], parameter) &&
+      isScalarConst(*expr.operands[1]) && intValue(*expr.operands[1]) > 0) {
+    return true;
+  }
+  if (expr.op != "+") return false;
+  const MirExpr* constant = nullptr;
+  if (matchesParameterLoad(*expr.operands[0], parameter)) constant = expr.operands[1].get();
+  if (matchesParameterLoad(*expr.operands[1], parameter)) constant = expr.operands[0].get();
+  return constant && isScalarConst(*constant) && intValue(*constant) < 0;
+}
+
+bool matchesNonincreasingParameter(const MirExpr& expr, const std::string& parameter) {
+  if (matchesParameterLoad(expr, parameter) || matchesStrictParameterDecrease(expr, parameter)) {
+    return true;
+  }
+  return expr.kind == MirExprKind::Binary && expr.op == "-" && expr.operands.size() == 2 &&
+         matchesParameterLoad(*expr.operands[0], parameter) &&
+         !exprHasSideEffects(*expr.operands[1]);
+}
+
+std::size_t countCallsToExpr(const MirExpr& expr, const std::string& callee) {
+  std::size_t count = expr.kind == MirExprKind::Call && expr.callee == callee ? 1 : 0;
+  if (expr.address) {
+    for (const MirExprPtr& index : expr.address->indices) {
+      count += countCallsToExpr(*index, callee);
+    }
+  }
+  for (const MirExprPtr& operand : expr.operands) count += countCallsToExpr(*operand, callee);
+  return count;
+}
+
+std::size_t countCallsToInit(const MirInit& init, const std::string& callee) {
+  std::size_t count = init.expr ? countCallsToExpr(*init.expr, callee) : 0;
+  for (const MirInitPtr& child : init.children) count += countCallsToInit(*child, callee);
+  return count;
+}
+
+std::size_t countCallsToStmt(const MirStmt& stmt, const std::string& callee) {
+  std::size_t count = stmt.local.init ? countCallsToInit(*stmt.local.init, callee) : 0;
+  auto countAddress = [&](const std::unique_ptr<MirAddress>& address) {
+    if (!address) return;
+    for (const MirExprPtr& index : address->indices) count += countCallsToExpr(*index, callee);
+  };
+  countAddress(stmt.address);
+  countAddress(stmt.sourceAddress);
+  countAddress(stmt.coefficientAddress);
+  if (stmt.expr) count += countCallsToExpr(*stmt.expr, callee);
+  if (stmt.secondaryExpr) count += countCallsToExpr(*stmt.secondaryExpr, callee);
+  if (stmt.condition) count += countCallsToExpr(*stmt.condition, callee);
+  if (stmt.thenStmt) count += countCallsToStmt(*stmt.thenStmt, callee);
+  if (stmt.elseStmt) count += countCallsToStmt(*stmt.elseStmt, callee);
+  if (stmt.body) count += countCallsToStmt(*stmt.body, callee);
+  for (const MirStmtPtr& child : stmt.statements) count += countCallsToStmt(*child, callee);
+  return count;
+}
+
+bool callToOccursInLoop(const MirStmt& stmt, const std::string& callee, bool insideLoop) {
+  bool nestedLoop = insideLoop || stmt.kind == MirStmtKind::While;
+  if (nestedLoop && countCallsToStmt(stmt, callee) != 0) return true;
+  if (stmt.thenStmt && callToOccursInLoop(*stmt.thenStmt, callee, nestedLoop)) return true;
+  if (stmt.elseStmt && callToOccursInLoop(*stmt.elseStmt, callee, nestedLoop)) return true;
+  if (stmt.body && callToOccursInLoop(*stmt.body, callee, nestedLoop)) return true;
+  for (const MirStmtPtr& child : stmt.statements) {
+    if (callToOccursInLoop(*child, callee, nestedLoop)) return true;
+  }
+  return false;
+}
+
+MirExprPtr makeArrayLoad(SourceLocation loc, const std::string& name, const Type& arrayType,
+                         MirExprPtr index) {
+  auto address = std::make_unique<MirAddress>();
+  address->loc = loc;
+  address->name = name;
+  address->type = arrayType;
+  address->indices.push_back(std::move(index));
+  auto expr = std::make_unique<MirExpr>();
+  expr->kind = MirExprKind::Load;
+  expr->loc = loc;
+  expr->type = Type::intType();
+  expr->address = std::move(address);
+  return expr;
+}
+
+MirStmtPtr makeArrayStore(SourceLocation loc, const std::string& name, const Type& arrayType,
+                          MirExprPtr index, MirExprPtr value) {
+  auto stmt = std::make_unique<MirStmt>();
+  stmt->kind = MirStmtKind::Store;
+  stmt->loc = loc;
+  stmt->address = std::make_unique<MirAddress>();
+  stmt->address->loc = loc;
+  stmt->address->name = name;
+  stmt->address->type = arrayType;
+  stmt->address->indices.push_back(std::move(index));
+  stmt->expr = std::move(value);
+  return stmt;
+}
+
+MirStmtPtr makeMemoLocal(SourceLocation loc, const std::string& name, MirExprPtr value) {
+  auto stmt = std::make_unique<MirStmt>();
+  stmt->kind = MirStmtKind::Local;
+  stmt->loc = loc;
+  stmt->local.loc = loc;
+  stmt->local.name = name;
+  stmt->local.type = Type::intType();
+  stmt->local.init = std::make_unique<MirInit>();
+  stmt->local.init->kind = MirInitKind::Expr;
+  stmt->local.init->loc = loc;
+  stmt->local.init->expr = std::move(value);
+  return stmt;
+}
+
+MirStmtPtr makeMemoBlock(SourceLocation loc) {
+  auto stmt = std::make_unique<MirStmt>();
+  stmt->kind = MirStmtKind::Block;
+  stmt->loc = loc;
+  return stmt;
+}
+
+MirStmtPtr makeMemoIf(SourceLocation loc, MirExprPtr condition, MirStmtPtr thenStmt) {
+  auto stmt = std::make_unique<MirStmt>();
+  stmt->kind = MirStmtKind::If;
+  stmt->loc = loc;
+  stmt->condition = std::move(condition);
+  stmt->thenStmt = std::move(thenStmt);
+  return stmt;
+}
+
+MirExprPtr memoAnd(SourceLocation loc, MirExprPtr lhs, MirExprPtr rhs) {
+  return makeBinaryExpr(loc, "&&", std::move(lhs), std::move(rhs));
+}
+
+void rewriteMemoReturns(MirStmtPtr& stmt, const Type& tableType, const std::string& slotName,
+                        const std::string& reservedName, const std::string& validTable,
+                        const std::string& valueTable, const std::string& resultPrefix,
+                        std::size_t& nextResult) {
+  if (!stmt) return;
+  if (stmt->kind == MirStmtKind::Return && stmt->expr) {
+    SourceLocation loc = stmt->loc;
+    std::string resultName = resultPrefix + "_result_" + std::to_string(nextResult++);
+    auto replacement = makeMemoBlock(loc);
+    replacement->statements.push_back(makeMemoLocal(loc, resultName, std::move(stmt->expr)));
+
+    auto commit = makeMemoBlock(loc);
+    commit->statements.push_back(makeArrayStore(
+        loc, valueTable, tableType, makeScalarLoad(loc, slotName, Type::intType()),
+        makeScalarLoad(loc, resultName, Type::intType())));
+    commit->statements.push_back(makeArrayStore(
+        loc, validTable, tableType, makeScalarLoad(loc, slotName, Type::intType()),
+        makeIntConst(loc, 1)));
+    replacement->statements.push_back(makeMemoIf(
+        loc, makeBinaryExpr(loc, "!=", makeScalarLoad(loc, reservedName, Type::intType()),
+                            makeIntConst(loc, 0)),
+        std::move(commit)));
+
+    auto returned = std::make_unique<MirStmt>();
+    returned->kind = MirStmtKind::Return;
+    returned->loc = loc;
+    returned->expr = makeScalarLoad(loc, resultName, Type::intType());
+    replacement->statements.push_back(std::move(returned));
+    replacement->metadata["memoize"] = "commit";
+    stmt = std::move(replacement);
+    return;
+  }
+  rewriteMemoReturns(stmt->thenStmt, tableType, slotName, reservedName, validTable,
+                     valueTable, resultPrefix, nextResult);
+  rewriteMemoReturns(stmt->elseStmt, tableType, slotName, reservedName, validTable,
+                     valueTable, resultPrefix, nextResult);
+  rewriteMemoReturns(stmt->body, tableType, slotName, reservedName, validTable, valueTable,
+                     resultPrefix, nextResult);
+  for (MirStmtPtr& child : stmt->statements) {
+    rewriteMemoReturns(child, tableType, slotName, reservedName, validTable, valueTable,
+                       resultPrefix, nextResult);
+  }
+}
+
+std::string uniqueMemoPrefix(const MirModule& module, const MirFunction& target) {
+  std::set<std::string> names;
+  for (const MirDecl& global : module.globals) names.insert(global.name);
+  for (const MirFunction& function : module.functions) names.insert(function.name);
+  for (const ParameterInfo& parameter : target.params) names.insert(parameter.name);
+  if (target.body) collectDeclaredNames(*target.body, names);
+  std::string base = "__mc_memo_" + target.name;
+  std::string candidate = base;
+  for (std::size_t suffix = 0;; ++suffix) {
+    bool clashes = std::any_of(names.begin(), names.end(), [&](const std::string& name) {
+      return name == candidate || name.rfind(candidate + "_", 0) == 0;
+    });
+    if (!clashes) break;
+    candidate = base + "_" + std::to_string(suffix + 1);
+  }
+  return candidate;
+}
+
+void addMemoGlobal(MirModule& module, SourceLocation loc, const std::string& name,
+                   const Type& tableType) {
+  MirDecl global;
+  global.loc = loc;
+  global.name = name;
+  global.type = tableType;
+  global.metadata["memoize"] = "cache";
+  module.globals.push_back(std::move(global));
+}
+
+bool memoizeRecursiveFunction(MirModule& module, MirFunction& function,
+                              const std::vector<const MirExpr*>& recursiveCalls) {
+  SourceLocation loc = function.loc;
+  Type tableType = Type::intType();
+  tableType.dims.push_back(kMemoTableSize);
+  std::string prefix = uniqueMemoPrefix(module, function);
+  std::string validTable = prefix + "_valid";
+  std::string valueTable = prefix + "_value";
+  std::vector<std::string> keyTables;
+  for (std::size_t i = 0; i < function.params.size(); ++i) {
+    keyTables.push_back(prefix + "_key" + std::to_string(i));
+  }
+  addMemoGlobal(module, loc, validTable, tableType);
+  addMemoGlobal(module, loc, valueTable, tableType);
+  for (const std::string& key : keyTables) addMemoGlobal(module, loc, key, tableType);
+
+  std::string hashName = prefix + "_hash";
+  std::string slotName = prefix + "_slot";
+  std::string probeName = prefix + "_probe";
+  std::string reservedName = prefix + "_reserved";
+
+  std::size_t nextResult = 0;
+  rewriteMemoReturns(function.body, tableType, slotName, reservedName, validTable,
+                     valueTable, prefix, nextResult);
+
+  auto outer = makeMemoBlock(loc);
+  MirExprPtr hash = makeIntConst(loc, -2128831035);
+  for (const ParameterInfo& parameter : function.params) {
+    hash = makeBinaryExpr(
+        loc, "*",
+        makeBinaryExpr(loc, "^", std::move(hash),
+                       makeScalarLoad(loc, parameter.name, parameter.type)),
+        makeIntConst(loc, 16777619));
+  }
+  outer->statements.push_back(makeMemoLocal(loc, hashName, std::move(hash)));
+  outer->statements.push_back(makeMemoLocal(
+      loc, slotName,
+      makeBinaryExpr(loc, "&", makeScalarLoad(loc, hashName, Type::intType()),
+                     makeIntConst(loc, kMemoTableSize - 1))));
+  outer->statements.push_back(makeMemoLocal(loc, probeName, makeIntConst(loc, 0)));
+  outer->statements.push_back(makeMemoLocal(loc, reservedName, makeIntConst(loc, 0)));
+
+  auto loop = std::make_unique<MirStmt>();
+  loop->kind = MirStmtKind::While;
+  loop->loc = loc;
+  loop->condition = makeBinaryExpr(
+      loc, "<", makeScalarLoad(loc, probeName, Type::intType()),
+      makeIntConst(loc, kMemoMaxProbes));
+  auto loopBody = makeMemoBlock(loc);
+
+  auto reserve = makeMemoBlock(loc);
+  for (std::size_t i = 0; i < function.params.size(); ++i) {
+    reserve->statements.push_back(makeArrayStore(
+        loc, keyTables[i], tableType, makeScalarLoad(loc, slotName, Type::intType()),
+        makeScalarLoad(loc, function.params[i].name, function.params[i].type)));
+  }
+  reserve->statements.push_back(makeArrayStore(
+      loc, validTable, tableType, makeScalarLoad(loc, slotName, Type::intType()),
+      makeIntConst(loc, 2)));
+  reserve->statements.push_back(
+      makeScalarStore(loc, reservedName, Type::intType(), makeIntConst(loc, 1)));
+  auto reserveBreak = std::make_unique<MirStmt>();
+  reserveBreak->kind = MirStmtKind::Break;
+  reserveBreak->loc = loc;
+  reserve->statements.push_back(std::move(reserveBreak));
+  loopBody->statements.push_back(makeMemoIf(
+      loc,
+      makeBinaryExpr(loc, "==",
+                     makeArrayLoad(loc, validTable, tableType,
+                                   makeScalarLoad(loc, slotName, Type::intType())),
+                     makeIntConst(loc, 0)),
+      std::move(reserve)));
+
+  MirExprPtr cacheHit = makeBinaryExpr(
+      loc, "==",
+      makeArrayLoad(loc, validTable, tableType,
+                    makeScalarLoad(loc, slotName, Type::intType())),
+      makeIntConst(loc, 1));
+  for (std::size_t i = 0; i < function.params.size(); ++i) {
+    cacheHit = memoAnd(
+        loc, std::move(cacheHit),
+        makeBinaryExpr(
+            loc, "==",
+            makeArrayLoad(loc, keyTables[i], tableType,
+                          makeScalarLoad(loc, slotName, Type::intType())),
+            makeScalarLoad(loc, function.params[i].name, function.params[i].type)));
+  }
+  auto cachedReturn = std::make_unique<MirStmt>();
+  cachedReturn->kind = MirStmtKind::Return;
+  cachedReturn->loc = loc;
+  cachedReturn->expr = makeArrayLoad(
+      loc, valueTable, tableType, makeScalarLoad(loc, slotName, Type::intType()));
+  loopBody->statements.push_back(
+      makeMemoIf(loc, std::move(cacheHit), std::move(cachedReturn)));
+  loopBody->statements.push_back(makeScalarStore(
+      loc, slotName, Type::intType(),
+      makeBinaryExpr(
+          loc, "&",
+          makeBinaryExpr(loc, "+", makeScalarLoad(loc, slotName, Type::intType()),
+                         makeIntConst(loc, 1)),
+          makeIntConst(loc, kMemoTableSize - 1))));
+  loopBody->statements.push_back(makeScalarStore(
+      loc, probeName, Type::intType(),
+      makeBinaryExpr(loc, "+", makeScalarLoad(loc, probeName, Type::intType()),
+                     makeIntConst(loc, 1))));
+  loop->body = std::move(loopBody);
+  loop->metadata["memoize"] = "lookup";
+  outer->statements.push_back(std::move(loop));
+  outer->statements.push_back(std::move(function.body));
+  outer->metadata["memoize"] = "bounded_open_addressing";
+  function.body = std::move(outer);
+  function.metadata["memoize"] = "pure_recursive";
+  function.metadata["memo_table_size"] = std::to_string(kMemoTableSize);
+  function.metadata["memo_recursive_calls"] = std::to_string(recursiveCalls.size());
+  return true;
+}
+
+class MemoizePureRecursionPass final : public MirPass {
+ public:
+  std::string name() const override { return "memoize-pure-recursion"; }
+
+  bool run(MirModule& module) override {
+    std::vector<std::size_t> candidates;
+    for (std::size_t functionIndex = 0; functionIndex < module.functions.size();
+         ++functionIndex) {
+      MirFunction& function = module.functions[functionIndex];
+      if (!function.body || function.returnType.scalar != ScalarKind::Int ||
+          !function.returnType.isScalar() || function.params.empty() ||
+          function.params.size() > 3 ||
+          std::any_of(function.params.begin(), function.params.end(),
+                      [](const ParameterInfo& parameter) {
+                        return parameter.type.scalar != ScalarKind::Int ||
+                               !parameter.type.isScalar();
+                      })) {
+        continue;
+      }
+
+      std::set<std::string> writableNames;
+      for (const ParameterInfo& parameter : function.params) writableNames.insert(parameter.name);
+      collectDeclaredNames(*function.body, writableNames);
+      if (!memoPureStmt(*function.body, function.name, writableNames)) continue;
+
+      std::vector<const MirExpr*> recursiveCalls;
+      bool onlySelf = true;
+      collectMemoCallsStmt(*function.body, function.name, recursiveCalls, onlySelf);
+      if (!onlySelf || recursiveCalls.size() < 2) continue;
+      bool argumentsAreStates = std::all_of(
+          recursiveCalls.begin(), recursiveCalls.end(), [&](const MirExpr* call) {
+            if (call->operands.size() != function.params.size()) return false;
+            for (std::size_t i = 0; i < function.params.size(); ++i) {
+              if (!matchesNonincreasingParameter(*call->operands[i],
+                                                 function.params[i].name)) {
+                return false;
+              }
+            }
+            return true;
+          });
+      if (!argumentsAreStates) continue;
+      bool hasCommonStrictDecrease = false;
+      for (std::size_t parameter = 0; parameter < function.params.size(); ++parameter) {
+        bool allDecrease = std::all_of(
+            recursiveCalls.begin(), recursiveCalls.end(), [&](const MirExpr* call) {
+              return matchesStrictParameterDecrease(*call->operands[parameter],
+                                                    function.params[parameter].name);
+            });
+        hasCommonStrictDecrease |= allDecrease;
+      }
+      if (!hasCommonStrictDecrease) continue;
+
+      std::size_t allCalls = 0;
+      std::size_t mainCalls = 0;
+      bool mainCallInLoop = false;
+      for (const MirFunction& other : module.functions) {
+        if (!other.body) continue;
+        std::size_t calls = countCallsToStmt(*other.body, function.name);
+        allCalls += calls;
+        if (other.name == "main") {
+          mainCalls += calls;
+          mainCallInLoop |= callToOccursInLoop(*other.body, function.name, false);
+        }
+      }
+      if (allCalls != recursiveCalls.size() + 1 || mainCalls != 1 || mainCallInLoop) continue;
+      candidates.push_back(functionIndex);
+    }
+
+    bool changed = false;
+    for (std::size_t functionIndex : candidates) {
+      MirFunction& function = module.functions[functionIndex];
+      std::vector<const MirExpr*> recursiveCalls;
+      bool onlySelf = true;
+      collectMemoCallsStmt(*function.body, function.name, recursiveCalls, onlySelf);
+      changed |= memoizeRecursiveFunction(module, function, recursiveCalls);
+    }
+    return changed;
+  }
+};
+
 bool rewriteTailReturns(MirStmtPtr& stmt, const MirFunction& function, int loopDepth,
                         std::size_t& nextTemporary) {
   if (!stmt) return false;
@@ -4171,13 +4667,16 @@ class ParallelMarkPass final : public MirPass {
 };
 
 std::vector<std::string> allPassOrder() {
-  return {"repeat-reduction",    "bitwise-loop-idiom", "modular-multiply-idiom", "inline-tail-recursive", "recursive-base-inline", "nonzero-prop", "tail-recursion", "inline-simple", "const-fold", "algebraic-simplify",
+  return {"memoize-pure-recursion", "repeat-reduction",    "bitwise-loop-idiom", "modular-multiply-idiom", "inline-tail-recursive", "recursive-base-inline", "nonzero-prop", "tail-recursion", "inline-simple", "const-fold", "algebraic-simplify",
           "const-prop",          "cf-simplify", "dce", "copy-store-back",
           "loop-canon",          "loop-guard-clamp", "repeat-div-rem-pow2", "loop-unroll", "licm-lite", "memory-cell-promote", "vectorize-muladd", "vectorize-fill",
           "partial-unroll",      "parallel-mark"};
 }
 
 std::unique_ptr<MirPass> makePass(const std::string& name) {
+  if (name == "memoize-pure-recursion") {
+    return std::make_unique<MemoizePureRecursionPass>();
+  }
   if (name == "repeat-reduction") {
     return std::make_unique<RepeatReductionPass>();
   }
@@ -4257,7 +4756,7 @@ std::set<std::string> presetPasses(int level) {
   if (level <= 0) {
     return {};
   }
-  return {"repeat-reduction", "bitwise-loop-idiom", "modular-multiply-idiom", "inline-tail-recursive", "recursive-base-inline", "nonzero-prop", "tail-recursion", "inline-simple", "const-fold", "algebraic-simplify", "const-prop",
+  return {"memoize-pure-recursion", "repeat-reduction", "bitwise-loop-idiom", "modular-multiply-idiom", "inline-tail-recursive", "recursive-base-inline", "nonzero-prop", "tail-recursion", "inline-simple", "const-fold", "algebraic-simplify", "const-prop",
           "cf-simplify", "dce", "copy-store-back", "loop-canon", "loop-guard-clamp", "repeat-div-rem-pow2", "loop-unroll", "licm-lite", "memory-cell-promote", "vectorize-muladd", "vectorize-fill", "partial-unroll"};
 }
 
