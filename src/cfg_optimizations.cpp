@@ -1464,7 +1464,7 @@ bool runInductionStrengthReduction(CfgFunction& function) {
   return changed;
 }
 
-bool runInvariantSignedDivisionStrengthReduction(CfgFunction& function) {
+[[maybe_unused]] bool runInvariantSignedDivisionStrengthReduction(CfgFunction& function) {
   std::unordered_map<std::string, std::size_t> definitionBlock;
   for (const auto& block : function.blocks) {
     for (const CfgPhi& phi : block->phis) definitionBlock[phi.result.name] = block->id;
@@ -2032,7 +2032,9 @@ void CfgOptimizationPipeline::run(CfgModule& module) {
       changed |= runDce(function);
       if (!changed) break;
     }
-    if (runInvariantSignedDivisionStrengthReduction(function)) runDce(function);
+    // Cortex-A53's pipelined SDIV is cheaper for the measured loop bodies than the
+    // reciprocal sequence plus exact correction. Keep the transform available for
+    // targets with a different division cost model, but do not enable it in A53 O1.
     rebuildEdges(function);
   }
 }

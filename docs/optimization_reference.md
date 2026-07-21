@@ -1289,9 +1289,9 @@ worker，线程创建失败时主线程补做缺失分块。整数 reduction 每
 `wrap-affine` 在 i32 的模 2^32 语义下扁平化纯 `+/-/常数乘`，合并同一结构表达式的系数，
 仅在节点成本下降时替换。它覆盖哈希、PRNG、密码轮函数等广泛 affine 计算，不识别函数名。
 
-SSA CFG 对循环不变量的运行时有符号除数在 preheader 计算绝对值与 32 位 reciprocal；循环内用
-高半乘积得到候选商，再用精确余数比较修正一次并恢复符号。除数为零保留 `sdiv` 回退，常量除数
-继续使用 AArch64 magic-number lowering。
+SSA CFG 包含一个对循环不变量运行时有符号除数计算 reciprocal 并精确修正的实现，但 Cortex-A53
+远程结果显示它稳定慢于硬件 `sdiv`，因此 O1 默认不启用。常量除数继续使用 AArch64
+magic-number lowering，2 的幂继续使用带符号偏置的移位序列。
 
 ## 13. 测试、消融与性能判定
 
