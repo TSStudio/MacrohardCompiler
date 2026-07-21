@@ -529,6 +529,10 @@ terminator 和源码位置。LLVM IR 使用标准 `.ll` 文本，不包装为 XM
 - `licm-lite`
 - `memory-cell-promote`
 - `vectorize-muladd`
+- `vectorize-axpy`
+- `vectorize-divadd`
 - `vectorize-fill`
 - `partial-unroll`
 - `parallel-mark`
+- `parallel-outline`
+- `parallel-row-interchange`

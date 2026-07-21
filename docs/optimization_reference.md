@@ -1250,11 +1250,10 @@ Machine CFG simplify / computation sinking / live-range splitting
 
 为避免误解，以下不属于当前生产能力：
 
-- **自动线程化：** 已取消当前优先级；`parallel-mark` 只做候选标注，不创建线程。
-- **通用 OpenMP lowering：** 没有 OpenMP runtime 或 pragma lowering。
-- **通用 polyhedral loop interchange/tiling/blocking：** 尚未实现，矩阵 cache blocking 仍是空白。
+- **pragma/OpenMP 前端：** 没有 pragma lowering；当前是对结构化 MIR 的自动并行发现。
+- **任意 polyhedral tiling/blocking：** 尚未实现；当前只有经过严格点积证明的 private-row `k-j` 交换。
 - **通用 MemorySSA：** 目前只有局部 forwarding、pointer-root alias 和单 cell promotion。
-- **通用 SLP/loop vectorizer：** 只有三个精确匹配的 NEON idiom。
+- **任意表达式 SLP/loop vectorizer：** 当前支持连续整数 mul-add/fill/AXPY、浮点 AXPY/div-add、iota 以及 private-row kernel；不对浮点 reduction 做非法重排。
 - **通用 aggressive inlining：** MIR 和 CFG 都使用严格大小、参数和副作用限制。
 - **跨基本块任意指令调度：** A53 调度严格限制在块内。
 - **基于 Apple Silicon 时间调参 A53 scheduler：** 明确不这样做。
@@ -1266,7 +1265,33 @@ Machine CFG simplify / computation sinking / live-range splitting
 - 带逐次 guard 的 split reduction accumulator；代码膨胀和分支成本高；
 - 旧后端上的某些展开因负优化被关闭，factor-4 division unroll 是在新后端复测后才恢复；
 - pointer-parameter hot leaf inline；对 transpose 产生明显回归；
-- 线程化；当前收益/复杂度比不如继续改进单线程后端。
+- 早期一次未带完整 dependence/capture 证明的线程化原型；已由 affine/private/reduction 分析和持久 worker runtime 取代。
+
+## 12.1 自动并行与连续行交换
+
+`parallel-mark` 对 canonical loop 收集数组读写、affine induction slice、标量 exposed-use、
+private 定义和整数 `+ / & / | / ^` reduction。指针形参之间默认可能 alias；只有所有写入都能
+按归纳维度分区且不存在未知 call/control transfer 时才标记候选。
+
+`parallel-outline` 将候选循环变为独立 worker。运行时采用四路静态分块，主线程执行 tid 0，
+三条 pthread 持久等待 generation；trip count 未达到按循环成本计算的阈值时直接调用完整顺序
+worker，线程创建失败时主线程补做缺失分块。整数 reduction 每线程使用 identity 初始化，结束后
+按固定 tid 顺序合并。
+
+`parallel-row-interchange` 是通用后续变换：当一个已证明列独立的 worker 完整计算
+`out[row][j] = reduction_k(coef[row][k] * src[k][j])` 时，为每个 worker 建立静态容量的私有
+结果行，将 `j-k` 改为 `k-j`，内部连续区间降为 NEON AXPY，最后拷回该 worker 的列块。
+每个 `j` 的 `k` 次序不变，因此 i32 环绕结果与严格浮点逐元素结果均保持；维度未知、表达式不纯、
+控制流或归约形状不完整时不触发。
+
+## 12.2 Affine 与除法强度削减
+
+`wrap-affine` 在 i32 的模 2^32 语义下扁平化纯 `+/-/常数乘`，合并同一结构表达式的系数，
+仅在节点成本下降时替换。它覆盖哈希、PRNG、密码轮函数等广泛 affine 计算，不识别函数名。
+
+SSA CFG 对循环不变量的运行时有符号除数在 preheader 计算绝对值与 32 位 reciprocal；循环内用
+高半乘积得到候选商，再用精确余数比较修正一次并恢复符号。除数为零保留 `sdiv` 回退，常量除数
+继续使用 AArch64 magic-number lowering。
 
 ## 13. 测试、消融与性能判定
 
@@ -1303,8 +1328,8 @@ scripts/analyze_mir_ablation.sh
 | 层 | 优化或性能设计 | O0 | O1 |
 |---|---|---:|---:|
 | Semantic | const expression/global initializer evaluation | 是 | 是 |
-| MIR | 24 个生产 Pass | 否 | 是 |
-| MIR | `parallel-mark` | 否 | 默认否，可显式开启 |
+| MIR | structured scalar/vector/parallel Pass pipeline | 否 | 是 |
+| MIR | `parallel-mark` / `parallel-outline` / `parallel-row-interchange` | 否 | 是 |
 | CFG lowering | scalar direct SSA / sealed blocks | 是 | 是 |
 | CFG | hot inline、SCCP、CSE、LICM、induction 等 | 否 | 是 |
 | ISel | address folding、branch/select/madd fusion | 是 | 是 |
@@ -1314,4 +1339,4 @@ scripts/analyze_mir_ablation.sh
 | Emitter | offset addressing、pair memory、constant division、fallthrough | 是 | 是 |
 | Emitter | NEON custom kernels | 仅当 IR 中已有节点 | 是，MIR Pass 可生成节点 |
 
-本文档对应源码版本：`d4d2c3f` 及其后的文档补充提交。
+本文档对应源码版本：`c0ca93b` 及其后的文档补充提交。

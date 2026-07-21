@@ -78,8 +78,11 @@ def-use 关系识别两个输入的 `% 2` 取位、`/ 2` 移位、位权翻倍�
 | `repeat-div-rem-pow2` | 精确循环摘要、2 的幂除数和保留符号语义的专用 lowering。 |
 | `loop-unroll` / `partial-unroll` | trip count、循环体成本、全函数增长预算和控制流限制。 |
 | `memory-cell-promote` | 完整地址等价、range/alias 事实、无 call/冲突访存和 flush 边界。 |
-| `vectorize-muladd` / `vectorize-fill` | 连续地址、归纳步长、完整循环体和运行时 alias guard。 |
-| `parallel-mark` | 规范循环及读写分区分析；只写 metadata，当前不改变执行语义。 |
+| `wrap-affine` | 仅对无副作用 i32 表达式按模 2^32 收集系数，并且只在运算成本严格下降时重建。 |
+| `vectorize-muladd` / `vectorize-fill` / `vectorize-axpy` / `vectorize-divadd` | 连续地址、归纳步长、完整循环体和运行时 alias/overlap guard；浮点保持原来的逐元素运算顺序，不生成融合乘加。 |
+| `parallel-mark` | 规范循环、affine slice、参数 alias、private scalar 和整数环绕 reduction 证明。 |
+| `parallel-outline` | 仅 outline 已证明的循环；四路静态分块，主线程执行第 0 块，短循环和线程创建失败时顺序回退。 |
+| `parallel-row-interchange` | 仅匹配已 outline 的列独立 worker；验证完整点积归约后使用 worker-private 临时行，保持每个元素的 reduction 次序。 |
 
 部分 loop/vector idiom 会要求循环体只包含若干语义角色。这是为了证明不存在未处理的
 副作用，不是用于识别测试身份。角色按 opcode、def-use、地址和控制流匹配，不按源码
@@ -97,6 +100,11 @@ live-range splitting 均不读取源级名称。计时函数只用精确 SysY AB
 `starttime`/`stoptime` 子串匹配。
 
 `main` 不作为 leaf-inline 候选，是入口 ABI 和链接可见性约束，不是性能用例判断。
+
+运行时不变量有符号除法使用循环支配关系识别，并在 preheader 计算绝对值和 reciprocal；
+循环内仍执行精确余数修正，除数为零时保留硬件 `sdiv` 路径。该变换不读取变量名或输入值。
+pthread runtime 使用固定三条持久辅助线程，任务由 release/acquire generation 发布；主线程始终参与，
+缺失 worker 的 chunk 由主线程补做。所有激活条件来自 trip count 和静态证明 metadata。
 
 ## 5. 自动检查与回归
 
