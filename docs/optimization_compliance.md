@@ -108,8 +108,8 @@ scripts/run_full_tests.sh
 
 静态检查会拒绝优化器源码中的用例路径、输入输出文件后缀、公开 benchmark 标识符和
 未审核的函数字面量比较。定向回归覆盖泛化模乘、泛化低位按位重构，以及全局状态变化
-前后对同一纯递归函数的两次外层调用。标准全量回归仍为 O0 functional/h_functional、
-O1 performance。
+前后对同一个四参数纯递归函数的两次外层调用。标准全量回归仍为 O0
+functional/h_functional、O1 performance。
 
 新增或修改 pass 时应同步更新本文，并至少提供一个结构变化后的正例和一个 guard/
 alias/副作用导致拒绝优化的反例。

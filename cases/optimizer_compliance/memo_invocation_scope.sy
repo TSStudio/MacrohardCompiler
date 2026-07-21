@@ -1,21 +1,22 @@
 int offset;
 
-int recurrence(int n, int unchanged) {
+int recurrence(int n, int unchanged, int token, int flag) {
   if (n <= 0) {
     return offset;
   }
   if (n == 1) {
     return offset + 1;
   }
-  return recurrence(n - 1, unchanged) + recurrence(n - 2, unchanged);
+  return recurrence(n - 1, unchanged, token, flag) +
+         recurrence(n - 2, unchanged, token, flag);
 }
 
 int main() {
   offset = 1;
-  putint(recurrence(6, 77));
+  putint(recurrence(6, 77, 88, 99));
   putch(10);
   offset = 2;
-  putint(recurrence(6, 77));
+  putint(recurrence(6, 77, 88, 99));
   putch(10);
   return 0;
 }
