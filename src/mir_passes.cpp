@@ -4812,6 +4812,142 @@ struct ParallelAccess {
   bool write = false;
 };
 
+struct ParallelScalarUse {
+  std::set<std::string> reads;
+  std::set<std::string> writes;
+  std::unordered_map<std::string, std::string> reductions;
+  std::unordered_map<std::string, std::size_t> storeCounts;
+  std::unordered_map<std::string, std::size_t> reductionCounts;
+  bool invalidReduction = false;
+};
+
+void collectParallelScalarReads(const MirExpr* expr, std::set<std::string>& reads) {
+  if (!expr) return;
+  if (expr->kind == MirExprKind::Load && expr->address && expr->address->indices.empty()) {
+    reads.insert(expr->address->name);
+  }
+  if (expr->address) {
+    for (const MirExprPtr& index : expr->address->indices) {
+      collectParallelScalarReads(index.get(), reads);
+    }
+  }
+  for (const MirExprPtr& operand : expr->operands) {
+    collectParallelScalarReads(operand.get(), reads);
+  }
+}
+
+bool matchWrappingReduction(const MirStmt& stmt, std::string& name, std::string& op) {
+  if (stmt.kind != MirStmtKind::Store || !stmt.address || !stmt.address->indices.empty() ||
+      !stmt.expr || stmt.expr->type.scalar != ScalarKind::Int ||
+      stmt.expr->kind != MirExprKind::Binary || stmt.expr->operands.size() != 2) {
+    return false;
+  }
+  if (stmt.expr->op != "+" && stmt.expr->op != "^" && stmt.expr->op != "|" &&
+      stmt.expr->op != "&") {
+    return false;
+  }
+  name = stmt.address->name;
+  const MirExpr* contribution = nullptr;
+  if (isLoadOf(stmt.expr->operands[0].get(), name)) {
+    contribution = stmt.expr->operands[1].get();
+  } else if (isLoadOf(stmt.expr->operands[1].get(), name)) {
+    contribution = stmt.expr->operands[0].get();
+  } else {
+    return false;
+  }
+  if (!contribution || exprReadsName(contribution, name) || exprHasSideEffects(*contribution)) {
+    return false;
+  }
+  op = stmt.expr->op;
+  return true;
+}
+
+void collectParallelScalars(const MirStmt& stmt, ParallelScalarUse& scalars) {
+  if (stmt.local.init && stmt.local.init->expr) {
+    collectParallelScalarReads(stmt.local.init->expr.get(), scalars.reads);
+  }
+  collectParallelScalarReads(stmt.expr.get(), scalars.reads);
+  collectParallelScalarReads(stmt.secondaryExpr.get(), scalars.reads);
+  collectParallelScalarReads(stmt.condition.get(), scalars.reads);
+  if (stmt.kind == MirStmtKind::Store && stmt.address && stmt.address->indices.empty()) {
+    const std::string& name = stmt.address->name;
+    scalars.writes.insert(name);
+    ++scalars.storeCounts[name];
+    std::string reductionName;
+    std::string reductionOp;
+    if (matchWrappingReduction(stmt, reductionName, reductionOp)) {
+      auto found = scalars.reductions.find(reductionName);
+      if (found != scalars.reductions.end() && found->second != reductionOp) {
+        scalars.invalidReduction = true;
+      } else {
+        scalars.reductions[reductionName] = reductionOp;
+        ++scalars.reductionCounts[reductionName];
+      }
+    }
+  }
+  if (stmt.thenStmt) collectParallelScalars(*stmt.thenStmt, scalars);
+  if (stmt.elseStmt) collectParallelScalars(*stmt.elseStmt, scalars);
+  if (stmt.body) collectParallelScalars(*stmt.body, scalars);
+  for (const MirStmtPtr& child : stmt.statements) collectParallelScalars(*child, scalars);
+}
+
+void collectExposedReads(const MirExpr* expr, const std::set<std::string>& assigned,
+                         std::set<std::string>& exposed) {
+  std::set<std::string> reads;
+  collectParallelScalarReads(expr, reads);
+  for (const std::string& read : reads) {
+    if (assigned.find(read) == assigned.end()) exposed.insert(read);
+  }
+}
+
+void analyzePrivateAssignments(const MirStmt& stmt, std::set<std::string>& assigned,
+                               std::set<std::string>& exposed) {
+  if (stmt.local.init && stmt.local.init->expr) {
+    collectExposedReads(stmt.local.init->expr.get(), assigned, exposed);
+  }
+  collectExposedReads(stmt.expr.get(), assigned, exposed);
+  collectExposedReads(stmt.secondaryExpr.get(), assigned, exposed);
+  collectExposedReads(stmt.condition.get(), assigned, exposed);
+  if (stmt.kind == MirStmtKind::Local) {
+    if (stmt.local.init) assigned.insert(stmt.local.name);
+    return;
+  }
+  if (stmt.kind == MirStmtKind::Store && stmt.address && stmt.address->indices.empty()) {
+    assigned.insert(stmt.address->name);
+    return;
+  }
+  if (stmt.kind == MirStmtKind::Block) {
+    for (const MirStmtPtr& child : stmt.statements) {
+      analyzePrivateAssignments(*child, assigned, exposed);
+    }
+    return;
+  }
+  if (stmt.kind == MirStmtKind::If) {
+    std::set<std::string> thenAssigned = assigned;
+    std::set<std::string> elseAssigned = assigned;
+    if (stmt.thenStmt) analyzePrivateAssignments(*stmt.thenStmt, thenAssigned, exposed);
+    if (stmt.elseStmt) {
+      analyzePrivateAssignments(*stmt.elseStmt, elseAssigned, exposed);
+    }
+    std::set<std::string> intersection;
+    std::set_intersection(thenAssigned.begin(), thenAssigned.end(), elseAssigned.begin(),
+                          elseAssigned.end(), std::inserter(intersection, intersection.end()));
+    assigned = std::move(intersection);
+    return;
+  }
+  if (stmt.kind == MirStmtKind::While) {
+    std::set<std::string> loopAssigned = assigned;
+    if (stmt.body) analyzePrivateAssignments(*stmt.body, loopAssigned, exposed);
+    return;
+  }
+  if (stmt.thenStmt) analyzePrivateAssignments(*stmt.thenStmt, assigned, exposed);
+  if (stmt.elseStmt) analyzePrivateAssignments(*stmt.elseStmt, assigned, exposed);
+  if (stmt.body) analyzePrivateAssignments(*stmt.body, assigned, exposed);
+  for (const MirStmtPtr& child : stmt.statements) {
+    analyzePrivateAssignments(*child, assigned, exposed);
+  }
+}
+
 void collectParallelExprAccesses(const MirExpr& expr, std::vector<ParallelAccess>& accesses) {
   if ((expr.kind == MirExprKind::Load || expr.kind == MirExprKind::Address) && expr.address) {
     accesses.push_back({expr.address.get(), false});
@@ -4826,17 +4962,12 @@ void collectParallelExprAccesses(const MirExpr& expr, std::vector<ParallelAccess
   }
 }
 
-bool collectParallelStmtAccesses(const MirStmt& stmt, const std::string& induction,
-                                 const std::set<std::string>& locals,
+bool collectParallelStmtAccesses(const MirStmt& stmt,
                                  std::vector<ParallelAccess>& accesses) {
   if (stmt.kind == MirStmtKind::VectorMulAdd || stmt.kind == MirStmtKind::VectorFill) return false;
   if (stmt.kind == MirStmtKind::Store) {
     if (!stmt.address) return false;
-    if (stmt.address->indices.empty()) {
-      if (stmt.address->name != induction && locals.find(stmt.address->name) == locals.end()) {
-        return false;
-      }
-    } else {
+    if (!stmt.address->indices.empty()) {
       accesses.push_back({stmt.address.get(), true});
     }
   }
@@ -4845,61 +4976,115 @@ bool collectParallelStmtAccesses(const MirStmt& stmt, const std::string& inducti
   }
   if (stmt.expr) collectParallelExprAccesses(*stmt.expr, accesses);
   if (stmt.condition) collectParallelExprAccesses(*stmt.condition, accesses);
-  if (stmt.thenStmt &&
-      !collectParallelStmtAccesses(*stmt.thenStmt, induction, locals, accesses)) {
+  if (stmt.thenStmt && !collectParallelStmtAccesses(*stmt.thenStmt, accesses)) {
     return false;
   }
-  if (stmt.elseStmt &&
-      !collectParallelStmtAccesses(*stmt.elseStmt, induction, locals, accesses)) {
+  if (stmt.elseStmt && !collectParallelStmtAccesses(*stmt.elseStmt, accesses)) {
     return false;
   }
-  if (stmt.body && !collectParallelStmtAccesses(*stmt.body, induction, locals, accesses)) {
+  if (stmt.body && !collectParallelStmtAccesses(*stmt.body, accesses)) {
     return false;
   }
   for (const MirStmtPtr& child : stmt.statements) {
-    if (!collectParallelStmtAccesses(*child, induction, locals, accesses)) return false;
+    if (!collectParallelStmtAccesses(*child, accesses)) return false;
   }
   return true;
 }
 
-bool indexIsInduction(const MirExpr& expr, const std::string& induction) {
+bool affineInductionIndex(const MirExpr& expr, const std::string& induction,
+                          std::int64_t& coefficient, std::int64_t& offset) {
   const std::string* loaded = scalarLoadName(&expr);
-  return loaded && *loaded == induction;
+  if (loaded && *loaded == induction) {
+    coefficient = 1;
+    offset = 0;
+    return true;
+  }
+  if (isScalarConst(expr)) {
+    coefficient = 0;
+    offset = intValue(expr);
+    return true;
+  }
+  if (expr.kind != MirExprKind::Binary || expr.operands.size() != 2 ||
+      (expr.op != "+" && expr.op != "-")) {
+    return false;
+  }
+  std::int64_t lhsCoefficient = 0;
+  std::int64_t lhsOffset = 0;
+  std::int64_t rhsCoefficient = 0;
+  std::int64_t rhsOffset = 0;
+  if (!affineInductionIndex(*expr.operands[0], induction, lhsCoefficient, lhsOffset) ||
+      !affineInductionIndex(*expr.operands[1], induction, rhsCoefficient, rhsOffset)) {
+    return false;
+  }
+  coefficient = expr.op == "+" ? lhsCoefficient + rhsCoefficient
+                                : lhsCoefficient - rhsCoefficient;
+  offset = expr.op == "+" ? lhsOffset + rhsOffset : lhsOffset - rhsOffset;
+  return coefficient >= -1 && coefficient <= 1;
 }
 
 bool parallelMemoryIsPartitioned(const std::vector<ParallelAccess>& accesses,
-                                 const std::string& induction) {
+                                 const std::string& induction,
+                                 const std::set<std::string>& parameterArrays) {
+  std::set<std::string> writtenBases;
+  for (const ParallelAccess& access : accesses) {
+    if (access.write && access.address) writtenBases.insert(access.address->name);
+  }
+  for (const std::string& written : writtenBases) {
+    if (parameterArrays.find(written) == parameterArrays.end()) continue;
+    for (const ParallelAccess& access : accesses) {
+      if (access.address && access.address->name != written &&
+          parameterArrays.find(access.address->name) != parameterArrays.end()) {
+        return false;
+      }
+    }
+  }
   for (const ParallelAccess& write : accesses) {
     if (!write.write || !write.address) continue;
-    int partition = -1;
-    for (std::size_t i = 0; i < write.address->indices.size(); ++i) {
-      if (indexIsInduction(*write.address->indices[i], induction)) {
-        if (partition >= 0) return false;
-        partition = static_cast<int>(i);
-      } else if (exprReadsName(write.address->indices[i].get(), induction)) {
-        return false;
+    bool foundPartition = false;
+    for (std::size_t dimension = 0; dimension < write.address->indices.size(); ++dimension) {
+      std::int64_t expectedCoefficient = 0;
+      std::int64_t expectedOffset = 0;
+      if (!affineInductionIndex(*write.address->indices[dimension], induction,
+                                expectedCoefficient, expectedOffset) ||
+          expectedCoefficient == 0) {
+        continue;
       }
-    }
-    if (partition < 0) return false;
-    for (const ParallelAccess& other : accesses) {
-      if (!other.address || other.address->name != write.address->name) continue;
-      if (other.address->indices.size() != write.address->indices.size() ||
-          !indexIsInduction(*other.address->indices[static_cast<std::size_t>(partition)],
-                            induction)) {
-        return false;
-      }
-      for (std::size_t i = 0; i < other.address->indices.size(); ++i) {
-        if (static_cast<int>(i) != partition &&
-            exprReadsName(other.address->indices[i].get(), induction)) {
-          return false;
+      bool commonSlice = true;
+      for (const ParallelAccess& other : accesses) {
+        if (!other.address || other.address->name != write.address->name) continue;
+        if (other.address->indices.size() != write.address->indices.size()) {
+          commonSlice = false;
+          break;
+        }
+        std::int64_t coefficient = 0;
+        std::int64_t offset = 0;
+        if (!affineInductionIndex(*other.address->indices[dimension], induction,
+                                  coefficient, offset) ||
+            coefficient != expectedCoefficient || offset != expectedOffset) {
+          commonSlice = false;
+          break;
         }
       }
+      if (commonSlice) {
+        foundPartition = true;
+        break;
+      }
     }
+    if (!foundPartition) return false;
   }
   return true;
 }
 
-bool markParallelStmt(MirStmt& stmt) {
+std::string joinParallelNames(const std::set<std::string>& names) {
+  std::string result;
+  for (const std::string& name : names) {
+    if (!result.empty()) result += ',';
+    result += name;
+  }
+  return result;
+}
+
+bool markParallelStmt(MirStmt& stmt, const std::set<std::string>& parameterArrays) {
   bool changed = false;
   if (stmt.kind == MirStmtKind::While) {
     auto canonicalAttr = stmt.metadata.find("canonical");
@@ -4907,35 +5092,63 @@ bool markParallelStmt(MirStmt& stmt) {
     std::string induction = stmt.metadata["induction"];
     std::set<std::string> locals;
     if (stmt.body) collectDeclaredNames(*stmt.body, locals);
-    std::vector<ParallelAccess> accesses;
+    ParallelScalarUse scalars;
+    if (stmt.body) collectParallelScalars(*stmt.body, scalars);
+    std::set<std::string> assigned;
+    std::set<std::string> exposed;
+    if (stmt.body) analyzePrivateAssignments(*stmt.body, assigned, exposed);
+    std::set<std::string> privateScalars = locals;
+    std::set<std::string> reductions;
     bool scalarSafe = canonical && stmt.body && !induction.empty() &&
-                      collectParallelStmtAccesses(*stmt.body, induction, locals, accesses);
+                      !scalars.invalidReduction;
+    for (const std::string& written : scalars.writes) {
+      if (written == induction || locals.find(written) != locals.end()) continue;
+      auto reduction = scalars.reductions.find(written);
+      if (exposed.find(written) == exposed.end()) {
+        privateScalars.insert(written);
+      } else if (reduction != scalars.reductions.end() &&
+                 scalars.storeCounts[written] == scalars.reductionCounts[written]) {
+        reductions.insert(written);
+      } else {
+        scalarSafe = false;
+      }
+    }
+    std::vector<ParallelAccess> accesses;
+    scalarSafe = scalarSafe && collectParallelStmtAccesses(*stmt.body, accesses);
     bool ok = scalarSafe && !stmtHasCall(*stmt.body) && !stmtHasBreakOrContinue(*stmt.body) &&
-              parallelMemoryIsPartitioned(accesses, induction);
+              parallelMemoryIsPartitioned(accesses, induction, parameterArrays);
     stmt.metadata["parallel_candidate"] = ok ? "true" : "false";
+    stmt.metadata["parallel_private"] = joinParallelNames(privateScalars);
+    stmt.metadata["parallel_reductions"] = joinParallelNames(reductions);
+    if (!reductions.empty()) {
+      const std::string& reduction = *reductions.begin();
+      stmt.metadata["parallel_reduction_op"] = scalars.reductions[reduction];
+    }
     if (!canonical)
       stmt.metadata["parallel_reason"] = "not_canonical";
     else if (!scalarSafe)
       stmt.metadata["parallel_reason"] = "loop_carried_scalar";
     else if (stmtHasCall(*stmt.body) || stmtHasBreakOrContinue(*stmt.body))
       stmt.metadata["parallel_reason"] = "side_effect_or_control";
-    else if (!parallelMemoryIsPartitioned(accesses, induction))
+    else if (!parallelMemoryIsPartitioned(accesses, induction, parameterArrays))
       stmt.metadata["parallel_reason"] = "memory_dependence";
+    else if (!reductions.empty())
+      stmt.metadata["parallel_reason"] = "associative_integer_reduction";
     else
       stmt.metadata["parallel_reason"] = "doall_partitioned";
     changed = true;
   }
   if (stmt.thenStmt) {
-    changed |= markParallelStmt(*stmt.thenStmt);
+    changed |= markParallelStmt(*stmt.thenStmt, parameterArrays);
   }
   if (stmt.elseStmt) {
-    changed |= markParallelStmt(*stmt.elseStmt);
+    changed |= markParallelStmt(*stmt.elseStmt, parameterArrays);
   }
   if (stmt.body) {
-    changed |= markParallelStmt(*stmt.body);
+    changed |= markParallelStmt(*stmt.body, parameterArrays);
   }
   for (auto& child : stmt.statements) {
-    changed |= markParallelStmt(*child);
+    changed |= markParallelStmt(*child, parameterArrays);
   }
   return changed;
 }
@@ -4948,7 +5161,11 @@ class ParallelMarkPass final : public MirPass {
     bool changed = false;
     for (MirFunction& fn : module.functions) {
       if (fn.body) {
-        changed |= markParallelStmt(*fn.body);
+        std::set<std::string> parameterArrays;
+        for (const ParameterInfo& parameter : fn.params) {
+          if (parameter.type.isArray()) parameterArrays.insert(parameter.name);
+        }
+        changed |= markParallelStmt(*fn.body, parameterArrays);
       }
     }
     return changed;
