@@ -323,10 +323,15 @@ parallel.for %i from %lb to %ub step %step
   private(%tmp)
   shared(%A, %B)
   reduction(add: %sum)
+  reduction(mod_add: %hash, modulus: 1000000007)
 {
   ...
 }
 ```
+
+`mod_add` 不是无条件关联化。它携带正模数 metadata，要求编译器证明或运行时检查初值和
+每次纯贡献位于 `[0, modulus)`，并要求 `modulus <= INT32_MAX/2`。检查失败时必须从
+并行前的 reduction/induction 快照恢复并执行原始顺序循环。
 
 后续 lowering 策略：
 

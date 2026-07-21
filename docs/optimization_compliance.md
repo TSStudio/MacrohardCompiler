@@ -80,8 +80,8 @@ def-use 关系识别两个输入的 `% 2` 取位、`/ 2` 移位、位权翻倍�
 | `memory-cell-promote` | 完整地址等价、range/alias 事实、无 call/冲突访存和 flush 边界。 |
 | `wrap-affine` | 仅对无副作用 i32 表达式按模 2^32 收集系数，并且只在运算成本严格下降时重建。 |
 | `vectorize-muladd` / `vectorize-fill` / `vectorize-axpy` / `vectorize-divadd` | 连续地址、归纳步长、完整循环体和运行时 alias/overlap guard；浮点保持原来的逐元素运算顺序，不生成融合乘加。 |
-| `parallel-mark` | 规范循环、affine slice、参数 alias、private scalar 和整数环绕 reduction 证明。 |
-| `parallel-outline` | 仅 outline 已证明的循环；四路静态分块，主线程执行第 0 块，短循环和线程创建失败时顺序回退。 |
+| `parallel-mark` | 规范循环、affine slice、参数 alias、private scalar、整数环绕 reduction，以及带范围版本化的非负模加 reduction 证明。 |
+| `parallel-outline` | 仅 outline 已证明的循环；四路静态分块，主线程执行第 0 块，短循环和线程创建失败时顺序执行。模加贡献越界时恢复并行前快照并重跑原循环。 |
 | `parallel-row-interchange` | 仅匹配已 outline 的列独立 worker；验证完整点积归约后使用 worker-private 临时行，保持每个元素的 reduction 次序。 |
 
 部分 loop/vector idiom 会要求循环体只包含若干语义角色。这是为了证明不存在未处理的
@@ -93,6 +93,9 @@ def-use 关系识别两个输入的 `% 2` 取位、`/ 2` 移位、位权翻倍�
 SSA CFG 管线只使用 lattice、支配关系、use-def、Memory clobber、自然循环和统一成本
 模型，包括 SCCP、代数化简、强度削减、余数测试化简、CSE、load/store forwarding、
 小菱形 if-conversion、LICM、归纳变量削减、DCE、全局标量局部化和 hot leaf inlining。
+全局标量若同时被 outlined worker 与其他函数直接访问，则禁止在这些函数中局部化；普通
+非并行叶函数仍可各自在入口加载、返回前回写。这样既保留局部化收益，也保证并行调用期间的
+跨函数可见性。
 
 后端只使用 ISA 合法性、地址模式、liveness、干涉图、spill cost、循环深度、寄存器
 压力和 A53 延迟/双发射模型。`ldp/stp`、select folding、load-use scheduling 和
@@ -115,8 +118,9 @@ scripts/run_full_tests.sh
 ```
 
 静态检查会拒绝优化器源码中的用例路径、输入输出文件后缀、公开 benchmark 标识符和
-未审核的函数字面量比较。定向回归覆盖泛化模乘、泛化低位按位重构，以及全局状态变化
-前后对同一个四参数纯递归函数的两次外层调用。标准全量回归仍为 O0
+未审核的函数字面量比较。定向回归覆盖泛化模乘、泛化低位按位重构、全局状态变化
+前后对同一个四参数纯递归函数的两次外层调用，以及非负模加并行的成功路径、贡献越界
+回退和初值越界回退。标准全量回归仍为 O0
 functional/h_functional、O1 performance。
 
 新增或修改 pass 时应同步更新本文，并至少提供一个结构变化后的正例和一个 guard/

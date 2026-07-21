@@ -132,7 +132,9 @@ SSA 构造使用 sealed-block 方法：
 
 ## 3. Structured MacroIR Pass
 
-当前可枚举的 MIR Pass 共 25 个。除 `parallel-mark` 外，其余 24 个均在当前 `-O1` 预设中启用。`parallel-mark` 只产生分析 metadata，默认关闭。本节按理论上更理想的处理顺序介绍各项优化；当前代码中的真实顺序单独列在 10.1，二者不要混淆。
+当前可枚举的 MIR Pass 共 30 个，均在当前 `-O1` 预设中启用；命令行仍可逐项禁用。
+本节按理论上更理想的处理顺序介绍各项优化；当前代码中的真实顺序单独列在 10.1，
+二者不要混淆。
 
 ### 3.1 `memoize-pure-recursion`
 
@@ -512,18 +514,24 @@ return value % 8;
 
 ### 3.25 `parallel-mark`
 
-**状态：默认关闭，仅分析。**
+**状态：O1 默认启用，并由后续 `parallel-outline` 消费分析结果。**
 
 它对 canonical loop 收集标量写和数组访问，要求：
 
-- 无 call、break、continue 和自定义向量节点；
+- 无 call、逃逸当前候选循环的 break/continue/return 和自定义向量节点；嵌套循环内部的
+  break/continue 不视为逃逸；
 - 除归纳变量和循环局部变量外，不存在 loop-carried scalar 写；
 - 每个数组写都由归纳变量唯一分区；
 - 同一数组的其他访问在同一维度使用相同归纳变量，其他维度不依赖归纳变量。
 
-结果写入 `parallel_candidate` 和 `parallel_reason` metadata。当前不会生成线程、OpenMP 或 libc 并行运行库调用，因此它不是运行时并行化实现。
+整数 `+ / & / | / ^` 环绕 reduction 可以直接分块。形如
+`acc = (acc + contribution) % M` 的 i32 reduction 还可在 `0 < M <= INT32_MAX/2` 时进入
+运行时版本化：初值和每次贡献均落在 `[0, M)` 才使用并行结果，否则从并行前快照恢复并
+顺序重跑。结果写入 `parallel_candidate`、`parallel_reason` 和 reduction metadata，随后由
+`parallel-outline` 生成 pthread worker。
 
-**识别示例：** `for (i=0; i<n; i++) a[i]=b[i]+1;` 可标为候选；`sum += a[i]` 因存在 loop-carried reduction，在当前规则下拒绝。
+**识别示例：** `for (i=0; i<n; i++) a[i]=b[i]+1;` 是分区写候选；
+`sum += a[i]` 是整数加法 reduction 候选；带未知 call 或跨迭代数组依赖的循环仍拒绝。
 
 ## 4. SSA CFG 优化
 
@@ -966,7 +974,7 @@ Apple 目标用于本机链接和功能验证；最终比赛目标仍是 Cortex-
 
 #### 10.1.1 Structured MacroIR
 
-当前 O1 按 10.4 的七阶段序列执行，共 62 次 MIR pass invocation。以下 pass 会按阶段
+当前 O1 按 10.4 的七阶段序列执行，共 68 次 MIR pass invocation。以下 pass 会按阶段
 重复，其余 pass 只运行一次：
 
 ```text
@@ -979,7 +987,8 @@ licm-lite               3 次
 loop-canon              4 次
 ```
 
-显式启用 `parallel-mark` 时，它排在最终 `loop-canon` 之后。`loop-canon` 每次运行都会先
+`parallel-mark` 排在最终 `loop-canon` 之后，并紧接 `parallel-outline` 和
+`parallel-row-interchange`。`loop-canon` 每次运行都会先
 清除旧 canonical 和 parallel metadata，再重新分析剩余循环，因此重复 invocation 不会
 沿用已经失效的循环结论。
 
@@ -1162,7 +1171,9 @@ Phase G: 最终清理和分析
   cf-simplify
   dce
   loop-canon                       # 刷新最终循环 metadata
-  parallel-mark                    # 仅显式启用时
+  parallel-mark
+  parallel-outline
+  parallel-row-interchange
 ```
 
 不存在脱离目标程序分布、编译时间和代码尺寸约束的绝对最优顺序。这里最重要的策略不是“多跑所有 Pass”，而是：
@@ -1270,13 +1281,18 @@ Machine CFG simplify / computation sinking / live-range splitting
 ## 12.1 自动并行与连续行交换
 
 `parallel-mark` 对 canonical loop 收集数组读写、affine induction slice、标量 exposed-use、
-private 定义和整数 `+ / & / | / ^` reduction。指针形参之间默认可能 alias；只有所有写入都能
+private 定义和整数 `+ / & / | / ^ / mod+` reduction。指针形参之间默认可能 alias；只有所有写入都能
 按归纳维度分区且不存在未知 call/control transfer 时才标记候选。
 
 `parallel-outline` 将候选循环变为独立 worker。运行时采用四路静态分块，主线程执行 tid 0，
 三条 pthread 持久等待 generation；trip count 未达到按循环成本计算的阈值时直接调用完整顺序
 worker，线程创建失败时主线程补做缺失分块。整数 reduction 每线程使用 identity 初始化，结束后
 按固定 tid 顺序合并。
+
+`mod+` 只匹配纯 i32 贡献与编译期正常数模数，并限制 `M <= INT32_MAX/2`，从而在已证明
+范围内保证 `acc + contribution` 不发生有符号溢出。worker 每次只计算一次 contribution，
+越界时写入粘滞失败标记；主线程发现任意失败后恢复累加器和归纳变量快照，执行未改写的
+原循环。合法 partial 在每次相加后取模，因此四路合并同样不会溢出。
 
 `parallel-row-interchange` 是通用后续变换：当一个已证明列独立的 worker 完整计算
 `out[row][j] = reduction_k(coef[row][k] * src[k][j])` 时，为每个 worker 建立静态容量的私有

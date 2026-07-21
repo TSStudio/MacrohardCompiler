@@ -1208,21 +1208,25 @@ bool functionReferencesGlobal(const CfgFunction& function, const std::string& sy
 
 bool runGlobalScalarLocalization(CfgModule& module) {
   bool changed = false;
+  std::unordered_set<std::string> parallelWorkers;
+  for (const CfgParallelRegion& region : module.parallelRegions) {
+    parallelWorkers.insert(region.worker);
+  }
   for (const CfgGlobal& global : module.globals) {
     if (global.isConst || global.type.isArray() || global.type.isVoid()) continue;
     const std::string symbol = "@" + global.name;
-    CfgFunction* soleUser = nullptr;
+    std::vector<CfgFunction*> users;
+    bool usedByParallelWorker = false;
     for (CfgFunction& function : module.functions) {
       if (!functionReferencesGlobal(function, symbol)) continue;
-      if (soleUser != nullptr) {
-        soleUser = nullptr;
-        break;
-      }
-      soleUser = &function;
+      users.push_back(&function);
+      usedByParallelWorker |= parallelWorkers.find(function.name) != parallelWorkers.end();
     }
-    if (soleUser == nullptr) continue;
+    if (usedByParallelWorker && users.size() > 1) continue;
     std::string type = global.type.scalar == ScalarKind::Float ? "float" : "i32";
-    changed |= promoteDirectGlobal(*soleUser, symbol, type);
+    for (CfgFunction* function : users) {
+      changed |= promoteDirectGlobal(*function, symbol, type);
+    }
   }
   return changed;
 }
