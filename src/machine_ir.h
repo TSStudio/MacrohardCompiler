@@ -198,6 +198,7 @@ struct MachineParallelRegion {
   std::string worker;
   std::vector<MachineValueClass> captureClasses;
   std::string reductionOp;
+  std::int64_t reductionModulus = 0;
   std::int64_t minTrip = 1;
 };
 

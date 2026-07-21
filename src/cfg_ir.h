@@ -119,6 +119,7 @@ struct CfgParallelRegion {
   std::string worker;
   std::vector<std::string> captureTypes;
   std::string reductionOp;
+  std::int64_t reductionModulus = 0;
   std::int64_t minTrip = 1;
 };
 

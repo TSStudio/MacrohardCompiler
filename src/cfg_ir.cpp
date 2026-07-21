@@ -1502,10 +1502,15 @@ void FunctionLowerer::lowerParallelFor(const MirStmt& stmt) {
   auto minTrip = stmt.metadata.find("parallel_min_trip");
   parallel.immediate = minTrip == stmt.metadata.end() ? 1 : parseInteger(minTrip->second);
   auto reductionOp = stmt.metadata.find("parallel_reduction_op");
+  auto reductionModulus = stmt.metadata.find("parallel_reduction_modulus");
+  std::int64_t modulus = reductionModulus == stmt.metadata.end()
+                             ? 0
+                             : parseInteger(reductionModulus->second);
   parallel.llvmText = call;
   CfgValue parallelResult = parallel.resultValue;
   owner_.registerParallelRegion({worker->second, worker->second, captureTypes,
                                  reductionOp == stmt.metadata.end() ? "" : reductionOp->second,
+                                 modulus,
                                  parallel.immediate});
 
   if (stmt.address && stmt.condition && reductionOp != stmt.metadata.end()) {
@@ -1515,10 +1520,29 @@ void FunctionLowerer::lowerParallelFor(const MirStmt& stmt) {
     if (reductionOp->second == "^") opcode = "xor";
     if (reductionOp->second == "|") opcode = "or";
     if (reductionOp->second == "&") opcode = "and";
-    if (opcode.empty()) throw std::runtime_error("unsupported parallel reduction");
-    partial = emitValue("i32", opcode, opcode + " i32 " + initial.name + ", " + partial.name,
-                        stmt.loc);
-    lastInstruction().operands = {initial, parallelResult};
+    if (reductionOp->second == "mod+") {
+      if (modulus <= 0) throw std::runtime_error("invalid modular parallel reduction");
+      CfgValue invalid = emitValue("i1", "icmp", "icmp slt i32 " + partial.name + ", 0",
+                                   stmt.loc);
+      lastInstruction().symbol = "slt";
+      lastInstruction().operands = {parallelResult, CfgValue{"i32", "0"}};
+      CfgValue sum = emitValue("i32", "add",
+                               "add i32 " + initial.name + ", " + partial.name, stmt.loc);
+      lastInstruction().operands = {initial, parallelResult};
+      CfgValue reduced = emitValue(
+          "i32", "srem", "srem i32 " + sum.name + ", " + std::to_string(modulus), stmt.loc);
+      lastInstruction().operands = {
+          sum, CfgValue{"i32", std::to_string(static_cast<std::int32_t>(modulus))}};
+      partial = emitValue("i32", "select",
+                          "select i1 " + invalid.name + ", i32 -1, i32 " + reduced.name,
+                          stmt.loc);
+      lastInstruction().operands = {invalid, CfgValue{"i32", "-1"}, reduced};
+    } else {
+      if (opcode.empty()) throw std::runtime_error("unsupported parallel reduction");
+      partial = emitValue("i32", opcode,
+                          opcode + " i32 " + initial.name + ", " + partial.name, stmt.loc);
+      lastInstruction().operands = {initial, parallelResult};
+    }
     const Binding* reduction = lookup(stmt.address->name);
     if (!reduction || reduction->storage != BindingStorage::ScalarSsa) {
       throw std::runtime_error("parallel reduction target is not an SSA scalar");

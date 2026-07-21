@@ -360,6 +360,23 @@ bool stmtHasBreakOrContinue(const MirStmt& stmt) {
   return false;
 }
 
+bool stmtHasEscapingLoopControl(const MirStmt& stmt, int nestedLoops = 0) {
+  if (stmt.kind == MirStmtKind::Return) return true;
+  if (stmt.kind == MirStmtKind::Break || stmt.kind == MirStmtKind::Continue) {
+    return nestedLoops == 0;
+  }
+  if (stmt.thenStmt && stmtHasEscapingLoopControl(*stmt.thenStmt, nestedLoops)) return true;
+  if (stmt.elseStmt && stmtHasEscapingLoopControl(*stmt.elseStmt, nestedLoops)) return true;
+  if (stmt.body) {
+    int bodyDepth = nestedLoops + (stmt.kind == MirStmtKind::While ? 1 : 0);
+    if (stmtHasEscapingLoopControl(*stmt.body, bodyDepth)) return true;
+  }
+  for (const MirStmtPtr& child : stmt.statements) {
+    if (stmtHasEscapingLoopControl(*child, nestedLoops)) return true;
+  }
+  return false;
+}
+
 bool stmtStoresScalarName(const MirStmt& stmt, const std::string& name) {
   if (stmt.kind == MirStmtKind::Store && stmt.address && stmt.address->indices.empty() &&
       stmt.address->name == name) {
@@ -5169,6 +5186,7 @@ struct ParallelScalarUse {
   std::set<std::string> reads;
   std::set<std::string> writes;
   std::unordered_map<std::string, std::string> reductions;
+  std::unordered_map<std::string, std::int64_t> reductionModuli;
   std::unordered_map<std::string, std::size_t> storeCounts;
   std::unordered_map<std::string, std::size_t> reductionCounts;
   bool invalidReduction = false;
@@ -5215,6 +5233,97 @@ bool matchWrappingReduction(const MirStmt& stmt, std::string& name, std::string&
   return true;
 }
 
+bool matchNonnegativeModularReduction(const MirStmt& stmt, std::string& name,
+                                      std::int64_t& modulus) {
+  if (stmt.kind != MirStmtKind::Store || !stmt.address || !stmt.address->indices.empty() ||
+      !stmt.expr || stmt.expr->type.scalar != ScalarKind::Int ||
+      stmt.expr->kind != MirExprKind::Binary || stmt.expr->op != "%" ||
+      stmt.expr->operands.size() != 2 || !isScalarConst(*stmt.expr->operands[1])) {
+    return false;
+  }
+  modulus = intValue(*stmt.expr->operands[1]);
+  if (modulus <= 0 || modulus > std::numeric_limits<std::int32_t>::max() / 2) return false;
+  const MirExpr& addition = *stmt.expr->operands[0];
+  if (addition.kind != MirExprKind::Binary || addition.op != "+" ||
+      addition.operands.size() != 2) {
+    return false;
+  }
+  name = stmt.address->name;
+  const MirExpr* contribution = nullptr;
+  if (isLoadOf(addition.operands[0].get(), name)) contribution = addition.operands[1].get();
+  if (isLoadOf(addition.operands[1].get(), name)) contribution = addition.operands[0].get();
+  return contribution && !exprReadsName(contribution, name) &&
+         !exprHasSideEffects(*contribution);
+}
+
+const MirExpr* modularReductionContribution(const MirStmt& stmt,
+                                            const std::string& name,
+                                            std::int64_t modulus) {
+  std::string matchedName;
+  std::int64_t matchedModulus = 0;
+  if (!matchNonnegativeModularReduction(stmt, matchedName, matchedModulus) ||
+      matchedName != name || matchedModulus != modulus) {
+    return nullptr;
+  }
+  const MirExpr& addition = *stmt.expr->operands[0];
+  return isLoadOf(addition.operands[0].get(), name) ? addition.operands[1].get()
+                                                    : addition.operands[0].get();
+}
+
+void guardModularReductionStores(MirStmtPtr& stmt, const std::string& reduction,
+                                 std::int64_t modulus, std::set<std::string>& usedNames,
+                                 std::size_t& nextTemporary) {
+  if (!stmt) return;
+  if (modularReductionContribution(*stmt, reduction, modulus) != nullptr) {
+    SourceLocation loc = stmt->loc;
+    std::string temporary;
+    do {
+      temporary = "__macrohard_modular_contribution_" +
+                  std::to_string(nextTemporary++);
+    } while (usedNames.find(temporary) != usedNames.end());
+    usedNames.insert(temporary);
+
+    MirStmtPtr original = std::move(stmt);
+    MirExpr& addition = *original->expr->operands[0];
+    std::size_t contributionIndex = isLoadOf(addition.operands[0].get(), reduction) ? 1 : 0;
+    MirExprPtr value = cloneMirExpr(*addition.operands[contributionIndex]);
+    addition.operands[contributionIndex] =
+        makeScalarLoad(loc, temporary, Type::intType());
+    MirExprPtr invalid = makeBinaryExpr(
+        loc, "||",
+        makeBinaryExpr(loc, "<", makeScalarLoad(loc, reduction, Type::intType()),
+                       makeIntConst(loc, 0)),
+        makeBinaryExpr(
+            loc, "||", makeBinaryExpr(loc, "<",
+                                       makeScalarLoad(loc, temporary, Type::intType()),
+                                       makeIntConst(loc, 0)),
+            makeBinaryExpr(loc, ">=", makeScalarLoad(loc, temporary, Type::intType()),
+                           makeIntConst(loc, modulus))));
+    auto guarded = std::make_unique<MirStmt>();
+    guarded->kind = MirStmtKind::If;
+    guarded->loc = loc;
+    guarded->condition = std::move(invalid);
+    guarded->thenStmt = makeScalarStore(loc, reduction, Type::intType(),
+                                        makeIntConst(loc, -1));
+    guarded->elseStmt = std::move(original);
+    guarded->metadata["modular_reduction_guard"] = "runtime_range";
+    auto block = std::make_unique<MirStmt>();
+    block->kind = MirStmtKind::Block;
+    block->loc = loc;
+    block->statements.push_back(makeInitializedScalarLocal(
+        loc, temporary, Type::intType(), std::move(value)));
+    block->statements.push_back(std::move(guarded));
+    stmt = std::move(block);
+    return;
+  }
+  guardModularReductionStores(stmt->thenStmt, reduction, modulus, usedNames, nextTemporary);
+  guardModularReductionStores(stmt->elseStmt, reduction, modulus, usedNames, nextTemporary);
+  guardModularReductionStores(stmt->body, reduction, modulus, usedNames, nextTemporary);
+  for (MirStmtPtr& child : stmt->statements) {
+    guardModularReductionStores(child, reduction, modulus, usedNames, nextTemporary);
+  }
+}
+
 void collectParallelScalars(const MirStmt& stmt, ParallelScalarUse& scalars) {
   if (stmt.local.init && stmt.local.init->expr) {
     collectParallelScalarReads(stmt.local.init->expr.get(), scalars.reads);
@@ -5228,12 +5337,22 @@ void collectParallelScalars(const MirStmt& stmt, ParallelScalarUse& scalars) {
     ++scalars.storeCounts[name];
     std::string reductionName;
     std::string reductionOp;
-    if (matchWrappingReduction(stmt, reductionName, reductionOp)) {
+    std::int64_t reductionModulus = 0;
+    bool reduction = matchWrappingReduction(stmt, reductionName, reductionOp);
+    if (!reduction && matchNonnegativeModularReduction(stmt, reductionName,
+                                                       reductionModulus)) {
+      reduction = true;
+      reductionOp = "mod+";
+    }
+    if (reduction) {
       auto found = scalars.reductions.find(reductionName);
       if (found != scalars.reductions.end() && found->second != reductionOp) {
         scalars.invalidReduction = true;
       } else {
         scalars.reductions[reductionName] = reductionOp;
+        if (reductionOp == "mod+") {
+          scalars.reductionModuli[reductionName] = reductionModulus;
+        }
         ++scalars.reductionCounts[reductionName];
       }
     }
@@ -5471,7 +5590,8 @@ bool markParallelStmt(MirStmt& stmt, const std::set<std::string>& parameterArray
     }
     std::vector<ParallelAccess> accesses;
     scalarSafe = scalarSafe && collectParallelStmtAccesses(*stmt.body, accesses);
-    bool ok = scalarSafe && !stmtHasCall(*stmt.body) && !stmtHasBreakOrContinue(*stmt.body) &&
+    bool ok = scalarSafe && !stmtHasCall(*stmt.body) &&
+              !stmtHasEscapingLoopControl(*stmt.body) &&
               parallelMemoryIsPartitioned(accesses, induction, parameterArrays);
     stmt.metadata["parallel_candidate"] = ok ? "true" : "false";
     stmt.metadata["parallel_private"] = joinParallelNames(privateScalars);
@@ -5479,17 +5599,24 @@ bool markParallelStmt(MirStmt& stmt, const std::set<std::string>& parameterArray
     if (!reductions.empty()) {
       const std::string& reduction = *reductions.begin();
       stmt.metadata["parallel_reduction_op"] = scalars.reductions[reduction];
+      auto modulus = scalars.reductionModuli.find(reduction);
+      if (modulus != scalars.reductionModuli.end()) {
+        stmt.metadata["parallel_reduction_modulus"] = std::to_string(modulus->second);
+      }
     }
     if (!canonical)
       stmt.metadata["parallel_reason"] = "not_canonical";
     else if (!scalarSafe)
       stmt.metadata["parallel_reason"] = "loop_carried_scalar";
-    else if (stmtHasCall(*stmt.body) || stmtHasBreakOrContinue(*stmt.body))
+    else if (stmtHasCall(*stmt.body) || stmtHasEscapingLoopControl(*stmt.body))
       stmt.metadata["parallel_reason"] = "side_effect_or_control";
     else if (!parallelMemoryIsPartitioned(accesses, induction, parameterArrays))
       stmt.metadata["parallel_reason"] = "memory_dependence";
     else if (!reductions.empty())
-      stmt.metadata["parallel_reason"] = "associative_integer_reduction";
+      stmt.metadata["parallel_reason"] =
+          stmt.metadata["parallel_reduction_op"] == "mod+"
+              ? "versioned_nonnegative_modular_reduction"
+              : "associative_integer_reduction";
     else
       stmt.metadata["parallel_reason"] = "doall_partitioned";
     changed = true;
@@ -5629,7 +5756,8 @@ bool outlineParallelLoop(MirStmtPtr& loop, MirFunction& function,
                          std::vector<MirFunction>& workers, std::size_t& nextWorker) {
   if (!loop || loop->kind != MirStmtKind::While ||
       loop->metadata["parallel_candidate"] != "true" || !loop->condition ||
-      loop->condition->kind != MirExprKind::Binary || loop->condition->op != "<" ||
+      loop->condition->kind != MirExprKind::Binary ||
+      (loop->condition->op != "<" && loop->condition->op != "<=") ||
       loop->condition->operands.size() != 2 || !loop->body ||
       loop->metadata["step"] != "1") {
     return false;
@@ -5650,6 +5778,27 @@ bool outlineParallelLoop(MirStmtPtr& loop, MirFunction& function,
   }
   std::set<std::string> reductions = splitParallelNames(loop->metadata["parallel_reductions"]);
   if (reductions.size() > 1) return false;
+  const bool modularReduction = loop->metadata["parallel_reduction_op"] == "mod+";
+  const bool inclusiveBound = loop->condition->op == "<=";
+  if (inclusiveBound && !modularReduction) return false;
+  std::int64_t reductionModulus = 0;
+  if (modularReduction) {
+    auto modulus = loop->metadata.find("parallel_reduction_modulus");
+    if (modulus == loop->metadata.end()) return false;
+    reductionModulus = parseInt(modulus->second);
+    if (reductionModulus <= 0 ||
+        reductionModulus > std::numeric_limits<std::int32_t>::max() / 2) {
+      return false;
+    }
+  }
+
+  MirStmtPtr originalLoop = modularReduction ? cloneMirStmt(*loop) : nullptr;
+  MirExprPtr originalLower = modularReduction
+                                 ? cloneMirExpr(*loop->condition->operands[0])
+                                 : nullptr;
+  MirExprPtr originalUpper = modularReduction
+                                 ? cloneMirExpr(*loop->condition->operands[1])
+                                 : nullptr;
 
   std::set<std::string> declared;
   collectDeclaredNames(*loop->body, declared);
@@ -5722,7 +5871,18 @@ bool outlineParallelLoop(MirStmtPtr& loop, MirFunction& function,
   }
   MirStmtPtr workerLoop = cloneMirStmt(*loop);
   workerLoop->condition->operands[1] = makeScalarLoad(loop->loc, endName, Type::intType());
+  workerLoop->condition->op = "<";
+  workerLoop->metadata["bound_op"] = "<";
   workerLoop->metadata["parallel_worker_loop"] = "true";
+  if (modularReduction) {
+    usedNames.insert(endName);
+    usedNames.insert(induction);
+    usedNames.insert(reductionName);
+    for (const ParameterInfo& capture : captures) usedNames.insert(capture.name);
+    std::size_t nextTemporary = 0;
+    guardModularReductionStores(workerLoop->body, reductionName, reductionModulus,
+                                usedNames, nextTemporary);
+  }
   body->statements.push_back(std::move(workerLoop));
   auto returned = std::make_unique<MirStmt>();
   returned->kind = MirStmtKind::Return;
@@ -5737,7 +5897,11 @@ bool outlineParallelLoop(MirStmtPtr& loop, MirFunction& function,
   parallel->kind = MirStmtKind::ParallelFor;
   parallel->loc = loop->loc;
   parallel->expr = cloneMirExpr(*loop->condition->operands[0]);
-  parallel->secondaryExpr = cloneMirExpr(*loop->condition->operands[1]);
+  parallel->secondaryExpr = inclusiveBound
+                                ? makeBinaryExpr(loop->loc, "+",
+                                                 cloneMirExpr(*loop->condition->operands[1]),
+                                                 makeIntConst(loop->loc, 1))
+                                : cloneMirExpr(*loop->condition->operands[1]);
   parallel->captures = captures;
   for (const ParameterInfo& capture : captures) {
     parallel->operands.push_back(makeCapturedValue(loop->loc, capture));
@@ -5755,7 +5919,87 @@ bool outlineParallelLoop(MirStmtPtr& loop, MirFunction& function,
   parallel->metadata["parallel_min_trip"] = std::to_string(minTrip);
   parallel->metadata["parallel_outlined"] = "true";
   workers.push_back(std::move(worker));
-  loop = std::move(parallel);
+  if (!modularReduction) {
+    loop = std::move(parallel);
+  } else {
+    auto freshSnapshotName = [&](const std::string& stem) {
+      std::string name = stem;
+      while (usedNames.find(name) != usedNames.end() || types.find(name) != types.end()) {
+        name += '_';
+      }
+      usedNames.insert(name);
+      return name;
+    };
+    const std::string savedReduction =
+        freshSnapshotName("__macrohard_modular_initial_reduction");
+    const std::string savedInduction =
+        freshSnapshotName("__macrohard_modular_initial_induction");
+    MirExprPtr initialReduction =
+        makeScalarLoad(loop->loc, savedReduction, Type::intType());
+    MirExprPtr initialInduction =
+        makeScalarLoad(loop->loc, savedInduction, Type::intType());
+    parallel->expr = cloneMirExpr(*initialInduction);
+    parallel->condition = cloneMirExpr(*initialReduction);
+    auto makeFallback = [&]() {
+      auto fallback = std::make_unique<MirStmt>();
+      fallback->kind = MirStmtKind::Block;
+      fallback->loc = loop->loc;
+      fallback->statements.push_back(makeScalarStore(
+          loop->loc, reductionName, Type::intType(), cloneMirExpr(*initialReduction)));
+      fallback->statements.push_back(makeScalarStore(
+          loop->loc, induction, Type::intType(), cloneMirExpr(*initialInduction)));
+      MirStmtPtr sequential = cloneMirStmt(*originalLoop);
+      sequential->metadata["parallel_candidate"] = "false";
+      sequential->metadata["parallel_reason"] = "versioned_fallback";
+      fallback->statements.push_back(std::move(sequential));
+      return fallback;
+    };
+
+    auto parallelPath = std::make_unique<MirStmt>();
+    parallelPath->kind = MirStmtKind::Block;
+    parallelPath->loc = loop->loc;
+    parallelPath->statements.push_back(std::move(parallel));
+    auto failed = std::make_unique<MirStmt>();
+    failed->kind = MirStmtKind::If;
+    failed->loc = loop->loc;
+    failed->condition = makeBinaryExpr(
+        loop->loc, "<", makeScalarLoad(loop->loc, reductionName, Type::intType()),
+        makeIntConst(loop->loc, 0));
+    failed->thenStmt = makeFallback();
+    failed->metadata["parallel_fallback"] = "modular_worker_range";
+    parallelPath->statements.push_back(std::move(failed));
+
+    MirExprPtr safeInitial = makeBinaryExpr(
+        loop->loc, "&&",
+        makeBinaryExpr(loop->loc, ">=", cloneMirExpr(*initialReduction),
+                       makeIntConst(loop->loc, 0)),
+        makeBinaryExpr(loop->loc, "<", cloneMirExpr(*initialReduction),
+                       makeIntConst(loop->loc, reductionModulus)));
+    if (inclusiveBound) {
+      safeInitial = makeBinaryExpr(
+          loop->loc, "&&", std::move(safeInitial),
+          makeBinaryExpr(loop->loc, "<", cloneMirExpr(*originalUpper),
+                         makeIntConst(loop->loc,
+                                      std::numeric_limits<std::int32_t>::max())));
+    }
+    auto version = std::make_unique<MirStmt>();
+    version->kind = MirStmtKind::If;
+    version->loc = loop->loc;
+    version->condition = std::move(safeInitial);
+    version->thenStmt = std::move(parallelPath);
+    version->elseStmt = makeFallback();
+    version->metadata["parallel_version"] = "nonnegative_modular_reduction";
+    auto versioned = std::make_unique<MirStmt>();
+    versioned->kind = MirStmtKind::Block;
+    versioned->loc = loop->loc;
+    versioned->statements.push_back(makeInitializedScalarLocal(
+        loop->loc, savedReduction, Type::intType(),
+        makeScalarLoad(loop->loc, reductionName, Type::intType())));
+    versioned->statements.push_back(makeInitializedScalarLocal(
+        loop->loc, savedInduction, Type::intType(), std::move(originalLower)));
+    versioned->statements.push_back(std::move(version));
+    loop = std::move(versioned);
+  }
   function.metadata["contains_parallel"] = "true";
   return true;
 }

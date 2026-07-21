@@ -671,12 +671,32 @@ class FunctionEmitter {
     out_ << combine << ":\n";
     emitGlobalAddress("x15", context, 0);
     out_ << "  ldr w0, [x15, #" << layout.resultBase << "]\n";
+    std::string invalidReduction = localLabel("parallel_reduction_invalid");
+    std::string reductionDone = localLabel("parallel_reduction_done");
+    if (region.reductionOp == "mod+") {
+      out_ << "  cmp w0, #0\n";
+      out_ << "  b.lt " << invalidReduction << '\n';
+      emitLoadInteger("w12", static_cast<std::uint32_t>(region.reductionModulus), false);
+    }
     for (int tid = 1; tid < 4; ++tid) {
       out_ << "  ldr w14, [x15, #" << layout.resultBase + tid * 8 << "]\n";
       if (region.reductionOp == "+") out_ << "  add w0, w0, w14\n";
       if (region.reductionOp == "^") out_ << "  eor w0, w0, w14\n";
       if (region.reductionOp == "|") out_ << "  orr w0, w0, w14\n";
       if (region.reductionOp == "&") out_ << "  and w0, w0, w14\n";
+      if (region.reductionOp == "mod+") {
+        out_ << "  cmp w14, #0\n";
+        out_ << "  b.lt " << invalidReduction << '\n';
+        out_ << "  add w0, w0, w14\n";
+        out_ << "  sdiv w11, w0, w12\n";
+        out_ << "  msub w0, w11, w12, w0\n";
+      }
+    }
+    if (region.reductionOp == "mod+") {
+      out_ << "  b " << reductionDone << '\n';
+      out_ << invalidReduction << ":\n";
+      out_ << "  mov w0, #-1\n";
+      out_ << reductionDone << ":\n";
     }
     out_ << done << ":\n";
     if (instruction.definition >= 0) {
@@ -1988,12 +2008,13 @@ void writeParallelThunks(std::ostream& out, const MachineModule& module) {
     out << "  cmp x19, #4\n";
     out << "  b.eq " << full << '\n';
     out << "  sub w12, w11, w10\n";
-    out << "  mul w13, w12, w19\n";
-    out << "  asr w13, w13, #2\n";
+    out << "  sxtw x12, w12\n";
+    out << "  mul x13, x12, x19\n";
+    out << "  asr x13, x13, #2\n";
     out << "  add w0, w10, w13\n";
-    out << "  add w14, w19, #1\n";
-    out << "  mul w13, w12, w14\n";
-    out << "  asr w13, w13, #2\n";
+    out << "  add x14, x19, #1\n";
+    out << "  mul x13, x12, x14\n";
+    out << "  asr x13, x13, #2\n";
     out << "  add w1, w10, w13\n";
     out << "  b " << args << '\n';
     out << full << ":\n";

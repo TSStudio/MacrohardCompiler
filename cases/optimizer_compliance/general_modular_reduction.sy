@@ -1,0 +1,49 @@
+int main() {
+  int i = 1;
+  int contribution;
+  int accumulator = 3;
+  while (i <= 20000) {
+    contribution = i % 97 + 1;
+    accumulator = (accumulator + contribution) % 1000003;
+    i = i + 1;
+  }
+  putint(accumulator);
+  putch(10);
+
+  i = 0;
+  accumulator = 5;
+  while (i < 5000) {
+    contribution = i % 11;
+    if (i == 1234) {
+      contribution = -7;
+    }
+    accumulator = (accumulator + contribution) % 1009;
+    i = i + 1;
+  }
+  putint(accumulator);
+  putch(10);
+
+  i = 0;
+  accumulator = 7;
+  while (i < 5000) {
+    contribution = i % 13;
+    if (i == 2345) {
+      contribution = 1009;
+    }
+    accumulator = (accumulator + contribution) % 1009;
+    i = i + 1;
+  }
+  putint(accumulator);
+  putch(10);
+
+  i = 0;
+  accumulator = -3;
+  while (i < 5000) {
+    contribution = i % 7;
+    accumulator = (accumulator + contribution) % 1009;
+    i = i + 1;
+  }
+  putint(accumulator);
+  putch(10);
+  return 0;
+}

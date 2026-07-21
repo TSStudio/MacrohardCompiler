@@ -976,6 +976,7 @@ MachineModule selectAArch64Instructions(const CfgModule& cfg, AArch64Target targ
     selected.name = region.name;
     selected.worker = region.worker;
     selected.reductionOp = region.reductionOp;
+    selected.reductionModulus = region.reductionModulus;
     selected.minTrip = region.minTrip;
     for (const std::string& type : region.captureTypes) {
       selected.captureClasses.push_back(valueClass(type));

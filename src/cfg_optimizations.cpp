@@ -1188,14 +1188,41 @@ bool promoteDirectGlobal(CfgFunction& function, const std::string& symbol,
   return true;
 }
 
+bool functionReferencesGlobal(const CfgFunction& function, const std::string& symbol) {
+  auto instructionReferences = [&](const CfgInstruction& instruction) {
+    return std::any_of(instruction.operands.begin(), instruction.operands.end(),
+                       [&](const CfgValue& operand) { return operand.name == symbol; });
+  };
+  if (std::any_of(function.entryPrologue.begin(), function.entryPrologue.end(),
+                  instructionReferences)) {
+    return true;
+  }
+  for (const auto& block : function.blocks) {
+    if (std::any_of(block->instructions.begin(), block->instructions.end(),
+                    instructionReferences)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 bool runGlobalScalarLocalization(CfgModule& module) {
   bool changed = false;
-  for (CfgFunction& function : module.functions) {
-    for (const CfgGlobal& global : module.globals) {
-      if (global.isConst || global.type.isArray() || global.type.isVoid()) continue;
-      std::string type = global.type.scalar == ScalarKind::Float ? "float" : "i32";
-      changed |= promoteDirectGlobal(function, "@" + global.name, type);
+  for (const CfgGlobal& global : module.globals) {
+    if (global.isConst || global.type.isArray() || global.type.isVoid()) continue;
+    const std::string symbol = "@" + global.name;
+    CfgFunction* soleUser = nullptr;
+    for (CfgFunction& function : module.functions) {
+      if (!functionReferencesGlobal(function, symbol)) continue;
+      if (soleUser != nullptr) {
+        soleUser = nullptr;
+        break;
+      }
+      soleUser = &function;
     }
+    if (soleUser == nullptr) continue;
+    std::string type = global.type.scalar == ScalarKind::Float ? "float" : "i32";
+    changed |= promoteDirectGlobal(*soleUser, symbol, type);
   }
   return changed;
 }

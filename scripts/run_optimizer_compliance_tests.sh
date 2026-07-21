@@ -31,5 +31,8 @@ check_proof "$root_dir/cases/optimizer_compliance/general_modmul.sy" \
 check_proof "$root_dir/cases/optimizer_compliance/memo_invocation_scope.sy" \
   "$mir_dir/memo_invocation_scope.mir.xml" \
   'memo_cache_scope="dynamic_outermost_invocation"'
+check_proof "$root_dir/cases/optimizer_compliance/general_modular_reduction.sy" \
+  "$mir_dir/general_modular_reduction.mir.xml" \
+  'parallel_version="nonnegative_modular_reduction"'
 
 exit "$status"
