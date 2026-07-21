@@ -993,6 +993,135 @@ class FunctionEmitter {
     commitDefinition(instruction.definition, destination);
   }
 
+  void emitVectorAxpy(const MachineInstruction& instruction, bool floating) {
+    std::string destinationSource = readOperand(instruction.operands.at(0), 0);
+    std::string sourceSource = readOperand(instruction.operands.at(1), 1);
+    std::string coefficientSource = readOperand(instruction.operands.at(2), 2);
+    std::string countSource = readOperand(instruction.operands.at(3), 3);
+    moveRegister("x9", destinationSource, MachineValueClass::Gpr64);
+    moveRegister("x10", sourceSource, MachineValueClass::Gpr64);
+    if (floating)
+      moveRegister("s20", coefficientSource, MachineValueClass::Fpr32);
+    else
+      moveRegister("w11", coefficientSource, MachineValueClass::Gpr32);
+    moveRegister("w12", countSource, MachineValueClass::Gpr32);
+    std::string zero = localLabel("axpy_zero");
+    std::string safe = localLabel("axpy_safe");
+    std::string scalar = localLabel("axpy_scalar");
+    std::string vectorLoop = localLabel("axpy_vector");
+    std::string tail = localLabel("axpy_tail");
+    std::string done = localLabel("axpy_done");
+    out_ << "  cmp w12, #0\n";
+    out_ << "  b.le " << zero << '\n';
+    out_ << "  mov w17, w12\n";
+    out_ << "  sxtw x14, w12\n";
+    out_ << "  lsl x14, x14, #2\n";
+    out_ << "  add x15, x9, x14\n";
+    out_ << "  add x16, x10, x14\n";
+    out_ << "  cmp x9, x10\n";
+    out_ << "  b.eq " << safe << '\n';
+    out_ << "  cmp x9, x16\n";
+    out_ << "  b.hs " << safe << '\n';
+    out_ << "  cmp x10, x15\n";
+    out_ << "  b.lo " << scalar << '\n';
+    out_ << safe << ":\n";
+    if (floating)
+      out_ << "  dup v18.4s, v20.s[0]\n";
+    else
+      out_ << "  dup v18.4s, w11\n";
+    out_ << "  cmp w12, #4\n";
+    out_ << "  b.lt " << tail << '\n';
+    out_ << vectorLoop << ":\n";
+    out_ << "  ldr q16, [x9]\n";
+    out_ << "  ldr q17, [x10], #16\n";
+    if (floating) {
+      out_ << "  fmul v17.4s, v17.4s, v18.4s\n";
+      out_ << "  " << (instruction.predicate == "-" ? "fsub" : "fadd")
+           << " v16.4s, v16.4s, v17.4s\n";
+    } else {
+      out_ << "  " << (instruction.predicate == "-" ? "mls" : "mla")
+           << " v16.4s, v17.4s, v18.4s\n";
+    }
+    out_ << "  str q16, [x9], #16\n";
+    out_ << "  sub w12, w12, #4\n";
+    out_ << "  cmp w12, #4\n";
+    out_ << "  b.ge " << vectorLoop << '\n';
+    out_ << tail << ":\n";
+    out_ << "  cbz w12, " << done << '\n';
+    out_ << scalar << ":\n";
+    if (floating) {
+      out_ << "  ldr s17, [x9]\n";
+      out_ << "  ldr s18, [x10], #4\n";
+      out_ << "  fmul s18, s18, s20\n";
+      out_ << "  " << (instruction.predicate == "-" ? "fsub" : "fadd")
+           << " s17, s17, s18\n";
+      out_ << "  str s17, [x9], #4\n";
+    } else {
+      out_ << "  ldr w14, [x9]\n";
+      out_ << "  ldr w15, [x10], #4\n";
+      out_ << "  mul w15, w15, w11\n";
+      out_ << "  " << (instruction.predicate == "-" ? "sub" : "add")
+           << " w14, w14, w15\n";
+      out_ << "  str w14, [x9], #4\n";
+    }
+    out_ << "  subs w12, w12, #1\n";
+    out_ << "  b.ne " << scalar << '\n';
+    out_ << "  b " << done << '\n';
+    out_ << zero << ":\n";
+    out_ << "  mov w17, wzr\n";
+    out_ << done << ":\n";
+    std::string destination = definitionRegister(instruction.definition);
+    moveRegister(destination, "w17", MachineValueClass::Gpr32);
+    commitDefinition(instruction.definition, destination);
+  }
+
+  void emitVectorDivAdd(const MachineInstruction& instruction) {
+    moveRegister("x9", readOperand(instruction.operands.at(0), 0),
+                 MachineValueClass::Gpr64);
+    moveRegister("s20", readOperand(instruction.operands.at(1), 1),
+                 MachineValueClass::Fpr32);
+    moveRegister("s21", readOperand(instruction.operands.at(2), 2),
+                 MachineValueClass::Fpr32);
+    moveRegister("w12", readOperand(instruction.operands.at(3), 3),
+                 MachineValueClass::Gpr32);
+    std::string zero = localLabel("divadd_zero");
+    std::string vectorLoop = localLabel("divadd_vector");
+    std::string tail = localLabel("divadd_tail");
+    std::string scalar = localLabel("divadd_scalar");
+    std::string done = localLabel("divadd_done");
+    out_ << "  cmp w12, #0\n";
+    out_ << "  b.le " << zero << '\n';
+    out_ << "  mov w17, w12\n";
+    out_ << "  dup v18.4s, v20.s[0]\n";
+    out_ << "  dup v19.4s, v21.s[0]\n";
+    out_ << "  cmp w12, #4\n";
+    out_ << "  b.lt " << tail << '\n';
+    out_ << vectorLoop << ":\n";
+    out_ << "  ldr q16, [x9]\n";
+    out_ << "  fdiv v16.4s, v16.4s, v18.4s\n";
+    out_ << "  fadd v16.4s, v16.4s, v19.4s\n";
+    out_ << "  str q16, [x9], #16\n";
+    out_ << "  sub w12, w12, #4\n";
+    out_ << "  cmp w12, #4\n";
+    out_ << "  b.ge " << vectorLoop << '\n';
+    out_ << tail << ":\n";
+    out_ << "  cbz w12, " << done << '\n';
+    out_ << scalar << ":\n";
+    out_ << "  ldr s18, [x9]\n";
+    out_ << "  fdiv s18, s18, s20\n";
+    out_ << "  fadd s18, s18, s21\n";
+    out_ << "  str s18, [x9], #4\n";
+    out_ << "  subs w12, w12, #1\n";
+    out_ << "  b.ne " << scalar << '\n';
+    out_ << "  b " << done << '\n';
+    out_ << zero << ":\n";
+    out_ << "  mov w17, wzr\n";
+    out_ << done << ":\n";
+    std::string destination = definitionRegister(instruction.definition);
+    moveRegister(destination, "w17", MachineValueClass::Gpr32);
+    commitDefinition(instruction.definition, destination);
+  }
+
   void emitVectorIotaFill(const MachineInstruction& instruction) {
     std::string pointer = readOperand(instruction.operands.at(0), 0);
     std::string count = readOperand(instruction.operands.at(1), 1);
@@ -1156,6 +1285,15 @@ class FunctionEmitter {
       case MachineOpcode::VectorIotaFillI32:
         emitVectorIotaFill(instruction);
         return;
+      case MachineOpcode::VectorAxpyI32:
+        emitVectorAxpy(instruction, false);
+        return;
+      case MachineOpcode::VectorAxpyF32:
+        emitVectorAxpy(instruction, true);
+        return;
+      case MachineOpcode::VectorDivAddF32:
+        emitVectorDivAdd(instruction);
+        return;
       case MachineOpcode::RepeatDivRemPow2:
         emitRepeatDivRemPow2(instruction);
         return;
@@ -1240,6 +1378,60 @@ class FunctionEmitter {
         emitSignedConstantQuotient(
             dividend, static_cast<std::int32_t>(instruction.operands.at(1).integer));
         moveRegister(destination, "w14", MachineValueClass::Gpr32);
+        commitDefinition(instruction.definition, destination);
+        return;
+      }
+      case MachineOpcode::PrepareSignedDivAbs: {
+        moveRegister("w14", readOperand(instruction.operands.at(0), 0),
+                     MachineValueClass::Gpr32);
+        out_ << "  sxtw x14, w14\n";
+        out_ << "  cmp x14, #0\n";
+        out_ << "  cneg x14, x14, lt\n";
+        std::string destination = definitionRegister(instruction.definition);
+        moveRegister(destination, "x14", MachineValueClass::Gpr64);
+        commitDefinition(instruction.definition, destination);
+        return;
+      }
+      case MachineOpcode::PrepareSignedDivReciprocal: {
+        moveRegister("x15", readOperand(instruction.operands.at(0), 0),
+                     MachineValueClass::Gpr64);
+        out_ << "  mov x14, #1\n";
+        out_ << "  lsl x14, x14, #32\n";
+        out_ << "  udiv x14, x14, x15\n";
+        std::string destination = definitionRegister(instruction.definition);
+        moveRegister(destination, "x14", MachineValueClass::Gpr64);
+        commitDefinition(instruction.definition, destination);
+        return;
+      }
+      case MachineOpcode::FastSignedDivInvariant: {
+        moveRegister("w9", readOperand(instruction.operands.at(0), 0),
+                     MachineValueClass::Gpr32);
+        moveRegister("w10", readOperand(instruction.operands.at(1), 1),
+                     MachineValueClass::Gpr32);
+        moveRegister("x11", readOperand(instruction.operands.at(2), 2),
+                     MachineValueClass::Gpr64);
+        moveRegister("x12", readOperand(instruction.operands.at(3), 3),
+                     MachineValueClass::Gpr64);
+        std::string fallback = localLabel("fast_div_fallback");
+        std::string finish = localLabel("fast_div_finish");
+        out_ << "  cbz w10, " << fallback << '\n';
+        out_ << "  sxtw x14, w9\n";
+        out_ << "  cmp x14, #0\n";
+        out_ << "  cneg x15, x14, mi\n";
+        out_ << "  mul x16, x15, x12\n";
+        out_ << "  lsr x16, x16, #32\n";
+        out_ << "  msub x17, x16, x11, x15\n";
+        out_ << "  cmp x17, x11\n";
+        out_ << "  cinc x16, x16, hs\n";
+        out_ << "  eor w18, w9, w10\n";
+        out_ << "  cmp w18, #0\n";
+        out_ << "  cneg x16, x16, mi\n";
+        out_ << "  b " << finish << '\n';
+        out_ << fallback << ":\n";
+        out_ << "  sdiv w16, w9, w10\n";
+        out_ << finish << ":\n";
+        std::string destination = definitionRegister(instruction.definition);
+        moveRegister(destination, "w16", MachineValueClass::Gpr32);
         commitDefinition(instruction.definition, destination);
         return;
       }

@@ -490,6 +490,8 @@ class FunctionLowerer {
   void lowerWhile(const MirStmt& stmt);
   void lowerVectorMulAdd(const MirStmt& stmt);
   void lowerVectorFill(const MirStmt& stmt);
+  void lowerVectorAxpy(const MirStmt& stmt);
+  void lowerVectorDivAdd(const MirStmt& stmt);
   void lowerParallelFor(const MirStmt& stmt);
   void initializeArray(const Binding& binding, const MirDecl& decl);
   CfgValue elementPointer(const Binding& binding, const std::vector<CfgValue>& indices,
@@ -1539,6 +1541,58 @@ void FunctionLowerer::lowerParallelFor(const MirStmt& stmt) {
   writeVariable(binding->variable, *current_, std::move(finalInduction));
 }
 
+void FunctionLowerer::lowerVectorAxpy(const MirStmt& stmt) {
+  if (!stmt.address || !stmt.sourceAddress || !stmt.condition || !stmt.expr) {
+    throw std::runtime_error("incomplete vector AXPY MIR statement");
+  }
+  const bool floating = stmt.metadata.at("element_type") == "f32";
+  const std::string scalarType = floating ? "float" : "i32";
+  AddressResult destination = lowerAddress(*stmt.address);
+  AddressResult source = lowerAddress(*stmt.sourceAddress);
+  CfgValue coefficient = castTo(lowerExpr(*stmt.condition), scalarType, stmt.loc);
+  CfgValue count = castTo(lowerExpr(*stmt.expr), "i32", stmt.loc);
+  std::string opcode = floating ? "vector_axpy_f32" : "vector_axpy_i32";
+  CfgValue result = emitValue(
+      "i32", opcode,
+      "call i32 @__macrohard.vector.axpy." + std::string(floating ? "f32" : "i32") +
+          "(ptr " + destination.pointer.name + ", ptr " + source.pointer.name + ", " +
+          scalarType + " " + coefficient.name + ", i32 " + count.name + ")",
+      stmt.loc);
+  lastInstruction().operands = {destination.pointer, source.pointer, coefficient, count};
+  lastInstruction().symbol = stmt.metadata.at("operation");
+  auto induction = stmt.metadata.find("induction");
+  if (induction == stmt.metadata.end()) return;
+  const Binding* binding = lookup(induction->second);
+  if (!binding || binding->storage != BindingStorage::ScalarSsa) {
+    throw std::runtime_error("vector AXPY induction is not an SSA scalar");
+  }
+  writeVariable(binding->variable, *current_, std::move(result));
+}
+
+void FunctionLowerer::lowerVectorDivAdd(const MirStmt& stmt) {
+  if (!stmt.address || !stmt.condition || !stmt.secondaryExpr || !stmt.expr) {
+    throw std::runtime_error("incomplete vector div-add MIR statement");
+  }
+  AddressResult destination = lowerAddress(*stmt.address);
+  CfgValue divisor = castTo(lowerExpr(*stmt.condition), "float", stmt.loc);
+  CfgValue addend = castTo(lowerExpr(*stmt.secondaryExpr), "float", stmt.loc);
+  CfgValue count = castTo(lowerExpr(*stmt.expr), "i32", stmt.loc);
+  CfgValue result = emitValue(
+      "i32", "vector_divadd_f32",
+      "call i32 @__macrohard.vector.divadd.f32(ptr " + destination.pointer.name +
+          ", float " + divisor.name + ", float " + addend.name + ", i32 " + count.name +
+          ")",
+      stmt.loc);
+  lastInstruction().operands = {destination.pointer, divisor, addend, count};
+  auto induction = stmt.metadata.find("induction");
+  if (induction == stmt.metadata.end()) return;
+  const Binding* binding = lookup(induction->second);
+  if (!binding || binding->storage != BindingStorage::ScalarSsa) {
+    throw std::runtime_error("vector div-add induction is not an SSA scalar");
+  }
+  writeVariable(binding->variable, *current_, std::move(result));
+}
+
 void FunctionLowerer::lowerStmt(const MirStmt& stmt) {
   switch (stmt.kind) {
     case MirStmtKind::Nop:
@@ -1571,6 +1625,12 @@ void FunctionLowerer::lowerStmt(const MirStmt& stmt) {
       return;
     case MirStmtKind::VectorFill:
       lowerVectorFill(stmt);
+      return;
+    case MirStmtKind::VectorAxpy:
+      lowerVectorAxpy(stmt);
+      return;
+    case MirStmtKind::VectorDivAdd:
+      lowerVectorDivAdd(stmt);
       return;
     case MirStmtKind::ParallelFor:
       lowerParallelFor(stmt);
@@ -1700,6 +1760,20 @@ std::string formatCfgInstruction(const CfgInstruction& instruction) {
         << instruction.operands.at(0).name << ", i32 " << instruction.operands.at(1).name
         << ", i32 " << instruction.operands.at(2).name << ", i32 "
         << instruction.operands.at(3).name << ')';
+  } else if (instruction.opcode == "vector_axpy_i32" ||
+             instruction.opcode == "vector_axpy_f32") {
+    std::string scalarType = instruction.opcode == "vector_axpy_f32" ? "float" : "i32";
+    out << "call i32 @__macrohard.vector.axpy."
+        << (instruction.opcode == "vector_axpy_f32" ? "f32" : "i32") << '.'
+        << (instruction.symbol == "-" ? "sub" : "add") << "(ptr "
+        << instruction.operands.at(0).name << ", ptr " << instruction.operands.at(1).name
+        << ", " << scalarType << ' ' << instruction.operands.at(2).name << ", i32 "
+        << instruction.operands.at(3).name << ')';
+  } else if (instruction.opcode == "vector_divadd_f32") {
+    out << "call i32 @__macrohard.vector.divadd.f32(ptr "
+        << instruction.operands.at(0).name << ", float " << instruction.operands.at(1).name
+        << ", float " << instruction.operands.at(2).name << ", i32 "
+        << instruction.operands.at(3).name << ')';
   } else if (instruction.opcode == "repeat_div_rem_pow2") {
     out << "call i32 @__macrohard.repeat.divrem.pow2(i32 "
         << instruction.operands.at(0).name << ", i32 " << instruction.operands.at(1).name
@@ -1721,6 +1795,13 @@ std::string formatCfgInstruction(const CfgInstruction& instruction) {
     out << "fpext float " << instruction.operands.at(0).name << " to double";
   } else if (instruction.opcode == "sext") {
     out << "sext i32 " << instruction.operands.at(0).name << " to i64";
+  } else if (instruction.opcode == "prepare_sdiv_abs") {
+    out << "sext i32 " << instruction.operands.at(0).name << " to i64";
+  } else if (instruction.opcode == "prepare_sdiv_reciprocal") {
+    out << "add i64 " << instruction.operands.at(0).name << ", 0";
+  } else if (instruction.opcode == "fast_sdiv_invariant") {
+    out << "sdiv i32 " << instruction.operands.at(0).name << ", "
+        << instruction.operands.at(1).name;
   } else if (instruction.opcode == "trunc") {
     out << "trunc i64 " << instruction.operands.at(0).name << " to i32";
   } else if (instruction.opcode == "icmp" || instruction.opcode == "fcmp") {
@@ -1898,6 +1979,11 @@ void writeLlvmIr(std::ostream& out, const CfgModule& module) {
   bool usesVectorMulAdd = false;
   bool usesVectorFill = false;
   bool usesVectorIotaFill = false;
+  bool usesVectorAxpyI32Add = false;
+  bool usesVectorAxpyI32Sub = false;
+  bool usesVectorAxpyF32Add = false;
+  bool usesVectorAxpyF32Sub = false;
+  bool usesVectorDivAddF32 = false;
   bool usesRepeatDivRem = false;
   for (const CfgFunction& function : module.functions) {
     for (const auto& block : function.blocks) {
@@ -1905,6 +1991,15 @@ void writeLlvmIr(std::ostream& out, const CfgModule& module) {
         usesVectorMulAdd |= instruction.opcode == "vector_muladd_i32";
         usesVectorFill |= instruction.opcode == "vector_fill2_i32";
         usesVectorIotaFill |= instruction.opcode == "vector_iota_fill_i32";
+        usesVectorAxpyI32Add |=
+            instruction.opcode == "vector_axpy_i32" && instruction.symbol != "-";
+        usesVectorAxpyI32Sub |=
+            instruction.opcode == "vector_axpy_i32" && instruction.symbol == "-";
+        usesVectorAxpyF32Add |=
+            instruction.opcode == "vector_axpy_f32" && instruction.symbol != "-";
+        usesVectorAxpyF32Sub |=
+            instruction.opcode == "vector_axpy_f32" && instruction.symbol == "-";
+        usesVectorDivAddF32 |= instruction.opcode == "vector_divadd_f32";
         usesRepeatDivRem |= instruction.opcode == "repeat_div_rem_pow2";
       }
     }
@@ -1973,6 +2068,46 @@ void writeLlvmIr(std::ostream& out, const CfgModule& module) {
            "exit:\n"
            "  ret i32 %i\n"
            "}\n\n";
+  }
+  auto writeAxpy = [&](const char* type, const char* suffix, const char* op) {
+    out << "define internal i32 @__macrohard.vector.axpy." << suffix << '.'
+        << (std::string(op) == "sub" ? "sub" : "add")
+        << "(ptr %dst, ptr %src, " << type << " %coefficient, i32 %count) {\n"
+           "entry:\n  br label %loop\nloop:\n"
+           "  %i = phi i32 [ 0, %entry ], [ %next, %body ]\n"
+           "  %cond = icmp slt i32 %i, %count\n"
+           "  br i1 %cond, label %body, label %exit\nbody:\n"
+           "  %dp = getelementptr inbounds "
+        << type << ", ptr %dst, i32 %i\n  %sp = getelementptr inbounds " << type
+        << ", ptr %src, i32 %i\n  %dv = load " << type
+        << ", ptr %dp\n  %sv = load " << type << ", ptr %sp\n  %product = "
+        << (std::string(type) == "float" ? "fmul" : "mul") << ' ' << type
+        << " %sv, %coefficient\n  %value = "
+        << (std::string(type) == "float"
+                ? (std::string(op) == "sub" ? "fsub" : "fadd")
+                : (std::string(op) == "sub" ? "sub" : "add"))
+        << ' ' << type
+        << " %dv, %product\n  store " << type
+        << " %value, ptr %dp\n  %next = add i32 %i, 1\n  br label %loop\n"
+           "exit:\n  ret i32 %i\n}\n\n";
+  };
+  if (usesVectorAxpyI32Add) writeAxpy("i32", "i32", "add");
+  if (usesVectorAxpyI32Sub) writeAxpy("i32", "i32", "sub");
+  if (usesVectorAxpyF32Add) writeAxpy("float", "f32", "add");
+  if (usesVectorAxpyF32Sub) writeAxpy("float", "f32", "sub");
+  if (usesVectorDivAddF32) {
+    out << "define internal i32 @__macrohard.vector.divadd.f32(ptr %dst, float %divisor, "
+           "float %addend, i32 %count) {\nentry:\n  br label %loop\nloop:\n"
+           "  %i = phi i32 [ 0, %entry ], [ %next, %body ]\n"
+           "  %cond = icmp slt i32 %i, %count\n"
+           "  br i1 %cond, label %body, label %exit\nbody:\n"
+           "  %dp = getelementptr inbounds float, ptr %dst, i32 %i\n"
+           "  %dv = load float, ptr %dp\n"
+           "  %quotient = fdiv float %dv, %divisor\n"
+           "  %value = fadd float %quotient, %addend\n"
+           "  store float %value, ptr %dp\n"
+           "  %next = add i32 %i, 1\n  br label %loop\n"
+           "exit:\n  ret i32 %i\n}\n\n";
   }
   if (usesRepeatDivRem) {
     out << "define internal i32 @__macrohard.repeat.divrem.pow2(i32 %value, i32 %count, "

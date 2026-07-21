@@ -594,6 +594,31 @@ class FunctionSelector {
       selected.operands = std::move(operands);
       return;
     }
+    if (instruction.opcode == "vector_axpy_i32" || instruction.opcode == "vector_axpy_f32") {
+      std::vector<MachineOperand> operands;
+      for (const CfgValue& value : instruction.operands) {
+        operands.push_back(operand(value, blockId, true, instruction.loc));
+      }
+      MachineOpcode opcode = instruction.opcode == "vector_axpy_f32"
+                                 ? MachineOpcode::VectorAxpyF32
+                                 : MachineOpcode::VectorAxpyI32;
+      MachineInstruction& selected =
+          append(blockId, opcode, definitionFor(instruction), instruction.loc);
+      selected.operands = std::move(operands);
+      selected.predicate = instruction.symbol;
+      return;
+    }
+    if (instruction.opcode == "vector_divadd_f32") {
+      std::vector<MachineOperand> operands;
+      for (const CfgValue& value : instruction.operands) {
+        operands.push_back(operand(value, blockId, true, instruction.loc));
+      }
+      MachineInstruction& selected =
+          append(blockId, MachineOpcode::VectorDivAddF32, definitionFor(instruction),
+                 instruction.loc);
+      selected.operands = std::move(operands);
+      return;
+    }
     if (instruction.opcode == "repeat_div_rem_pow2") {
       std::vector<MachineOperand> operands;
       for (const CfgValue& value : instruction.operands) {
@@ -620,6 +645,22 @@ class FunctionSelector {
       return;
     }
     if (instruction.opcode == "call") return selectCall(instruction, blockId);
+    if (instruction.opcode == "prepare_sdiv_abs" ||
+        instruction.opcode == "prepare_sdiv_reciprocal" ||
+        instruction.opcode == "fast_sdiv_invariant") {
+      MachineOpcode opcode = MachineOpcode::PrepareSignedDivAbs;
+      if (instruction.opcode == "prepare_sdiv_reciprocal") {
+        opcode = MachineOpcode::PrepareSignedDivReciprocal;
+      } else if (instruction.opcode == "fast_sdiv_invariant") {
+        opcode = MachineOpcode::FastSignedDivInvariant;
+      }
+      MachineInstruction& selected =
+          append(blockId, opcode, definitionFor(instruction), instruction.loc);
+      for (const CfgValue& value : instruction.operands) {
+        selected.operands.push_back(operand(value, blockId, true, instruction.loc));
+      }
+      return;
+    }
     if (instruction.opcode == "select") return selectSelect(instruction, nullptr, blockId);
     if (instruction.opcode == "add") return selectSimple(instruction, blockId, MachineOpcode::Add32);
     if (instruction.opcode == "sub") return selectSimple(instruction, blockId, MachineOpcode::Sub32);

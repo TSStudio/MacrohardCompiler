@@ -43,6 +43,8 @@ enum class MirStmtKind {
   Eval,
   VectorMulAdd,
   VectorFill,
+  VectorAxpy,
+  VectorDivAdd,
   ParallelFor,
   If,
   While,

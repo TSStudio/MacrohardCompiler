@@ -88,13 +88,18 @@ bool isPure(const CfgInstruction& instruction) {
          instruction.opcode != "parallel_for" &&
          instruction.opcode != "vector_muladd_i32" &&
          instruction.opcode != "vector_fill2_i32" &&
-         instruction.opcode != "vector_iota_fill_i32";
+         instruction.opcode != "vector_iota_fill_i32" &&
+         instruction.opcode != "vector_axpy_i32" &&
+         instruction.opcode != "vector_axpy_f32" &&
+         instruction.opcode != "vector_divadd_f32";
 }
 
 bool isHoistable(const CfgInstruction& instruction) {
   return isPure(instruction) && instruction.opcode != "load" && instruction.opcode != "alloca" &&
          instruction.opcode != "sdiv" && instruction.opcode != "srem";
 }
+
+bool instructionClobbersMemory(const CfgInstruction& instruction);
 
 std::int64_t cfgTypeSize(const Type& type) {
   std::int64_t size = 4;
@@ -728,10 +733,7 @@ bool runLocalMemoryForwarding(CfgFunction& function) {
         }
         available[pointer.name] = {pointer, stored};
       } else if ((instruction->opcode == "call" && !instruction->pureCall) ||
-                 instruction->opcode == "memset" ||
-                 instruction->opcode == "vector_muladd_i32" ||
-                 instruction->opcode == "vector_fill2_i32" ||
-                 instruction->opcode == "vector_iota_fill_i32") {
+                 instructionClobbersMemory(*instruction)) {
         available.clear();
       }
       ++instruction;
@@ -747,7 +749,10 @@ bool instructionClobbersMemory(const CfgInstruction& instruction) {
          (instruction.opcode == "call" && !instruction.pureCall) ||
          instruction.opcode == "vector_muladd_i32" ||
          instruction.opcode == "vector_fill2_i32" ||
-         instruction.opcode == "vector_iota_fill_i32";
+         instruction.opcode == "vector_iota_fill_i32" ||
+         instruction.opcode == "vector_axpy_i32" ||
+         instruction.opcode == "vector_axpy_f32" ||
+         instruction.opcode == "vector_divadd_f32";
 }
 
 bool runSinglePredecessorCse(CfgFunction& function) {
@@ -1459,6 +1464,61 @@ bool runInductionStrengthReduction(CfgFunction& function) {
   return changed;
 }
 
+bool runInvariantSignedDivisionStrengthReduction(CfgFunction& function) {
+  std::unordered_map<std::string, std::size_t> definitionBlock;
+  for (const auto& block : function.blocks) {
+    for (const CfgPhi& phi : block->phis) definitionBlock[phi.result.name] = block->id;
+    for (const CfgInstruction& instruction : block->instructions) {
+      if (instruction.resultValue.valid()) definitionBlock[instruction.resultValue.name] = block->id;
+    }
+  }
+  bool changed = false;
+  for (CfgLoopInfo& loop : function.loops) {
+    if (!loop.hasPreheader) continue;
+    std::unordered_set<std::size_t> loopBlocks(loop.blocks.begin(), loop.blocks.end());
+    std::unordered_map<std::string, std::pair<CfgValue, CfgValue>> prepared;
+    for (std::size_t blockId : loop.blocks) {
+      for (CfgInstruction& instruction : function.blocks[blockId]->instructions) {
+        if (instruction.opcode != "sdiv" || instruction.operands.size() != 2 ||
+            instruction.resultValue.type != "i32" || isConstant(instruction.operands[1])) {
+          continue;
+        }
+        const CfgValue divisor = instruction.operands[1];
+        auto definition = definitionBlock.find(divisor.name);
+        if (definition != definitionBlock.end() &&
+            loopBlocks.find(definition->second) != loopBlocks.end()) {
+          continue;
+        }
+        auto found = prepared.find(divisor.name);
+        if (found == prepared.end()) {
+          CfgValue absolute{"i64", freshValueName(function, "div.abs")};
+          CfgInstruction prepareAbsolute;
+          prepareAbsolute.loc = instruction.loc;
+          prepareAbsolute.opcode = "prepare_sdiv_abs";
+          prepareAbsolute.result = absolute.name;
+          prepareAbsolute.resultValue = absolute;
+          prepareAbsolute.operands = {divisor};
+          CfgValue reciprocal{"i64", freshValueName(function, "div.recip")};
+          CfgInstruction prepareReciprocal;
+          prepareReciprocal.loc = instruction.loc;
+          prepareReciprocal.opcode = "prepare_sdiv_reciprocal";
+          prepareReciprocal.result = reciprocal.name;
+          prepareReciprocal.resultValue = reciprocal;
+          prepareReciprocal.operands = {absolute};
+          function.blocks[loop.preheader]->instructions.push_back(std::move(prepareAbsolute));
+          function.blocks[loop.preheader]->instructions.push_back(std::move(prepareReciprocal));
+          found = prepared.emplace(divisor.name, std::make_pair(absolute, reciprocal)).first;
+        }
+        instruction.opcode = "fast_sdiv_invariant";
+        instruction.operands.push_back(found->second.first);
+        instruction.operands.push_back(found->second.second);
+        changed = true;
+      }
+    }
+  }
+  return changed;
+}
+
 bool runPointerInductionStrengthReduction(CfgFunction& function) {
   bool changed = false;
   std::unordered_map<std::string, CfgValue> replacements;
@@ -1710,9 +1770,7 @@ bool isInlineableLeaf(const CfgFunction& function) {
     instructionCount += block->instructions.size() + block->phis.size();
     for (const CfgInstruction& instruction : block->instructions) {
       if (instruction.opcode == "call" || instruction.opcode == "alloca" ||
-          instruction.opcode == "memset" || instruction.opcode == "vector_muladd_i32" ||
-          instruction.opcode == "vector_fill2_i32" ||
-          instruction.opcode == "vector_iota_fill_i32" ||
+          instructionClobbersMemory(instruction) ||
           instruction.opcode == "repeat_div_rem_pow2") {
         return false;
       }
@@ -1919,10 +1977,7 @@ void CfgOptimizationPipeline::run(CfgModule& module) {
       bool pure = true;
       for (const auto& block : function.blocks) {
         for (const CfgInstruction& instruction : block->instructions) {
-          if (instruction.opcode == "store" || instruction.opcode == "memset" ||
-              instruction.opcode == "vector_muladd_i32" ||
-              instruction.opcode == "vector_fill2_i32" ||
-              instruction.opcode == "vector_iota_fill_i32") {
+          if (instructionClobbersMemory(instruction)) {
             pure = false;
             break;
           }
@@ -1977,6 +2032,7 @@ void CfgOptimizationPipeline::run(CfgModule& module) {
       changed |= runDce(function);
       if (!changed) break;
     }
+    if (runInvariantSignedDivisionStrengthReduction(function)) runDce(function);
     rebuildEdges(function);
   }
 }

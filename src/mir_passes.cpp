@@ -217,6 +217,24 @@ void collectStmtReadsWrites(const MirStmt& stmt, std::set<std::string>& reads,
       }
       if (stmt.expr) collectExprReads(*stmt.expr, reads);
       break;
+    case MirStmtKind::VectorAxpy:
+    case MirStmtKind::VectorDivAdd:
+      if (stmt.address) {
+        writes.insert(stmt.address->name);
+        collectAddressReads(*stmt.address, reads);
+      }
+      if (stmt.sourceAddress) collectAddressReads(*stmt.sourceAddress, reads);
+      if (stmt.expr) collectExprReads(*stmt.expr, reads);
+      if (stmt.condition) collectExprReads(*stmt.condition, reads);
+      if (stmt.secondaryExpr) collectExprReads(*stmt.secondaryExpr, reads);
+      break;
+    case MirStmtKind::ParallelFor:
+      if (stmt.address) writes.insert(stmt.address->name);
+      if (stmt.expr) collectExprReads(*stmt.expr, reads);
+      if (stmt.secondaryExpr) collectExprReads(*stmt.secondaryExpr, reads);
+      if (stmt.condition) collectExprReads(*stmt.condition, reads);
+      for (const MirExprPtr& operand : stmt.operands) collectExprReads(*operand, reads);
+      break;
     case MirStmtKind::Eval:
     case MirStmtKind::Return:
       if (stmt.expr) {
@@ -805,6 +823,9 @@ bool propagateStmt(MirStmt& stmt, ConstEnv& env) {
       break;
     case MirStmtKind::VectorMulAdd:
     case MirStmtKind::VectorFill:
+    case MirStmtKind::VectorAxpy:
+    case MirStmtKind::VectorDivAdd:
+    case MirStmtKind::ParallelFor:
       killForCall(env);
       break;
     case MirStmtKind::If: {
@@ -1797,6 +1818,163 @@ MirStmtPtr makeScalarStore(SourceLocation loc, const std::string& name, const Ty
   stmt->expr = std::move(value);
   return stmt;
 }
+
+std::string affineExprKey(const MirExpr& expr) {
+  std::ostringstream out;
+  out << static_cast<int>(expr.kind) << ':' << expr.type.str() << ':' << expr.op << ':'
+      << expr.value << ':' << expr.callee;
+  if (expr.address) {
+    out << "@" << expr.address->name << '[';
+    for (const MirExprPtr& index : expr.address->indices) out << affineExprKey(*index) << ';';
+    out << ']';
+  }
+  out << '(';
+  for (const MirExprPtr& operand : expr.operands) out << affineExprKey(*operand) << ';';
+  out << ')';
+  return out.str();
+}
+
+struct WrappingAffineTerm {
+  std::uint32_t coefficient = 0;
+  MirExprPtr expression;
+};
+
+struct WrappingAffineForm {
+  std::uint32_t constant = 0;
+  std::map<std::string, WrappingAffineTerm> terms;
+  std::size_t additiveNodes = 0;
+};
+
+void addWrappingAtom(WrappingAffineForm& form, const MirExpr& expr,
+                     std::uint32_t coefficient) {
+  std::string key = affineExprKey(expr);
+  WrappingAffineTerm& term = form.terms[key];
+  term.coefficient += coefficient;
+  if (!term.expression) term.expression = cloneMirExpr(expr);
+}
+
+bool collectWrappingAffine(const MirExpr& expr, std::uint32_t coefficient,
+                           WrappingAffineForm& form) {
+  if (expr.type.scalar != ScalarKind::Int || !expr.type.dims.empty() ||
+      exprHasSideEffects(expr)) {
+    return false;
+  }
+  if (isScalarConst(expr)) {
+    form.constant += coefficient * static_cast<std::uint32_t>(intValue(expr));
+    return true;
+  }
+  if (expr.kind == MirExprKind::Unary && expr.op == "-" && expr.operands.size() == 1) {
+    ++form.additiveNodes;
+    return collectWrappingAffine(*expr.operands[0], 0U - coefficient, form);
+  }
+  if (expr.kind == MirExprKind::Binary && expr.operands.size() == 2 &&
+      (expr.op == "+" || expr.op == "-")) {
+    ++form.additiveNodes;
+    if (!collectWrappingAffine(*expr.operands[0], coefficient, form)) return false;
+    std::uint32_t rhsCoefficient = expr.op == "+" ? coefficient : 0U - coefficient;
+    return collectWrappingAffine(*expr.operands[1], rhsCoefficient, form);
+  }
+  if (expr.kind == MirExprKind::Binary && expr.op == "*" && expr.operands.size() == 2) {
+    for (int side = 0; side < 2; ++side) {
+      if (!isScalarConst(*expr.operands[side])) continue;
+      std::uint32_t multiplier = static_cast<std::uint32_t>(intValue(*expr.operands[side]));
+      return collectWrappingAffine(*expr.operands[1 - side], coefficient * multiplier, form);
+    }
+  }
+  addWrappingAtom(form, expr, coefficient);
+  return true;
+}
+
+std::int64_t signedWrappingCoefficient(std::uint32_t coefficient) {
+  if (coefficient <= static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max())) {
+    return coefficient;
+  }
+  return static_cast<std::int64_t>(coefficient) - (std::int64_t{1} << 32);
+}
+
+MirExprPtr makeWrappingBinary(SourceLocation loc, const std::string& op, MirExprPtr lhs,
+                              MirExprPtr rhs) {
+  auto result = std::make_unique<MirExpr>();
+  result->kind = MirExprKind::Binary;
+  result->loc = loc;
+  result->type = Type::intType();
+  result->op = op;
+  result->operands.push_back(std::move(lhs));
+  result->operands.push_back(std::move(rhs));
+  return result;
+}
+
+bool canonicalizeWrappingAffineExpr(MirExprPtr& expr) {
+  if (!expr) return false;
+  bool changed = false;
+  if (expr->address) {
+    for (MirExprPtr& index : expr->address->indices) {
+      changed |= canonicalizeWrappingAffineExpr(index);
+    }
+  }
+  for (MirExprPtr& operand : expr->operands) changed |= canonicalizeWrappingAffineExpr(operand);
+  if (expr->type.scalar != ScalarKind::Int || !expr->type.dims.empty()) return changed;
+  WrappingAffineForm form;
+  if (!collectWrappingAffine(*expr, 1, form) || form.additiveNodes < 3) return changed;
+  MirExprPtr rebuilt;
+  for (auto& item : form.terms) {
+    WrappingAffineTerm& term = item.second;
+    if (term.coefficient == 0) continue;
+    MirExprPtr value = std::move(term.expression);
+    if (term.coefficient != 1) {
+      value = makeWrappingBinary(expr->loc, "*", std::move(value),
+                                 makeIntConst(expr->loc,
+                                              signedWrappingCoefficient(term.coefficient)));
+    }
+    rebuilt = rebuilt ? makeWrappingBinary(expr->loc, "+", std::move(rebuilt),
+                                           std::move(value))
+                      : std::move(value);
+  }
+  if (form.constant != 0 || !rebuilt) {
+    MirExprPtr constant =
+        makeIntConst(expr->loc, signedWrappingCoefficient(form.constant));
+    rebuilt = rebuilt ? makeWrappingBinary(expr->loc, "+", std::move(rebuilt),
+                                           std::move(constant))
+                      : std::move(constant);
+  }
+  if (!rebuilt || expressionCost(*rebuilt) >= expressionCost(*expr)) return changed;
+  rebuilt->metadata["wrap_affine"] = "mod2^32";
+  expr = std::move(rebuilt);
+  return true;
+}
+
+bool canonicalizeWrappingAffineStmt(MirStmt& stmt) {
+  bool changed = false;
+  if (stmt.local.init && stmt.local.init->expr) {
+    changed |= canonicalizeWrappingAffineExpr(stmt.local.init->expr);
+  }
+  if (stmt.address) {
+    for (MirExprPtr& index : stmt.address->indices) {
+      changed |= canonicalizeWrappingAffineExpr(index);
+    }
+  }
+  changed |= canonicalizeWrappingAffineExpr(stmt.expr);
+  changed |= canonicalizeWrappingAffineExpr(stmt.secondaryExpr);
+  changed |= canonicalizeWrappingAffineExpr(stmt.condition);
+  for (MirExprPtr& operand : stmt.operands) changed |= canonicalizeWrappingAffineExpr(operand);
+  if (stmt.thenStmt) changed |= canonicalizeWrappingAffineStmt(*stmt.thenStmt);
+  if (stmt.elseStmt) changed |= canonicalizeWrappingAffineStmt(*stmt.elseStmt);
+  if (stmt.body) changed |= canonicalizeWrappingAffineStmt(*stmt.body);
+  for (MirStmtPtr& child : stmt.statements) changed |= canonicalizeWrappingAffineStmt(*child);
+  return changed;
+}
+
+class WrappingAffinePass final : public MirPass {
+ public:
+  std::string name() const override { return "wrap-affine"; }
+  bool run(MirModule& module) override {
+    bool changed = false;
+    for (MirFunction& function : module.functions) {
+      if (function.body) changed |= canonicalizeWrappingAffineStmt(*function.body);
+    }
+    return changed;
+  }
+};
 
 constexpr std::int64_t kMemoMaxProbes = 16;
 constexpr std::size_t kMemoCacheBudgetWords = 65536;
@@ -4534,6 +4712,181 @@ class VectorizeMulAddPass final : public MirPass {
   }
 };
 
+bool matchCanonicalVectorLoop(MirStmtPtr& loop, std::string& induction, MirStmt*& store,
+                              MirExpr*& upper) {
+  if (!loop || loop->kind != MirStmtKind::While || !loop->condition || !loop->body ||
+      loop->body->kind != MirStmtKind::Block || loop->body->statements.size() != 2 ||
+      loop->metadata["canonical"] != "true" || loop->metadata["lower"] != "0" ||
+      loop->metadata["step"] != "1" || loop->metadata["bound_op"] != "<" ||
+      loop->condition->kind != MirExprKind::Binary || loop->condition->op != "<" ||
+      loop->condition->operands.size() != 2) {
+    return false;
+  }
+  induction = loop->metadata["induction"];
+  MirStmt& update = *loop->body->statements[1];
+  std::string step;
+  if (induction.empty() || !isLoadOf(loop->condition->operands[0].get(), induction) ||
+      exprHasSideEffects(*loop->condition->operands[1]) ||
+      update.kind != MirStmtKind::Store ||
+      !isScalarAddressOf(update.address.get(), induction) ||
+      !matchStepExpr(update.expr.get(), induction, step) || step != "1") {
+    return false;
+  }
+  store = loop->body->statements[0].get();
+  upper = loop->condition->operands[1].get();
+  return store && store->kind == MirStmtKind::Store && store->address && store->expr &&
+         continuousVectorAddress(*store->address, induction);
+}
+
+bool tryVectorizeAxpy(MirStmtPtr& loop) {
+  std::string induction;
+  MirStmt* store = nullptr;
+  MirExpr* upper = nullptr;
+  if (!matchCanonicalVectorLoop(loop, induction, store, upper)) return false;
+  MirExpr* expression = store->expr.get();
+  if (expression->kind != MirExprKind::Binary || expression->operands.size() != 2 ||
+      (expression->op != "+" && expression->op != "-")) {
+    return false;
+  }
+  const MirExpr* destinationLoad = nullptr;
+  const MirExpr* product = nullptr;
+  std::string operation = expression->op;
+  if (operation == "-") {
+    destinationLoad = expression->operands[0].get();
+    product = expression->operands[1].get();
+  } else {
+    for (int side = 0; side < 2; ++side) {
+      const MirAddress* loaded = loadedVectorAddress(expression->operands[side].get());
+      if (loaded && sameVectorAddress(*loaded, *store->address)) {
+        destinationLoad = expression->operands[side].get();
+        product = expression->operands[1 - side].get();
+        break;
+      }
+    }
+  }
+  const MirAddress* destination = loadedVectorAddress(destinationLoad);
+  if (!destination || !sameVectorAddress(*destination, *store->address) || !product ||
+      product->kind != MirExprKind::Binary || product->op != "*" ||
+      product->operands.size() != 2) {
+    return false;
+  }
+  const MirAddress* source = nullptr;
+  const MirExpr* coefficient = nullptr;
+  for (int side = 0; side < 2; ++side) {
+    const MirAddress* candidate = loadedVectorAddress(product->operands[side].get());
+    if (candidate && continuousVectorAddress(*candidate, induction)) {
+      source = candidate;
+      coefficient = product->operands[1 - side].get();
+      break;
+    }
+  }
+  if (!source || !coefficient || exprReadsName(coefficient, induction) ||
+      exprHasSideEffects(*coefficient) || store->expr->type.dims.size() != 0 ||
+      (store->expr->type.scalar != ScalarKind::Int &&
+       store->expr->type.scalar != ScalarKind::Float)) {
+    return false;
+  }
+  MirStmtPtr vector = std::make_unique<MirStmt>();
+  vector->kind = MirStmtKind::VectorAxpy;
+  vector->loc = loop->loc;
+  vector->address = vectorBaseAddress(*store->address);
+  vector->sourceAddress = vectorBaseAddress(*source);
+  vector->condition = cloneMirExpr(*coefficient);
+  vector->expr = cloneMirExpr(*upper);
+  vector->metadata["induction"] = induction;
+  vector->metadata["operation"] = operation;
+  vector->metadata["element_type"] = store->expr->type.scalar == ScalarKind::Float ? "f32"
+                                                                                   : "i32";
+  vector->metadata["alias_guard"] = "runtime";
+  loop = std::move(vector);
+  return true;
+}
+
+bool vectorizeAxpyStmt(MirStmtPtr& stmt) {
+  if (!stmt) return false;
+  bool changed = false;
+  if (stmt->thenStmt) changed |= vectorizeAxpyStmt(stmt->thenStmt);
+  if (stmt->elseStmt) changed |= vectorizeAxpyStmt(stmt->elseStmt);
+  if (stmt->body) changed |= vectorizeAxpyStmt(stmt->body);
+  for (MirStmtPtr& child : stmt->statements) changed |= vectorizeAxpyStmt(child);
+  return tryVectorizeAxpy(stmt) || changed;
+}
+
+class VectorizeAxpyPass final : public MirPass {
+ public:
+  std::string name() const override { return "vectorize-axpy"; }
+  bool run(MirModule& module) override {
+    bool changed = false;
+    for (MirFunction& function : module.functions) changed |= vectorizeAxpyStmt(function.body);
+    return changed;
+  }
+};
+
+bool tryVectorizeDivAdd(MirStmtPtr& loop) {
+  std::string induction;
+  MirStmt* store = nullptr;
+  MirExpr* upper = nullptr;
+  if (!matchCanonicalVectorLoop(loop, induction, store, upper) ||
+      store->expr->type.scalar != ScalarKind::Float || !store->expr->type.dims.empty()) {
+    return false;
+  }
+  const MirExpr* add = store->expr.get();
+  if (add->kind != MirExprKind::Binary || add->op != "+" || add->operands.size() != 2) {
+    return false;
+  }
+  const MirExpr* division = nullptr;
+  const MirExpr* addend = nullptr;
+  for (int side = 0; side < 2; ++side) {
+    if (add->operands[side]->kind == MirExprKind::Binary &&
+        add->operands[side]->op == "/") {
+      division = add->operands[side].get();
+      addend = add->operands[1 - side].get();
+      break;
+    }
+  }
+  if (!division || division->operands.size() != 2 || !addend ||
+      exprReadsName(addend, induction) || exprHasSideEffects(*addend)) {
+    return false;
+  }
+  const MirAddress* loaded = loadedVectorAddress(division->operands[0].get());
+  const MirExpr* divisor = division->operands[1].get();
+  if (!loaded || !sameVectorAddress(*loaded, *store->address) || !divisor ||
+      exprReadsName(divisor, induction) || exprHasSideEffects(*divisor)) {
+    return false;
+  }
+  MirStmtPtr vector = std::make_unique<MirStmt>();
+  vector->kind = MirStmtKind::VectorDivAdd;
+  vector->loc = loop->loc;
+  vector->address = vectorBaseAddress(*store->address);
+  vector->condition = cloneMirExpr(*divisor);
+  vector->secondaryExpr = cloneMirExpr(*addend);
+  vector->expr = cloneMirExpr(*upper);
+  vector->metadata["induction"] = induction;
+  vector->metadata["element_type"] = "f32";
+  loop = std::move(vector);
+  return true;
+}
+
+bool vectorizeDivAddStmt(MirStmtPtr& stmt) {
+  if (!stmt) return false;
+  bool changed = false;
+  if (stmt->thenStmt) changed |= vectorizeDivAddStmt(stmt->thenStmt);
+  if (stmt->elseStmt) changed |= vectorizeDivAddStmt(stmt->elseStmt);
+  if (stmt->body) changed |= vectorizeDivAddStmt(stmt->body);
+  for (MirStmtPtr& child : stmt->statements) changed |= vectorizeDivAddStmt(child);
+  return tryVectorizeDivAdd(stmt) || changed;
+}
+
+class VectorizeDivAddPass final : public MirPass {
+ public:
+  std::string name() const override { return "vectorize-divadd"; }
+  bool run(MirModule& module) override {
+    bool changed = false;
+    for (MirFunction& function : module.functions) changed |= vectorizeDivAddStmt(function.body);
+    return changed;
+  }
+};
+
 bool tryVectorizeFill(MirStmtPtr& loop) {
   if (!loop || loop->kind != MirStmtKind::While || !loop->condition || !loop->body ||
       loop->body->kind != MirStmtKind::Block || loop->body->statements.size() != 3 ||
@@ -4964,7 +5317,10 @@ void collectParallelExprAccesses(const MirExpr& expr, std::vector<ParallelAccess
 
 bool collectParallelStmtAccesses(const MirStmt& stmt,
                                  std::vector<ParallelAccess>& accesses) {
-  if (stmt.kind == MirStmtKind::VectorMulAdd || stmt.kind == MirStmtKind::VectorFill) return false;
+  if (stmt.kind == MirStmtKind::VectorMulAdd || stmt.kind == MirStmtKind::VectorFill ||
+      stmt.kind == MirStmtKind::VectorAxpy || stmt.kind == MirStmtKind::VectorDivAdd) {
+    return false;
+  }
   if (stmt.kind == MirStmtKind::Store) {
     if (!stmt.address) return false;
     if (!stmt.address->indices.empty()) {
@@ -5463,12 +5819,19 @@ class ParallelOutlinePass final : public MirPass {
     for (std::size_t index = 0; index < sourceFunctions; ++index) {
       MirFunction& function = module.functions[index];
       std::unordered_map<std::string, Type> types = globalTypes;
-      for (const ParameterInfo& parameter : function.params) types[parameter.name] = parameter.type;
+      std::set<std::string> visibleGlobals = globals;
+      for (const ParameterInfo& parameter : function.params) {
+        types[parameter.name] = parameter.type;
+        visibleGlobals.erase(parameter.name);
+      }
+      std::set<std::string> localNames;
+      if (function.body) collectDeclaredNames(*function.body, localNames);
+      for (const std::string& local : localNames) visibleGlobals.erase(local);
       if (function.body) collectFunctionTypes(*function.body, types);
       if (function.metadata["parallel_worker"] != "true") {
         std::set<std::string> noLiveAfter;
-        changed |= outlineParallelChildren(function.body, function, types, globals, noLiveAfter,
-                                           workers, nextWorker);
+        changed |= outlineParallelChildren(function.body, function, types, visibleGlobals,
+                                           noLiveAfter, workers, nextWorker);
       }
     }
     for (MirFunction& worker : workers) module.functions.push_back(std::move(worker));
@@ -5480,11 +5843,13 @@ std::vector<std::string> passRegistry() {
   return {"memoize-pure-recursion", "repeat-reduction",    "bitwise-loop-idiom",
           "modular-multiply-idiom", "inline-tail-recursive", "recursive-base-inline",
           "nonzero-prop",           "tail-recursion",       "inline-simple",
+          "wrap-affine",
           "const-fold",             "algebraic-simplify",   "const-prop",
           "cf-simplify",            "dce",                  "copy-store-back",
           "loop-canon",             "loop-guard-clamp",     "licm-lite",
           "repeat-div-rem-pow2",    "loop-unroll",          "memory-cell-promote",
-          "vectorize-muladd",       "vectorize-fill",       "partial-unroll",
+          "vectorize-muladd",       "vectorize-axpy",       "vectorize-divadd",
+          "vectorize-fill",         "partial-unroll",
           "parallel-mark",          "parallel-outline"};
 }
 
@@ -5498,7 +5863,8 @@ std::vector<std::string> optimizedPassSchedule() {
   std::vector<std::string> schedule = {
       "memoize-pure-recursion", "repeat-reduction",     "bitwise-loop-idiom",
       "modular-multiply-idiom", "inline-tail-recursive", "recursive-base-inline",
-      "nonzero-prop",           "tail-recursion",       "inline-simple"};
+      "nonzero-prop",           "tail-recursion",       "inline-simple",
+      "wrap-affine"};
 
   // Scalar propagation and simplification expose work for each other. Three bounded rounds
   // approach a fixed point without making compile time depend on arbitrary source convergence.
@@ -5516,7 +5882,8 @@ std::vector<std::string> optimizedPassSchedule() {
   schedule.insert(schedule.end(), {"repeat-div-rem-pow2", "loop-unroll", "const-prop",
                                    "const-fold", "algebraic-simplify", "cf-simplify", "dce",
                                    "loop-canon", "memory-cell-promote", "vectorize-muladd",
-                                   "vectorize-fill", "partial-unroll", "const-fold",
+                                   "vectorize-axpy", "vectorize-divadd", "vectorize-fill",
+                                   "partial-unroll", "const-fold",
                                    "algebraic-simplify", "cf-simplify", "dce", "loop-canon",
                                    "parallel-mark", "parallel-outline"});
   return schedule;
@@ -5546,6 +5913,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   }
   if (name == "nonzero-prop") {
     return std::make_unique<NonzeroPropPass>();
+  }
+  if (name == "wrap-affine") {
+    return std::make_unique<WrappingAffinePass>();
   }
   if (name == "const-fold") {
     return std::make_unique<ConstFoldPass>();
@@ -5591,6 +5961,12 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   }
   if (name == "vectorize-fill") {
     return std::make_unique<VectorizeFillPass>();
+  }
+  if (name == "vectorize-axpy") {
+    return std::make_unique<VectorizeAxpyPass>();
+  }
+  if (name == "vectorize-divadd") {
+    return std::make_unique<VectorizeDivAddPass>();
   }
   if (name == "partial-unroll") {
     return std::make_unique<PartialUnrollPass>();

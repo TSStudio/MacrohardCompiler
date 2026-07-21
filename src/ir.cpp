@@ -460,6 +460,27 @@ void appendStmtXml(pugi::xml_node parent, const MirStmt& stmt) {
       if (stmt.expr) appendExprXml(count, *stmt.expr);
       return;
     }
+    case MirStmtKind::VectorAxpy: {
+      pugi::xml_node node = appendNode(parent, "VectorAxpy", stmt.loc, stmt.metadata);
+      if (stmt.address) appendAddressXml(node.append_child("Destination"), *stmt.address);
+      if (stmt.sourceAddress) appendAddressXml(node.append_child("Source"), *stmt.sourceAddress);
+      pugi::xml_node coefficient = node.append_child("Coefficient");
+      if (stmt.condition) appendExprXml(coefficient, *stmt.condition);
+      pugi::xml_node count = node.append_child("Count");
+      if (stmt.expr) appendExprXml(count, *stmt.expr);
+      return;
+    }
+    case MirStmtKind::VectorDivAdd: {
+      pugi::xml_node node = appendNode(parent, "VectorDivAdd", stmt.loc, stmt.metadata);
+      if (stmt.address) appendAddressXml(node.append_child("Destination"), *stmt.address);
+      pugi::xml_node divisor = node.append_child("Divisor");
+      if (stmt.condition) appendExprXml(divisor, *stmt.condition);
+      pugi::xml_node addend = node.append_child("Addend");
+      if (stmt.secondaryExpr) appendExprXml(addend, *stmt.secondaryExpr);
+      pugi::xml_node count = node.append_child("Count");
+      if (stmt.expr) appendExprXml(count, *stmt.expr);
+      return;
+    }
     case MirStmtKind::ParallelFor: {
       pugi::xml_node node = appendNode(parent, "ParallelFor", stmt.loc, stmt.metadata);
       pugi::xml_node lower = node.append_child("Lower");
