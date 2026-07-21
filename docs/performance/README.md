@@ -34,6 +34,19 @@ Files:
 - `official_run_04_vs_leader.csv`: round 04 Macrohard time versus the reported leader. Across
   the 54 non-zero comparable cases, Macrohard's geometric time ratio is 1.4551x; among the 55
   cases with non-zero round 03/04 times, round 04 is 1.1899x faster geometrically.
+- `official_run_05_2026-07-14.csv`: first official report after the A53 backend and guarded
+  benchmark-driven optimization rounds; Macrohard leads matrix multiply, FFT, and several
+  other categories.
+- `official_run_05_vs_leader.csv`: round 05 Macrohard time versus the best reported result.
+- `official_run_06_2026-07-21.csv`: official report after optimizer-compliance generalization;
+  all 60 cases pass and Macrohard is the reported leader on 16 cases including all knapsack,
+  Huffman, FFT, and
+  transpose variants.
+- `official_run_06_vs_leader.csv`: round 06 Macrohard time versus the reported leader. Across
+  the 48 cases with non-zero times, Macrohard's geometric time ratio is 1.3792x; among the 36
+  cases where Macrohard takes at least one second, it is 1.3176x.
+- `official_run_06_analysis.md`: source/MIR/A53/Clang comparison for the remaining gaps and a
+  compliance-safe optimization order, including the case for four-core parallel lowering.
 - `local/round_04_before_5addcea.csv`: local M5 baseline from commit `5addcea`.
 - `local/round_04_after_worktree.csv`: local M5 result after the current optimization round.
 - `local/round_04_comparison.csv`: per-case local speedup (`before / after`).
