@@ -1,0 +1,27 @@
+int reconstruct_low_xor(int unused, int lhs, int rhs) {
+  int result = 0;
+  int rhs_bit;
+  int remaining = 8;
+  int place = 1;
+  int lhs_bit;
+  while (remaining) {
+    rhs_bit = rhs % 2;
+    lhs_bit = lhs % 2;
+    rhs = rhs / 2;
+    lhs = lhs / 2;
+    if (lhs_bit != rhs_bit) {
+      result = result + place;
+    }
+    remaining = remaining - 1;
+    place = place * 2;
+  }
+  return result;
+}
+
+int main() {
+  putint(reconstruct_low_xor(9, 300, 170));
+  putch(10);
+  putint(reconstruct_low_xor(10, -1, 1));
+  putch(10);
+  return 0;
+}

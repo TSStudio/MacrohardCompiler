@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+
+set -u
+
+root_dir=$(cd "$(dirname "$0")/.." && pwd)
+compiler="$root_dir/build/compiler"
+mir_dir="$root_dir/build/optimizer-compliance-mir"
+
+TEST_SUITES=optimizer_compliance COMPILER_OPT_LEVEL=1 RUN_TIMEOUT=${RUN_TIMEOUT:-10} \
+  RUN_JOBS=1 "$root_dir/scripts/run_apple_asm_tests.sh"
+status=$?
+
+mkdir -p "$mir_dir"
+check_proof() {
+  local source=$1
+  local output=$2
+  local proof=$3
+  if ! "$compiler" --emit-mir -O1 "$source" -o "$output"; then
+    echo "FAIL MIR generation: $source" >&2
+    status=1
+  elif ! rg -q "$proof" "$output"; then
+    echo "FAIL expected proof metadata '$proof': $source" >&2
+    status=1
+  fi
+}
+
+check_proof "$root_dir/cases/optimizer_compliance/general_bitwise.sy" \
+  "$mir_dir/general_bitwise.mir.xml" 'bitwise_idiom_proof='
+check_proof "$root_dir/cases/optimizer_compliance/general_modmul.sy" \
+  "$mir_dir/general_modmul.mir.xml" 'modular_multiply_proof='
+check_proof "$root_dir/cases/optimizer_compliance/memo_invocation_scope.sy" \
+  "$mir_dir/memo_invocation_scope.mir.xml" \
+  'memo_cache_scope="dynamic_outermost_invocation"'
+
+exit "$status"

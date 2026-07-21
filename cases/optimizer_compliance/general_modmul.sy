@@ -1,0 +1,23 @@
+int modular_product(int marker, int multiplier, int value, int modulus) {
+  if (1 == multiplier) {
+    return value % modulus;
+  }
+  if (multiplier == 0) {
+    return 0;
+  }
+  int current = modular_product(marker, multiplier / 2, value, modulus);
+  current = (current + current) % modulus;
+  if (0 == multiplier % 2) {
+    return current;
+  } else {
+    return (value + current) % modulus;
+  }
+}
+
+int main() {
+  putint(modular_product(7, 13, 17, 97));
+  putch(10);
+  putint(modular_product(8, 3, -5, 97));
+  putch(10);
+  return 0;
+}

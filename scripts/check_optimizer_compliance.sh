@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+
+set -u
+
+root_dir=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root_dir"
+
+optimizer_files=(
+  src/mir_passes.cpp
+  src/cfg_optimizations.cpp
+  src/instruction_selection.cpp
+  src/machine_optimizations.cpp
+  src/register_allocation.cpp
+  src/aarch64_emitter.cpp
+)
+
+status=0
+
+reject() {
+  local description=$1
+  local pattern=$2
+  local matches
+  matches=$(rg -n -i "$pattern" "${optimizer_files[@]}" || true)
+  if [[ -n "$matches" ]]; then
+    printf 'compliance error: %s\n%s\n' "$description" "$matches" >&2
+    status=1
+  fi
+}
+
+reject 'optimizer references source/test paths or test data files' \
+  'cases/|performance/|functional/|[.]sy([^a-zA-Z_]|$)|[.](in|out)([^a-zA-Z_]|$)'
+reject 'optimizer contains a public benchmark identifier' \
+  'knapsack|huffman|many_mat_cal|matmul|conv2d|transpose|shuffle|(^|[^a-z])fft([^a-z]|$)|(^|[^a-z])crc[0-9]*([^a-z]|$)|(^|[^a-z])crypto([^a-z]|$)|01_mm|03_sort|h-[0-9]'
+
+source_path_references=$(rg -n -i 'source_?path' "${optimizer_files[@]}" || true)
+unexpected_source_path_references=$(printf '%s\n' "$source_path_references" | \
+  rg -v 'result[.]sourcePath = cfg[.]sourcePath' || true)
+if [[ -n "$unexpected_source_path_references" ]]; then
+  printf 'compliance error: optimizer reads the source path\n%s\n' \
+    "$unexpected_source_path_references" >&2
+  status=1
+fi
+
+# The source-level name `main` is used only as the language entry-point ABI exclusion for
+# inlining. Any additional literal function-name comparison in optimization code requires
+# an explicit review and an ABI justification here.
+name_comparisons=$(rg -n '(function|fn)[.]name[[:space:]]*[!=]=[[:space:]]*"' \
+  "${optimizer_files[@]}" || true)
+unexpected_name_comparisons=$(printf '%s\n' "$name_comparisons" | \
+  rg -v 'function[.]name != "main"' || true)
+if [[ -n "$unexpected_name_comparisons" ]]; then
+  printf 'compliance error: literal source function-name comparison\n%s\n' \
+    "$unexpected_name_comparisons" >&2
+  status=1
+fi
+
+if [[ $status -eq 0 ]]; then
+  echo 'optimizer compliance static audit: passed'
+fi
+exit "$status"

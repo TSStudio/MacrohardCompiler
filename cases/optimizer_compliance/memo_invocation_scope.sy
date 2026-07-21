@@ -1,0 +1,21 @@
+int offset;
+
+int recurrence(int n, int unchanged) {
+  if (n <= 0) {
+    return offset;
+  }
+  if (n == 1) {
+    return offset + 1;
+  }
+  return recurrence(n - 1, unchanged) + recurrence(n - 2, unchanged);
+}
+
+int main() {
+  offset = 1;
+  putint(recurrence(6, 77));
+  putch(10);
+  offset = 2;
+  putint(recurrence(6, 77));
+  putch(10);
+  return 0;
+}

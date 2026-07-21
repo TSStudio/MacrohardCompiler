@@ -1512,6 +1512,18 @@ bool matchLoadConstBinary(const MirExpr* expr, const std::string& op,
          isIntegerConstant(expr->operands[1].get(), constant);
 }
 
+bool matchCommutativeLoadConstBinary(const MirExpr* expr, const std::string& op,
+                                     const std::string& name, std::int64_t constant) {
+  if (!expr || expr->kind != MirExprKind::Binary || expr->op != op ||
+      expr->operands.size() != 2) {
+    return false;
+  }
+  const std::string* lhs = scalarLoadName(expr->operands[0].get());
+  const std::string* rhs = scalarLoadName(expr->operands[1].get());
+  return (lhs && *lhs == name && isIntegerConstant(expr->operands[1].get(), constant)) ||
+         (rhs && *rhs == name && isIntegerConstant(expr->operands[0].get(), constant));
+}
+
 bool matchScalarStore(const MirStmt* stmt, const std::string& name,
                       const std::string& op, const std::string& input,
                       std::int64_t constant) {
@@ -1578,92 +1590,175 @@ MirExprPtr makeBinaryExpr(SourceLocation loc, const std::string& op, MirExprPtr 
 
 bool versionBitwiseLoopIdiom(MirFunction& function) {
   if (!function.body || function.body->kind != MirStmtKind::Block ||
-      function.params.size() != 2 || !function.params[0].type.isScalar() ||
-      !function.params[1].type.isScalar() || function.body->statements.size() != 7) {
+      function.returnType.scalar != ScalarKind::Int || !function.returnType.isScalar() ||
+      function.metadata.count("bitwise_idiom_proof") != 0) {
     return false;
   }
-  const std::string& inputA = function.params[0].name;
-  const std::string& inputB = function.params[1].name;
-  std::string length;
-  std::string result;
-  std::string power;
+
+  std::set<std::string> integerParameters;
+  for (const ParameterInfo& parameter : function.params) {
+    if (parameter.type.scalar == ScalarKind::Int && parameter.type.isScalar()) {
+      integerParameters.insert(parameter.name);
+    }
+  }
+  if (integerParameters.size() < 2) return false;
+
+  std::unordered_map<std::string, std::int64_t> initialConstants;
+  std::unordered_map<std::string, std::size_t> localDeclarations;
   std::set<std::string> uninitialized;
-  for (std::size_t i = 0; i < 5; ++i) {
-    const MirStmt& stmt = *function.body->statements[i];
-    if (stmt.kind != MirStmtKind::Local || !stmt.local.type.isScalar()) return false;
-    if (!stmt.local.init) {
-      uninitialized.insert(stmt.local.name);
+  const MirStmt* loop = nullptr;
+  const MirStmt* returnStmt = nullptr;
+  std::size_t loopIndex = 0;
+  std::size_t returnIndex = 0;
+  for (std::size_t i = 0; i < function.body->statements.size(); ++i) {
+    const MirStmtPtr& statement = function.body->statements[i];
+    const MirStmt& stmt = *statement;
+    if (stmt.kind == MirStmtKind::Nop) continue;
+    if (stmt.kind == MirStmtKind::While) {
+      if (loop) return false;
+      loop = &stmt;
+      loopIndex = i;
       continue;
     }
-    if (stmt.local.init->kind != MirInitKind::Expr || !stmt.local.init->expr ||
-        !isScalarConst(*stmt.local.init->expr)) {
+    if (stmt.kind == MirStmtKind::Return) {
+      if (returnStmt) return false;
+      returnStmt = &stmt;
+      returnIndex = i;
+      continue;
+    }
+    if (stmt.kind != MirStmtKind::Local || stmt.local.type.scalar != ScalarKind::Int ||
+        !stmt.local.type.isScalar()) {
       return false;
     }
-    std::int64_t initial = intValue(*stmt.local.init->expr);
-    if (initial == 32 && length.empty())
-      length = stmt.local.name;
-    else if (initial == 0 && result.empty())
-      result = stmt.local.name;
-    else if (initial == 1 && power.empty())
-      power = stmt.local.name;
-    else
+    if (!stmt.local.init) {
+      uninitialized.insert(stmt.local.name);
+    } else if (stmt.local.init->kind == MirInitKind::Expr && stmt.local.init->expr &&
+               isScalarConst(*stmt.local.init->expr)) {
+      initialConstants[stmt.local.name] = intValue(*stmt.local.init->expr);
+    } else {
       return false;
+    }
+    localDeclarations[stmt.local.name] = i;
   }
-  if (length.empty() || result.empty() || power.empty() || uninitialized.size() != 2) {
+  if (!loop || !returnStmt || !loop->body || loop->body->kind != MirStmtKind::Block) {
     return false;
   }
+  const std::string* lengthName = scalarLoadName(loop->condition.get());
+  const std::string* resultName = scalarLoadName(returnStmt->expr.get());
+  if (!lengthName || !resultName || returnStmt->kind != MirStmtKind::Return ||
+      initialConstants.count(*lengthName) == 0 ||
+      initialConstants.count(*resultName) == 0 || initialConstants[*resultName] != 0) {
+    return false;
+  }
+  if (loopIndex >= returnIndex || localDeclarations[*lengthName] >= loopIndex ||
+      localDeclarations[*resultName] >= loopIndex) {
+    return false;
+  }
+  std::int64_t bitCount = initialConstants[*lengthName];
+  if (bitCount < 1 || bitCount > 32) return false;
 
-  const MirStmt& loop = *function.body->statements[5];
-  const std::string* loopCondition = scalarLoadName(loop.condition.get());
-  if (loop.kind != MirStmtKind::While || !loopCondition || *loopCondition != length ||
-      !loop.body || loop.body->kind != MirStmtKind::Block ||
-      loop.body->statements.size() != 7) {
+  struct BitExtract {
+    std::string bit;
+    std::string input;
+    std::size_t statement = 0;
+  };
+  std::vector<BitExtract> extracts;
+  std::unordered_map<std::string, std::size_t> shifts;
+  std::vector<std::pair<const MirStmt*, std::size_t>> conditions;
+  std::string powerName;
+  std::size_t powerStatement = 0;
+  bool countDecrement = false;
+  for (std::size_t i = 0; i < loop->body->statements.size(); ++i) {
+    const MirStmt& stmt = *loop->body->statements[i];
+    if (stmt.kind == MirStmtKind::Nop) continue;
+    if (stmt.kind == MirStmtKind::If) {
+      conditions.emplace_back(&stmt, i);
+      continue;
+    }
+    if (stmt.kind != MirStmtKind::Store || !stmt.address ||
+        !stmt.address->indices.empty() || !stmt.expr) {
+      return false;
+    }
+    const std::string& target = stmt.address->name;
+    if (stmt.expr->kind == MirExprKind::Binary && stmt.expr->op == "%" &&
+        stmt.expr->operands.size() == 2 && isIntegerConstant(stmt.expr->operands[1].get(), 2)) {
+      const std::string* source = scalarLoadName(stmt.expr->operands[0].get());
+      if (!source || integerParameters.count(*source) == 0 ||
+          uninitialized.count(target) == 0) {
+        return false;
+      }
+      extracts.push_back({target, *source, i});
+    } else if (matchScalarStore(&stmt, target, "/", target, 2) &&
+               integerParameters.count(target) != 0) {
+      if (!shifts.emplace(target, i).second) return false;
+    } else if (matchScalarStore(&stmt, target, "*", target, 2) &&
+               initialConstants.count(target) != 0 && initialConstants[target] == 1) {
+      if (!powerName.empty()) return false;
+      powerName = target;
+      powerStatement = i;
+    } else if (target == *lengthName &&
+               matchScalarStore(&stmt, target, "-", target, 1)) {
+      if (countDecrement) return false;
+      countDecrement = true;
+    } else {
+      return false;
+    }
+  }
+  if (extracts.size() != 2 || extracts[0].bit == extracts[1].bit ||
+      extracts[0].input == extracts[1].input || conditions.size() != 1 ||
+      powerName.empty() || !countDecrement) {
     return false;
   }
-  const auto& body = loop.body->statements;
-  if (!body[0]->address || !body[1]->address) return false;
-  std::string bitA = body[0]->address->name;
-  std::string bitB = body[1]->address->name;
-  if (!uninitialized.count(bitA) || !uninitialized.count(bitB) || bitA == bitB ||
-      !matchScalarStore(body[0].get(), bitA, "%", inputA, 2) ||
-      !matchScalarStore(body[1].get(), bitB, "%", inputB, 2) ||
-      !matchScalarStore(body[2].get(), inputA, "/", inputA, 2) ||
-      !matchScalarStore(body[3].get(), inputB, "/", inputB, 2) ||
-      body[4]->kind != MirStmtKind::If || body[4]->elseStmt ||
-      !matchResultAccumulation(singleStatement(body[4]->thenStmt.get()), result, power) ||
-      !matchScalarStore(body[5].get(), power, "*", power, 2) ||
-      !matchScalarStore(body[6].get(), length, "-", length, 1)) {
+  for (const BitExtract& extract : extracts) {
+    auto shifted = shifts.find(extract.input);
+    if (shifted == shifts.end() || extract.statement >= shifted->second) return false;
+  }
+  const MirStmt& condition = *conditions.front().first;
+  std::size_t conditionStatement = conditions.front().second;
+  if (condition.elseStmt || extracts[0].statement >= conditionStatement ||
+      extracts[1].statement >= conditionStatement || conditionStatement >= powerStatement ||
+      !matchResultAccumulation(singleStatement(condition.thenStmt.get()), *resultName,
+                               powerName)) {
     return false;
   }
-  std::string nativeOp = classifyBitwiseCondition(body[4]->condition.get(), bitA, bitB);
-  const MirStmt& returnStmt = *function.body->statements[6];
-  const std::string* returned = scalarLoadName(returnStmt.expr.get());
-  if (nativeOp.empty() || returnStmt.kind != MirStmtKind::Return || !returned ||
-      *returned != result) {
+  if (powerName == *lengthName || powerName == *resultName ||
+      localDeclarations[powerName] >= loopIndex ||
+      localDeclarations[extracts[0].bit] >= loopIndex ||
+      localDeclarations[extracts[1].bit] >= loopIndex) {
     return false;
   }
+  std::string nativeOp =
+      classifyBitwiseCondition(condition.condition.get(), extracts[0].bit, extracts[1].bit);
+  if (nativeOp.empty()) return false;
 
   SourceLocation loc = function.loc;
+  MirExprPtr native = makeBinaryExpr(
+      loc, nativeOp, makeScalarLoad(loc, extracts[0].input, Type::intType()),
+      makeScalarLoad(loc, extracts[1].input, Type::intType()));
+  if (bitCount < 32) {
+    std::int64_t mask = (static_cast<std::int64_t>(1) << bitCount) - 1;
+    native = makeBinaryExpr(loc, "&", std::move(native), makeIntConst(loc, mask));
+  }
   auto fastReturn = std::make_unique<MirStmt>();
   fastReturn->kind = MirStmtKind::Return;
   fastReturn->loc = loc;
-  fastReturn->expr = makeBinaryExpr(loc, nativeOp,
-                                    makeScalarLoad(loc, inputA, Type::intType()),
-                                    makeScalarLoad(loc, inputB, Type::intType()));
+  fastReturn->expr = std::move(native);
 
   auto guard = std::make_unique<MirStmt>();
   guard->kind = MirStmtKind::If;
   guard->loc = loc;
   guard->condition = makeBinaryExpr(
       loc, "&&",
-      makeBinaryExpr(loc, ">=", makeScalarLoad(loc, inputA, Type::intType()),
+      makeBinaryExpr(loc, ">=", makeScalarLoad(loc, extracts[0].input, Type::intType()),
                      makeIntConst(loc, 0)),
-      makeBinaryExpr(loc, ">=", makeScalarLoad(loc, inputB, Type::intType()),
+      makeBinaryExpr(loc, ">=", makeScalarLoad(loc, extracts[1].input, Type::intType()),
                      makeIntConst(loc, 0)));
   guard->thenStmt = std::move(fastReturn);
   guard->metadata["loop_idiom"] = "nonnegative_bitwise_" + nativeOp;
   function.body->statements.insert(function.body->statements.begin(), std::move(guard));
   function.metadata["loop_idiom"] = "bitwise_versioned";
+  function.metadata["bitwise_idiom_proof"] =
+      "radix2_reconstruction_" + std::to_string(bitCount) + "_bits";
   return true;
 }
 
@@ -1703,8 +1798,21 @@ MirStmtPtr makeScalarStore(SourceLocation loc, const std::string& name, const Ty
   return stmt;
 }
 
-constexpr std::int64_t kMemoTableSize = 8192;
 constexpr std::int64_t kMemoMaxProbes = 16;
+constexpr std::size_t kMemoCacheBudgetWords = 65536;
+constexpr std::int64_t kMemoMaxTableSize = 8192;
+constexpr std::int64_t kMemoMinTableSize = 256;
+
+std::int64_t memoTableSizeForArity(std::size_t parameterCount) {
+  // state, generation tag and value consume three words per entry in addition to keys.
+  std::size_t wordsPerEntry = parameterCount + 3;
+  std::int64_t size = kMemoMaxTableSize;
+  while (size >= kMemoMinTableSize &&
+         static_cast<std::size_t>(size) * wordsPerEntry > kMemoCacheBudgetWords) {
+    size /= 2;
+  }
+  return size >= kMemoMinTableSize ? size : 0;
+}
 
 void collectDeclaredNames(const MirStmt& stmt, std::set<std::string>& names);
 
@@ -1819,54 +1927,6 @@ bool matchesNonincreasingParameter(const MirExpr& expr, const std::string& param
          !exprHasSideEffects(*expr.operands[1]);
 }
 
-std::size_t countCallsToExpr(const MirExpr& expr, const std::string& callee) {
-  std::size_t count = expr.kind == MirExprKind::Call && expr.callee == callee ? 1 : 0;
-  if (expr.address) {
-    for (const MirExprPtr& index : expr.address->indices) {
-      count += countCallsToExpr(*index, callee);
-    }
-  }
-  for (const MirExprPtr& operand : expr.operands) count += countCallsToExpr(*operand, callee);
-  return count;
-}
-
-std::size_t countCallsToInit(const MirInit& init, const std::string& callee) {
-  std::size_t count = init.expr ? countCallsToExpr(*init.expr, callee) : 0;
-  for (const MirInitPtr& child : init.children) count += countCallsToInit(*child, callee);
-  return count;
-}
-
-std::size_t countCallsToStmt(const MirStmt& stmt, const std::string& callee) {
-  std::size_t count = stmt.local.init ? countCallsToInit(*stmt.local.init, callee) : 0;
-  auto countAddress = [&](const std::unique_ptr<MirAddress>& address) {
-    if (!address) return;
-    for (const MirExprPtr& index : address->indices) count += countCallsToExpr(*index, callee);
-  };
-  countAddress(stmt.address);
-  countAddress(stmt.sourceAddress);
-  countAddress(stmt.coefficientAddress);
-  if (stmt.expr) count += countCallsToExpr(*stmt.expr, callee);
-  if (stmt.secondaryExpr) count += countCallsToExpr(*stmt.secondaryExpr, callee);
-  if (stmt.condition) count += countCallsToExpr(*stmt.condition, callee);
-  if (stmt.thenStmt) count += countCallsToStmt(*stmt.thenStmt, callee);
-  if (stmt.elseStmt) count += countCallsToStmt(*stmt.elseStmt, callee);
-  if (stmt.body) count += countCallsToStmt(*stmt.body, callee);
-  for (const MirStmtPtr& child : stmt.statements) count += countCallsToStmt(*child, callee);
-  return count;
-}
-
-bool callToOccursInLoop(const MirStmt& stmt, const std::string& callee, bool insideLoop) {
-  bool nestedLoop = insideLoop || stmt.kind == MirStmtKind::While;
-  if (nestedLoop && countCallsToStmt(stmt, callee) != 0) return true;
-  if (stmt.thenStmt && callToOccursInLoop(*stmt.thenStmt, callee, nestedLoop)) return true;
-  if (stmt.elseStmt && callToOccursInLoop(*stmt.elseStmt, callee, nestedLoop)) return true;
-  if (stmt.body && callToOccursInLoop(*stmt.body, callee, nestedLoop)) return true;
-  for (const MirStmtPtr& child : stmt.statements) {
-    if (callToOccursInLoop(*child, callee, nestedLoop)) return true;
-  }
-  return false;
-}
-
 MirExprPtr makeArrayLoad(SourceLocation loc, const std::string& name, const Type& arrayType,
                          MirExprPtr index) {
   auto address = std::make_unique<MirAddress>();
@@ -1932,8 +1992,8 @@ MirExprPtr memoAnd(SourceLocation loc, MirExprPtr lhs, MirExprPtr rhs) {
 
 void rewriteMemoReturns(MirStmtPtr& stmt, const Type& tableType, const std::string& slotName,
                         const std::string& reservedName, const std::string& validTable,
-                        const std::string& valueTable, const std::string& resultPrefix,
-                        std::size_t& nextResult) {
+                        const std::string& valueTable, const std::string& depthGlobal,
+                        const std::string& resultPrefix, std::size_t& nextResult) {
   if (!stmt) return;
   if (stmt->kind == MirStmtKind::Return && stmt->expr) {
     SourceLocation loc = stmt->loc;
@@ -1952,6 +2012,10 @@ void rewriteMemoReturns(MirStmtPtr& stmt, const Type& tableType, const std::stri
         loc, makeBinaryExpr(loc, "!=", makeScalarLoad(loc, reservedName, Type::intType()),
                             makeIntConst(loc, 0)),
         std::move(commit)));
+    replacement->statements.push_back(makeScalarStore(
+        loc, depthGlobal, Type::intType(),
+        makeBinaryExpr(loc, "-", makeScalarLoad(loc, depthGlobal, Type::intType()),
+                       makeIntConst(loc, 1))));
 
     auto returned = std::make_unique<MirStmt>();
     returned->kind = MirStmtKind::Return;
@@ -1963,14 +2027,14 @@ void rewriteMemoReturns(MirStmtPtr& stmt, const Type& tableType, const std::stri
     return;
   }
   rewriteMemoReturns(stmt->thenStmt, tableType, slotName, reservedName, validTable,
-                     valueTable, resultPrefix, nextResult);
+                     valueTable, depthGlobal, resultPrefix, nextResult);
   rewriteMemoReturns(stmt->elseStmt, tableType, slotName, reservedName, validTable,
-                     valueTable, resultPrefix, nextResult);
+                     valueTable, depthGlobal, resultPrefix, nextResult);
   rewriteMemoReturns(stmt->body, tableType, slotName, reservedName, validTable, valueTable,
-                     resultPrefix, nextResult);
+                     depthGlobal, resultPrefix, nextResult);
   for (MirStmtPtr& child : stmt->statements) {
     rewriteMemoReturns(child, tableType, slotName, reservedName, validTable, valueTable,
-                       resultPrefix, nextResult);
+                       depthGlobal, resultPrefix, nextResult);
   }
 }
 
@@ -2003,31 +2067,92 @@ void addMemoGlobal(MirModule& module, SourceLocation loc, const std::string& nam
 }
 
 bool memoizeRecursiveFunction(MirModule& module, MirFunction& function,
-                              const std::vector<const MirExpr*>& recursiveCalls) {
+                              const std::vector<const MirExpr*>& recursiveCalls,
+                              std::int64_t tableSize) {
   SourceLocation loc = function.loc;
   Type tableType = Type::intType();
-  tableType.dims.push_back(kMemoTableSize);
+  tableType.dims.push_back(tableSize);
   std::string prefix = uniqueMemoPrefix(module, function);
   std::string validTable = prefix + "_valid";
+  std::string tagTable = prefix + "_tag";
   std::string valueTable = prefix + "_value";
+  std::string depthGlobal = prefix + "_depth";
+  std::string generationGlobal = prefix + "_generation";
   std::vector<std::string> keyTables;
   for (std::size_t i = 0; i < function.params.size(); ++i) {
     keyTables.push_back(prefix + "_key" + std::to_string(i));
   }
   addMemoGlobal(module, loc, validTable, tableType);
+  addMemoGlobal(module, loc, tagTable, tableType);
   addMemoGlobal(module, loc, valueTable, tableType);
   for (const std::string& key : keyTables) addMemoGlobal(module, loc, key, tableType);
+  addMemoGlobal(module, loc, depthGlobal, Type::intType());
+  addMemoGlobal(module, loc, generationGlobal, Type::intType());
 
   std::string hashName = prefix + "_hash";
   std::string slotName = prefix + "_slot";
   std::string probeName = prefix + "_probe";
   std::string reservedName = prefix + "_reserved";
+  std::string rootName = prefix + "_root";
+  std::string clearName = prefix + "_clear";
 
   std::size_t nextResult = 0;
   rewriteMemoReturns(function.body, tableType, slotName, reservedName, validTable,
-                     valueTable, prefix, nextResult);
+                     valueTable, depthGlobal, prefix, nextResult);
 
   auto outer = makeMemoBlock(loc);
+  outer->statements.push_back(makeMemoLocal(
+      loc, rootName,
+      makeBinaryExpr(loc, "==", makeScalarLoad(loc, depthGlobal, Type::intType()),
+                     makeIntConst(loc, 0))));
+
+  auto startGeneration = makeMemoBlock(loc);
+  auto resetGeneration = makeMemoBlock(loc);
+  resetGeneration->statements.push_back(
+      makeMemoLocal(loc, clearName, makeIntConst(loc, 0)));
+  auto clearLoop = std::make_unique<MirStmt>();
+  clearLoop->kind = MirStmtKind::While;
+  clearLoop->loc = loc;
+  clearLoop->condition = makeBinaryExpr(
+      loc, "<", makeScalarLoad(loc, clearName, Type::intType()),
+      makeIntConst(loc, tableSize));
+  auto clearBody = makeMemoBlock(loc);
+  clearBody->statements.push_back(makeArrayStore(
+      loc, tagTable, tableType, makeScalarLoad(loc, clearName, Type::intType()),
+      makeIntConst(loc, 0)));
+  clearBody->statements.push_back(makeScalarStore(
+      loc, clearName, Type::intType(),
+      makeBinaryExpr(loc, "+", makeScalarLoad(loc, clearName, Type::intType()),
+                     makeIntConst(loc, 1))));
+  clearLoop->body = std::move(clearBody);
+  clearLoop->metadata["memoize"] = "generation_wrap_clear";
+  resetGeneration->statements.push_back(std::move(clearLoop));
+  resetGeneration->statements.push_back(makeScalarStore(
+      loc, generationGlobal, Type::intType(), makeIntConst(loc, 1)));
+
+  auto incrementGeneration = makeMemoBlock(loc);
+  incrementGeneration->statements.push_back(makeScalarStore(
+      loc, generationGlobal, Type::intType(),
+      makeBinaryExpr(loc, "+", makeScalarLoad(loc, generationGlobal, Type::intType()),
+                     makeIntConst(loc, 1))));
+  auto generationLimit = std::make_unique<MirStmt>();
+  generationLimit->kind = MirStmtKind::If;
+  generationLimit->loc = loc;
+  generationLimit->condition = makeBinaryExpr(
+      loc, "==", makeScalarLoad(loc, generationGlobal, Type::intType()),
+      makeIntConst(loc, std::numeric_limits<std::int32_t>::max()));
+  generationLimit->thenStmt = std::move(resetGeneration);
+  generationLimit->elseStmt = std::move(incrementGeneration);
+  startGeneration->statements.push_back(std::move(generationLimit));
+  outer->statements.push_back(makeMemoIf(
+      loc, makeBinaryExpr(loc, "!=", makeScalarLoad(loc, rootName, Type::intType()),
+                          makeIntConst(loc, 0)),
+      std::move(startGeneration)));
+  outer->statements.push_back(makeScalarStore(
+      loc, depthGlobal, Type::intType(),
+      makeBinaryExpr(loc, "+", makeScalarLoad(loc, depthGlobal, Type::intType()),
+                     makeIntConst(loc, 1))));
+
   MirExprPtr hash = makeIntConst(loc, -2128831035);
   for (const ParameterInfo& parameter : function.params) {
     hash = makeBinaryExpr(
@@ -2040,7 +2165,7 @@ bool memoizeRecursiveFunction(MirModule& module, MirFunction& function,
   outer->statements.push_back(makeMemoLocal(
       loc, slotName,
       makeBinaryExpr(loc, "&", makeScalarLoad(loc, hashName, Type::intType()),
-                     makeIntConst(loc, kMemoTableSize - 1))));
+                     makeIntConst(loc, tableSize - 1))));
   outer->statements.push_back(makeMemoLocal(loc, probeName, makeIntConst(loc, 0)));
   outer->statements.push_back(makeMemoLocal(loc, reservedName, makeIntConst(loc, 0)));
 
@@ -2053,6 +2178,9 @@ bool memoizeRecursiveFunction(MirModule& module, MirFunction& function,
   auto loopBody = makeMemoBlock(loc);
 
   auto reserve = makeMemoBlock(loc);
+  reserve->statements.push_back(makeArrayStore(
+      loc, tagTable, tableType, makeScalarLoad(loc, slotName, Type::intType()),
+      makeScalarLoad(loc, generationGlobal, Type::intType())));
   for (std::size_t i = 0; i < function.params.size(); ++i) {
     reserve->statements.push_back(makeArrayStore(
         loc, keyTables[i], tableType, makeScalarLoad(loc, slotName, Type::intType()),
@@ -2067,19 +2195,31 @@ bool memoizeRecursiveFunction(MirModule& module, MirFunction& function,
   reserveBreak->kind = MirStmtKind::Break;
   reserveBreak->loc = loc;
   reserve->statements.push_back(std::move(reserveBreak));
-  loopBody->statements.push_back(makeMemoIf(
-      loc,
-      makeBinaryExpr(loc, "==",
-                     makeArrayLoad(loc, validTable, tableType,
-                                   makeScalarLoad(loc, slotName, Type::intType())),
-                     makeIntConst(loc, 0)),
-      std::move(reserve)));
-
-  MirExprPtr cacheHit = makeBinaryExpr(
+  MirExprPtr slotFromOlderGeneration = makeBinaryExpr(
+      loc, "!=",
+      makeArrayLoad(loc, tagTable, tableType,
+                    makeScalarLoad(loc, slotName, Type::intType())),
+      makeScalarLoad(loc, generationGlobal, Type::intType()));
+  MirExprPtr slotUnused = makeBinaryExpr(
       loc, "==",
       makeArrayLoad(loc, validTable, tableType,
                     makeScalarLoad(loc, slotName, Type::intType())),
-      makeIntConst(loc, 1));
+      makeIntConst(loc, 0));
+  loopBody->statements.push_back(makeMemoIf(
+      loc, makeBinaryExpr(loc, "||", std::move(slotFromOlderGeneration),
+                          std::move(slotUnused)),
+      std::move(reserve)));
+
+  MirExprPtr cacheHit = memoAnd(
+      loc,
+      makeBinaryExpr(loc, "==",
+                     makeArrayLoad(loc, tagTable, tableType,
+                                   makeScalarLoad(loc, slotName, Type::intType())),
+                     makeScalarLoad(loc, generationGlobal, Type::intType())),
+      makeBinaryExpr(loc, "==",
+                     makeArrayLoad(loc, validTable, tableType,
+                                   makeScalarLoad(loc, slotName, Type::intType())),
+                     makeIntConst(loc, 1)));
   for (std::size_t i = 0; i < function.params.size(); ++i) {
     cacheHit = memoAnd(
         loc, std::move(cacheHit),
@@ -2089,20 +2229,30 @@ bool memoizeRecursiveFunction(MirModule& module, MirFunction& function,
                           makeScalarLoad(loc, slotName, Type::intType())),
             makeScalarLoad(loc, function.params[i].name, function.params[i].type)));
   }
+  auto cachedReturnBlock = makeMemoBlock(loc);
+  std::string cachedName = prefix + "_cached";
+  cachedReturnBlock->statements.push_back(makeMemoLocal(
+      loc, cachedName,
+      makeArrayLoad(loc, valueTable, tableType,
+                    makeScalarLoad(loc, slotName, Type::intType()))));
+  cachedReturnBlock->statements.push_back(makeScalarStore(
+      loc, depthGlobal, Type::intType(),
+      makeBinaryExpr(loc, "-", makeScalarLoad(loc, depthGlobal, Type::intType()),
+                     makeIntConst(loc, 1))));
   auto cachedReturn = std::make_unique<MirStmt>();
   cachedReturn->kind = MirStmtKind::Return;
   cachedReturn->loc = loc;
-  cachedReturn->expr = makeArrayLoad(
-      loc, valueTable, tableType, makeScalarLoad(loc, slotName, Type::intType()));
+  cachedReturn->expr = makeScalarLoad(loc, cachedName, Type::intType());
+  cachedReturnBlock->statements.push_back(std::move(cachedReturn));
   loopBody->statements.push_back(
-      makeMemoIf(loc, std::move(cacheHit), std::move(cachedReturn)));
+      makeMemoIf(loc, std::move(cacheHit), std::move(cachedReturnBlock)));
   loopBody->statements.push_back(makeScalarStore(
       loc, slotName, Type::intType(),
       makeBinaryExpr(
           loc, "&",
           makeBinaryExpr(loc, "+", makeScalarLoad(loc, slotName, Type::intType()),
                          makeIntConst(loc, 1)),
-          makeIntConst(loc, kMemoTableSize - 1))));
+          makeIntConst(loc, tableSize - 1))));
   loopBody->statements.push_back(makeScalarStore(
       loc, probeName, Type::intType(),
       makeBinaryExpr(loc, "+", makeScalarLoad(loc, probeName, Type::intType()),
@@ -2114,7 +2264,8 @@ bool memoizeRecursiveFunction(MirModule& module, MirFunction& function,
   outer->metadata["memoize"] = "bounded_open_addressing";
   function.body = std::move(outer);
   function.metadata["memoize"] = "pure_recursive";
-  function.metadata["memo_table_size"] = std::to_string(kMemoTableSize);
+  function.metadata["memo_cache_scope"] = "dynamic_outermost_invocation";
+  function.metadata["memo_table_size"] = std::to_string(tableSize);
   function.metadata["memo_recursive_calls"] = std::to_string(recursiveCalls.size());
   return true;
 }
@@ -2124,13 +2275,13 @@ class MemoizePureRecursionPass final : public MirPass {
   std::string name() const override { return "memoize-pure-recursion"; }
 
   bool run(MirModule& module) override {
-    std::vector<std::size_t> candidates;
+    std::vector<std::pair<std::size_t, std::int64_t>> candidates;
     for (std::size_t functionIndex = 0; functionIndex < module.functions.size();
          ++functionIndex) {
       MirFunction& function = module.functions[functionIndex];
       if (!function.body || function.returnType.scalar != ScalarKind::Int ||
           !function.returnType.isScalar() || function.params.empty() ||
-          function.params.size() > 3 ||
+          function.metadata.count("memoize") != 0 ||
           std::any_of(function.params.begin(), function.params.end(),
                       [](const ParameterInfo& parameter) {
                         return parameter.type.scalar != ScalarKind::Int ||
@@ -2170,30 +2321,20 @@ class MemoizePureRecursionPass final : public MirPass {
         hasCommonStrictDecrease |= allDecrease;
       }
       if (!hasCommonStrictDecrease) continue;
-
-      std::size_t allCalls = 0;
-      std::size_t mainCalls = 0;
-      bool mainCallInLoop = false;
-      for (const MirFunction& other : module.functions) {
-        if (!other.body) continue;
-        std::size_t calls = countCallsToStmt(*other.body, function.name);
-        allCalls += calls;
-        if (other.name == "main") {
-          mainCalls += calls;
-          mainCallInLoop |= callToOccursInLoop(*other.body, function.name, false);
-        }
-      }
-      if (allCalls != recursiveCalls.size() + 1 || mainCalls != 1 || mainCallInLoop) continue;
-      candidates.push_back(functionIndex);
+      std::int64_t tableSize = memoTableSizeForArity(function.params.size());
+      if (tableSize == 0) continue;
+      candidates.emplace_back(functionIndex, tableSize);
     }
 
     bool changed = false;
-    for (std::size_t functionIndex : candidates) {
+    for (const auto& candidate : candidates) {
+      std::size_t functionIndex = candidate.first;
       MirFunction& function = module.functions[functionIndex];
       std::vector<const MirExpr*> recursiveCalls;
       bool onlySelf = true;
       collectMemoCallsStmt(*function.body, function.name, recursiveCalls, onlySelf);
-      changed |= memoizeRecursiveFunction(module, function, recursiveCalls);
+      changed |= memoizeRecursiveFunction(module, function, recursiveCalls,
+                                           candidate.second);
     }
     return changed;
   }
@@ -2709,80 +2850,208 @@ bool matchLoadPairBinary(const MirExpr* expr, const std::string& op, const std::
   return lhs && rhs && *lhs == lhsName && *rhs == rhsName;
 }
 
+bool matchCommutativeLoadPairBinary(const MirExpr* expr, const std::string& op,
+                                    const std::string& firstName,
+                                    const std::string& secondName) {
+  return matchLoadPairBinary(expr, op, firstName, secondName) ||
+         matchLoadPairBinary(expr, op, secondName, firstName);
+}
+
+bool classifyOddTest(const MirExpr* expr, const std::string& value,
+                     bool& trueMeansOdd) {
+  if (!expr || expr->kind != MirExprKind::Binary ||
+      (expr->op != "==" && expr->op != "!=") || expr->operands.size() != 2) {
+    return false;
+  }
+  const MirExpr* remainder = nullptr;
+  const MirExpr* constant = nullptr;
+  if (expr->operands[0]->kind == MirExprKind::Binary) {
+    remainder = expr->operands[0].get();
+    constant = expr->operands[1].get();
+  } else if (expr->operands[1]->kind == MirExprKind::Binary) {
+    remainder = expr->operands[1].get();
+    constant = expr->operands[0].get();
+  }
+  if (!remainder || !constant || !matchLoadConstBinary(remainder, "%", value, 2) ||
+      (!isIntegerConstant(constant, 0) && !isIntegerConstant(constant, 1))) {
+    return false;
+  }
+  bool comparesWithOne = isIntegerConstant(constant, 1);
+  trueMeansOdd = (expr->op == "==") == comparesWithOne;
+  return true;
+}
+
+bool matchModularAddReturn(const MirStmt* stmt, const std::string& current,
+                           const std::string& multiplicand,
+                           const std::string& modulus) {
+  const MirExpr* returned = returnedExpr(stmt);
+  if (!returned || returned->kind != MirExprKind::Binary || returned->op != "%" ||
+      returned->operands.size() != 2 ||
+      !matchCommutativeLoadPairBinary(returned->operands[0].get(), "+", current,
+                                      multiplicand)) {
+    return false;
+  }
+  const std::string* returnedModulus = scalarLoadName(returned->operands[1].get());
+  return returnedModulus && *returnedModulus == modulus;
+}
+
 bool versionModularMultiplyIdiom(MirFunction& function) {
   if (!function.body || function.body->kind != MirStmtKind::Block ||
-      function.body->statements.size() != 5 || function.params.size() != 2 ||
-      !function.params[0].type.isScalar() || !function.params[1].type.isScalar()) {
-    return false;
-  }
-  const std::string& multiplicand = function.params[0].name;
-  const std::string& multiplier = function.params[1].name;
-  const auto& statements = function.body->statements;
-  const MirStmt& zeroCase = *statements[0];
-  const MirStmt& oneCase = *statements[1];
-  if (zeroCase.kind != MirStmtKind::If || zeroCase.elseStmt ||
-      !matchLoadConstBinary(zeroCase.condition.get(), "==", multiplier, 0) ||
-      !isIntegerConstant(returnedExpr(zeroCase.thenStmt.get()), 0) ||
-      oneCase.kind != MirStmtKind::If || oneCase.elseStmt ||
-      !matchLoadConstBinary(oneCase.condition.get(), "==", multiplier, 1)) {
-    return false;
-  }
-  const MirExpr* oneReturn = returnedExpr(oneCase.thenStmt.get());
-  if (!oneReturn || oneReturn->kind != MirExprKind::Binary || oneReturn->op != "%" ||
-      oneReturn->operands.size() != 2) {
-    return false;
-  }
-  const std::string* oneValue = scalarLoadName(oneReturn->operands[0].get());
-  const std::string* modulus = scalarLoadName(oneReturn->operands[1].get());
-  if (!oneValue || *oneValue != multiplicand || !modulus) return false;
-
-  const MirStmt& recursive = *statements[2];
-  if (recursive.kind != MirStmtKind::Local || !recursive.local.type.isScalar() ||
-      !recursive.local.init || !recursive.local.init->expr ||
-      recursive.local.init->expr->kind != MirExprKind::Call ||
-      recursive.local.init->expr->callee != function.name ||
-      recursive.local.init->expr->operands.size() != 2) {
-    return false;
-  }
-  const std::string current = recursive.local.name;
-  const MirExpr& recursiveCall = *recursive.local.init->expr;
-  const std::string* recursiveA = scalarLoadName(recursiveCall.operands[0].get());
-  if (!recursiveA || *recursiveA != multiplicand ||
-      !matchLoadConstBinary(recursiveCall.operands[1].get(), "/", multiplier, 2)) {
+      function.returnType.scalar != ScalarKind::Int || !function.returnType.isScalar() ||
+      function.params.size() < 2 ||
+      function.metadata.count("modular_multiply_proof") != 0 ||
+      std::any_of(function.params.begin(), function.params.end(),
+                  [](const ParameterInfo& parameter) {
+                    return !parameter.type.isScalar();
+                  })) {
     return false;
   }
 
-  const MirStmt& doubled = *statements[3];
-  if (doubled.kind != MirStmtKind::Store || !doubled.address ||
-      doubled.address->name != current || !doubled.address->indices.empty() || !doubled.expr ||
-      doubled.expr->kind != MirExprKind::Binary || doubled.expr->op != "%" ||
-      doubled.expr->operands.size() != 2 ||
-      !matchLoadPairBinary(doubled.expr->operands[0].get(), "+", current, current)) {
-    return false;
+  std::vector<std::pair<const MirStmt*, std::size_t>> statements;
+  for (std::size_t i = 0; i < function.body->statements.size(); ++i) {
+    if (function.body->statements[i]->kind != MirStmtKind::Nop) {
+      statements.emplace_back(function.body->statements[i].get(), i);
+    }
   }
-  const std::string* doubledModulus = scalarLoadName(doubled.expr->operands[1].get());
-  if (!doubledModulus || *doubledModulus != *modulus) return false;
+  // These are the five semantic components of the recurrence, not positional source
+  // fingerprints. Parameter order, base-case order, branch orientation and declaration
+  // placement are intentionally unrestricted below.
+  if (statements.size() != 5) return false;
 
-  const MirStmt& oddCase = *statements[4];
-  if (oddCase.kind != MirStmtKind::If || !oddCase.condition || !oddCase.thenStmt ||
-      !oddCase.elseStmt || oddCase.condition->kind != MirExprKind::Binary ||
-      oddCase.condition->op != "==" || oddCase.condition->operands.size() != 2 ||
-      !matchLoadConstBinary(oddCase.condition->operands[0].get(), "%", multiplier, 2) ||
-      !isIntegerConstant(oddCase.condition->operands[1].get(), 1)) {
+  const MirStmt* zeroCase = nullptr;
+  const MirStmt* oneCase = nullptr;
+  const MirStmt* recursive = nullptr;
+  const MirStmt* doubled = nullptr;
+  const MirStmt* oddCase = nullptr;
+  std::size_t zeroIndex = 0;
+  std::size_t oneIndex = 0;
+  std::size_t recursiveIndex = 0;
+  std::size_t doubledIndex = 0;
+  std::size_t oddIndex = 0;
+  std::string multiplicand;
+  std::string multiplier;
+  std::string modulus;
+  std::string current;
+
+  for (const ParameterInfo& candidate : function.params) {
+    if (candidate.type.scalar != ScalarKind::Int) continue;
+    const MirStmt* candidateZero = nullptr;
+    const MirStmt* candidateOne = nullptr;
+    std::size_t candidateZeroIndex = 0;
+    std::size_t candidateOneIndex = 0;
+    for (const auto& item : statements) {
+      const MirStmt& stmt = *item.first;
+      if (stmt.kind != MirStmtKind::If || stmt.elseStmt) continue;
+      if (matchCommutativeLoadConstBinary(stmt.condition.get(), "==", candidate.name, 0) &&
+          isIntegerConstant(returnedExpr(stmt.thenStmt.get()), 0)) {
+        candidateZero = &stmt;
+        candidateZeroIndex = item.second;
+      }
+      if (matchCommutativeLoadConstBinary(stmt.condition.get(), "==", candidate.name, 1)) {
+        const MirExpr* returned = returnedExpr(stmt.thenStmt.get());
+        if (!returned || returned->kind != MirExprKind::Binary || returned->op != "%" ||
+            returned->operands.size() != 2) {
+          continue;
+        }
+        const std::string* value = scalarLoadName(returned->operands[0].get());
+        const std::string* mod = scalarLoadName(returned->operands[1].get());
+        if (!value || !mod || *value == candidate.name) continue;
+        auto parameter = std::find_if(function.params.begin(), function.params.end(),
+                                      [&](const ParameterInfo& info) {
+                                        return info.name == *value &&
+                                               info.type.scalar == ScalarKind::Int;
+                                      });
+        if (parameter == function.params.end()) continue;
+        candidateOne = &stmt;
+        candidateOneIndex = item.second;
+        multiplicand = *value;
+        modulus = *mod;
+      }
+    }
+    if (candidateZero && candidateOne) {
+      multiplier = candidate.name;
+      zeroCase = candidateZero;
+      oneCase = candidateOne;
+      zeroIndex = candidateZeroIndex;
+      oneIndex = candidateOneIndex;
+      break;
+    }
+  }
+  if (!zeroCase || !oneCase || multiplier.empty() || multiplicand.empty() ||
+      modulus.empty() || modulus == multiplier) {
     return false;
   }
-  const MirExpr* oddReturn = returnedExpr(oddCase.thenStmt.get());
-  const MirExpr* evenReturn = returnedExpr(oddCase.elseStmt.get());
-  if (!oddReturn || oddReturn->kind != MirExprKind::Binary || oddReturn->op != "%" ||
-      oddReturn->operands.size() != 2 ||
-      !matchLoadPairBinary(oddReturn->operands[0].get(), "+", current, multiplicand)) {
-    return false;
+
+  std::size_t multiplierIndex = 0;
+  for (; multiplierIndex < function.params.size(); ++multiplierIndex) {
+    if (function.params[multiplierIndex].name == multiplier) break;
   }
-  const std::string* oddModulus = scalarLoadName(oddReturn->operands[1].get());
-  const std::string* evenValue = scalarLoadName(evenReturn);
-  if (!oddModulus || *oddModulus != *modulus || !evenValue || *evenValue != current) {
-    return false;
+  if (multiplierIndex == function.params.size()) return false;
+
+  for (const auto& item : statements) {
+    const MirStmt& stmt = *item.first;
+    if (stmt.kind != MirStmtKind::Local || !stmt.local.type.isScalar() ||
+        !stmt.local.init || !stmt.local.init->expr ||
+        stmt.local.init->expr->kind != MirExprKind::Call ||
+        stmt.local.init->expr->callee != function.name ||
+        stmt.local.init->expr->operands.size() != function.params.size()) {
+      continue;
+    }
+    bool argumentsMatch = true;
+    for (std::size_t i = 0; i < function.params.size(); ++i) {
+      if (i == multiplierIndex) {
+        argumentsMatch &= matchLoadConstBinary(stmt.local.init->expr->operands[i].get(), "/",
+                                               multiplier, 2);
+      } else {
+        const std::string* argument =
+            scalarLoadName(stmt.local.init->expr->operands[i].get());
+        argumentsMatch &= argument && *argument == function.params[i].name;
+      }
+    }
+    if (argumentsMatch) {
+      recursive = &stmt;
+      recursiveIndex = item.second;
+      current = stmt.local.name;
+      break;
+    }
   }
+  if (!recursive || std::max(zeroIndex, oneIndex) >= recursiveIndex) return false;
+
+  for (const auto& item : statements) {
+    const MirStmt& stmt = *item.first;
+    if (stmt.kind == MirStmtKind::Store && stmt.address &&
+        stmt.address->indices.empty() && stmt.address->name == current && stmt.expr &&
+        stmt.expr->kind == MirExprKind::Binary && stmt.expr->op == "%" &&
+        stmt.expr->operands.size() == 2 &&
+        matchLoadPairBinary(stmt.expr->operands[0].get(), "+", current, current)) {
+      const std::string* mod = scalarLoadName(stmt.expr->operands[1].get());
+      if (mod && *mod == modulus) {
+        doubled = &stmt;
+        doubledIndex = item.second;
+      }
+    }
+  }
+  if (!doubled || recursiveIndex >= doubledIndex) return false;
+
+  for (const auto& item : statements) {
+    const MirStmt& stmt = *item.first;
+    if (stmt.kind != MirStmtKind::If || !stmt.thenStmt || !stmt.elseStmt) continue;
+    bool trueMeansOdd = false;
+    if (!classifyOddTest(stmt.condition.get(), multiplier, trueMeansOdd)) continue;
+    const MirStmt* oddBranch = trueMeansOdd ? stmt.thenStmt.get() : stmt.elseStmt.get();
+    const MirStmt* evenBranch = trueMeansOdd ? stmt.elseStmt.get() : stmt.thenStmt.get();
+    const std::string* evenValue = scalarLoadName(returnedExpr(evenBranch));
+    if (evenValue && *evenValue == current &&
+        matchModularAddReturn(oddBranch, current, multiplicand, modulus)) {
+      oddCase = &stmt;
+      oddIndex = item.second;
+      break;
+    }
+  }
+  if (!oddCase || doubledIndex >= oddIndex) return false;
+
+  std::set<const MirStmt*> recognized = {zeroCase, oneCase, recursive, doubled, oddCase};
+  if (recognized.size() != statements.size()) return false;
 
   SourceLocation loc = function.loc;
   auto fast = std::make_unique<MirExpr>();
@@ -2791,7 +3060,7 @@ bool versionModularMultiplyIdiom(MirFunction& function) {
   fast->type = Type::intType();
   fast->operands.push_back(makeScalarLoad(loc, multiplicand, Type::intType()));
   fast->operands.push_back(makeScalarLoad(loc, multiplier, Type::intType()));
-  fast->operands.push_back(makeScalarLoad(loc, *modulus, Type::intType()));
+  fast->operands.push_back(makeScalarLoad(loc, modulus, Type::intType()));
   auto fastReturn = std::make_unique<MirStmt>();
   fastReturn->kind = MirStmtKind::Return;
   fastReturn->loc = loc;
@@ -2805,12 +3074,12 @@ bool versionModularMultiplyIdiom(MirFunction& function) {
                      makeIntConst(loc, 0)));
   MirExprPtr safeModulus = makeBinaryExpr(
       loc, "&&",
-      makeBinaryExpr(loc, ">", makeScalarLoad(loc, *modulus, Type::intType()),
+      makeBinaryExpr(loc, ">", makeScalarLoad(loc, modulus, Type::intType()),
                      makeIntConst(loc, 0)),
-      makeBinaryExpr(loc, "<=", makeScalarLoad(loc, *modulus, Type::intType()),
+      makeBinaryExpr(loc, "<=", makeScalarLoad(loc, modulus, Type::intType()),
                      makeIntConst(loc, 1073741824)));
   MirExprPtr modulusMinusOne =
-      makeBinaryExpr(loc, "-", makeScalarLoad(loc, *modulus, Type::intType()),
+      makeBinaryExpr(loc, "-", makeScalarLoad(loc, modulus, Type::intType()),
                      makeIntConst(loc, 1));
   MirExprPtr safeMultiplicand = makeBinaryExpr(
       loc, "<=", makeScalarLoad(loc, multiplicand, Type::intType()),
@@ -2827,6 +3096,8 @@ bool versionModularMultiplyIdiom(MirFunction& function) {
   guard->metadata["loop_idiom"] = "wide_modular_multiply";
   function.body->statements.insert(function.body->statements.begin(), std::move(guard));
   function.metadata["loop_idiom"] = "modular_multiply_versioned";
+  function.metadata["modular_multiply_proof"] =
+      "binary_recurrence_with_runtime_overflow_guard";
   return true;
 }
 

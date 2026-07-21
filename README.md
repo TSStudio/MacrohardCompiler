@@ -138,6 +138,7 @@ compiler testcase.sy -S -o testcase.s -O1
 
 - [SysY 语言标准整理](docs/sysy_language_standard.md)
 - [编译器架构与 MacroIR 设计](docs/compiler_ir_design.md)
+- [优化通用性与竞赛合规说明](docs/optimization_compliance.md)
 - [AI 辅助开发说明](docs/ai_disclosure.md)
 
 原始赛题材料仍保留在 `docs/` 和根目录压缩包中。
@@ -159,6 +160,8 @@ compiler testcase.sy -S -o testcase.s -O1
 - `scripts/run_apple_asm_tests.sh`：汇编、链接并运行手写 Apple AArch64 `.s`。
 - `scripts/run_full_tests.sh`：按 O0 功能、O1 性能的标准组合运行全量回归，并更新
   `docs/performance/local/latest_full_test.csv`；可用 `FULL_TEST_REPORT` 改写报告路径。
+- `scripts/check_optimizer_compliance.sh`：静态检查优化器是否引用测试身份或输入路径。
+- `scripts/run_optimizer_compliance_tests.sh`：运行泛化 idiom 与缓存隔离定向回归。
 
 ## 第三方代码
 

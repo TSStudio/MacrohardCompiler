@@ -197,8 +197,8 @@ bool isSinkable(const MachineInstruction& instruction) {
 
 bool isTimingCall(const MachineInstruction& instruction) {
   return instruction.opcode == MachineOpcode::Call &&
-         (instruction.symbol.find("starttime") != std::string::npos ||
-          instruction.symbol.find("stoptime") != std::string::npos);
+         (instruction.symbol == "_sysy_starttime" ||
+          instruction.symbol == "_sysy_stoptime");
 }
 
 bool instructionUsesValue(const MachineInstruction& instruction, int value) {

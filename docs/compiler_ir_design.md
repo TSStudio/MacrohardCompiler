@@ -427,6 +427,10 @@ DCE、简单函数内联、循环规范化、小常量 trip count 完整展开�
 标注。完整展开受循环体成本和全函数增长预算约束，且不递归放大已展开的嵌套循环。
 词法块不会被扁平化；跨 call 的内存读取不会外提。
 
+所有优化必须遵守 [优化通用性与竞赛合规说明](optimization_compliance.md)：优化决策
+不读取源码路径、测试输入或 benchmark 名称；idiom pass 以 def-use/控制流证明匹配，
+投机快速路径带运行时 guard，并保留原始路径作为 fallback。
+
 SSA CFG 的 O1 管线包括：
 
 - 三值 lattice（unknown/constant/overdefined）的 SCCP 和常量分支折叠。
@@ -505,6 +509,9 @@ terminator 和源码位置。LLVM IR 使用标准 `.ll` 文本，不包装为 XM
 当前结构化 MIR pass 包括：
 
 - `memoize-pure-recursion`
+- `repeat-reduction`
+- `bitwise-loop-idiom`
+- `modular-multiply-idiom`
 - `const-fold`
 - `algebraic-simplify`
 - `const-prop`
@@ -516,6 +523,7 @@ terminator 和源码位置。LLVM IR 使用标准 `.ll` 文本，不包装为 XM
 - `recursive-base-inline`
 - `nonzero-prop`
 - `loop-canon`
+- `loop-guard-clamp`
 - `repeat-div-rem-pow2`
 - `loop-unroll`
 - `licm-lite`

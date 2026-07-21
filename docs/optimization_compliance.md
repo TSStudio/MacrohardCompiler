@@ -1,0 +1,115 @@
+# 优化通用性与竞赛合规说明
+
+本文记录优化器的触发依据、正确性边界和自动审计规则。目标是保证每个优化都对一类
+满足可证明语义条件的程序成立，而不是根据公开测试的身份、输入或环境猜测程序行为。
+
+## 1. 强制原则
+
+优化决策只能读取当前编译单元的 IR、目标架构、优化级别和显式 pass 配置。
+
+- 不读取源码路径、用例目录、`.in/.out`、运行时输入或历史运行结果。
+- 不用函数名、变量名、字符串内容、参数个数或常量组合推测测试用例身份。
+- 不硬编码测试结果，不在编译期执行依赖未知输入的程序。
+- 不利用有符号溢出、越界、除零等未定义行为证明等价性。
+- 投机转换必须有运行时 guard；guard 不成立时执行未经替换的原程序。
+- 固定阈值只能表达代码尺寸、寄存器压力、缓存预算或 ISA 限制，并且对所有程序一致。
+
+允许的名称使用只有两类：
+
+1. 当前函数名用于识别自递归边，这是调用图语义，不与字符串字面量比较。
+2. `main` 和 `_sysy_starttime/_sysy_stoptime` 等精确名字用于语言入口与 SysY ABI。
+   它们不用于识别测试类型。内部临时符号包含原函数名仅为避免符号冲突。
+
+## 2. 已泛化的高风险优化
+
+### 2.1 二进制按位重构
+
+`bitwise-loop-idiom` 不再要求两个参数、固定局部变量顺序或固定语句位置。它通过
+def-use 关系识别两个输入的 `% 2` 取位、`/ 2` 移位、位权翻倍、结果累加和计数递减，
+支持任意额外参数、局部声明重排以及 1 到 32 位的 `and/or/xor` 重构。
+
+快速路径只在两个输入均非负时启用；少于 32 位时显式加低位 mask。循环中出现任何
+未识别的有副作用语句、不同写入、错误的数据依赖顺序或额外控制流都会拒绝转换。
+
+### 2.2 二进制递归模乘
+
+`modular-multiply-idiom` 识别的是通用递推：零/一基例、乘数除二的自递归、余数翻倍和
+奇数补加。参数顺序和数量、两个基例的顺序、加法操作数顺序、奇偶分支方向均不固定；
+其他递归参数必须逐项原样传递。识别完全基于调用图与表达式关系，不读取函数名。
+
+快速路径使用 64 位乘积后取模，并保留原函数作为 fallback。运行时 guard 要求：
+
+- 被乘数和乘数非负；
+- 模数在 `(0, 2^30]`；
+- `被乘数 + 模数 - 1 <= INT32_MAX`。
+
+这些界限用于证明原递推中的 `current + current` 和 `current + value` 均不会发生 32 位
+有符号溢出；`2^30` 不是某个测试数据常量。
+
+### 2.3 纯递归记忆化
+
+`memoize-pure-recursion` 只接受无循环、无外部调用、无可见内存写入、至少含两个自递归
+调用，且存在共同严格递减状态分量的整数纯函数。参数个数不再作为测试特征限制；哈希
+表大小由统一的 256 KiB 缓存预算模型计算。
+
+缓存按动态最外层调用划分 generation。递归层共享当前 generation；每次新的外层调用
+都会获得逻辑空缓存，因此同一函数可被任意调用点、循环或多次顶层调用安全使用，全局
+只读状态在两次调用间变化也不会复用旧结果。generation 达到 `INT32_MAX` 时先清 tag
+表再回到 1，避免利用整数溢出。开放寻址探测有统一上限，冲突时回退到原计算。
+
+## 3. Structured MacroIR 审计
+
+| Pass | 通用触发依据与保守边界 |
+| --- | --- |
+| `memoize-pure-recursion` | 纯度、调用图、状态单调性和统一缓存预算；缓存按调用隔离。 |
+| `repeat-reduction` | 与迭代变量无关的重复块和唯一加法 reduction；拒绝 call、外部写入和控制转移。 |
+| `bitwise-loop-idiom` | 第 2.1 节的数据流证明和非负 guard。 |
+| `modular-multiply-idiom` | 第 2.2 节的递推证明和溢出 guard。 |
+| `inline-tail-recursive` / `tail-recursion` | 自递归尾位置、参数替换和通用代码增长预算。 |
+| `recursive-base-inline` | 可证明的无递归基例表达式；不匹配函数名字面量。 |
+| `inline-simple` | 纯表达式/条件返回、调用图无环和表达式成本预算。 |
+| `const-fold` / `const-prop` / `nonzero-prop` | IR 常量与结构化控制流事实；call/store 处保守失效。 |
+| `algebraic-simplify` | 整数/浮点运算恒等式；删除操作数前检查副作用。 |
+| `cf-simplify` / `dce` | 常量控制流、可达性、use 和副作用。 |
+| `copy-store-back` | 同一标量/地址的数据流与中间无 clobber 证明。 |
+| `loop-canon` | 初始化、条件和 latch update 的归纳变量关系，仅写分析 metadata。 |
+| `loop-guard-clamp` | 单调边界、continue 结构和循环不变性证明。 |
+| `licm-lite` | 循环定义集、纯表达式和无未知内存读取。 |
+| `repeat-div-rem-pow2` | 精确循环摘要、2 的幂除数和保留符号语义的专用 lowering。 |
+| `loop-unroll` / `partial-unroll` | trip count、循环体成本、全函数增长预算和控制流限制。 |
+| `memory-cell-promote` | 完整地址等价、range/alias 事实、无 call/冲突访存和 flush 边界。 |
+| `vectorize-muladd` / `vectorize-fill` | 连续地址、归纳步长、完整循环体和运行时 alias guard。 |
+| `parallel-mark` | 规范循环及读写分区分析；只写 metadata，当前不改变执行语义。 |
+
+部分 loop/vector idiom 会要求循环体只包含若干语义角色。这是为了证明不存在未处理的
+副作用，不是用于识别测试身份。角色按 opcode、def-use、地址和控制流匹配，不按源码
+行号、标识符拼写或文件来源匹配。
+
+## 4. SSA CFG 与 AArch64 后端审计
+
+SSA CFG 管线只使用 lattice、支配关系、use-def、Memory clobber、自然循环和统一成本
+模型，包括 SCCP、代数化简、强度削减、余数测试化简、CSE、load/store forwarding、
+小菱形 if-conversion、LICM、归纳变量削减、DCE、全局标量局部化和 hot leaf inlining。
+
+后端只使用 ISA 合法性、地址模式、liveness、干涉图、spill cost、循环深度、寄存器
+压力和 A53 延迟/双发射模型。`ldp/stp`、select folding、load-use scheduling 和
+live-range splitting 均不读取源级名称。计时函数只用精确 SysY ABI 名称识别，不再做
+`starttime`/`stoptime` 子串匹配。
+
+`main` 不作为 leaf-inline 候选，是入口 ABI 和链接可见性约束，不是性能用例判断。
+
+## 5. 自动检查与回归
+
+```sh
+scripts/check_optimizer_compliance.sh
+scripts/run_optimizer_compliance_tests.sh
+scripts/run_full_tests.sh
+```
+
+静态检查会拒绝优化器源码中的用例路径、输入输出文件后缀、公开 benchmark 标识符和
+未审核的函数字面量比较。定向回归覆盖泛化模乘、泛化低位按位重构，以及全局状态变化
+前后对同一纯递归函数的两次外层调用。标准全量回归仍为 O0 functional/h_functional、
+O1 performance。
+
+新增或修改 pass 时应同步更新本文，并至少提供一个结构变化后的正例和一个 guard/
+alias/副作用导致拒绝优化的反例。
