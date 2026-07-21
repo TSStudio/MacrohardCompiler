@@ -84,6 +84,31 @@ std::string sanitize(std::string name) {
   return name;
 }
 
+struct ParallelLayout {
+  std::size_t captureBase = 16;
+  std::size_t resultBase = 0;
+  std::size_t threadBase = 0;
+  std::size_t flagBase = 0;
+  std::size_t size = 0;
+};
+
+ParallelLayout parallelLayout(const MachineParallelRegion& region) {
+  ParallelLayout layout;
+  layout.resultBase = layout.captureBase + region.captureClasses.size() * 8;
+  layout.threadBase = layout.resultBase + 5 * 8;
+  layout.flagBase = layout.threadBase + 3 * 8;
+  layout.size = layout.flagBase + 3 * 8;
+  return layout;
+}
+
+std::string parallelContextName(const MachineParallelRegion& region) {
+  return "__macrohard_parallel_context_" + sanitize(region.name);
+}
+
+std::string parallelThunkName(const MachineParallelRegion& region) {
+  return "__macrohard_parallel_thunk_" + sanitize(region.name);
+}
+
 class FunctionEmitter {
  public:
   FunctionEmitter(std::ostream& out, const MachineModule& module,
@@ -145,6 +170,7 @@ class FunctionEmitter {
     for (const MachineBlock& block : function_.blocks) {
       for (const MachineInstruction& instruction : block.instructions) {
         if (instruction.opcode == MachineOpcode::Call ||
+            instruction.opcode == MachineOpcode::ParallelFor ||
             instruction.opcode == MachineOpcode::ParameterStack) {
           return false;
         }
@@ -154,6 +180,13 @@ class FunctionEmitter {
   }
 
   bool needsLongConditionalBranches() const { return function_.blocks.size() > 2048; }
+
+  const MachineParallelRegion& parallelRegion(const std::string& name) const {
+    for (const MachineParallelRegion& region : module_.parallelRegions) {
+      if (region.name == name) return region;
+    }
+    throw std::runtime_error("missing machine parallel region `" + name + "`");
+  }
 
   std::string externalSymbol(const std::string& name) const {
     std::string raw = !name.empty() && name.front() == '@' ? name.substr(1) : name;
@@ -591,6 +624,65 @@ class FunctionEmitter {
       std::string destination = definitionRegister(call.definition);
       moveRegister(destination, source, cls);
       commitDefinition(call.definition, destination);
+    }
+  }
+
+  void emitParallelFor(const MachineInstruction& instruction) {
+    const MachineParallelRegion& region = parallelRegion(instruction.symbol);
+    const ParallelLayout layout = parallelLayout(region);
+    if (instruction.operands.size() != region.captureClasses.size() + 2) {
+      throw std::runtime_error("parallel region capture mismatch");
+    }
+    const std::string context = parallelContextName(region);
+    const std::string thunk = parallelThunkName(region);
+    std::string sequential = localLabel("parallel_sequential");
+    std::string combine = localLabel("parallel_combine");
+    std::string done = localLabel("parallel_done");
+    emitGlobalAddress("x15", context, 0);
+    for (std::size_t index = 0; index < instruction.operands.size(); ++index) {
+      MachineValueClass cls = instruction.operands[index].valueClass;
+      std::string source = readOperand(instruction.operands[index], index % 4);
+      std::string mnemonic = "str";
+      out_ << "  " << mnemonic << ' ' << source << ", [x15, #" << index * 8 << "]\n";
+      (void)cls;
+    }
+    out_ << "  ldr w13, [x15]\n";
+    out_ << "  ldr w14, [x15, #8]\n";
+    out_ << "  subs w12, w14, w13\n";
+    out_ << "  b.le " << sequential << '\n';
+    std::int64_t threshold = std::max<std::int64_t>(1, instruction.immediate);
+    if (threshold <= 4095) {
+      out_ << "  cmp w12, #" << threshold << '\n';
+    } else {
+      emitLoadInteger("w11", static_cast<std::uint32_t>(threshold), false);
+      out_ << "  cmp w12, w11\n";
+    }
+    out_ << "  b.lt " << sequential << '\n';
+
+    emitGlobalAddress("x0", thunk, 0);
+    out_ << "  bl " << externalSymbol("__macrohard_parallel_dispatch") << '\n';
+    out_ << "  b " << combine << '\n';
+
+    out_ << sequential << ":\n";
+    out_ << "  mov x0, #4\n";
+    out_ << "  bl " << externalSymbol(thunk) << '\n';
+    out_ << "  b " << done << '\n';
+
+    out_ << combine << ":\n";
+    emitGlobalAddress("x15", context, 0);
+    out_ << "  ldr w0, [x15, #" << layout.resultBase << "]\n";
+    for (int tid = 1; tid < 4; ++tid) {
+      out_ << "  ldr w14, [x15, #" << layout.resultBase + tid * 8 << "]\n";
+      if (region.reductionOp == "+") out_ << "  add w0, w0, w14\n";
+      if (region.reductionOp == "^") out_ << "  eor w0, w0, w14\n";
+      if (region.reductionOp == "|") out_ << "  orr w0, w0, w14\n";
+      if (region.reductionOp == "&") out_ << "  and w0, w0, w14\n";
+    }
+    out_ << done << ":\n";
+    if (instruction.definition >= 0) {
+      std::string destination = definitionRegister(instruction.definition);
+      moveRegister(destination, "w0", MachineValueClass::Gpr32);
+      commitDefinition(instruction.definition, destination);
     }
   }
 
@@ -1066,6 +1158,9 @@ class FunctionEmitter {
         return;
       case MachineOpcode::RepeatDivRemPow2:
         emitRepeatDivRemPow2(instruction);
+        return;
+      case MachineOpcode::ParallelFor:
+        emitParallelFor(instruction);
         return;
       case MachineOpcode::FrameAddress: {
         const MachineStackObject& object = function_.stackObjects.at(
@@ -1544,6 +1639,226 @@ std::string moduleDataSymbol(const MachineModule& module, const std::string& nam
   return module.target == AArch64Target::AppleSilicon ? "_" + raw : raw;
 }
 
+void emitModuleAddress(std::ostream& out, const MachineModule& module,
+                       const std::string& destination, const std::string& name) {
+  std::string symbol = moduleDataSymbol(module, name);
+  if (module.target == AArch64Target::AppleSilicon) {
+    out << "  adrp " << destination << ", " << symbol << "@PAGE\n";
+    out << "  add " << destination << ", " << destination << ", " << symbol
+        << "@PAGEOFF\n";
+  } else {
+    out << "  adrp " << destination << ", " << symbol << '\n';
+    out << "  add " << destination << ", " << destination << ", :lo12:" << symbol
+        << '\n';
+  }
+}
+
+void writeParallelRuntime(std::ostream& out, const MachineModule& module) {
+  if (module.parallelRegions.empty()) return;
+  bool apple = module.target == AArch64Target::AppleSilicon;
+  std::string dispatch = moduleDataSymbol(module, "__macrohard_parallel_dispatch");
+  std::string worker = moduleDataSymbol(module, "__macrohard_parallel_pool_worker");
+  std::string pool = "__macrohard_parallel_pool";
+  std::string wait = (apple ? "L" : ".L") + std::string("mc_parallel_pool_wait");
+  std::string run = (apple ? "L" : ".L") + std::string("mc_parallel_pool_run");
+  std::string retry = (apple ? "L" : ".L") + std::string("mc_parallel_pool_retry");
+  std::string initialized =
+      (apple ? "L" : ".L") + std::string("mc_parallel_pool_initialized");
+  std::string dispatchTask =
+      (apple ? "L" : ".L") + std::string("mc_parallel_pool_dispatch");
+  std::string waitDone =
+      (apple ? "L" : ".L") + std::string("mc_parallel_pool_wait_done");
+
+  out << (apple ? ".globl " : ".global ") << worker << '\n';
+  if (!apple) out << ".type " << worker << ", %function\n";
+  out << ".p2align 2\n" << worker << ":\n";
+  out << "  stp x19, x20, [sp, #-64]!\n";
+  out << "  stp x21, x22, [sp, #16]\n";
+  out << "  stp x23, x24, [sp, #32]\n";
+  out << "  str x30, [sp, #48]\n";
+  out << "  mov x19, x0\n";
+  emitModuleAddress(out, module, "x21", pool);
+  out << "  add x22, x21, #4\n";
+  out << "  add x23, x21, #8\n";
+  out << "  mov w20, wzr\n";
+  out << "  mov w24, wzr\n";
+  out << wait << ":\n";
+  out << "  ldar w9, [x22]\n";
+  out << "  cmp w9, w20\n";
+  out << "  b.ne " << run << '\n';
+  out << "  add w24, w24, #1\n";
+  out << "  cmp w24, #64\n";
+  out << "  b.lt " << wait << '\n';
+  out << "  mov w24, wzr\n";
+  out << "  bl " << moduleDataSymbol(module, "sched_yield") << '\n';
+  out << "  b " << wait << '\n';
+  out << run << ":\n";
+  out << "  mov w20, w9\n";
+  out << "  add x9, x21, #24\n";
+  out << "  ldar x9, [x9]\n";
+  out << "  mov x0, x19\n";
+  out << "  blr x9\n";
+  out << retry << ":\n";
+  out << "  ldaxr w9, [x23]\n";
+  out << "  add w9, w9, #1\n";
+  out << "  stlxr w10, w9, [x23]\n";
+  out << "  cbnz w10, " << retry << '\n';
+  out << "  b " << wait << '\n';
+  if (!apple) out << ".size " << worker << ", .-" << worker << '\n';
+  out << '\n';
+
+  out << (apple ? ".globl " : ".global ") << dispatch << '\n';
+  if (!apple) out << ".type " << dispatch << ", %function\n";
+  out << ".p2align 2\n" << dispatch << ":\n";
+  out << "  stp x19, x20, [sp, #-64]!\n";
+  out << "  stp x21, x22, [sp, #16]\n";
+  out << "  stp x23, x24, [sp, #32]\n";
+  out << "  stp x25, x30, [sp, #48]\n";
+  out << "  mov x19, x0\n";
+  emitModuleAddress(out, module, "x20", pool);
+  out << "  ldar w9, [x20]\n";
+  out << "  cbnz w9, " << initialized << '\n';
+  out << "  mov w21, wzr\n";
+  out << "  mov w22, wzr\n";
+  for (int tid = 1; tid < 4; ++tid) {
+    std::string failed = (apple ? "L" : ".L") + std::string("mc_parallel_create_failed_") +
+                         std::to_string(tid);
+    out << "  add x0, x20, #" << 32 + (tid - 1) * 8 << '\n';
+    out << "  mov x1, #0\n";
+    emitModuleAddress(out, module, "x2", "__macrohard_parallel_pool_worker");
+    out << "  mov x3, #" << tid << '\n';
+    out << "  bl " << moduleDataSymbol(module, "pthread_create") << '\n';
+    out << "  cbnz w0, " << failed << '\n';
+    out << "  add w21, w21, #1\n";
+    out << "  orr w22, w22, #" << (1 << tid) << '\n';
+    out << "  ldr x0, [x20, #" << 32 + (tid - 1) * 8 << "]\n";
+    out << "  bl " << moduleDataSymbol(module, "pthread_detach") << '\n';
+    out << failed << ":\n";
+  }
+  out << "  str w21, [x20, #12]\n";
+  out << "  str w22, [x20, #16]\n";
+  out << "  mov w9, #1\n";
+  out << "  stlr w9, [x20]\n";
+  out << initialized << ":\n";
+  out << "  add x9, x20, #24\n";
+  out << "  stlr x19, [x9]\n";
+  out << "  str wzr, [x20, #8]\n";
+  out << "  dmb ish\n";
+  out << "  ldr w9, [x20, #4]\n";
+  out << "  add w9, w9, #1\n";
+  out << "  add x10, x20, #4\n";
+  out << "  stlr w9, [x10]\n";
+  out << "  mov x0, #0\n";
+  out << "  blr x19\n";
+  out << "  ldr w22, [x20, #16]\n";
+  for (int tid = 1; tid < 4; ++tid) {
+    std::string present = (apple ? "L" : ".L") + std::string("mc_parallel_present_") +
+                          std::to_string(tid);
+    out << "  tbnz w22, #" << tid << ", " << present << '\n';
+    out << "  mov x0, #" << tid << '\n';
+    out << "  blr x19\n";
+    out << present << ":\n";
+  }
+  out << waitDone << ":\n";
+  out << "  add x9, x20, #8\n";
+  out << "  ldar w10, [x9]\n";
+  out << "  ldr w11, [x20, #12]\n";
+  out << "  cmp w10, w11\n";
+  out << "  b.ge " << dispatchTask << '\n';
+  out << "  bl " << moduleDataSymbol(module, "sched_yield") << '\n';
+  out << "  b " << waitDone << '\n';
+  out << dispatchTask << ":\n";
+  out << "  ldp x25, x30, [sp, #48]\n";
+  out << "  ldp x23, x24, [sp, #32]\n";
+  out << "  ldp x21, x22, [sp, #16]\n";
+  out << "  ldp x19, x20, [sp], #64\n";
+  out << "  ret\n";
+  if (!apple) out << ".size " << dispatch << ", .-" << dispatch << '\n';
+  out << '\n';
+}
+
+void writeParallelThunks(std::ostream& out, const MachineModule& module) {
+  bool apple = module.target == AArch64Target::AppleSilicon;
+  for (const MachineParallelRegion& region : module.parallelRegions) {
+    const ParallelLayout layout = parallelLayout(region);
+    std::string thunk = moduleDataSymbol(module, parallelThunkName(region));
+    std::string worker = moduleDataSymbol(module, region.worker);
+    std::string full = (apple ? "L" : ".L") + sanitize(region.name) + "_parallel_full";
+    std::string args = (apple ? "L" : ".L") + sanitize(region.name) + "_parallel_args";
+    out << (apple ? ".globl " : ".global ") << thunk << '\n';
+    if (!apple) out << ".type " << thunk << ", %function\n";
+    out << ".p2align 2\n" << thunk << ":\n";
+    out << "  stp x19, x30, [sp, #-16]!\n";
+    out << "  mov x19, x0\n";
+    emitModuleAddress(out, module, "x9", parallelContextName(region));
+    out << "  ldr w10, [x9]\n";
+    out << "  ldr w11, [x9, #8]\n";
+    out << "  cmp x19, #4\n";
+    out << "  b.eq " << full << '\n';
+    out << "  sub w12, w11, w10\n";
+    out << "  mul w13, w12, w19\n";
+    out << "  asr w13, w13, #2\n";
+    out << "  add w0, w10, w13\n";
+    out << "  add w14, w19, #1\n";
+    out << "  mul w13, w12, w14\n";
+    out << "  asr w13, w13, #2\n";
+    out << "  add w1, w10, w13\n";
+    out << "  b " << args << '\n';
+    out << full << ":\n";
+    out << "  mov w0, w10\n";
+    out << "  mov w1, w11\n";
+    out << args << ":\n";
+    int nextGpr = 2;
+    int nextFpr = 0;
+    for (std::size_t index = 0; index < region.captureClasses.size(); ++index) {
+      MachineValueClass cls = region.captureClasses[index];
+      std::size_t offset = layout.captureBase + index * 8;
+      if (isGpr(cls)) {
+        out << "  ldr " << (is64Bit(cls) ? "x" : "w") << nextGpr << ", [x9, #" << offset
+            << "]\n";
+        ++nextGpr;
+      } else {
+        out << "  ldr " << (is64Bit(cls) ? "d" : "s") << nextFpr << ", [x9, #" << offset
+            << "]\n";
+        ++nextFpr;
+      }
+    }
+    out << "  bl " << worker << '\n';
+    emitModuleAddress(out, module, "x9", parallelContextName(region));
+    out << "  add x9, x9, #" << layout.resultBase << '\n';
+    out << "  add x9, x9, x19, lsl #3\n";
+    out << "  str w0, [x9]\n";
+    out << "  ldp x19, x30, [sp], #16\n";
+    out << "  ret\n";
+    if (!apple) out << ".size " << thunk << ", .-" << thunk << '\n';
+    out << '\n';
+  }
+}
+
+void writeParallelGlobals(std::ostream& out, const MachineModule& module) {
+  bool apple = module.target == AArch64Target::AppleSilicon;
+  if (!module.parallelRegions.empty()) {
+    std::string pool = moduleDataSymbol(module, "__macrohard_parallel_pool");
+    if (apple) {
+      out << ".zerofill __DATA,__bss," << pool << ",64,3\n";
+    } else {
+      out << ".bss\n.p2align 3\n" << pool << ":\n  .zero 64\n";
+      out << ".size " << pool << ", 64\n";
+    }
+  }
+  for (const MachineParallelRegion& region : module.parallelRegions) {
+    std::string symbol = moduleDataSymbol(module, parallelContextName(region));
+    std::size_t size = parallelLayout(region).size;
+    if (apple) {
+      out << ".zerofill __DATA,__bss," << symbol << ',' << size << ",3\n";
+    } else {
+      out << ".bss\n.p2align 3\n" << symbol << ":\n";
+      out << "  .zero " << size << '\n';
+      out << ".size " << symbol << ", " << size << '\n';
+    }
+  }
+}
+
 void writeGlobals(std::ostream& out, const MachineModule& module) {
   bool apple = module.target == AArch64Target::AppleSilicon;
   for (const MachineGlobal& global : module.globals) {
@@ -1603,7 +1918,10 @@ void writeAArch64Assembly(std::ostream& out, const MachineModule& module) {
     FunctionEmitter emitter(out, module, function);
     emitter.run();
   }
+  writeParallelRuntime(out, module);
+  writeParallelThunks(out, module);
   writeGlobals(out, module);
+  writeParallelGlobals(out, module);
   if (apple)
     out << ".subsections_via_symbols\n";
   else

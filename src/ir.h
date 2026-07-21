@@ -43,6 +43,7 @@ enum class MirStmtKind {
   Eval,
   VectorMulAdd,
   VectorFill,
+  ParallelFor,
   If,
   While,
   Break,
@@ -103,6 +104,8 @@ struct MirStmt {
   MirExprPtr expr;
   MirExprPtr secondaryExpr;
   MirExprPtr condition;
+  std::vector<MirExprPtr> operands;
+  std::vector<ParameterInfo> captures;
   MirStmtPtr thenStmt;
   MirStmtPtr elseStmt;
   MirStmtPtr body;

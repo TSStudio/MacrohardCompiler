@@ -5172,6 +5172,310 @@ class ParallelMarkPass final : public MirPass {
   }
 };
 
+MirExprPtr makeCapturedValue(SourceLocation loc, const ParameterInfo& capture) {
+  if (!capture.type.isArray()) return makeScalarLoad(loc, capture.name, capture.type);
+  auto address = std::make_unique<MirAddress>();
+  address->loc = loc;
+  address->name = capture.name;
+  address->type = capture.type;
+  auto expr = std::make_unique<MirExpr>();
+  expr->kind = MirExprKind::Address;
+  expr->loc = loc;
+  expr->type = capture.type;
+  expr->address = std::move(address);
+  return expr;
+}
+
+void collectParallelNamesExpr(const MirExpr* expr, std::set<std::string>& names) {
+  if (!expr) return;
+  if ((expr->kind == MirExprKind::Load || expr->kind == MirExprKind::Address) &&
+      expr->address) {
+    names.insert(expr->address->name);
+  }
+  if (expr->address) {
+    for (const MirExprPtr& index : expr->address->indices) {
+      collectParallelNamesExpr(index.get(), names);
+    }
+  }
+  for (const MirExprPtr& operand : expr->operands) {
+    collectParallelNamesExpr(operand.get(), names);
+  }
+}
+
+void collectParallelNamesStmt(const MirStmt& stmt, std::set<std::string>& names) {
+  if (stmt.address) {
+    names.insert(stmt.address->name);
+    for (const MirExprPtr& index : stmt.address->indices) {
+      collectParallelNamesExpr(index.get(), names);
+    }
+  }
+  if (stmt.sourceAddress) names.insert(stmt.sourceAddress->name);
+  if (stmt.coefficientAddress) names.insert(stmt.coefficientAddress->name);
+  if (stmt.local.init && stmt.local.init->expr) {
+    collectParallelNamesExpr(stmt.local.init->expr.get(), names);
+  }
+  collectParallelNamesExpr(stmt.expr.get(), names);
+  collectParallelNamesExpr(stmt.secondaryExpr.get(), names);
+  collectParallelNamesExpr(stmt.condition.get(), names);
+  if (stmt.thenStmt) collectParallelNamesStmt(*stmt.thenStmt, names);
+  if (stmt.elseStmt) collectParallelNamesStmt(*stmt.elseStmt, names);
+  if (stmt.body) collectParallelNamesStmt(*stmt.body, names);
+  for (const MirStmtPtr& child : stmt.statements) collectParallelNamesStmt(*child, names);
+}
+
+std::set<std::string> splitParallelNames(const std::string& text) {
+  std::set<std::string> result;
+  std::size_t start = 0;
+  while (start < text.size()) {
+    std::size_t comma = text.find(',', start);
+    std::string name = text.substr(start, comma == std::string::npos ? std::string::npos
+                                                                    : comma - start);
+    if (!name.empty()) result.insert(name);
+    if (comma == std::string::npos) break;
+    start = comma + 1;
+  }
+  return result;
+}
+
+void collectFunctionTypes(const MirStmt& stmt, std::unordered_map<std::string, Type>& types) {
+  if (stmt.kind == MirStmtKind::Local) types[stmt.local.name] = stmt.local.type;
+  if (stmt.address) types.emplace(stmt.address->name, stmt.address->type);
+  if (stmt.thenStmt) collectFunctionTypes(*stmt.thenStmt, types);
+  if (stmt.elseStmt) collectFunctionTypes(*stmt.elseStmt, types);
+  if (stmt.body) collectFunctionTypes(*stmt.body, types);
+  for (const MirStmtPtr& child : stmt.statements) collectFunctionTypes(*child, types);
+}
+
+MirStmtPtr makeUninitializedLocal(SourceLocation loc, const std::string& name,
+                                  const Type& type) {
+  auto local = std::make_unique<MirStmt>();
+  local->kind = MirStmtKind::Local;
+  local->loc = loc;
+  local->local.loc = loc;
+  local->local.name = name;
+  local->local.type = type;
+  return local;
+}
+
+std::int64_t parallelTripThreshold(const MirStmt& loop) {
+  if (loop.body && stmtContainsLoop(*loop.body)) return 2;
+  std::size_t cost = loop.body ? statementCost(*loop.body) : 0;
+  if (cost >= 1000) return 2;
+  if (cost >= 200) return 8;
+  if (cost >= 40) return 64;
+  return 4096;
+}
+
+bool outlineParallelLoop(MirStmtPtr& loop, MirFunction& function,
+                         const std::unordered_map<std::string, Type>& types,
+                         const std::set<std::string>& globals,
+                         const std::set<std::string>& liveAfter,
+                         std::vector<MirFunction>& workers, std::size_t& nextWorker) {
+  if (!loop || loop->kind != MirStmtKind::While ||
+      loop->metadata["parallel_candidate"] != "true" || !loop->condition ||
+      loop->condition->kind != MirExprKind::Binary || loop->condition->op != "<" ||
+      loop->condition->operands.size() != 2 || !loop->body ||
+      loop->metadata["step"] != "1") {
+    return false;
+  }
+  const std::string induction = loop->metadata["induction"];
+  if (induction.empty() || !isLoadOf(loop->condition->operands[0].get(), induction)) {
+    return false;
+  }
+  const std::int64_t minTrip = parallelTripThreshold(*loop);
+  if (isScalarConst(*loop->condition->operands[1])) {
+    std::int64_t lower = parseInt(loop->metadata["lower"]);
+    std::int64_t upper = intValue(*loop->condition->operands[1]);
+    if (upper <= lower || upper - lower < minTrip) return false;
+  }
+  std::set<std::string> privateNames = splitParallelNames(loop->metadata["parallel_private"]);
+  for (const std::string& name : privateNames) {
+    if (liveAfter.find(name) != liveAfter.end()) return false;
+  }
+  std::set<std::string> reductions = splitParallelNames(loop->metadata["parallel_reductions"]);
+  if (reductions.size() > 1) return false;
+
+  std::set<std::string> declared;
+  collectDeclaredNames(*loop->body, declared);
+  std::set<std::string> usedNames;
+  collectParallelNamesStmt(*loop->body, usedNames);
+  collectParallelNamesExpr(loop->condition->operands[1].get(), usedNames);
+  std::vector<ParameterInfo> captures;
+  for (const std::string& name : usedNames) {
+    if (name == induction || globals.find(name) != globals.end() ||
+        privateNames.find(name) != privateNames.end() ||
+        reductions.find(name) != reductions.end() || declared.find(name) != declared.end()) {
+      continue;
+    }
+    auto found = types.find(name);
+    if (found == types.end()) return false;
+    captures.push_back({name, found->second});
+  }
+  std::sort(captures.begin(), captures.end(),
+            [](const ParameterInfo& lhs, const ParameterInfo& rhs) {
+              return lhs.name < rhs.name;
+            });
+  std::size_t gprCaptures = 2;
+  std::size_t fprCaptures = 0;
+  for (const ParameterInfo& capture : captures) {
+    if (capture.type.scalar == ScalarKind::Float && capture.type.dims.empty())
+      ++fprCaptures;
+    else
+      ++gprCaptures;
+  }
+  if (gprCaptures > 8 || fprCaptures > 8) return false;
+
+  std::string workerName = "__macrohard_parallel_worker_" + std::to_string(nextWorker++);
+  std::string endName = "__macrohard_parallel_end";
+  while (types.find(endName) != types.end() || usedNames.find(endName) != usedNames.end()) {
+    endName += '_';
+  }
+  MirFunction worker;
+  worker.loc = loop->loc;
+  worker.name = workerName;
+  worker.returnType = Type::intType();
+  worker.params.push_back({induction, Type::intType()});
+  worker.params.push_back({endName, Type::intType()});
+  worker.params.insert(worker.params.end(), captures.begin(), captures.end());
+  worker.metadata["parallel_worker"] = "true";
+
+  auto body = std::make_unique<MirStmt>();
+  body->kind = MirStmtKind::Block;
+  body->loc = loop->loc;
+  for (const std::string& name : privateNames) {
+    if (declared.find(name) != declared.end()) continue;
+    auto found = types.find(name);
+    if (found == types.end() || found->second.isArray()) return false;
+    body->statements.push_back(makeUninitializedLocal(loop->loc, name, found->second));
+  }
+  std::string reductionName;
+  if (!reductions.empty()) {
+    reductionName = *reductions.begin();
+    auto found = types.find(reductionName);
+    if (found == types.end() || found->second.scalar != ScalarKind::Int ||
+        !found->second.dims.empty()) {
+      return false;
+    }
+    std::int64_t identity = loop->metadata["parallel_reduction_op"] == "&" ? -1 : 0;
+    auto local = makeUninitializedLocal(loop->loc, reductionName, found->second);
+    local->local.init = std::make_unique<MirInit>();
+    local->local.init->kind = MirInitKind::Expr;
+    local->local.init->loc = loop->loc;
+    local->local.init->expr = makeIntConst(loop->loc, identity);
+    body->statements.push_back(std::move(local));
+  }
+  MirStmtPtr workerLoop = cloneMirStmt(*loop);
+  workerLoop->condition->operands[1] = makeScalarLoad(loop->loc, endName, Type::intType());
+  workerLoop->metadata["parallel_worker_loop"] = "true";
+  body->statements.push_back(std::move(workerLoop));
+  auto returned = std::make_unique<MirStmt>();
+  returned->kind = MirStmtKind::Return;
+  returned->loc = loop->loc;
+  returned->expr = reductionName.empty() ? makeIntConst(loop->loc, 0)
+                                         : makeScalarLoad(loop->loc, reductionName,
+                                                          Type::intType());
+  body->statements.push_back(std::move(returned));
+  worker.body = std::move(body);
+
+  auto parallel = std::make_unique<MirStmt>();
+  parallel->kind = MirStmtKind::ParallelFor;
+  parallel->loc = loop->loc;
+  parallel->expr = cloneMirExpr(*loop->condition->operands[0]);
+  parallel->secondaryExpr = cloneMirExpr(*loop->condition->operands[1]);
+  parallel->captures = captures;
+  for (const ParameterInfo& capture : captures) {
+    parallel->operands.push_back(makeCapturedValue(loop->loc, capture));
+  }
+  if (!reductionName.empty()) {
+    parallel->condition = makeScalarLoad(loop->loc, reductionName, Type::intType());
+    parallel->address = std::make_unique<MirAddress>();
+    parallel->address->loc = loop->loc;
+    parallel->address->name = reductionName;
+    parallel->address->type = Type::intType();
+  }
+  parallel->metadata = loop->metadata;
+  parallel->metadata["worker"] = workerName;
+  parallel->metadata["parallel_end_param"] = endName;
+  parallel->metadata["parallel_min_trip"] = std::to_string(minTrip);
+  parallel->metadata["parallel_outlined"] = "true";
+  workers.push_back(std::move(worker));
+  loop = std::move(parallel);
+  function.metadata["contains_parallel"] = "true";
+  return true;
+}
+
+bool outlineParallelChildren(MirStmtPtr& stmt, MirFunction& function,
+                             const std::unordered_map<std::string, Type>& types,
+                             const std::set<std::string>& globals,
+                             const std::set<std::string>& inheritedLiveAfter,
+                             std::vector<MirFunction>& workers, std::size_t& nextWorker) {
+  if (!stmt) return false;
+  bool changed = false;
+  if (stmt->kind == MirStmtKind::Block) {
+    for (std::size_t index = 0; index < stmt->statements.size(); ++index) {
+      std::set<std::string> assigned;
+      std::set<std::string> liveAfter = inheritedLiveAfter;
+      for (std::size_t suffix = index + 1; suffix < stmt->statements.size(); ++suffix) {
+        analyzePrivateAssignments(*stmt->statements[suffix], assigned, liveAfter);
+      }
+      bool outlined = outlineParallelLoop(stmt->statements[index], function, types, globals,
+                                          liveAfter, workers, nextWorker);
+      changed |= outlined;
+      if (!outlined) {
+        changed |= outlineParallelChildren(stmt->statements[index], function, types, globals,
+                                           liveAfter, workers, nextWorker);
+      }
+    }
+    return changed;
+  }
+  if (stmt->thenStmt) {
+    changed |= outlineParallelChildren(stmt->thenStmt, function, types, globals,
+                                       inheritedLiveAfter, workers, nextWorker);
+  }
+  if (stmt->elseStmt) {
+    changed |= outlineParallelChildren(stmt->elseStmt, function, types, globals,
+                                       inheritedLiveAfter, workers, nextWorker);
+  }
+  if (stmt->body) {
+    changed |= outlineParallelChildren(stmt->body, function, types, globals,
+                                       inheritedLiveAfter, workers, nextWorker);
+  }
+  return changed;
+}
+
+class ParallelOutlinePass final : public MirPass {
+ public:
+  std::string name() const override { return "parallel-outline"; }
+
+  bool run(MirModule& module) override {
+    ParallelMarkPass marker;
+    marker.run(module);
+    std::set<std::string> globals;
+    std::unordered_map<std::string, Type> globalTypes;
+    for (const MirDecl& global : module.globals) {
+      globals.insert(global.name);
+      globalTypes[global.name] = global.type;
+    }
+    std::vector<MirFunction> workers;
+    std::size_t nextWorker = 0;
+    bool changed = false;
+    const std::size_t sourceFunctions = module.functions.size();
+    for (std::size_t index = 0; index < sourceFunctions; ++index) {
+      MirFunction& function = module.functions[index];
+      std::unordered_map<std::string, Type> types = globalTypes;
+      for (const ParameterInfo& parameter : function.params) types[parameter.name] = parameter.type;
+      if (function.body) collectFunctionTypes(*function.body, types);
+      if (function.metadata["parallel_worker"] != "true") {
+        std::set<std::string> noLiveAfter;
+        changed |= outlineParallelChildren(function.body, function, types, globals, noLiveAfter,
+                                           workers, nextWorker);
+      }
+    }
+    for (MirFunction& worker : workers) module.functions.push_back(std::move(worker));
+    return changed;
+  }
+};
+
 std::vector<std::string> passRegistry() {
   return {"memoize-pure-recursion", "repeat-reduction",    "bitwise-loop-idiom",
           "modular-multiply-idiom", "inline-tail-recursive", "recursive-base-inline",
@@ -5181,7 +5485,7 @@ std::vector<std::string> passRegistry() {
           "loop-canon",             "loop-guard-clamp",     "licm-lite",
           "repeat-div-rem-pow2",    "loop-unroll",          "memory-cell-promote",
           "vectorize-muladd",       "vectorize-fill",       "partial-unroll",
-          "parallel-mark"};
+          "parallel-mark",          "parallel-outline"};
 }
 
 void appendScalarCleanup(std::vector<std::string>& schedule) {
@@ -5214,7 +5518,7 @@ std::vector<std::string> optimizedPassSchedule() {
                                    "loop-canon", "memory-cell-promote", "vectorize-muladd",
                                    "vectorize-fill", "partial-unroll", "const-fold",
                                    "algebraic-simplify", "cf-simplify", "dce", "loop-canon",
-                                   "parallel-mark"});
+                                   "parallel-mark", "parallel-outline"});
   return schedule;
 }
 
@@ -5294,6 +5598,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   if (name == "parallel-mark") {
     return std::make_unique<ParallelMarkPass>();
   }
+  if (name == "parallel-outline") {
+    return std::make_unique<ParallelOutlinePass>();
+  }
   throw std::runtime_error("unknown MIR optimization pass: " + name);
 }
 
@@ -5303,7 +5610,6 @@ std::set<std::string> presetPasses(int level) {
   }
   std::set<std::string> result;
   for (const std::string& pass : optimizedPassSchedule()) result.insert(pass);
-  result.erase("parallel-mark");
   return result;
 }
 

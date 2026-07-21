@@ -460,6 +460,23 @@ void appendStmtXml(pugi::xml_node parent, const MirStmt& stmt) {
       if (stmt.expr) appendExprXml(count, *stmt.expr);
       return;
     }
+    case MirStmtKind::ParallelFor: {
+      pugi::xml_node node = appendNode(parent, "ParallelFor", stmt.loc, stmt.metadata);
+      pugi::xml_node lower = node.append_child("Lower");
+      if (stmt.expr) appendExprXml(lower, *stmt.expr);
+      pugi::xml_node upper = node.append_child("Upper");
+      if (stmt.secondaryExpr) appendExprXml(upper, *stmt.secondaryExpr);
+      pugi::xml_node captures = node.append_child("Captures");
+      for (std::size_t index = 0; index < stmt.operands.size(); ++index) {
+        pugi::xml_node capture = captures.append_child("Capture");
+        if (index < stmt.captures.size()) {
+          capture.append_attribute("name").set_value(stmt.captures[index].name.c_str());
+          capture.append_attribute("type").set_value(stmt.captures[index].type.str().c_str());
+        }
+        appendExprXml(capture, *stmt.operands[index]);
+      }
+      return;
+    }
     case MirStmtKind::If: {
       pugi::xml_node node = appendNode(parent, "If", stmt.loc, stmt.metadata);
       pugi::xml_node cond = node.append_child("Condition");
@@ -601,6 +618,10 @@ MirStmtPtr cloneMirStmt(const MirStmt& stmt) {
   if (stmt.condition) {
     result->condition = cloneMirExpr(*stmt.condition);
   }
+  for (const MirExprPtr& operand : stmt.operands) {
+    result->operands.push_back(cloneMirExpr(*operand));
+  }
+  result->captures = stmt.captures;
   if (stmt.thenStmt) {
     result->thenStmt = cloneMirStmt(*stmt.thenStmt);
   }

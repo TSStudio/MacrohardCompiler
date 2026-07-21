@@ -606,6 +606,19 @@ class FunctionSelector {
       selected.immediate = instruction.immediate;
       return;
     }
+    if (instruction.opcode == "parallel_for") {
+      std::vector<MachineOperand> operands;
+      for (const CfgValue& value : instruction.operands) {
+        operands.push_back(operand(value, blockId, true, instruction.loc));
+      }
+      MachineInstruction& selected =
+          append(blockId, MachineOpcode::ParallelFor, definitionFor(instruction),
+                 instruction.loc);
+      selected.operands = std::move(operands);
+      selected.symbol = instruction.symbol;
+      selected.immediate = instruction.immediate;
+      return;
+    }
     if (instruction.opcode == "call") return selectCall(instruction, blockId);
     if (instruction.opcode == "select") return selectSelect(instruction, nullptr, blockId);
     if (instruction.opcode == "add") return selectSimple(instruction, blockId, MachineOpcode::Add32);
@@ -916,6 +929,17 @@ MachineModule selectAArch64Instructions(const CfgModule& cfg, AArch64Target targ
   }
   for (const CfgString& string : cfg.strings) {
     result.strings.push_back({string.name, string.bytes});
+  }
+  for (const CfgParallelRegion& region : cfg.parallelRegions) {
+    MachineParallelRegion selected;
+    selected.name = region.name;
+    selected.worker = region.worker;
+    selected.reductionOp = region.reductionOp;
+    selected.minTrip = region.minTrip;
+    for (const std::string& type : region.captureTypes) {
+      selected.captureClasses.push_back(valueClass(type));
+    }
+    result.parallelRegions.push_back(std::move(selected));
   }
   for (const CfgFunction& function : cfg.functions) {
     FunctionSelector selector(function, target);

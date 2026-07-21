@@ -85,6 +85,7 @@ bool isPure(const CfgInstruction& instruction) {
   return (instruction.opcode != "call" || instruction.pureCall) &&
          instruction.opcode != "store" &&
          instruction.opcode != "memset" &&
+         instruction.opcode != "parallel_for" &&
          instruction.opcode != "vector_muladd_i32" &&
          instruction.opcode != "vector_fill2_i32" &&
          instruction.opcode != "vector_iota_fill_i32";
@@ -742,6 +743,7 @@ bool runLocalMemoryForwarding(CfgFunction& function) {
 
 bool instructionClobbersMemory(const CfgInstruction& instruction) {
   return instruction.opcode == "store" || instruction.opcode == "memset" ||
+         instruction.opcode == "parallel_for" ||
          (instruction.opcode == "call" && !instruction.pureCall) ||
          instruction.opcode == "vector_muladd_i32" ||
          instruction.opcode == "vector_fill2_i32" ||

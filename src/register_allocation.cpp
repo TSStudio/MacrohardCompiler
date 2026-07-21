@@ -165,7 +165,8 @@ AllocationGraph buildGraph(const MachineFunction& function) {
       const MachineInstruction& instruction = block.instructions[reverse];
       std::vector<int> uses = instructionUses(instruction);
       int definition = instruction.definition;
-      if (instruction.opcode == MachineOpcode::Call) {
+      if (instruction.opcode == MachineOpcode::Call ||
+          instruction.opcode == MachineOpcode::ParallelFor) {
         live.forEach([&](int value) {
           if (value != definition) result.liveAcrossCall[static_cast<std::size_t>(value)] = true;
         });
@@ -318,7 +319,8 @@ void layoutFrame(MachineFunction& function, AArch64Target target) {
   function.outgoingStackSize = 0;
   for (const MachineBlock& block : function.blocks) {
     for (const MachineInstruction& instruction : block.instructions) {
-      if (instruction.opcode == MachineOpcode::Call) {
+      if (instruction.opcode == MachineOpcode::Call ||
+          instruction.opcode == MachineOpcode::ParallelFor) {
         function.outgoingStackSize =
             std::max(function.outgoingStackSize, outgoingArgumentSize(instruction, target));
       }

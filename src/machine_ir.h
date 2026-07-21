@@ -94,6 +94,7 @@ enum class MachineOpcode {
   VectorFill2I32,
   VectorIotaFillI32,
   RepeatDivRemPow2,
+  ParallelFor,
   Call,
 };
 
@@ -186,11 +187,20 @@ struct MachineString {
   std::string bytes;
 };
 
+struct MachineParallelRegion {
+  std::string name;
+  std::string worker;
+  std::vector<MachineValueClass> captureClasses;
+  std::string reductionOp;
+  std::int64_t minTrip = 1;
+};
+
 struct MachineModule {
   AArch64Target target = AArch64Target::CortexA53Linux;
   std::string sourcePath;
   std::vector<MachineGlobal> globals;
   std::vector<MachineString> strings;
+  std::vector<MachineParallelRegion> parallelRegions;
   std::vector<MachineFunction> functions;
 };
 

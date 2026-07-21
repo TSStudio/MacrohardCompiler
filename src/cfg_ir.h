@@ -114,6 +114,14 @@ struct CfgString {
   std::string bytes;
 };
 
+struct CfgParallelRegion {
+  std::string name;
+  std::string worker;
+  std::vector<std::string> captureTypes;
+  std::string reductionOp;
+  std::int64_t minTrip = 1;
+};
+
 struct CfgModule {
   std::string sourcePath;
   std::vector<CfgGlobal> globals;
@@ -121,6 +129,7 @@ struct CfgModule {
   std::vector<std::string> globalDefinitions;
   std::vector<std::string> declarations;
   std::vector<std::string> stringDefinitions;
+  std::vector<CfgParallelRegion> parallelRegions;
   std::vector<CfgFunction> functions;
 };
 

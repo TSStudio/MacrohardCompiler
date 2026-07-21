@@ -490,6 +490,7 @@ class FunctionLowerer {
   void lowerWhile(const MirStmt& stmt);
   void lowerVectorMulAdd(const MirStmt& stmt);
   void lowerVectorFill(const MirStmt& stmt);
+  void lowerParallelFor(const MirStmt& stmt);
   void initializeArray(const Binding& binding, const MirDecl& decl);
   CfgValue elementPointer(const Binding& binding, const std::vector<CfgValue>& indices,
                           SourceLocation loc);
@@ -526,6 +527,13 @@ class ModuleLowerer {
   }
 
   void requireMemset() { usesMemset_ = true; }
+
+  void registerParallelRegion(CfgParallelRegion region) {
+    for (const CfgParallelRegion& existing : result_.parallelRegions) {
+      if (existing.name == region.name) return;
+    }
+    result_.parallelRegions.push_back(std::move(region));
+  }
 
  private:
   const MirModule& mir_;
@@ -1461,6 +1469,76 @@ void FunctionLowerer::lowerVectorFill(const MirStmt& stmt) {
   writeVariable(binding->variable, *current_, std::move(result));
 }
 
+void FunctionLowerer::lowerParallelFor(const MirStmt& stmt) {
+  auto worker = stmt.metadata.find("worker");
+  auto induction = stmt.metadata.find("induction");
+  if (worker == stmt.metadata.end() || induction == stmt.metadata.end() || !stmt.expr ||
+      !stmt.secondaryExpr || stmt.operands.size() != stmt.captures.size()) {
+    throw std::runtime_error("incomplete parallel-for MIR statement");
+  }
+  CfgValue lower = castTo(lowerExpr(*stmt.expr), "i32", stmt.loc);
+  CfgValue upper = castTo(lowerExpr(*stmt.secondaryExpr), "i32", stmt.loc);
+  std::vector<CfgValue> operands = {lower, upper};
+  std::vector<std::string> captureTypes;
+  std::string call = "call i32 @" + worker->second + "(i32 " + lower.name + ", i32 " +
+                     upper.name;
+  for (std::size_t index = 0; index < stmt.operands.size(); ++index) {
+    CfgValue capture = lowerExpr(*stmt.operands[index]);
+    std::string type = stmt.captures[index].type.isArray()
+                           ? "ptr"
+                           : llvmScalarType(stmt.captures[index].type.scalar);
+    capture = castTo(std::move(capture), type, stmt.loc);
+    operands.push_back(capture);
+    captureTypes.push_back(type);
+    call += ", " + type + " " + capture.name;
+  }
+  call += ")";
+  CfgValue partial = emitValue("i32", "parallel_for", call, stmt.loc);
+  CfgInstruction& parallel = lastInstruction();
+  parallel.operands = operands;
+  parallel.symbol = worker->second;
+  auto minTrip = stmt.metadata.find("parallel_min_trip");
+  parallel.immediate = minTrip == stmt.metadata.end() ? 1 : parseInteger(minTrip->second);
+  auto reductionOp = stmt.metadata.find("parallel_reduction_op");
+  parallel.llvmText = call;
+  CfgValue parallelResult = parallel.resultValue;
+  owner_.registerParallelRegion({worker->second, worker->second, captureTypes,
+                                 reductionOp == stmt.metadata.end() ? "" : reductionOp->second,
+                                 parallel.immediate});
+
+  if (stmt.address && stmt.condition && reductionOp != stmt.metadata.end()) {
+    CfgValue initial = castTo(lowerExpr(*stmt.condition), "i32", stmt.loc);
+    std::string opcode;
+    if (reductionOp->second == "+") opcode = "add";
+    if (reductionOp->second == "^") opcode = "xor";
+    if (reductionOp->second == "|") opcode = "or";
+    if (reductionOp->second == "&") opcode = "and";
+    if (opcode.empty()) throw std::runtime_error("unsupported parallel reduction");
+    partial = emitValue("i32", opcode, opcode + " i32 " + initial.name + ", " + partial.name,
+                        stmt.loc);
+    lastInstruction().operands = {initial, parallelResult};
+    const Binding* reduction = lookup(stmt.address->name);
+    if (!reduction || reduction->storage != BindingStorage::ScalarSsa) {
+      throw std::runtime_error("parallel reduction target is not an SSA scalar");
+    }
+    writeVariable(reduction->variable, *current_, partial);
+  }
+
+  CfgValue executes = emitValue("i1", "icmp", "icmp slt i32 " + lower.name + ", " + upper.name,
+                                stmt.loc);
+  lastInstruction().symbol = "slt";
+  lastInstruction().operands = {lower, upper};
+  CfgValue finalInduction = emitValue(
+      "i32", "select",
+      "select i1 " + executes.name + ", i32 " + upper.name + ", i32 " + lower.name, stmt.loc);
+  lastInstruction().operands = {executes, upper, lower};
+  const Binding* binding = lookup(induction->second);
+  if (!binding || binding->storage != BindingStorage::ScalarSsa) {
+    throw std::runtime_error("parallel loop induction is not an SSA scalar");
+  }
+  writeVariable(binding->variable, *current_, std::move(finalInduction));
+}
+
 void FunctionLowerer::lowerStmt(const MirStmt& stmt) {
   switch (stmt.kind) {
     case MirStmtKind::Nop:
@@ -1493,6 +1571,9 @@ void FunctionLowerer::lowerStmt(const MirStmt& stmt) {
       return;
     case MirStmtKind::VectorFill:
       lowerVectorFill(stmt);
+      return;
+    case MirStmtKind::ParallelFor:
+      lowerParallelFor(stmt);
       return;
     case MirStmtKind::If:
       lowerIf(stmt);
@@ -1623,6 +1704,13 @@ std::string formatCfgInstruction(const CfgInstruction& instruction) {
     out << "call i32 @__macrohard.repeat.divrem.pow2(i32 "
         << instruction.operands.at(0).name << ", i32 " << instruction.operands.at(1).name
         << ", i32 " << (1U << instruction.immediate) << ')';
+  } else if (instruction.opcode == "parallel_for") {
+    out << "call i32 @" << instruction.symbol << '(';
+    for (std::size_t index = 0; index < instruction.operands.size(); ++index) {
+      if (index != 0) out << ", ";
+      out << instruction.operands[index].type << ' ' << instruction.operands[index].name;
+    }
+    out << ')';
   } else if (instruction.opcode == "sitofp") {
     out << "sitofp i32 " << instruction.operands.at(0).name << " to float";
   } else if (instruction.opcode == "fptosi") {
