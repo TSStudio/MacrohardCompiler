@@ -535,7 +535,10 @@ return value % 8;
 
 ## 4. SSA CFG 优化
 
-CFG 优化在 `-O1` 下运行。Pass 不是独立 CLI 开关，而是在每个函数上最多迭代 4 轮直到稳定。模块级 hot leaf inline、纯函数分析和全局标量局部化先运行一次。本节的描述顺序采用理论上更理想的排列：先化简并暴露循环，再做循环不变量与归纳变量优化，最后进行 if-conversion 和 DCE。
+CFG 优化在 `-O1` 下运行。Pass 不是独立 CLI 开关。模块先运行 hot leaf inline 和第一轮
+常量实参区域内联，再做最多 3 轮轻量标量清理、第二轮区域内联、纯函数分析和全局标量
+局部化；随后每个函数最多运行 4 轮完整优化直到稳定。本节的描述顺序采用理论上更理想的
+排列：先化简并暴露循环，再做循环不变量与归纳变量优化，最后进行 if-conversion 和 DCE。
 
 每轮函数级优化的固定顺序是：trivial phi elimination、SCCP、SSA 代数化简、常数乘法强度削减、remainder-test simplify、局部 CSE、局部内存 forwarding、单前驱跨块 CSE/forwarding、小 diamond if-conversion、循环分析与 LICM、指针归纳变量强度削减、标量归纳变量强度削减、DCE。后一个优化因此可以消费前一个优化暴露出的模式，下一轮再清理新产生的机会。
 
