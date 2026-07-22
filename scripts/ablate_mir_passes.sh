@@ -16,6 +16,8 @@ label=${ABLATION_LABEL:-mir_pass_ablation}
 detail_csv=${RESULT_CSV:-"$root_dir/docs/performance/local/${label}.csv"}
 summary_csv=${SUMMARY_CSV:-"$root_dir/docs/performance/local/${label}_summary.csv"}
 work_root="$root_dir/build/mir-pass-ablation/$label"
+initial_cooldown=${PERFORMANCE_INITIAL_COOLDOWN_SECONDS:-5}
+case_cooldown=${PERFORMANCE_CASE_COOLDOWN_SECONDS:-1}
 
 if [[ ! -x "$compiler" || ! -f "$runtime" ]]; then
   echo "error: compiler or runtime is missing; build the project first" >&2
@@ -93,6 +95,7 @@ else
 fi
 current=0
 failed=0
+sample_count=0
 
 if [[ -z "$start_pass" ]]; then
   header='variant,disabled_pass,case,status,compile_seconds'
@@ -158,6 +161,13 @@ run_variant() {
     local status=AC
     for ((run = 1; run <= repetitions; ++run)); do
       local run_time="$variant_dir/$name.run${run}.time"
+      if [[ $sample_count -eq 0 ]]; then
+        echo "cooldown ${initial_cooldown}s before first performance sample"
+        sleep "$initial_cooldown"
+      else
+        sleep "$case_cooldown"
+      fi
+      sample_count=$((sample_count + 1))
       if [[ -f "$input" ]]; then
         /usr/bin/time -p -o "$run_time" perl -e '$seconds = shift; alarm $seconds; exec @ARGV' \
           "$timeout_seconds" "$executable" <"$input" >"$stdout_file" 2>>"$stderr_file"

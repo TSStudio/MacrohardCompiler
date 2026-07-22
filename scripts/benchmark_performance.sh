@@ -10,6 +10,8 @@ timeout_seconds=${RUN_TIMEOUT:-30}
 run_repetitions=${RUN_REPETITIONS:-1}
 result_csv=${RESULT_CSV:-"$root_dir/docs/performance/local/${label}.csv"}
 work_root="$root_dir/build/performance-benchmark/$label"
+initial_cooldown=${PERFORMANCE_INITIAL_COOLDOWN_SECONDS:-5}
+case_cooldown=${PERFORMANCE_CASE_COOLDOWN_SECONDS:-1}
 
 if [[ ! -x "$compiler" || ! -f "$runtime" ]]; then
   echo "error: compiler or runtime is missing" >&2
@@ -57,6 +59,12 @@ while IFS= read -r source; do
   : >"$samples"
   return_code=0
   for ((run = 1; run <= run_repetitions; ++run)); do
+    if [[ $current -eq 1 && $run -eq 1 ]]; then
+      echo "cooldown ${initial_cooldown}s before first performance sample"
+      sleep "$initial_cooldown"
+    else
+      sleep "$case_cooldown"
+    fi
     if [[ -f "$input" ]]; then
       /usr/bin/time -p -o "$run_time" perl -e '$seconds = shift; alarm $seconds; exec @ARGV' \
         "$timeout_seconds" "$executable" <"$input" >"$stdout_file" 2>>"$stderr_file"

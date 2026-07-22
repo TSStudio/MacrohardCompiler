@@ -26,12 +26,14 @@ awk -F, -v output="$comparison" \
   function find_columns(metric,    i) {
     status_column = 0
     metric_column = 0
+    case_column = 0
     for (i = 1; i <= NF; i++) {
-      if ($i == "status") status_column = i
+      if ($i == "status" || $i == "result") status_column = i
       if ($i == metric) metric_column = i
+      if ($i == "case") case_column = i
     }
-    if (status_column == 0 || metric_column == 0) {
-      printf "missing status or %s column\n", metric > "/dev/stderr"
+    if (status_column == 0 || metric_column == 0 || case_column == 0) {
+      printf "missing case, status, or %s column\n", metric > "/dev/stderr"
       exit 2
     }
   }
@@ -43,9 +45,10 @@ awk -F, -v output="$comparison" \
       find_columns(before_metric)
       before_status_column = status_column
       before_metric_column = metric_column
+      before_case_column = case_column
       next
     }
-    case_name = normalized_case($1)
+    case_name = normalized_case($(before_case_column))
     if (accepted($(before_status_column)) && $(before_metric_column) > 0) {
       before[case_name] = $(before_metric_column)
     }
@@ -55,10 +58,11 @@ awk -F, -v output="$comparison" \
     find_columns(after_metric)
     after_status_column = status_column
     after_metric_column = metric_column
+    after_case_column = case_column
     next
   }
   {
-    case_name = normalized_case($1)
+    case_name = normalized_case($(after_case_column))
   }
   accepted($(after_status_column)) && $(after_metric_column) > 0 && (case_name in before) {
     ratio = before[case_name] / $(after_metric_column)

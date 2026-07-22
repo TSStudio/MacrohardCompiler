@@ -158,6 +158,8 @@ compiler testcase.sy -S -o testcase.s -O1
 - `runtime/`：仅供本地回归测试链接的 SysY runtime 兼容实现。
 - `scripts/run_llvm_ir_tests.sh`：验证 LLVM IR 并比较公开 `.in/.out`。
 - `scripts/run_apple_asm_tests.sh`：汇编、链接并运行手写 Apple AArch64 `.s`。
+- 本地 performance 计时默认在首个样例前冷却 5 秒、每个后续样例前冷却 1 秒；可用
+  `PERFORMANCE_INITIAL_COOLDOWN_SECONDS` 和 `PERFORMANCE_CASE_COOLDOWN_SECONDS` 覆盖。
 - `scripts/run_full_tests.sh`：按 O0 功能、O1 性能的标准组合运行全量回归，并更新
   `docs/performance/local/latest_full_test.csv`；可用 `FULL_TEST_REPORT` 改写报告路径。
 - `scripts/check_optimizer_compliance.sh`：静态检查优化器是否引用测试身份或输入路径。

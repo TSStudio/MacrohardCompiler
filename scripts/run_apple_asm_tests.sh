@@ -12,6 +12,8 @@ compiler_opt_level=${COMPILER_OPT_LEVEL:-0}
 run_jobs=${RUN_JOBS:-1}
 result_root="$root_dir/build/asm-tests/compiler-O$compiler_opt_level"
 test_report_csv=${TEST_REPORT_CSV:-"$result_root/report.csv"}
+performance_initial_cooldown=${PERFORMANCE_INITIAL_COOLDOWN_SECONDS:-5}
+performance_case_cooldown=${PERFORMANCE_CASE_COOLDOWN_SECONDS:-1}
 
 case "$run_jobs" in
   ''|*[!0-9]*|0)
@@ -36,11 +38,15 @@ manifest="$result_root/manifest.tsv"
 status_dir="$result_root/status"
 mkdir -p "$status_dir"
 current=0
+performance_first_index=0
 for suite in $test_suites; do
   while IFS= read -r expected; do
     source=${expected%.out}.sy
     [[ -f "$source" ]] || continue
     current=$((current + 1))
+    if [[ "$suite" == performance && "$performance_first_index" -eq 0 ]]; then
+      performance_first_index=$current
+    fi
     printf '%d\t%s\t%s\n' "$current" "$suite" "$expected" >>"$manifest"
   done < <(find "$root_dir/cases/$suite" -maxdepth 1 -name '*.out' | sort)
 done
@@ -83,6 +89,15 @@ run_case() {
       return
     fi
 
+    if [[ "$suite" == performance ]]; then
+      if [[ "$current" -eq "$performance_first_index" ]]; then
+        echo "cooldown ${performance_initial_cooldown}s before first performance case"
+        sleep "$performance_initial_cooldown"
+      else
+        sleep "$performance_case_cooldown"
+      fi
+    fi
+
     if [[ -f "$input" ]]; then
       /usr/bin/time -p -o "$time_file" \
         perl -e '$seconds = shift; alarm $seconds; exec @ARGV' "$timeout_seconds" \
@@ -122,7 +137,8 @@ run_case() {
 
 export -f run_case
 export root_dir compiler runtime artifact_root timeout_seconds compiler_opt_level result_root
-export status_dir case_total
+export status_dir case_total performance_first_index performance_initial_cooldown
+export performance_case_cooldown
 while IFS=$'\t' read -r index suite expected; do
   printf '%s\0%s\0%s\0' "$index" "$suite" "$expected"
 done <"$manifest" | xargs -0 -n3 -P "$run_jobs" bash -c 'run_case "$1" "$2" "$3"' _
