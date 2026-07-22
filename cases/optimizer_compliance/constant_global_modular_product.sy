@@ -1,0 +1,23 @@
+const int divisor = 1000000007;
+
+int product_by_halving(int value, int multiplier) {
+  if (multiplier == 0) return 0;
+  if (multiplier == 1) return value % divisor;
+  int partial = product_by_halving(value, multiplier / 2);
+  partial = (partial + partial) % divisor;
+  if (multiplier % 2 == 1) {
+    return (partial + value) % divisor;
+  } else {
+    return partial;
+  }
+}
+
+int main() {
+  putint(product_by_halving(123456789, 17));
+  putch(10);
+  putint(product_by_halving(1073741823, 1073741823));
+  putch(10);
+  putint(product_by_halving(-12345, 19));
+  putch(10);
+  return 0;
+}

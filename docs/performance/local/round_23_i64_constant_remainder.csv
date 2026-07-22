@@ -1,0 +1,4 @@
+case,before_us,after_us,speedup,output_match
+fft0,90075,82516,1.091606,true
+fft1,148611,136182,1.091268,true
+fft2,1356,999,1.357357,true

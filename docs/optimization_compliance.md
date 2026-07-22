@@ -124,6 +124,10 @@ live-range splitting 均不读取源级名称。计时函数只用精确 SysY AB
 等价的 parity 特例。该序列覆盖负被除数和 `INT_MIN`，并保持向零截断余数语义，不把
 有符号余数错误替换为无符号 bit mask。
 
+只读标量全局传播仅接受带静态初始化的 `const int` 对象。i64 常量除余使用标准 signed
+magic-number 算法和 `smulh/msub`，SCCP 对 i64 使用完整 64 位环绕算术；运行期除数仍保留
+硬件除法。自动回归使用无关命名、不同模数和大正数/负数路径验证该组合。
+
 `main` 不作为 leaf-inline 候选，是入口 ABI 和链接可见性约束，不是性能用例判断。
 
 运行时不变量有符号除法使用循环支配关系识别，并在 preheader 计算绝对值和 reciprocal；

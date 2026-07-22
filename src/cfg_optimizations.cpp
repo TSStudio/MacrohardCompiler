@@ -35,8 +35,8 @@ bool isConstant(const CfgValue& value) {
          value.name.front() != '@' && value.name != "undef";
 }
 
-std::int32_t intConstant(const CfgValue& value) {
-  return static_cast<std::int32_t>(std::stoll(value.name, nullptr, 10));
+std::int64_t intConstant(const CfgValue& value) {
+  return std::stoll(value.name, nullptr, 10);
 }
 
 double doubleFromBits(std::uint64_t bits) {
@@ -68,8 +68,14 @@ std::string doubleText(double value) {
   return out.str();
 }
 
-CfgValue intValue(const std::string& type, std::int32_t value) {
+CfgValue intValue(const std::string& type, std::int64_t value) {
   return {type, std::to_string(value)};
+}
+
+std::int64_t signed64Bits(std::uint64_t bits) {
+  return bits <= static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())
+             ? static_cast<std::int64_t>(bits)
+             : -1 - static_cast<std::int64_t>(~bits);
 }
 
 CfgValue floatValue(const std::string& type, double value) {
@@ -175,6 +181,13 @@ std::optional<CfgValue> foldInstruction(const CfgInstruction& instruction,
     if (!isConstant(operand)) return std::nullopt;
   }
   if (instruction.opcode == "zext") return intValue("i32", intConstant(operands[0]));
+  if (instruction.opcode == "sext") {
+    return CfgValue{"i64", std::to_string(static_cast<std::int64_t>(
+                               static_cast<std::int32_t>(intConstant(operands[0]))))};
+  }
+  if (instruction.opcode == "trunc") {
+    return intValue("i32", static_cast<std::int32_t>(intConstant(operands[0])));
+  }
   if (instruction.opcode == "sitofp") return floatValue("float", intConstant(operands[0]));
   if (instruction.opcode == "fptosi") {
     double value = floatConstant(operands[0]);
@@ -191,8 +204,12 @@ std::optional<CfgValue> foldInstruction(const CfgInstruction& instruction,
   }
 
   if (instruction.opcode == "icmp") {
-    std::int32_t lhs = intConstant(operands[0]);
-    std::int32_t rhs = intConstant(operands[1]);
+    std::int64_t lhs = intConstant(operands[0]);
+    std::int64_t rhs = intConstant(operands[1]);
+    if (operands[0].type != "i64") {
+      lhs = static_cast<std::int32_t>(lhs);
+      rhs = static_cast<std::int32_t>(rhs);
+    }
     bool result = instruction.symbol == "eq"   ? lhs == rhs
                   : instruction.symbol == "ne" ? lhs != rhs
                   : instruction.symbol == "slt" ? lhs < rhs
@@ -222,6 +239,30 @@ std::optional<CfgValue> foldInstruction(const CfgInstruction& instruction,
     if (instruction.opcode == "fsub") return floatValue("float", lhs - rhs);
     if (instruction.opcode == "fmul") return floatValue("float", lhs * rhs);
     if (instruction.opcode == "fdiv") return floatValue("float", lhs / rhs);
+    return std::nullopt;
+  }
+
+  if (instruction.resultValue.type == "i64") {
+    const std::uint64_t lhs = static_cast<std::uint64_t>(intConstant(operands[0]));
+    const std::uint64_t rhs =
+        operands.size() > 1 ? static_cast<std::uint64_t>(intConstant(operands[1])) : 0;
+    if (instruction.opcode == "add") return intValue("i64", signed64Bits(lhs + rhs));
+    if (instruction.opcode == "sub") return intValue("i64", signed64Bits(lhs - rhs));
+    if (instruction.opcode == "mul") return intValue("i64", signed64Bits(lhs * rhs));
+    if (instruction.opcode == "xor") return intValue("i64", signed64Bits(lhs ^ rhs));
+    if (instruction.opcode == "shl") {
+      return intValue("i64", signed64Bits(lhs << (rhs & 63U)));
+    }
+    if (instruction.opcode == "sdiv" || instruction.opcode == "srem") {
+      const std::int64_t signedLhs = signed64Bits(lhs);
+      const std::int64_t signedRhs = signed64Bits(rhs);
+      if (signedRhs == 0 ||
+          (signedLhs == std::numeric_limits<std::int64_t>::min() && signedRhs == -1)) {
+        return std::nullopt;
+      }
+      return intValue("i64", instruction.opcode == "sdiv" ? signedLhs / signedRhs
+                                                            : signedLhs % signedRhs);
+    }
     return std::nullopt;
   }
 
@@ -1321,6 +1362,46 @@ bool runGlobalScalarLocalization(CfgModule& module) {
   return changed;
 }
 
+bool propagateConstantScalarGlobals(CfgModule& module) {
+  std::unordered_map<std::string, CfgValue> constants;
+  for (const CfgGlobal& global : module.globals) {
+    if (!global.isConst || global.type.isArray() || global.type.isVoid() ||
+        global.type.scalar != ScalarKind::Int || global.elementCount != 1) {
+      continue;
+    }
+    const std::uint32_t bits = global.zeroInitialized ? 0U : global.initializer.front();
+    constants["@" + global.name] =
+        intValue("i32", static_cast<std::int32_t>(bits));
+  }
+  if (constants.empty()) return false;
+
+  bool changed = false;
+  for (CfgFunction& function : module.functions) {
+    std::unordered_map<std::string, CfgValue> replacements;
+    auto foldLoads = [&](std::vector<CfgInstruction>& instructions) {
+      instructions.erase(
+          std::remove_if(instructions.begin(), instructions.end(),
+                         [&](const CfgInstruction& instruction) {
+                           if (instruction.opcode != "load" ||
+                               instruction.resultValue.type != "i32" ||
+                               instruction.operands.size() != 1) {
+                             return false;
+                           }
+                           auto found = constants.find(instruction.operands[0].name);
+                           if (found == constants.end()) return false;
+                           replacements[instruction.resultValue.name] = found->second;
+                           changed = true;
+                           return true;
+                         }),
+          instructions.end());
+    };
+    foldLoads(function.entryPrologue);
+    for (auto& block : function.blocks) foldLoads(block->instructions);
+    if (!replacements.empty()) rewriteFunction(function, replacements);
+  }
+  return changed;
+}
+
 std::unordered_set<std::size_t> naturalLoop(const CfgFunction& function, std::size_t header,
                                             std::size_t tail) {
   std::unordered_set<std::size_t> blocks = {header, tail};
@@ -2218,6 +2299,7 @@ void runEarlyScalarCleanup(CfgFunction& function) {
 
 void CfgOptimizationPipeline::run(CfgModule& module) {
   if (optLevel_ <= 0) return;
+  propagateConstantScalarGlobals(module);
   runHotLeafInlining(module);
   runHotConstantArgumentInlining(module);
   for (CfgFunction& function : module.functions) runEarlyScalarCleanup(function);

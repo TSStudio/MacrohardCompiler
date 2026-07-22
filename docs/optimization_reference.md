@@ -1356,7 +1356,13 @@ Apple Silicon 后端按 8 列分块，使用两个 NEON 累加器跨完整 `k` �
 
 SSA CFG 包含一个对循环不变量运行时有符号除数计算 reciprocal 并精确修正的实现，但 Cortex-A53
 远程结果显示它稳定慢于硬件 `sdiv`，因此 O1 默认不启用。常量除数继续使用 AArch64
-magic-number lowering，2 的幂继续使用带符号偏置的移位序列。
+magic-number lowering，2 的幂继续使用带符号偏置的移位序列。该 lowering 同时覆盖 i32
+与 i64；i64 通过 `smulh` 求 magic quotient，再以 `msub` 恢复余数。SCCP 按结果位宽执行
+模 2^32/2^64 常量算术，避免在 `sext` 后错误地以 32 位折叠扩宽乘法。
+
+只读标量整数全局量在 CFG 优化入口直接替换为初始化常量。该规则只读取 `isConst`、类型和
+初始化数据，不读取符号拼写；它使跨函数使用的常量模数、边界和步长继续参与 SCCP 与常量
+除法 lowering。数组与非 const 全局量不参与此替换。
 
 ## 13. 测试、消融与性能判定
 

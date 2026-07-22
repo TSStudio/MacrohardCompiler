@@ -37,10 +37,27 @@ check_llvm_absent() {
   fi
 }
 
+check_asm_absent() {
+  local source=$1
+  local output=$2
+  local forbidden=$3
+  if ! "$compiler" -S -O1 "$source" -o "$output"; then
+    echo "FAIL A53 assembly generation: $source" >&2
+    status=1
+  elif rg -q "$forbidden" "$output"; then
+    echo "FAIL forbidden optimized assembly pattern '$forbidden': $source" >&2
+    status=1
+  fi
+}
+
 check_proof "$root_dir/cases/optimizer_compliance/general_bitwise.sy" \
   "$mir_dir/general_bitwise.mir.xml" 'bitwise_idiom_proof='
 check_proof "$root_dir/cases/optimizer_compliance/general_modmul.sy" \
   "$mir_dir/general_modmul.mir.xml" 'modular_multiply_proof='
+check_proof "$root_dir/cases/optimizer_compliance/constant_global_modular_product.sy" \
+  "$mir_dir/constant_global_modular_product.mir.xml" 'modular_multiply_proof='
+check_asm_absent "$root_dir/cases/optimizer_compliance/constant_global_modular_product.sy" \
+  "$mir_dir/constant_global_modular_product.s" 'sdiv x'
 check_proof "$root_dir/cases/optimizer_compliance/memo_invocation_scope.sy" \
   "$mir_dir/memo_invocation_scope.mir.xml" \
   'memo_cache_scope="dynamic_outermost_invocation"'
