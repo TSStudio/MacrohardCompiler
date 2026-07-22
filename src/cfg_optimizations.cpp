@@ -544,6 +544,16 @@ bool runStrengthReduction(CfgFunction& function) {
   bool changed = false;
   for (auto& block : function.blocks) {
     for (CfgInstruction& instruction : block->instructions) {
+      if (instruction.opcode == "sub" && instruction.resultValue.type == "i32" &&
+          instruction.operands.size() == 2 && isConstant(instruction.operands[0]) &&
+          intConstant(instruction.operands[0]) == std::numeric_limits<std::int32_t>::max() &&
+          !isConstant(instruction.operands[1])) {
+        // In two's-complement i32 arithmetic, INT_MAX - x flips the low 31 bits of x.
+        instruction.opcode = "xor";
+        std::swap(instruction.operands[0], instruction.operands[1]);
+        changed = true;
+        continue;
+      }
       if (instruction.opcode != "mul" || instruction.resultValue.type != "i32" ||
           instruction.operands.size() != 2) continue;
       int constantIndex = isConstant(instruction.operands[1]) ? 1

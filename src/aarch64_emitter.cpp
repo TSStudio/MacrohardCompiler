@@ -33,6 +33,31 @@ int exactLog2(std::uint64_t value) {
   return shift;
 }
 
+bool isLogicalImmediate32(std::uint32_t value) {
+  if (value == 0 || value == std::numeric_limits<std::uint32_t>::max()) return false;
+  for (int width : {2, 4, 8, 16, 32}) {
+    const std::uint32_t mask =
+        width == 32 ? std::numeric_limits<std::uint32_t>::max()
+                    : (std::uint32_t{1} << width) - 1U;
+    const std::uint32_t pattern = value & mask;
+    std::uint32_t repeated = 0;
+    for (int bit = 0; bit < 32; bit += width) repeated |= pattern << bit;
+    if (repeated != value || pattern == 0 || pattern == mask) continue;
+
+    for (int ones = 1; ones < width; ++ones) {
+      const std::uint32_t run = (std::uint32_t{1} << ones) - 1U;
+      for (int rotate = 0; rotate < width; ++rotate) {
+        const std::uint32_t rotated =
+            rotate == 0
+                ? run
+                : ((run >> rotate) | (run << (width - rotate))) & mask;
+        if (pattern == rotated) return true;
+      }
+    }
+  }
+  return false;
+}
+
 struct SignedDivisionMagic {
   std::int32_t multiplier = 0;
   int shift = 0;
@@ -759,7 +784,32 @@ class FunctionEmitter {
         function_.virtualRegisters.at(static_cast<std::size_t>(instruction.definition));
     std::string destination = definitionRegister(instruction.definition);
 
-    if ((mnemonic == "add" || mnemonic == "sub") &&
+    const bool logical = mnemonic == "and" || mnemonic == "orr" || mnemonic == "eor";
+    if (logical && lhsOperand.kind == MachineOperandKind::IntegerImmediate &&
+        rhsOperand.kind != MachineOperandKind::IntegerImmediate) {
+      std::swap(lhsOperand, rhsOperand);
+    }
+
+    if (logical && rhsOperand.kind == MachineOperandKind::IntegerImmediate &&
+        isLogicalImmediate32(static_cast<std::uint32_t>(rhsOperand.integer))) {
+      std::string lhs = readOperand(lhsOperand, 0);
+      out_ << "  " << mnemonic << ' ' << destination << ", " << lhs << ", #"
+           << static_cast<std::uint32_t>(rhsOperand.integer) << '\n';
+    } else if (mnemonic == "mul" &&
+               rhsOperand.kind == MachineOperandKind::IntegerImmediate &&
+               (rhsOperand.integer == 3 || rhsOperand.integer == 5 ||
+                rhsOperand.integer == 9)) {
+      std::string lhs = readOperand(lhsOperand, 0);
+      out_ << "  add " << destination << ", " << lhs << ", " << lhs << ", lsl #"
+           << exactLog2(static_cast<std::uint64_t>(rhsOperand.integer - 1)) << '\n';
+    } else if (mnemonic == "mul" &&
+               lhsOperand.kind == MachineOperandKind::IntegerImmediate &&
+               (lhsOperand.integer == 3 || lhsOperand.integer == 5 ||
+                lhsOperand.integer == 9)) {
+      std::string rhs = readOperand(rhsOperand, 0);
+      out_ << "  add " << destination << ", " << rhs << ", " << rhs << ", lsl #"
+           << exactLog2(static_cast<std::uint64_t>(lhsOperand.integer - 1)) << '\n';
+    } else if ((mnemonic == "add" || mnemonic == "sub") &&
         rhsOperand.kind == MachineOperandKind::IntegerImmediate && rhsOperand.integer >= 0 &&
         rhsOperand.integer <= 4095) {
       std::string lhs = readOperand(lhsOperand, 0);

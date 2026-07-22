@@ -1316,6 +1316,28 @@ struct RecursiveBaseCase {
   MirExprPtr result;
 };
 
+MirExprPtr makeBinaryExpr(SourceLocation loc, const std::string& op, MirExprPtr lhs,
+                          MirExprPtr rhs);
+
+bool extractGuardedReturn(const MirStmt* stmt, MirExprPtr& condition,
+                          MirExprPtr& result) {
+  stmt = unwrapSingleStmt(stmt);
+  while (stmt && stmt->kind == MirStmtKind::If && stmt->condition && stmt->thenStmt &&
+         !stmt->elseStmt && !exprHasSideEffects(*stmt->condition)) {
+    MirExprPtr next = cloneMirExpr(*stmt->condition);
+    condition = condition
+                    ? makeBinaryExpr(stmt->loc, "&&", std::move(condition), std::move(next))
+                    : std::move(next);
+    stmt = unwrapSingleStmt(stmt->thenStmt.get());
+  }
+  if (!stmt || stmt->kind != MirStmtKind::Return || !stmt->expr ||
+      exprHasSideEffects(*stmt->expr)) {
+    return false;
+  }
+  result = cloneMirExpr(*stmt->expr);
+  return condition != nullptr;
+}
+
 std::unordered_map<std::string, RecursiveBaseCase> collectRecursiveBaseCases(
     const MirModule& module) {
   std::unordered_map<std::string, RecursiveBaseCase> result;
@@ -1325,20 +1347,12 @@ std::unordered_map<std::string, RecursiveBaseCase> collectRecursiveBaseCases(
         !stmtMentionsCallTo(*function.body, function.name)) {
       continue;
     }
-    const MirStmt& guard = *function.body->statements.front();
-    if (guard.kind != MirStmtKind::If || !guard.condition || !guard.thenStmt || guard.elseStmt ||
-        exprHasSideEffects(*guard.condition)) {
-      continue;
-    }
-    const MirStmt* returned = unwrapSingleStmt(guard.thenStmt.get());
-    if (!returned || returned->kind != MirStmtKind::Return || !returned->expr ||
-        exprHasSideEffects(*returned->expr)) {
-      continue;
-    }
     RecursiveBaseCase base;
     base.params = function.params;
-    base.condition = cloneMirExpr(*guard.condition);
-    base.result = cloneMirExpr(*returned->expr);
+    if (!extractGuardedReturn(function.body->statements.front().get(), base.condition,
+                              base.result)) {
+      continue;
+    }
     result.emplace(function.name, std::move(base));
   }
   return result;
@@ -3261,33 +3275,33 @@ bool versionModularMultiplyIdiom(MirFunction& function) {
   fastReturn->loc = loc;
   fastReturn->expr = std::move(fast);
 
-  MirExprPtr nonnegative = makeBinaryExpr(
-      loc, "&&",
-      makeBinaryExpr(loc, ">=", makeScalarLoad(loc, multiplicand, Type::intType()),
-                     makeIntConst(loc, 0)),
-      makeBinaryExpr(loc, ">=", makeScalarLoad(loc, multiplier, Type::intType()),
-                     makeIntConst(loc, 0)));
-  MirExprPtr safeModulus = makeBinaryExpr(
-      loc, "&&",
-      makeBinaryExpr(loc, ">", makeScalarLoad(loc, modulus, Type::intType()),
-                     makeIntConst(loc, 0)),
-      makeBinaryExpr(loc, "<=", makeScalarLoad(loc, modulus, Type::intType()),
-                     makeIntConst(loc, 1073741824)));
   MirExprPtr modulusMinusOne =
       makeBinaryExpr(loc, "-", makeScalarLoad(loc, modulus, Type::intType()),
                      makeIntConst(loc, 1));
-  MirExprPtr safeMultiplicand = makeBinaryExpr(
+  std::vector<MirExprPtr> checks;
+  checks.push_back(makeBinaryExpr(
+      loc, ">=", makeScalarLoad(loc, multiplicand, Type::intType()), makeIntConst(loc, 0)));
+  checks.push_back(makeBinaryExpr(
+      loc, ">=", makeScalarLoad(loc, multiplier, Type::intType()), makeIntConst(loc, 0)));
+  checks.push_back(makeBinaryExpr(
+      loc, ">", makeScalarLoad(loc, modulus, Type::intType()), makeIntConst(loc, 0)));
+  checks.push_back(makeBinaryExpr(
+      loc, "<=", makeScalarLoad(loc, modulus, Type::intType()),
+      makeIntConst(loc, 1073741824)));
+  checks.push_back(makeBinaryExpr(
       loc, "<=", makeScalarLoad(loc, multiplicand, Type::intType()),
       makeBinaryExpr(loc, "-", makeIntConst(loc, 2147483647),
-                     std::move(modulusMinusOne)));
-  auto guard = std::make_unique<MirStmt>();
-  guard->kind = MirStmtKind::If;
-  guard->loc = loc;
-  guard->condition = makeBinaryExpr(
-      loc, "&&", makeBinaryExpr(loc, "&&", std::move(nonnegative),
-                                 std::move(safeModulus)),
-      std::move(safeMultiplicand));
-  guard->thenStmt = std::move(fastReturn);
+                     std::move(modulusMinusOne))));
+
+  MirStmtPtr guard = std::move(fastReturn);
+  for (auto check = checks.rbegin(); check != checks.rend(); ++check) {
+    auto nested = std::make_unique<MirStmt>();
+    nested->kind = MirStmtKind::If;
+    nested->loc = loc;
+    nested->condition = std::move(*check);
+    nested->thenStmt = std::move(guard);
+    guard = std::move(nested);
+  }
   guard->metadata["loop_idiom"] = "wide_modular_multiply";
   function.body->statements.insert(function.body->statements.begin(), std::move(guard));
   function.metadata["loop_idiom"] = "modular_multiply_versioned";
