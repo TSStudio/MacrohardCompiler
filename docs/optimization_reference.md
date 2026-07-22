@@ -464,7 +464,27 @@ while (i < count) { value = value / 8; i = i + 1; }
 return value % 8;
 ```
 
-### 3.20 `loop-unroll`
+### 3.20 `pure-call-licm`
+
+**目的：** 外提循环首个必执行语句中的递归或传递纯函数调用，同时完整保留零次循环语义。
+
+**证明：** 模块内闭世界 fixed point 只把“参数与 local 均为标量、只读 const scalar global、
+只写自身 scalar local/参数、且只调用同一纯调用闭包”的函数标记为纯。候选表达式读取的名字
+不能在循环中被写；条件和 store 地址不能含 call；条件 Select 只能作为完整表达式整体外提。
+
+**变换：** 不把调用无条件移到 preheader，而是生成：
+
+```c
+if (loop_condition) {
+  int invariant = pure_call(...);
+  while (loop_condition) { use(invariant); }
+}
+```
+
+因此原循环不执行时不会新增调用；原循环执行时，候选原本就在首条语句中必然求值。CFG LICM
+明确不投机移动 call，调用外提只走这条带守卫的结构化路径。
+
+### 3.21 `loop-unroll`
 
 **目的：** 完全展开小常量次数循环。
 
@@ -481,7 +501,7 @@ return value % 8;
 
 **识别示例：** `for (i=0; i<4; i++) sum += a[i];` 被克隆为四次 load/add，不再保留循环控制。
 
-### 3.21 `memory-cell-promote`
+### 3.22 `memory-cell-promote`
 
 **目的：** 把循环中频繁访问的同一数组单元提升到标量临时变量，近似局部 MemorySSA scalar promotion。
 
@@ -493,7 +513,7 @@ return value % 8;
 
 **识别示例：** 在一次内层迭代中多次读写 `dp[i][j]`，且别名分析证明其他地址不会覆盖它时，转换为 `cell = dp[i][j]`、若干标量更新、`dp[i][j] = cell`。
 
-### 3.22 `vectorize-muladd`
+### 3.23 `vectorize-muladd`
 
 **目的：** 将连续 i32 数组上的乘加循环替换为专用 NEON 操作。
 
@@ -503,7 +523,7 @@ return value % 8;
 
 **识别示例：** `for (i=0; i<n; i++) dst[i] = dst[i] * coefficient + src[i];` 生成每次处理 4 个 i32 元素的 NEON 主循环。
 
-### 3.23 `vectorize-fill`
+### 3.24 `vectorize-fill`
 
 支持两类模式：
 
@@ -514,7 +534,7 @@ return value % 8;
 
 **识别示例：** `a[i]=3; b[i]=7;` 的双数组常量填充，或 `a[i]=i; if (i%16==0) a[i]=0;` 的周期 iota 填充。
 
-### 3.24 `partial-unroll`
+### 3.25 `partial-unroll`
 
 **目的：** 对 A53 上整数除法占主导的循环做 guarded factor-4 展开。
 
@@ -529,7 +549,7 @@ return value % 8;
 
 **识别示例：** `for (i=0; i<n; i++) sum += a[i] / divisor;` 被 guarded 地展开四份，尾部不足四次时逐份检查条件。
 
-### 3.24.1 `collapse-even-runs`（实验性，O1 默认关闭）
+### 3.25.1 `collapse-even-runs`（实验性，O1 默认关闭）
 
 该 pass 在尾递归消除后识别 `value % 2 == 0` 分支中的
 `value = value / 2; count = count + 1; continue`，用 `cttz(value)`、一次算术右移和一次
@@ -541,7 +561,7 @@ O1 preset：在 `h-1-02` 的五轮冷热交替 Apple 配对中，原始 backedge
 可通过 `--mir-pipeline=tail-recursion,collapse-even-runs` 单独研究；只有将来能静态证明较长
 连续偶数段时，才应重新考虑默认启用。
 
-### 3.25 `parallel-mark`
+### 3.26 `parallel-mark`
 
 **状态：O1 默认启用，并由后续 `parallel-outline` 消费分析结果。**
 
@@ -1050,7 +1070,7 @@ Apple 目标用于本机链接和功能验证；最终比赛目标仍是 Cortex-
 
 #### 10.1.1 Structured MacroIR
 
-当前 O1 按 10.4 的七阶段序列执行，共 68 次 MIR pass invocation。以下 pass 会按阶段
+当前 O1 按 10.4 的七阶段序列执行，共 70 次 MIR pass invocation。以下 pass 会按阶段
 重复，其余 pass 只运行一次：
 
 ```text
@@ -1060,6 +1080,7 @@ const-prop              5 次
 cf-simplify             6 次
 dce                     7 次
 licm-lite               3 次
+pure-call-licm          2 次
 loop-canon              4 次
 ```
 
@@ -1154,6 +1175,7 @@ instruction selection
 - `cf-simplify`
 - `dce`
 - `licm-lite`
+- `pure-call-licm`，每轮至多从同一循环提取一个候选，使用有界重复暴露多个不变量
 - `loop-canon`，更准确地说是“重新分析并刷新 metadata”
 - CFG trivial phi elimination、SCCP、代数化简、CSE、forwarding、LICM、strength reduction、DCE
 

@@ -76,6 +76,7 @@ def-use 关系识别两个输入的 `% 2` 取位、`/ 2` 移位、位权翻倍�
 | `loop-canon` | 初始化、条件和 latch update 的归纳变量关系，仅写分析 metadata。 |
 | `loop-guard-clamp` | 单调边界、continue 结构和循环不变性证明。 |
 | `licm-lite` | 循环定义集、纯表达式和无未知内存读取。 |
+| `pure-call-licm` | 闭世界递归纯度 fixed point、循环定义集和首个必执行表达式；生成零次循环 guard，CFG 层禁止投机移动 call。 |
 | `repeat-div-rem-pow2` | 精确循环摘要、2 的幂除数和保留符号语义的专用 lowering。 |
 | `loop-unroll` / `partial-unroll` | trip count、循环体成本、全函数增长预算和控制流限制。 |
 | `memory-cell-promote` | 完整地址等价、range/alias 事实、无 call/冲突访存和 flush 边界。 |

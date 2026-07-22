@@ -103,7 +103,8 @@ bool isPure(const CfgInstruction& instruction) {
 }
 
 bool isHoistable(const CfgInstruction& instruction) {
-  return isPure(instruction) && instruction.opcode != "load" && instruction.opcode != "alloca" &&
+  return isPure(instruction) && instruction.opcode != "call" && instruction.opcode != "load" &&
+         instruction.opcode != "alloca" &&
          instruction.opcode != "sdiv" && instruction.opcode != "srem";
 }
 

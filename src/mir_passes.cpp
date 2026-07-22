@@ -4483,6 +4483,320 @@ bool hoistLoopLocalsInBlock(MirStmt& block) {
   return changed;
 }
 
+void collectFunctionLocalNames(const MirStmt& stmt, std::set<std::string>& names) {
+  if (stmt.kind == MirStmtKind::Local) names.insert(stmt.local.name);
+  if (stmt.thenStmt) collectFunctionLocalNames(*stmt.thenStmt, names);
+  if (stmt.elseStmt) collectFunctionLocalNames(*stmt.elseStmt, names);
+  if (stmt.body) collectFunctionLocalNames(*stmt.body, names);
+  for (const MirStmtPtr& child : stmt.statements) {
+    collectFunctionLocalNames(*child, names);
+  }
+}
+
+bool pureFunctionExpr(const MirExpr& expr, const std::set<std::string>& scalarNames,
+                      const std::set<std::string>& constGlobals,
+                      const std::unordered_map<std::string, bool>& pureFunctions);
+
+bool pureFunctionAddress(const MirAddress& address, const std::set<std::string>& scalarNames,
+                         const std::set<std::string>& constGlobals,
+                         const std::unordered_map<std::string, bool>& pureFunctions) {
+  if (!address.indices.empty() ||
+      (scalarNames.find(address.name) == scalarNames.end() &&
+       constGlobals.find(address.name) == constGlobals.end())) {
+    return false;
+  }
+  for (const MirExprPtr& index : address.indices) {
+    if (!pureFunctionExpr(*index, scalarNames, constGlobals, pureFunctions)) return false;
+  }
+  return true;
+}
+
+bool pureFunctionExpr(const MirExpr& expr, const std::set<std::string>& scalarNames,
+                      const std::set<std::string>& constGlobals,
+                      const std::unordered_map<std::string, bool>& pureFunctions) {
+  if (expr.address &&
+      !pureFunctionAddress(*expr.address, scalarNames, constGlobals, pureFunctions)) {
+    return false;
+  }
+  if (expr.kind == MirExprKind::Call) {
+    auto callee = pureFunctions.find(expr.callee);
+    if (callee == pureFunctions.end() || !callee->second) return false;
+  }
+  for (const MirExprPtr& operand : expr.operands) {
+    if (!pureFunctionExpr(*operand, scalarNames, constGlobals, pureFunctions)) return false;
+  }
+  return true;
+}
+
+bool pureFunctionInit(const MirInit& init, const std::set<std::string>& scalarNames,
+                      const std::set<std::string>& constGlobals,
+                      const std::unordered_map<std::string, bool>& pureFunctions) {
+  if (init.expr &&
+      !pureFunctionExpr(*init.expr, scalarNames, constGlobals, pureFunctions)) {
+    return false;
+  }
+  for (const MirInitPtr& child : init.children) {
+    if (!pureFunctionInit(*child, scalarNames, constGlobals, pureFunctions)) return false;
+  }
+  return true;
+}
+
+bool pureFunctionStmt(const MirStmt& stmt, const std::set<std::string>& scalarNames,
+                      const std::set<std::string>& constGlobals,
+                      const std::unordered_map<std::string, bool>& pureFunctions) {
+  switch (stmt.kind) {
+    case MirStmtKind::Nop:
+    case MirStmtKind::Break:
+    case MirStmtKind::Continue:
+      return true;
+    case MirStmtKind::Local:
+      return stmt.local.type.isScalar() &&
+             (!stmt.local.init || pureFunctionInit(*stmt.local.init, scalarNames, constGlobals,
+                                                   pureFunctions));
+    case MirStmtKind::Store:
+      return stmt.address && stmt.address->indices.empty() &&
+             scalarNames.find(stmt.address->name) != scalarNames.end() && stmt.expr &&
+             pureFunctionExpr(*stmt.expr, scalarNames, constGlobals, pureFunctions);
+    case MirStmtKind::Eval:
+    case MirStmtKind::Return:
+      return !stmt.expr ||
+             pureFunctionExpr(*stmt.expr, scalarNames, constGlobals, pureFunctions);
+    case MirStmtKind::If:
+      return stmt.condition &&
+             pureFunctionExpr(*stmt.condition, scalarNames, constGlobals, pureFunctions) &&
+             (!stmt.thenStmt || pureFunctionStmt(*stmt.thenStmt, scalarNames, constGlobals,
+                                                 pureFunctions)) &&
+             (!stmt.elseStmt || pureFunctionStmt(*stmt.elseStmt, scalarNames, constGlobals,
+                                                 pureFunctions));
+    case MirStmtKind::While:
+      return stmt.condition && stmt.body &&
+             pureFunctionExpr(*stmt.condition, scalarNames, constGlobals, pureFunctions) &&
+             pureFunctionStmt(*stmt.body, scalarNames, constGlobals, pureFunctions);
+    case MirStmtKind::Block:
+      for (const MirStmtPtr& child : stmt.statements) {
+        if (!pureFunctionStmt(*child, scalarNames, constGlobals, pureFunctions)) return false;
+      }
+      return true;
+    case MirStmtKind::VectorMulAdd:
+    case MirStmtKind::VectorFill:
+    case MirStmtKind::VectorAxpy:
+    case MirStmtKind::VectorDivAdd:
+    case MirStmtKind::ParallelFor:
+      return false;
+  }
+  return false;
+}
+
+std::unordered_map<std::string, bool> analyzePureScalarFunctions(const MirModule& module) {
+  std::set<std::string> constGlobals;
+  for (const MirDecl& global : module.globals) {
+    if (global.isConst && global.type.isScalar()) constGlobals.insert(global.name);
+  }
+
+  std::unordered_map<std::string, bool> pureFunctions;
+  for (const MirFunction& function : module.functions) {
+    bool scalarParameters = true;
+    for (const ParameterInfo& parameter : function.params) {
+      scalarParameters &= parameter.type.isScalar();
+    }
+    pureFunctions[function.name] = scalarParameters && function.body != nullptr;
+  }
+
+  bool changed = true;
+  while (changed) {
+    changed = false;
+    for (const MirFunction& function : module.functions) {
+      if (!pureFunctions[function.name]) continue;
+      std::set<std::string> scalarNames;
+      for (const ParameterInfo& parameter : function.params) scalarNames.insert(parameter.name);
+      collectFunctionLocalNames(*function.body, scalarNames);
+      if (!pureFunctionStmt(*function.body, scalarNames, constGlobals, pureFunctions)) {
+        pureFunctions[function.name] = false;
+        changed = true;
+      }
+    }
+  }
+  return pureFunctions;
+}
+
+bool expressionCallsOnlyPureFunctions(
+    const MirExpr& expr, const std::unordered_map<std::string, bool>& pureFunctions,
+    bool& containsCall) {
+  if (expr.kind == MirExprKind::Call) {
+    auto callee = pureFunctions.find(expr.callee);
+    if (callee == pureFunctions.end() || !callee->second) return false;
+    containsCall = true;
+  }
+  if (expr.address) {
+    for (const MirExprPtr& index : expr.address->indices) {
+      if (!expressionCallsOnlyPureFunctions(*index, pureFunctions, containsCall)) return false;
+    }
+  }
+  for (const MirExprPtr& operand : expr.operands) {
+    if (!expressionCallsOnlyPureFunctions(*operand, pureFunctions, containsCall)) return false;
+  }
+  return true;
+}
+
+bool invariantPureCallExpression(
+    const MirExpr& expr, const std::set<std::string>& loopWrites,
+    const std::unordered_map<std::string, bool>& pureFunctions) {
+  if (!expr.type.isScalar()) return false;
+  bool containsCall = false;
+  if (!expressionCallsOnlyPureFunctions(expr, pureFunctions, containsCall) || !containsCall) {
+    return false;
+  }
+  std::set<std::string> reads;
+  collectExprReads(expr, reads);
+  for (const std::string& read : reads) {
+    if (loopWrites.find(read) != loopWrites.end()) return false;
+  }
+  return true;
+}
+
+bool extractInvariantPureCall(
+    MirExprPtr& expr, const std::set<std::string>& loopWrites,
+    const std::unordered_map<std::string, bool>& pureFunctions, const std::string& tempName,
+    MirExprPtr& extracted) {
+  if (invariantPureCallExpression(*expr, loopWrites, pureFunctions)) {
+    SourceLocation loc = expr->loc;
+    Type type = expr->type;
+    extracted = std::move(expr);
+    expr = makeScalarLoad(loc, tempName, type);
+    return true;
+  }
+
+  // A Select branch is conditional. It may only move as part of the complete Select.
+  if (expr->kind == MirExprKind::Select) return false;
+  bool earlierOperandHasCall = false;
+  for (MirExprPtr& operand : expr->operands) {
+    if (!earlierOperandHasCall &&
+        extractInvariantPureCall(operand, loopWrites, pureFunctions, tempName, extracted)) {
+      return true;
+    }
+    earlierOperandHasCall |= exprHasCall(*operand);
+  }
+  return false;
+}
+
+MirExprPtr* firstGuaranteedExpression(MirStmt& body) {
+  if (body.kind != MirStmtKind::Block || body.statements.empty()) return nullptr;
+  MirStmt& first = *body.statements.front();
+  if (first.kind == MirStmtKind::Local && first.local.init && first.local.init->expr) {
+    return &first.local.init->expr;
+  }
+  if (first.kind == MirStmtKind::Store && first.expr && first.address) {
+    for (const MirExprPtr& index : first.address->indices) {
+      if (exprHasCall(*index)) return nullptr;
+    }
+    return &first.expr;
+  }
+  if (first.kind == MirStmtKind::Eval && first.expr) return &first.expr;
+  return nullptr;
+}
+
+bool guardPureCallsInBlock(MirStmt& block,
+                           const std::unordered_map<std::string, bool>& pureFunctions,
+                           std::set<std::string>& usedNames, std::size_t& nextId);
+
+bool guardPureCallsInStmt(MirStmt& stmt,
+                          const std::unordered_map<std::string, bool>& pureFunctions,
+                          std::set<std::string>& usedNames, std::size_t& nextId) {
+  bool changed = false;
+  if (stmt.kind == MirStmtKind::Block) {
+    changed |= guardPureCallsInBlock(stmt, pureFunctions, usedNames, nextId);
+  }
+  if (stmt.thenStmt) {
+    changed |= guardPureCallsInStmt(*stmt.thenStmt, pureFunctions, usedNames, nextId);
+  }
+  if (stmt.elseStmt) {
+    changed |= guardPureCallsInStmt(*stmt.elseStmt, pureFunctions, usedNames, nextId);
+  }
+  if (stmt.body) changed |= guardPureCallsInStmt(*stmt.body, pureFunctions, usedNames, nextId);
+  return changed;
+}
+
+bool guardPureCallsInBlock(MirStmt& block,
+                           const std::unordered_map<std::string, bool>& pureFunctions,
+                           std::set<std::string>& usedNames, std::size_t& nextId) {
+  bool changed = false;
+  for (MirStmtPtr& stmt : block.statements) {
+    if (stmt->kind != MirStmtKind::While || !stmt->condition || !stmt->body ||
+        exprHasCall(*stmt->condition)) {
+      changed |= guardPureCallsInStmt(*stmt, pureFunctions, usedNames, nextId);
+      continue;
+    }
+
+    MirExprPtr* expression = firstGuaranteedExpression(*stmt->body);
+    if (!expression) {
+      changed |= guardPureCallsInStmt(*stmt, pureFunctions, usedNames, nextId);
+      continue;
+    }
+    std::set<std::string> reads;
+    std::set<std::string> writes;
+    collectStmtReadsWrites(*stmt->body, reads, writes);
+    std::string tempName;
+    do {
+      tempName = "__mc_pure_call_licm_" + std::to_string(nextId++);
+    } while (usedNames.find(tempName) != usedNames.end());
+
+    MirExprPtr extracted;
+    if (!extractInvariantPureCall(*expression, writes, pureFunctions, tempName, extracted)) {
+      changed |= guardPureCallsInStmt(*stmt, pureFunctions, usedNames, nextId);
+      continue;
+    }
+    usedNames.insert(tempName);
+
+    auto local = std::make_unique<MirStmt>();
+    local->kind = MirStmtKind::Local;
+    local->loc = extracted->loc;
+    local->local.loc = extracted->loc;
+    local->local.name = tempName;
+    local->local.type = extracted->type;
+    local->local.init = std::make_unique<MirInit>();
+    local->local.init->kind = MirInitKind::Expr;
+    local->local.init->loc = extracted->loc;
+    local->local.init->expr = std::move(extracted);
+    local->metadata["pure_call_licm"] = "guarded";
+
+    auto guardedBody = std::make_unique<MirStmt>();
+    guardedBody->kind = MirStmtKind::Block;
+    guardedBody->loc = stmt->loc;
+    guardedBody->statements.push_back(std::move(local));
+    guardedBody->statements.push_back(std::move(stmt));
+
+    auto guard = std::make_unique<MirStmt>();
+    guard->kind = MirStmtKind::If;
+    guard->loc = guardedBody->loc;
+    guard->condition = cloneMirExpr(*guardedBody->statements.back()->condition);
+    guard->thenStmt = std::move(guardedBody);
+    guard->metadata["pure_call_licm"] = "zero_trip_guard";
+    stmt = std::move(guard);
+    changed = true;
+  }
+  return changed;
+}
+
+class PureCallLicmPass final : public MirPass {
+ public:
+  std::string name() const override { return "pure-call-licm"; }
+
+  bool run(MirModule& module) override {
+    const std::unordered_map<std::string, bool> pureFunctions =
+        analyzePureScalarFunctions(module);
+    bool changed = false;
+    for (MirFunction& function : module.functions) {
+      if (!function.body) continue;
+      std::set<std::string> usedNames;
+      for (const ParameterInfo& parameter : function.params) usedNames.insert(parameter.name);
+      collectFunctionLocalNames(*function.body, usedNames);
+      std::size_t nextId = 0;
+      changed |= guardPureCallsInBlock(*function.body, pureFunctions, usedNames, nextId);
+    }
+    return changed;
+  }
+};
+
 class LicmLitePass final : public MirPass {
  public:
   std::string name() const override { return "licm-lite"; }
@@ -7008,7 +7322,8 @@ std::vector<std::string> passRegistry() {
           "wrap-affine",
           "const-fold",             "algebraic-simplify",   "const-prop",
           "cf-simplify",            "dce",                  "copy-store-back",
-          "loop-canon",             "loop-guard-clamp",     "licm-lite",
+          "loop-canon",             "loop-guard-clamp",     "pure-call-licm",
+          "licm-lite",
           "repeat-div-rem-pow2",    "loop-unroll",          "memory-cell-promote",
           "vectorize-muladd",       "vectorize-axpy",       "vectorize-divadd",
           "vectorize-fill",         "partial-unroll",
@@ -7039,9 +7354,9 @@ std::vector<std::string> optimizedPassSchedule() {
 
   // Hoist invariants before any transform that duplicates loop bodies. Multiple LICM rounds
   // handle chains where one invariant local depends on another newly hoisted local.
-  schedule.insert(schedule.end(), {"licm-lite", "licm-lite", "licm-lite", "const-prop",
-                                   "const-fold", "algebraic-simplify", "cf-simplify", "dce",
-                                   "loop-canon"});
+  schedule.insert(schedule.end(), {"pure-call-licm", "pure-call-licm", "licm-lite",
+                                   "licm-lite", "licm-lite", "const-prop", "const-fold",
+                                   "algebraic-simplify", "cf-simplify", "dce", "loop-canon"});
 
   schedule.insert(schedule.end(), {"repeat-div-rem-pow2", "loop-unroll", "const-prop",
                                    "const-fold", "algebraic-simplify", "cf-simplify", "dce",
@@ -7123,6 +7438,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   }
   if (name == "licm-lite") {
     return std::make_unique<LicmLitePass>();
+  }
+  if (name == "pure-call-licm") {
+    return std::make_unique<PureCallLicmPass>();
   }
   if (name == "memory-cell-promote") {
     return std::make_unique<MemoryCellPromotionPass>();
