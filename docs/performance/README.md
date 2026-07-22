@@ -72,6 +72,11 @@ Files:
 - `local/round_23_i64_constant_remainder.csv`: paired, cooled Apple measurements for generic
   constant-global propagation plus signed i64 constant remainder lowering. FFT improves by
   1.09x/1.09x/1.36x locally; the A53 output removes all static 64-bit `sdiv` in the FFT kernel.
+- `local/round_24_affine_memory_forwarding.csv`: cooled, interleaved Apple measurements for
+  affine GEP store-to-load forwarding. It removes three loads from each four-point unrolled SL
+  hot-loop body without adding stores or spills; median timing improves on all three variants.
+- `local/round_24_affine_memory_forwarding.md`: assembly and timing interpretation, including
+  the anomalously fast baseline `sl3` sample that makes minimum-only analysis misleading.
 - `local/round_07_vs_round_06.csv`: raw per-case wall-clock comparison against round 06.
 - `local/round_07_summary.md`: interpretation of the raw 0.9614x result and the conflicting
   interleaved program-internal measurements.

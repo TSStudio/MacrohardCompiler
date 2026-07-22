@@ -9,6 +9,7 @@
 #include <iomanip>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -738,20 +739,145 @@ bool pointersMayAlias(const CfgValue& lhs, const CfgValue& rhs, const PointerRoo
   return !(lhsGlobal && rhsGlobal);
 }
 
+struct AffineI32 {
+  std::uint32_t constant = 0;
+  std::map<std::string, std::uint32_t> terms;
+};
+
+AffineI32 affineAtom(const std::string& name) {
+  AffineI32 result;
+  result.terms[name] = 1;
+  return result;
+}
+
+void addAffineTerm(AffineI32& expression, const std::string& name,
+                   std::uint32_t coefficient) {
+  coefficient += expression.terms[name];
+  if (coefficient == 0)
+    expression.terms.erase(name);
+  else
+    expression.terms[name] = coefficient;
+}
+
+AffineI32 addAffine(AffineI32 lhs, const AffineI32& rhs, std::uint32_t scale = 1) {
+  lhs.constant += rhs.constant * scale;
+  for (const auto& [name, coefficient] : rhs.terms) {
+    addAffineTerm(lhs, name, coefficient * scale);
+  }
+  return lhs;
+}
+
+AffineI32 scaleAffine(AffineI32 expression, std::uint32_t scale) {
+  expression.constant *= scale;
+  for (auto& [name, coefficient] : expression.terms) coefficient *= scale;
+  for (auto term = expression.terms.begin(); term != expression.terms.end();) {
+    if (term->second == 0)
+      term = expression.terms.erase(term);
+    else
+      ++term;
+  }
+  return expression;
+}
+
+std::string affineKey(const AffineI32& expression) {
+  std::ostringstream out;
+  out << expression.constant;
+  for (const auto& [name, coefficient] : expression.terms) {
+    out << ';' << name.size() << ':' << name << ':' << coefficient;
+  }
+  return out.str();
+}
+
+struct PointerExpression {
+  std::string root;
+  AffineI32 byteOffset;
+};
+
+std::string pointerExpressionKey(const PointerExpression& expression) {
+  return std::to_string(expression.root.size()) + ":" + expression.root + "|" +
+         affineKey(expression.byteOffset);
+}
+
+std::optional<std::uint32_t> gepStride(const CfgInstruction& instruction) {
+  std::int64_t stride = cfgTypeSize(instruction.objectType);
+  if (!instruction.flag) {
+    if (instruction.objectType.dims.empty() || instruction.objectType.dims.front() <= 0) {
+      return std::nullopt;
+    }
+    stride /= instruction.objectType.dims.front();
+  }
+  if (stride < 0 || static_cast<std::uint64_t>(stride) >
+                        std::numeric_limits<std::uint32_t>::max()) {
+    return std::nullopt;
+  }
+  return static_cast<std::uint32_t>(stride);
+}
+
 bool runLocalMemoryForwarding(CfgFunction& function) {
   bool changed = false;
   PointerRoots roots = computePointerRoots(function);
   std::unordered_map<std::string, CfgValue> replacements;
   for (auto& block : function.blocks) {
     std::unordered_map<std::string, std::pair<CfgValue, CfgValue>> available;
+    std::unordered_map<std::string, AffineI32> affineValues;
+    std::unordered_map<std::string, PointerExpression> pointerExpressions;
+    auto affineValue = [&](const CfgValue& value) {
+      if (isConstant(value)) {
+        AffineI32 result;
+        result.constant = static_cast<std::uint32_t>(intConstant(value));
+        return result;
+      }
+      auto found = affineValues.find(value.name);
+      return found == affineValues.end() ? affineAtom(value.name) : found->second;
+    };
+    auto pointerExpression = [&](const CfgValue& pointer) {
+      auto found = pointerExpressions.find(pointer.name);
+      if (found != pointerExpressions.end()) return found->second;
+      return PointerExpression{pointer.name, {}};
+    };
+    auto pointerKey = [&](const CfgValue& pointer) {
+      return pointerExpressionKey(pointerExpression(pointer));
+    };
     auto& instructions = block->instructions;
     for (auto instruction = instructions.begin(); instruction != instructions.end();) {
       for (CfgValue& operand : instruction->operands) {
         auto replacement = replacements.find(operand.name);
         if (replacement != replacements.end()) operand = replacement->second;
       }
+      if (instruction->resultValue.type == "i32" && instruction->operands.size() == 2) {
+        if (instruction->opcode == "add") {
+          affineValues[instruction->resultValue.name] =
+              addAffine(affineValue(instruction->operands[0]),
+                        affineValue(instruction->operands[1]));
+        } else if (instruction->opcode == "sub") {
+          affineValues[instruction->resultValue.name] =
+              addAffine(affineValue(instruction->operands[0]),
+                        affineValue(instruction->operands[1]),
+                        std::numeric_limits<std::uint32_t>::max());
+        } else if (instruction->opcode == "mul") {
+          if (isConstant(instruction->operands[0])) {
+            affineValues[instruction->resultValue.name] =
+                scaleAffine(affineValue(instruction->operands[1]),
+                            static_cast<std::uint32_t>(intConstant(instruction->operands[0])));
+          } else if (isConstant(instruction->operands[1])) {
+            affineValues[instruction->resultValue.name] =
+                scaleAffine(affineValue(instruction->operands[0]),
+                            static_cast<std::uint32_t>(intConstant(instruction->operands[1])));
+          }
+        }
+      }
+      if (instruction->opcode == "getelementptr" && instruction->resultValue.type == "ptr" &&
+          instruction->operands.size() == 2) {
+        std::optional<std::uint32_t> stride = gepStride(*instruction);
+        if (stride) {
+          PointerExpression expression = pointerExpression(instruction->operands[0]);
+          expression.byteOffset = addAffine(
+              std::move(expression.byteOffset), affineValue(instruction->operands[1]), *stride);
+          pointerExpressions[instruction->resultValue.name] = std::move(expression);
+        }
+      }
       if (instruction->opcode == "load" && instruction->operands.size() == 1) {
-        const std::string& pointer = instruction->operands[0].name;
+        const std::string pointer = pointerKey(instruction->operands[0]);
         auto found = available.find(pointer);
         if (found != available.end() &&
             found->second.second.type == instruction->resultValue.type) {
@@ -764,7 +890,8 @@ bool runLocalMemoryForwarding(CfgFunction& function) {
       } else if (instruction->opcode == "store" && instruction->operands.size() == 2) {
         const CfgValue stored = instruction->operands[0];
         const CfgValue pointer = instruction->operands[1];
-        auto found = available.find(pointer.name);
+        const std::string key = pointerKey(pointer);
+        auto found = available.find(key);
         if (found != available.end() && sameValue(found->second.second, stored)) {
           instruction = instructions.erase(instruction);
           changed = true;
@@ -776,7 +903,7 @@ bool runLocalMemoryForwarding(CfgFunction& function) {
           else
             ++value;
         }
-        available[pointer.name] = {pointer, stored};
+        available[key] = {pointer, stored};
       } else if ((instruction->opcode == "call" && !instruction->pureCall) ||
                  instructionClobbersMemory(*instruction)) {
         available.clear();

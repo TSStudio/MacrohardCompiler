@@ -675,9 +675,14 @@ Unknown -> Constant -> Overdefined
 - store 更新该地址的当前值；
 - 可能别名的 store、call、memset 和向量写使相关事实失效。
 
-别名判断以 pointer root 为基础；无法证明独立时按可能别名处理。
+别名判断以 pointer root 为基础；无法证明独立时按可能别名处理。块内地址键会将
+`getelementptr` 归一成“根指针 + i32 仿射字节偏移”。加、减以及常数乘法按 i32
+环算术规范化，因此可以严格证明 `(i + 1) - 1` 与 `i` 相同，但不会利用范围、输入
+分布或潜在未定义行为猜测地址相等。
 
-**识别示例：** `store 7, p; x = load p` 让 `x` 直接取 `7`；中间若有可能写 `p` 的 call，则仍执行 load。
+**识别示例：** `store 7, p; x = load p` 让 `x` 直接取 `7`；展开后的
+`store a[i], v; x = load a[(i+1)-1]` 也让 `x` 复用 `v`。中间若有可能写 `p`
+的 call 或别名 store，则仍执行 load。
 
 ### 4.11 单前驱跨块 CSE/load forwarding
 
