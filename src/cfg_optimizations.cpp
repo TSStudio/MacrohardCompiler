@@ -1054,13 +1054,96 @@ bool runtimeCallPreservesScalarGlobals(const std::string& name) {
   return runtime.find(name) != runtime.end();
 }
 
-bool functionHasScalarGlobalClobber(const CfgFunction& function) {
-  for (const auto& block : function.blocks) {
-    for (const CfgInstruction& instruction : block->instructions) {
-      if (instruction.opcode == "call" &&
-          !runtimeCallPreservesScalarGlobals(instruction.symbol)) {
-        return true;
+using GlobalAccessSummary =
+    std::unordered_map<std::string, std::unordered_set<std::string>>;
+
+GlobalAccessSummary computeGlobalAccessSummary(const CfgModule& module) {
+  GlobalAccessSummary accesses;
+  std::unordered_set<std::string> definedFunctions;
+  std::vector<std::string> scalarGlobals;
+  for (const CfgFunction& function : module.functions) {
+    definedFunctions.insert(function.name);
+    accesses[function.name];
+  }
+  for (const CfgGlobal& global : module.globals) {
+    if (!global.type.isArray() && !global.type.isVoid()) {
+      scalarGlobals.push_back("@" + global.name);
+    }
+  }
+
+  auto collectDirectAccesses = [&](const CfgFunction& function,
+                                   const CfgInstruction& instruction) {
+    for (std::size_t index = 0; index < instruction.operands.size(); ++index) {
+      const std::string& operand = instruction.operands[index].name;
+      if (std::find(scalarGlobals.begin(), scalarGlobals.end(), operand) ==
+          scalarGlobals.end()) {
+        continue;
       }
+      accesses[function.name].insert(operand);
+    }
+  };
+  for (const CfgFunction& function : module.functions) {
+    for (const CfgInstruction& instruction : function.entryPrologue) {
+      collectDirectAccesses(function, instruction);
+    }
+    for (const auto& block : function.blocks) {
+      for (const CfgInstruction& instruction : block->instructions) {
+        collectDirectAccesses(function, instruction);
+      }
+    }
+  }
+
+  bool changed = true;
+  while (changed) {
+    changed = false;
+    for (const CfgFunction& function : module.functions) {
+      auto propagateCall = [&](const CfgInstruction& instruction) {
+        if (instruction.opcode != "call" ||
+            runtimeCallPreservesScalarGlobals(instruction.symbol)) {
+          return;
+        }
+        if (definedFunctions.find(instruction.symbol) == definedFunctions.end()) {
+          for (const std::string& symbol : scalarGlobals) {
+            changed |= accesses[function.name].insert(symbol).second;
+          }
+          return;
+        }
+        for (const std::string& symbol : accesses[instruction.symbol]) {
+          changed |= accesses[function.name].insert(symbol).second;
+        }
+      };
+      for (const CfgInstruction& instruction : function.entryPrologue) {
+        propagateCall(instruction);
+      }
+      for (const auto& block : function.blocks) {
+        for (const CfgInstruction& instruction : block->instructions) {
+          propagateCall(instruction);
+        }
+      }
+    }
+  }
+  return accesses;
+}
+
+bool callsMayAccessGlobal(const CfgFunction& function, const std::string& symbol,
+                          const GlobalAccessSummary& accesses) {
+  auto callAccesses = [&](const CfgInstruction& instruction) {
+    if (instruction.opcode != "call" ||
+        runtimeCallPreservesScalarGlobals(instruction.symbol)) {
+      return false;
+    }
+    auto callee = accesses.find(instruction.symbol);
+    return callee == accesses.end() ||
+           callee->second.find(symbol) != callee->second.end();
+  };
+  if (std::any_of(function.entryPrologue.begin(), function.entryPrologue.end(),
+                  callAccesses)) {
+    return true;
+  }
+  for (const auto& block : function.blocks) {
+    if (std::any_of(block->instructions.begin(), block->instructions.end(),
+                    callAccesses)) {
+      return true;
     }
   }
   return false;
@@ -1093,8 +1176,8 @@ bool directScalarGlobalUsesOnly(const CfgFunction& function, const std::string& 
 }
 
 bool promoteDirectGlobal(CfgFunction& function, const std::string& symbol,
-                         const std::string& valueType) {
-  if (functionHasScalarGlobalClobber(function)) return false;
+                         const std::string& valueType, bool callsMayAccess) {
+  if (callsMayAccess) return false;
   std::size_t loadCount = 0;
   std::size_t storeCount = 0;
   std::unordered_set<std::size_t> definitionBlocks;
@@ -1211,6 +1294,7 @@ bool functionReferencesGlobal(const CfgFunction& function, const std::string& sy
 
 bool runGlobalScalarLocalization(CfgModule& module) {
   bool changed = false;
+  const GlobalAccessSummary accesses = computeGlobalAccessSummary(module);
   std::unordered_set<std::string> parallelWorkers;
   for (const CfgParallelRegion& region : module.parallelRegions) {
     parallelWorkers.insert(region.worker);
@@ -1228,7 +1312,8 @@ bool runGlobalScalarLocalization(CfgModule& module) {
     if (usedByParallelWorker && users.size() > 1) continue;
     std::string type = global.type.scalar == ScalarKind::Float ? "float" : "i32";
     for (CfgFunction* function : users) {
-      changed |= promoteDirectGlobal(*function, symbol, type);
+      changed |= promoteDirectGlobal(*function, symbol, type,
+                                     callsMayAccessGlobal(*function, symbol, accesses));
     }
   }
   return changed;
@@ -2015,6 +2100,24 @@ bool isConstantArgumentInlineCandidate(const CfgFunction& function,
   return instructionCount <= 360;
 }
 
+bool isTinyClosedRegion(const CfgFunction& function, std::size_t instructionCount) {
+  if (!function.entryPrologue.empty() || function.blocks.size() > 12 ||
+      instructionCount > 48) {
+    return false;
+  }
+  for (const auto& block : function.blocks) {
+    for (const CfgInstruction& instruction : block->instructions) {
+      if (instruction.opcode == "call" || instruction.opcode == "alloca" ||
+          instruction.opcode == "parallel_for" ||
+          instruction.opcode == "repeat_div_rem_pow2" ||
+          instruction.opcode.rfind("vector_", 0) == 0) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 bool callGraphReaches(
     const std::string& start, const std::string& target,
     const std::unordered_map<std::string, std::unordered_set<std::string>>& calls) {
@@ -2036,13 +2139,15 @@ bool runHotConstantArgumentInlining(CfgModule& module) {
   struct Candidate {
     const CfgFunction* function = nullptr;
     std::size_t cost = 0;
+    bool tinyClosedRegion = false;
   };
   std::unordered_map<std::string, Candidate> candidates;
   std::unordered_map<std::string, std::unordered_set<std::string>> calls;
   for (const CfgFunction& function : module.functions) {
     std::size_t cost = 0;
     if (function.name != "main" && isConstantArgumentInlineCandidate(function, cost)) {
-      candidates[function.name] = {&function, cost};
+      candidates[function.name] = {&function, cost,
+                                   isTinyClosedRegion(function, cost)};
     }
     for (const auto& block : function.blocks) {
       for (const CfgInstruction& instruction : block->instructions) {
@@ -2062,13 +2167,15 @@ bool runHotConstantArgumentInlining(CfgModule& module) {
         if (!blockExecutesInCycle(caller, blockId)) continue;
         for (std::size_t index = 0; index < caller.blocks[blockId]->instructions.size(); ++index) {
           const CfgInstruction& instruction = caller.blocks[blockId]->instructions[index];
-          if (instruction.opcode != "call" || instruction.symbol == caller.name ||
-              !std::any_of(instruction.operands.begin(), instruction.operands.end(),
-                           [](const CfgValue& operand) { return isConstant(operand); })) {
+          if (instruction.opcode != "call" || instruction.symbol == caller.name) {
             continue;
           }
           auto candidate = candidates.find(instruction.symbol);
-          if (candidate == candidates.end() ||
+          if (candidate == candidates.end()) continue;
+          const bool hasConstantArgument =
+              std::any_of(instruction.operands.begin(), instruction.operands.end(),
+                          [](const CfgValue& operand) { return isConstant(operand); });
+          if ((!hasConstantArgument && !candidate->second.tinyClosedRegion) ||
               callGraphReaches(instruction.symbol, caller.name, calls) ||
               inlinedInstructions + candidate->second.cost > 900 || inlinedSites >= 4) {
             continue;

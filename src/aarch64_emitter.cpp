@@ -1477,9 +1477,27 @@ class FunctionEmitter {
             instruction.operands.at(1).integer != 0) {
           std::int32_t divisor =
               static_cast<std::int32_t>(instruction.operands.at(1).integer);
-          emitSignedConstantQuotient(lhs, divisor);
-          emitLoadInteger("w15", static_cast<std::uint32_t>(divisor), false);
-          out_ << "  msub " << destination << ", w14, w15, " << lhs << '\n';
+          const std::uint64_t absolute =
+              divisor < 0 ? static_cast<std::uint64_t>(-static_cast<std::int64_t>(divisor))
+                          : static_cast<std::uint64_t>(divisor);
+          if (absolute == 1) {
+            out_ << "  mov " << destination << ", wzr\n";
+          } else if ((absolute & (absolute - 1U)) == 0) {
+            const std::uint32_t mask = static_cast<std::uint32_t>(absolute - 1U);
+            out_ << "  cmp " << lhs << ", #0\n";
+            if (absolute == 2) {
+              out_ << "  and " << destination << ", " << lhs << ", #1\n";
+            } else {
+              out_ << "  cneg " << destination << ", " << lhs << ", lt\n";
+              out_ << "  and " << destination << ", " << destination << ", #" << mask
+                   << '\n';
+            }
+            out_ << "  cneg " << destination << ", " << destination << ", lt\n";
+          } else {
+            emitSignedConstantQuotient(lhs, divisor);
+            emitLoadInteger("w15", static_cast<std::uint32_t>(divisor), false);
+            out_ << "  msub " << destination << ", w14, w15, " << lhs << '\n';
+          }
         } else {
           std::string rhs = readOperand(instruction.operands.at(1), 1);
           out_ << "  sdiv w15, " << lhs << ", " << rhs << '\n';

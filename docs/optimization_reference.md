@@ -561,6 +561,9 @@ CFG 优化在 `-O1` 下运行。Pass 不是独立 CLI 开关。模块先运行 h
 `inline -> bounded SCCP cleanup -> inline -> global localization`，第二轮消费第一轮暴露的
 常量 select、dispatch 和新常量调用实参。
 
+同一路径也接受无子调用、无指针参数且不超过 48 条 CFG 指令的封闭小区域。它允许小型
+有状态 helper 在热循环内联，但仍受调用图、每 caller 总增长量和站点数限制。
+
 **识别示例：** 热循环反复调用 `consume(3)`，而 `consume(width)` 内按 width 选择不同
 状态更新路径时，内联后 SCCP 只保留 `width == 3` 的路径；动态 width 调用不走此路径。
 
@@ -578,14 +581,17 @@ CFG 优化在 `-O1` 下运行。Pass 不是独立 CLI 开关。模块先运行 h
 
 ### 4.3 全局标量局部化
 
-对直接访问某个全局标量、且调用不会破坏该值的函数：
+对直接访问某个全局标量、且调用不会访问该值的函数：
 
 - entry load 一次；
 - 通过 dominance frontier 插入 phi；
 - 将 load/store 改成 SSA 定义；
 - 在必要出口或调用边界写回。
 
-它减少 call-free 大函数中反复访问全局变量的内存流量。存在未知指针别名、外部 clobber 或不受支持的直接访问时拒绝。
+它减少大函数中反复访问全局变量的内存流量。模块为每个函数和每个 scalar global 计算
+跨过程 mod/ref 固定点摘要；任意可达 callee 读取或写入目标 global 时都拒绝局部化。
+仅检查 callee 不写是不充分的，因为 callee 可能需要观察 caller 在调用前完成的 store。
+未知外部调用、指针别名或不受支持的直接访问同样导致拒绝。
 
 **识别示例：** call-free 函数在循环中多次执行 `global_count++` 时，把它变为入口 load、循环内 SSA 更新、出口 store。
 
@@ -935,7 +941,10 @@ emitter 优先使用 AArch64 指令可编码的立即数和 scaled/unscaled offs
 - 2 的幂使用带符号修正的 shift；
 - 其他常数使用 signed magic multiplier、`smull`/高半结果、修正和算术右移。
 
-`x % constant` 先求优化后的 quotient，再用 `msub` 计算 `x-q*d`。运行期除数仍使用 `sdiv`，余数使用 `sdiv+msub`。
+`x % constant` 通常先求优化后的 quotient，再用 `msub` 计算 `x-q*d`。二次幂常量使用
+绝对值、低位 mask 和条件恢复符号；`%2` 进一步缩短为 `cmp + and + cneg`。该序列对
+负被除数和 `INT_MIN` 仍保持向零截断余数语义。运行期除数仍使用 `sdiv`，余数使用
+`sdiv+msub`。
 
 这不是“模意义逆元”替代整数除法；magic-number 变换精确保留有符号截零除法语义。
 

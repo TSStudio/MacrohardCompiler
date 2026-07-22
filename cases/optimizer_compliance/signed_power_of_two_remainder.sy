@@ -1,0 +1,29 @@
+int rem2(int value) {
+  return value % 2;
+}
+
+int rem4(int value) {
+  return value % 4;
+}
+
+int rem_neg2(int value) {
+  return value % -2;
+}
+
+int rem_large_pow2(int value) {
+  return value % 1073741824;
+}
+
+int main() {
+  putint(rem2(getint()));
+  putch(10);
+  putint(rem4(getint()));
+  putch(10);
+  putint(rem_neg2(getint()));
+  putch(10);
+  putint(rem_large_pow2(getint()));
+  putch(10);
+  putint(rem_large_pow2(getint()));
+  putch(10);
+  return 0;
+}
