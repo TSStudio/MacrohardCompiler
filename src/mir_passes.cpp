@@ -3576,6 +3576,182 @@ class RepeatReductionPass final : public MirPass {
   }
 };
 
+bool matchPositiveModularStep(const MirStmt& stmt, std::string& accumulator,
+                              std::int64_t& increment, std::int64_t& modulus) {
+  if (stmt.kind != MirStmtKind::Store || !stmt.address ||
+      !stmt.address->indices.empty() || !stmt.expr ||
+      stmt.expr->kind != MirExprKind::Binary || stmt.expr->op != "%" ||
+      stmt.expr->operands.size() != 2 ||
+      !isScalarConst(*stmt.expr->operands[1])) {
+    return false;
+  }
+  modulus = intValue(*stmt.expr->operands[1]);
+  const MirExpr& sum = *stmt.expr->operands[0];
+  if (sum.kind != MirExprKind::Binary || sum.op != "+" || sum.operands.size() != 2) {
+    return false;
+  }
+  accumulator = stmt.address->name;
+  const std::string* lhs = scalarLoadName(sum.operands[0].get());
+  const std::string* rhs = scalarLoadName(sum.operands[1].get());
+  if (lhs && *lhs == accumulator && isScalarConst(*sum.operands[1])) {
+    increment = intValue(*sum.operands[1]);
+  } else if (rhs && *rhs == accumulator && isScalarConst(*sum.operands[0])) {
+    increment = intValue(*sum.operands[0]);
+  } else {
+    return false;
+  }
+  return increment > 0 && modulus > 0 && increment < modulus &&
+         modulus <= std::numeric_limits<std::int32_t>::max() / 2;
+}
+
+bool matchSplitPositiveModularStep(const MirStmt& addition, const MirStmt& reduction,
+                                   std::string& accumulator, std::int64_t& increment,
+                                   std::int64_t& modulus) {
+  if (addition.kind != MirStmtKind::Store || !addition.address ||
+      !addition.address->indices.empty() || !addition.expr ||
+      addition.expr->kind != MirExprKind::Binary || addition.expr->op != "+" ||
+      addition.expr->operands.size() != 2 || reduction.kind != MirStmtKind::Store ||
+      !reduction.address || !reduction.address->indices.empty() ||
+      reduction.address->name != addition.address->name || !reduction.expr ||
+      reduction.expr->kind != MirExprKind::Binary || reduction.expr->op != "%" ||
+      reduction.expr->operands.size() != 2 ||
+      !isLoadOf(reduction.expr->operands[0].get(), addition.address->name) ||
+      !isScalarConst(*reduction.expr->operands[1])) {
+    return false;
+  }
+  accumulator = addition.address->name;
+  const std::string* lhs = scalarLoadName(addition.expr->operands[0].get());
+  const std::string* rhs = scalarLoadName(addition.expr->operands[1].get());
+  if (lhs && *lhs == accumulator && isScalarConst(*addition.expr->operands[1])) {
+    increment = intValue(*addition.expr->operands[1]);
+  } else if (rhs && *rhs == accumulator && isScalarConst(*addition.expr->operands[0])) {
+    increment = intValue(*addition.expr->operands[0]);
+  } else {
+    return false;
+  }
+  modulus = intValue(*reduction.expr->operands[1]);
+  return increment > 0 && modulus > 0 && increment < modulus &&
+         modulus <= std::numeric_limits<std::int32_t>::max() / 2;
+}
+
+bool tryFoldRepeatedModularAdd(MirStmtPtr& loop, const MirStmt* previous) {
+  if (!loop || loop->kind != MirStmtKind::While || !loop->condition ||
+      loop->condition->kind != MirExprKind::Binary || loop->condition->op != "<" ||
+      loop->condition->operands.size() != 2 || !loop->body ||
+      loop->body->kind != MirStmtKind::Block ||
+      (loop->body->statements.size() != 2 && loop->body->statements.size() != 3)) {
+    return false;
+  }
+  const std::string* induction = scalarLoadName(loop->condition->operands[0].get());
+  const MirExpr& count = *loop->condition->operands[1];
+  if (!induction || exprHasSideEffects(count)) return false;
+  bool zeroInitialized = false;
+  if (previous && previous->kind == MirStmtKind::Local &&
+      previous->local.name == *induction && previous->local.init &&
+      previous->local.init->expr) {
+    zeroInitialized = isZero(*previous->local.init->expr);
+  } else if (previous && previous->kind == MirStmtKind::Store && previous->address &&
+             previous->address->indices.empty() &&
+             previous->address->name == *induction && previous->expr) {
+    zeroInitialized = isZero(*previous->expr);
+  }
+  const std::size_t updateIndex = loop->body->statements.size() - 1;
+  if (!zeroInitialized || !matchScalarStore(loop->body->statements[updateIndex].get(),
+                                            *induction, "+", *induction, 1)) {
+    return false;
+  }
+
+  std::string accumulator;
+  std::int64_t increment = 0;
+  std::int64_t modulus = 0;
+  const bool matchedStep =
+      updateIndex == 1
+          ? matchPositiveModularStep(*loop->body->statements[0], accumulator, increment,
+                                     modulus)
+          : matchSplitPositiveModularStep(*loop->body->statements[0],
+                                          *loop->body->statements[1], accumulator,
+                                          increment, modulus);
+  if (!matchedStep || exprReadsName(&count, accumulator) ||
+      exprReadsName(&count, *induction)) {
+    return false;
+  }
+
+  SourceLocation loc = loop->loc;
+  MirStmtPtr original = cloneMirStmt(*loop);
+  auto product = std::make_unique<MirExpr>();
+  product->kind = MirExprKind::WideMulMod;
+  product->loc = loc;
+  product->type = Type::intType();
+  product->operands.push_back(cloneMirExpr(count));
+  product->operands.push_back(makeIntConst(loc, increment));
+  product->operands.push_back(makeIntConst(loc, modulus));
+  MirExprPtr currentMod = makeBinaryExpr(
+      loc, "%", makeScalarLoad(loc, accumulator, Type::intType()),
+      makeIntConst(loc, modulus));
+  MirExprPtr combined = makeBinaryExpr(loc, "+", std::move(currentMod),
+                                       std::move(product));
+  MirExprPtr result = makeBinaryExpr(loc, "%", std::move(combined),
+                                     makeIntConst(loc, modulus));
+
+  auto fast = std::make_unique<MirStmt>();
+  fast->kind = MirStmtKind::Block;
+  fast->loc = loc;
+  fast->statements.push_back(makeScalarStore(loc, accumulator, Type::intType(),
+                                             std::move(result)));
+  fast->statements.push_back(makeScalarStore(loc, *induction, Type::intType(),
+                                             cloneMirExpr(count)));
+
+  MirExprPtr positiveCount =
+      makeBinaryExpr(loc, ">", cloneMirExpr(count), makeIntConst(loc, 0));
+  MirExprPtr noFirstStepOverflow = makeBinaryExpr(
+      loc, "<=", makeScalarLoad(loc, accumulator, Type::intType()),
+      makeIntConst(loc, std::numeric_limits<std::int32_t>::max() - increment));
+  auto version = std::make_unique<MirStmt>();
+  version->kind = MirStmtKind::If;
+  version->loc = loc;
+  version->condition = makeBinaryExpr(loc, "&&", std::move(positiveCount),
+                                      std::move(noFirstStepOverflow));
+  version->thenStmt = std::move(fast);
+  version->elseStmt = std::move(original);
+  version->metadata["repeat_modular_add"] = "guarded_i64_summary";
+  loop = std::move(version);
+  return true;
+}
+
+bool foldRepeatedModularAddsInBlock(MirStmt& block) {
+  bool changed = false;
+  for (std::size_t index = 0; index < block.statements.size(); ++index) {
+    MirStmtPtr& stmt = block.statements[index];
+    MirStmt* previous = index == 0 ? nullptr : block.statements[index - 1].get();
+    changed |= tryFoldRepeatedModularAdd(stmt, previous);
+    if (stmt->kind == MirStmtKind::Block) changed |= foldRepeatedModularAddsInBlock(*stmt);
+    if (stmt->thenStmt && stmt->thenStmt->kind == MirStmtKind::Block) {
+      changed |= foldRepeatedModularAddsInBlock(*stmt->thenStmt);
+    }
+    if (stmt->elseStmt && stmt->elseStmt->kind == MirStmtKind::Block) {
+      changed |= foldRepeatedModularAddsInBlock(*stmt->elseStmt);
+    }
+    if (stmt->body && stmt->body->kind == MirStmtKind::Block) {
+      changed |= foldRepeatedModularAddsInBlock(*stmt->body);
+    }
+  }
+  return changed;
+}
+
+class RepeatModularAddPass final : public MirPass {
+ public:
+  std::string name() const override { return "repeat-modular-add"; }
+  bool run(MirModule& module) override {
+    bool changed = false;
+    for (MirFunction& function : module.functions) {
+      if (function.body && function.body->kind == MirStmtKind::Block) {
+        changed |= foldRepeatedModularAddsInBlock(*function.body);
+      }
+    }
+    return changed;
+  }
+};
+
 bool matchLoopCondition(const MirExpr* expr, const std::string& iv, std::string& op,
                         std::string& bound) {
   if (expr == nullptr || expr->kind != MirExprKind::Binary || expr->operands.size() != 2) {
@@ -5094,6 +5270,43 @@ bool stmtContainsIntegerDivision(const MirStmt& stmt) {
   return false;
 }
 
+bool exprContainsRuntimeIntegerDivision(const MirExpr* expr) {
+  if (!expr) return false;
+  if (expr->kind == MirExprKind::Binary && expr->op == "/" &&
+      expr->type.scalar == ScalarKind::Int && expr->operands.size() == 2 &&
+      !isScalarConst(*expr->operands[1])) {
+    return true;
+  }
+  if (expr->address) {
+    for (const MirExprPtr& index : expr->address->indices) {
+      if (exprContainsRuntimeIntegerDivision(index.get())) return true;
+    }
+  }
+  for (const MirExprPtr& operand : expr->operands) {
+    if (exprContainsRuntimeIntegerDivision(operand.get())) return true;
+  }
+  return false;
+}
+
+bool stmtContainsRuntimeIntegerDivision(const MirStmt& stmt) {
+  if (exprContainsRuntimeIntegerDivision(stmt.expr.get()) ||
+      exprContainsRuntimeIntegerDivision(stmt.secondaryExpr.get()) ||
+      exprContainsRuntimeIntegerDivision(stmt.condition.get())) {
+    return true;
+  }
+  if (stmt.local.init && stmt.local.init->expr &&
+      exprContainsRuntimeIntegerDivision(stmt.local.init->expr.get())) {
+    return true;
+  }
+  if (stmt.thenStmt && stmtContainsRuntimeIntegerDivision(*stmt.thenStmt)) return true;
+  if (stmt.elseStmt && stmtContainsRuntimeIntegerDivision(*stmt.elseStmt)) return true;
+  if (stmt.body && stmtContainsRuntimeIntegerDivision(*stmt.body)) return true;
+  for (const MirStmtPtr& child : stmt.statements) {
+    if (stmtContainsRuntimeIntegerDivision(*child)) return true;
+  }
+  return false;
+}
+
 bool stmtContainsLoop(const MirStmt& stmt) {
   if (stmt.kind == MirStmtKind::While) return true;
   if (stmt.thenStmt && stmtContainsLoop(*stmt.thenStmt)) return true;
@@ -5103,6 +5316,57 @@ bool stmtContainsLoop(const MirStmt& stmt) {
     if (stmtContainsLoop(*child)) return true;
   }
   return false;
+}
+
+bool tryMainTailUnrollDivisionLoop(MirStmt& stmt) {
+  if (stmtContainsLoop(*stmt.body) || !stmtContainsIntegerDivision(*stmt.body) ||
+      stmt.metadata["bound_op"] != "<" || stmt.metadata["step"] != "1" ||
+      !stmt.condition || stmt.condition->kind != MirExprKind::Binary ||
+      stmt.condition->op != "<" || stmt.condition->operands.size() != 2) {
+    return false;
+  }
+  const std::string induction = stmt.metadata["induction"];
+  if (!isLoadOf(stmt.condition->operands[0].get(), induction)) return false;
+  std::int64_t lower = 0;
+  if (!parseExactInt(stmt.metadata["lower"], lower) || lower < 0) return false;
+
+  auto mainLoop = std::make_unique<MirStmt>(std::move(stmt));
+  MirStmtPtr tailLoop = cloneMirStmt(*mainLoop);
+  MirStmtPtr first = std::move(mainLoop->body);
+  MirStmtPtr second = cloneMirStmt(*first);
+  MirStmtPtr third = cloneMirStmt(*first);
+  MirStmtPtr fourth = cloneMirStmt(*first);
+  first->metadata["partial_unroll_iteration"] = "0";
+  second->metadata["partial_unroll_iteration"] = "1";
+  third->metadata["partial_unroll_iteration"] = "2";
+  fourth->metadata["partial_unroll_iteration"] = "3";
+  mainLoop->body = std::make_unique<MirStmt>();
+  mainLoop->body->kind = MirStmtKind::Block;
+  mainLoop->body->loc = mainLoop->loc;
+  mainLoop->body->statements.push_back(std::move(first));
+  mainLoop->body->statements.push_back(std::move(second));
+  mainLoop->body->statements.push_back(std::move(third));
+  mainLoop->body->statements.push_back(std::move(fourth));
+
+  MirExprPtr originalCondition = cloneMirExpr(*mainLoop->condition);
+  MirExprPtr remaining = makeBinaryExpr(
+      mainLoop->loc, "-", cloneMirExpr(*mainLoop->condition->operands[1]),
+      makeScalarLoad(mainLoop->loc, induction, Type::intType()));
+  MirExprPtr fourAvailable = makeBinaryExpr(
+      mainLoop->loc, ">=", std::move(remaining), makeIntConst(mainLoop->loc, 4));
+  mainLoop->condition = makeBinaryExpr(mainLoop->loc, "&&", std::move(originalCondition),
+                                       std::move(fourAvailable));
+  mainLoop->metadata["partial_unroll"] = "4-division-main";
+  tailLoop->metadata["partial_unroll"] = "4-division-tail";
+
+  MirStmt replacement;
+  replacement.kind = MirStmtKind::Block;
+  replacement.loc = mainLoop->loc;
+  replacement.metadata["partial_unroll"] = "4-division-main-tail";
+  replacement.statements.push_back(std::move(mainLoop));
+  replacement.statements.push_back(std::move(tailLoop));
+  stmt = std::move(replacement);
+  return true;
 }
 
 MirStmtPtr makePartialUnrollGuard(const MirStmt& loop) {
@@ -5125,8 +5389,10 @@ MirStmtPtr makePartialUnrollGuard(const MirStmt& loop) {
   return guard;
 }
 
-bool tryPartialUnrollDivisionLoop(MirStmt& stmt) {
-  if (stmtContainsLoop(*stmt.body) || !stmtContainsIntegerDivision(*stmt.body)) return false;
+bool tryGuardedPartialUnrollDivisionLoop(MirStmt& stmt) {
+  if (stmtContainsLoop(*stmt.body) || !stmtContainsIntegerDivision(*stmt.body)) {
+    return false;
+  }
   MirStmtPtr first = std::move(stmt.body);
   MirStmtPtr second = cloneMirStmt(*first);
   MirStmtPtr third = cloneMirStmt(*first);
@@ -5162,7 +5428,10 @@ bool partiallyUnrollStmt(MirStmt& stmt) {
       exprHasSideEffects(*stmt.condition)) {
     return changed;
   }
-  return tryPartialUnrollDivisionLoop(stmt) || changed;
+  if (stmtContainsRuntimeIntegerDivision(*stmt.body)) {
+    return tryMainTailUnrollDivisionLoop(stmt) || changed;
+  }
+  return tryGuardedPartialUnrollDivisionLoop(stmt) || changed;
 }
 
 class PartialUnrollPass final : public MirPass {
@@ -5497,9 +5766,113 @@ bool affineInductionIndex(const MirExpr& expr, const std::string& induction,
   return coefficient >= -1 && coefficient <= 1;
 }
 
+std::string parallelAliasPair(std::string lhs, std::string rhs) {
+  if (rhs < lhs) std::swap(lhs, rhs);
+  return lhs + "\n" + rhs;
+}
+
+bool matchRowMajorIndex(const MirExpr& expr, const std::string& outer,
+                        const std::string& inner, const std::string& stride) {
+  if (expr.kind != MirExprKind::Binary || expr.op != "+" ||
+      expr.operands.size() != 2) {
+    return false;
+  }
+  auto matchesProduct = [&](const MirExpr& product) {
+    if (product.kind != MirExprKind::Binary || product.op != "*" ||
+        product.operands.size() != 2) {
+      return false;
+    }
+    const std::string* lhs = scalarLoadName(product.operands[0].get());
+    const std::string* rhs = scalarLoadName(product.operands[1].get());
+    return (lhs && *lhs == outer && exprSummary(*product.operands[1]) == stride) ||
+           (rhs && *rhs == outer && exprSummary(*product.operands[0]) == stride);
+  };
+  const std::string* lhs = scalarLoadName(expr.operands[0].get());
+  const std::string* rhs = scalarLoadName(expr.operands[1].get());
+  return (matchesProduct(*expr.operands[0]) && rhs && *rhs == inner) ||
+         (matchesProduct(*expr.operands[1]) && lhs && *lhs == inner);
+}
+
+bool exprContainsAddress(const MirExpr* expr, const MirAddress* target);
+
+bool addressContainsAddress(const MirAddress* address, const MirAddress* target) {
+  if (!address) return false;
+  if (address == target) return true;
+  return std::any_of(address->indices.begin(), address->indices.end(),
+                     [&](const MirExprPtr& index) {
+                       return exprContainsAddress(index.get(), target);
+                     });
+}
+
+bool exprContainsAddress(const MirExpr* expr, const MirAddress* target) {
+  if (!expr) return false;
+  if (addressContainsAddress(expr->address.get(), target)) return true;
+  return std::any_of(expr->operands.begin(), expr->operands.end(),
+                     [&](const MirExprPtr& operand) {
+                       return exprContainsAddress(operand.get(), target);
+                     });
+}
+
+bool initContainsAddress(const MirInit* init, const MirAddress* target) {
+  if (!init) return false;
+  if (exprContainsAddress(init->expr.get(), target)) return true;
+  return std::any_of(init->children.begin(), init->children.end(),
+                     [&](const MirInitPtr& child) {
+                       return initContainsAddress(child.get(), target);
+                     });
+}
+
+bool stmtContainsAddress(const MirStmt& stmt, const MirAddress* target) {
+  if (addressContainsAddress(stmt.address.get(), target) ||
+      addressContainsAddress(stmt.sourceAddress.get(), target) ||
+      addressContainsAddress(stmt.coefficientAddress.get(), target) ||
+      initContainsAddress(stmt.local.init.get(), target) ||
+      exprContainsAddress(stmt.expr.get(), target) ||
+      exprContainsAddress(stmt.secondaryExpr.get(), target) ||
+      exprContainsAddress(stmt.condition.get(), target)) {
+    return true;
+  }
+  for (const MirExprPtr& operand : stmt.operands) {
+    if (exprContainsAddress(operand.get(), target)) return true;
+  }
+  if (stmt.thenStmt && stmtContainsAddress(*stmt.thenStmt, target)) return true;
+  if (stmt.elseStmt && stmtContainsAddress(*stmt.elseStmt, target)) return true;
+  if (stmt.body && stmtContainsAddress(*stmt.body, target)) return true;
+  return std::any_of(stmt.statements.begin(), stmt.statements.end(),
+                     [&](const MirStmtPtr& child) {
+                       return stmtContainsAddress(*child, target);
+                     });
+}
+
+bool addressUsesRowMajorPartition(const MirAddress& address, const std::string& outer,
+                                  const MirStmt& stmt) {
+  if (stmt.kind == MirStmtKind::While && stmt.metadata.find("canonical") != stmt.metadata.end() &&
+      stmt.metadata.at("canonical") == "true" && stmt.metadata.at("lower") == "0" &&
+      stmt.metadata.at("step") == "1" && stmt.metadata.at("bound_op") == "<" &&
+      address.indices.size() == 1 && stmt.condition &&
+      stmt.condition->kind == MirExprKind::Binary &&
+      stmt.condition->operands.size() == 2) {
+    const std::string inner = stmt.metadata.at("induction");
+    const std::string stride = exprSummary(*stmt.condition->operands[1]);
+    if (!inner.empty() && stmt.body && stmtContainsAddress(*stmt.body, &address) &&
+        matchRowMajorIndex(*address.indices[0], outer, inner, stride)) {
+      return true;
+    }
+  }
+  if (stmt.thenStmt && addressUsesRowMajorPartition(address, outer, *stmt.thenStmt)) return true;
+  if (stmt.elseStmt && addressUsesRowMajorPartition(address, outer, *stmt.elseStmt)) return true;
+  if (stmt.body && addressUsesRowMajorPartition(address, outer, *stmt.body)) return true;
+  for (const MirStmtPtr& child : stmt.statements) {
+    if (addressUsesRowMajorPartition(address, outer, *child)) return true;
+  }
+  return false;
+}
+
 bool parallelMemoryIsPartitioned(const std::vector<ParallelAccess>& accesses,
                                  const std::string& induction,
-                                 const std::set<std::string>& parameterArrays) {
+                                 const std::set<std::string>& parameterArrays,
+                                 const std::set<std::string>& distinctParameterPairs,
+                                 const MirStmt* loopBody) {
   std::set<std::string> writtenBases;
   for (const ParallelAccess& access : accesses) {
     if (access.write && access.address) writtenBases.insert(access.address->name);
@@ -5508,7 +5881,9 @@ bool parallelMemoryIsPartitioned(const std::vector<ParallelAccess>& accesses,
     if (parameterArrays.find(written) == parameterArrays.end()) continue;
     for (const ParallelAccess& access : accesses) {
       if (access.address && access.address->name != written &&
-          parameterArrays.find(access.address->name) != parameterArrays.end()) {
+          parameterArrays.find(access.address->name) != parameterArrays.end() &&
+          distinctParameterPairs.find(parallelAliasPair(written, access.address->name)) ==
+              distinctParameterPairs.end()) {
         return false;
       }
     }
@@ -5545,6 +5920,14 @@ bool parallelMemoryIsPartitioned(const std::vector<ParallelAccess>& accesses,
         break;
       }
     }
+    if (!foundPartition && loopBody &&
+        addressUsesRowMajorPartition(*write.address, induction, *loopBody)) {
+      foundPartition = std::all_of(
+          accesses.begin(), accesses.end(), [&](const ParallelAccess& other) {
+            return !other.address || other.address->name != write.address->name ||
+                   addressUsesRowMajorPartition(*other.address, induction, *loopBody);
+          });
+    }
     if (!foundPartition) return false;
   }
   return true;
@@ -5559,7 +5942,8 @@ std::string joinParallelNames(const std::set<std::string>& names) {
   return result;
 }
 
-bool markParallelStmt(MirStmt& stmt, const std::set<std::string>& parameterArrays) {
+bool markParallelStmt(MirStmt& stmt, const std::set<std::string>& parameterArrays,
+                      const std::set<std::string>& distinctParameterPairs) {
   bool changed = false;
   if (stmt.kind == MirStmtKind::While) {
     auto canonicalAttr = stmt.metadata.find("canonical");
@@ -5592,7 +5976,8 @@ bool markParallelStmt(MirStmt& stmt, const std::set<std::string>& parameterArray
     scalarSafe = scalarSafe && collectParallelStmtAccesses(*stmt.body, accesses);
     bool ok = scalarSafe && !stmtHasCall(*stmt.body) &&
               !stmtHasEscapingLoopControl(*stmt.body) &&
-              parallelMemoryIsPartitioned(accesses, induction, parameterArrays);
+              parallelMemoryIsPartitioned(accesses, induction, parameterArrays,
+                                          distinctParameterPairs, stmt.body.get());
     stmt.metadata["parallel_candidate"] = ok ? "true" : "false";
     stmt.metadata["parallel_private"] = joinParallelNames(privateScalars);
     stmt.metadata["parallel_reductions"] = joinParallelNames(reductions);
@@ -5610,7 +5995,8 @@ bool markParallelStmt(MirStmt& stmt, const std::set<std::string>& parameterArray
       stmt.metadata["parallel_reason"] = "loop_carried_scalar";
     else if (stmtHasCall(*stmt.body) || stmtHasEscapingLoopControl(*stmt.body))
       stmt.metadata["parallel_reason"] = "side_effect_or_control";
-    else if (!parallelMemoryIsPartitioned(accesses, induction, parameterArrays))
+    else if (!parallelMemoryIsPartitioned(accesses, induction, parameterArrays,
+                                          distinctParameterPairs, stmt.body.get()))
       stmt.metadata["parallel_reason"] = "memory_dependence";
     else if (!reductions.empty())
       stmt.metadata["parallel_reason"] =
@@ -5622,18 +6008,135 @@ bool markParallelStmt(MirStmt& stmt, const std::set<std::string>& parameterArray
     changed = true;
   }
   if (stmt.thenStmt) {
-    changed |= markParallelStmt(*stmt.thenStmt, parameterArrays);
+    changed |= markParallelStmt(*stmt.thenStmt, parameterArrays, distinctParameterPairs);
   }
   if (stmt.elseStmt) {
-    changed |= markParallelStmt(*stmt.elseStmt, parameterArrays);
+    changed |= markParallelStmt(*stmt.elseStmt, parameterArrays, distinctParameterPairs);
   }
   if (stmt.body) {
-    changed |= markParallelStmt(*stmt.body, parameterArrays);
+    changed |= markParallelStmt(*stmt.body, parameterArrays, distinctParameterPairs);
   }
   for (auto& child : stmt.statements) {
-    changed |= markParallelStmt(*child, parameterArrays);
+    changed |= markParallelStmt(*child, parameterArrays, distinctParameterPairs);
   }
   return changed;
+}
+
+void collectLocalArrayObjects(const MirStmt& stmt, std::set<std::string>& objects) {
+  if (stmt.kind == MirStmtKind::Local && stmt.local.type.isArray()) {
+    objects.insert(stmt.local.name);
+  }
+  if (stmt.thenStmt) collectLocalArrayObjects(*stmt.thenStmt, objects);
+  if (stmt.elseStmt) collectLocalArrayObjects(*stmt.elseStmt, objects);
+  if (stmt.body) collectLocalArrayObjects(*stmt.body, objects);
+  for (const MirStmtPtr& child : stmt.statements) {
+    collectLocalArrayObjects(*child, objects);
+  }
+}
+
+void collectCallExpressions(const MirExpr* expr, std::vector<const MirExpr*>& calls) {
+  if (!expr) return;
+  if (expr->kind == MirExprKind::Call) calls.push_back(expr);
+  if (expr->address) {
+    for (const MirExprPtr& index : expr->address->indices) {
+      collectCallExpressions(index.get(), calls);
+    }
+  }
+  for (const MirExprPtr& operand : expr->operands) {
+    collectCallExpressions(operand.get(), calls);
+  }
+}
+
+void collectCallExpressions(const MirInit& init, std::vector<const MirExpr*>& calls) {
+  collectCallExpressions(init.expr.get(), calls);
+  for (const MirInitPtr& child : init.children) {
+    collectCallExpressions(*child, calls);
+  }
+}
+
+void collectCallExpressions(const MirStmt& stmt, std::vector<const MirExpr*>& calls) {
+  if (stmt.local.init) collectCallExpressions(*stmt.local.init, calls);
+  collectCallExpressions(stmt.expr.get(), calls);
+  collectCallExpressions(stmt.secondaryExpr.get(), calls);
+  collectCallExpressions(stmt.condition.get(), calls);
+  for (const MirExprPtr& operand : stmt.operands) {
+    collectCallExpressions(operand.get(), calls);
+  }
+  if (stmt.thenStmt) collectCallExpressions(*stmt.thenStmt, calls);
+  if (stmt.elseStmt) collectCallExpressions(*stmt.elseStmt, calls);
+  if (stmt.body) collectCallExpressions(*stmt.body, calls);
+  for (const MirStmtPtr& child : stmt.statements) {
+    collectCallExpressions(*child, calls);
+  }
+}
+
+std::unordered_map<std::string, std::set<std::string>>
+computeDistinctArrayParameterPairs(const MirModule& module) {
+  struct CallerInfo {
+    std::set<std::string> concreteArrays;
+    std::vector<const MirExpr*> calls;
+  };
+  std::set<std::string> globalArrays;
+  for (const MirDecl& global : module.globals) {
+    if (global.type.isArray()) globalArrays.insert(global.name);
+  }
+  std::vector<CallerInfo> callers(module.functions.size());
+  for (std::size_t index = 0; index < module.functions.size(); ++index) {
+    callers[index].concreteArrays = globalArrays;
+    if (module.functions[index].body) {
+      collectLocalArrayObjects(*module.functions[index].body,
+                               callers[index].concreteArrays);
+      collectCallExpressions(*module.functions[index].body, callers[index].calls);
+    }
+  }
+
+  std::unordered_map<std::string, std::set<std::string>> result;
+  for (const MirFunction& target : module.functions) {
+    std::vector<std::size_t> arrayParameters;
+    for (std::size_t index = 0; index < target.params.size(); ++index) {
+      if (target.params[index].type.isArray()) arrayParameters.push_back(index);
+    }
+    if (arrayParameters.size() < 2) continue;
+    std::set<std::string> candidates;
+    for (std::size_t lhs = 0; lhs < arrayParameters.size(); ++lhs) {
+      for (std::size_t rhs = lhs + 1; rhs < arrayParameters.size(); ++rhs) {
+        candidates.insert(parallelAliasPair(target.params[arrayParameters[lhs]].name,
+                                            target.params[arrayParameters[rhs]].name));
+      }
+    }
+    bool sawCall = false;
+    for (const CallerInfo& caller : callers) {
+      for (const MirExpr* call : caller.calls) {
+        if (call->callee != target.name || call->operands.size() != target.params.size()) {
+          continue;
+        }
+        sawCall = true;
+        for (std::size_t lhs = 0; lhs < arrayParameters.size(); ++lhs) {
+          for (std::size_t rhs = lhs + 1; rhs < arrayParameters.size(); ++rhs) {
+            const std::size_t lhsIndex = arrayParameters[lhs];
+            const std::size_t rhsIndex = arrayParameters[rhs];
+            const MirExpr& lhsExpr = *call->operands[lhsIndex];
+            const MirExpr& rhsExpr = *call->operands[rhsIndex];
+            const bool directObjects =
+                lhsExpr.kind == MirExprKind::Address && lhsExpr.address &&
+                lhsExpr.address->indices.empty() && rhsExpr.kind == MirExprKind::Address &&
+                rhsExpr.address && rhsExpr.address->indices.empty() &&
+                lhsExpr.address->name != rhsExpr.address->name &&
+                caller.concreteArrays.find(lhsExpr.address->name) !=
+                    caller.concreteArrays.end() &&
+                caller.concreteArrays.find(rhsExpr.address->name) !=
+                    caller.concreteArrays.end();
+            if (!directObjects) {
+              candidates.erase(parallelAliasPair(target.params[lhsIndex].name,
+                                                 target.params[rhsIndex].name));
+            }
+          }
+        }
+      }
+    }
+    if (sawCall) result[target.name] = std::move(candidates);
+  }
+  return result;
 }
 
 class ParallelMarkPass final : public MirPass {
@@ -5642,13 +6145,17 @@ class ParallelMarkPass final : public MirPass {
 
   bool run(MirModule& module) override {
     bool changed = false;
+    const auto distinctPairs = computeDistinctArrayParameterPairs(module);
     for (MirFunction& fn : module.functions) {
       if (fn.body) {
         std::set<std::string> parameterArrays;
         for (const ParameterInfo& parameter : fn.params) {
           if (parameter.type.isArray()) parameterArrays.insert(parameter.name);
         }
-        changed |= markParallelStmt(*fn.body, parameterArrays);
+        auto pairs = distinctPairs.find(fn.name);
+        static const std::set<std::string> none;
+        changed |= markParallelStmt(*fn.body, parameterArrays,
+                                    pairs == distinctPairs.end() ? none : pairs->second);
       }
     }
     return changed;
@@ -6323,7 +6830,8 @@ class ParallelRowInterchangePass final : public MirPass {
 };
 
 std::vector<std::string> passRegistry() {
-  return {"memoize-pure-recursion", "repeat-reduction",    "bitwise-loop-idiom",
+  return {"memoize-pure-recursion", "repeat-reduction",    "repeat-modular-add",
+          "bitwise-loop-idiom",
           "modular-multiply-idiom", "inline-tail-recursive", "recursive-base-inline",
           "nonzero-prop",           "tail-recursion",       "inline-simple",
           "wrap-affine",
@@ -6344,7 +6852,8 @@ void appendScalarCleanup(std::vector<std::string>& schedule) {
 
 std::vector<std::string> optimizedPassSchedule() {
   std::vector<std::string> schedule = {
-      "memoize-pure-recursion", "repeat-reduction",     "bitwise-loop-idiom",
+      "memoize-pure-recursion", "repeat-reduction",     "repeat-modular-add",
+      "bitwise-loop-idiom",
       "modular-multiply-idiom", "inline-tail-recursive", "recursive-base-inline",
       "nonzero-prop",           "tail-recursion",       "inline-simple",
       "wrap-affine"};
@@ -6379,6 +6888,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   }
   if (name == "repeat-reduction") {
     return std::make_unique<RepeatReductionPass>();
+  }
+  if (name == "repeat-modular-add") {
+    return std::make_unique<RepeatModularAddPass>();
   }
   if (name == "modular-multiply-idiom") {
     return std::make_unique<ModularMultiplyIdiomPass>();

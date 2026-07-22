@@ -183,10 +183,24 @@ int solve(int i, int cap) {
 i = 0;
 while (i < n) {
   acc = acc + (a * b + c);  // a、b、c 在循环中不变
-  i = i + 1;
+i = i + 1;
 }
 // => acc += (a * b + c) * n
 ```
+
+### 3.2a `repeat-modular-add`
+
+**目的：** 把 `x = (x + C) % M` 的重复 stepping 循环从 `O(count)` 精确摘要为 `O(1)`。
+
+**识别条件：** 归纳变量从 0 开始、步长 1、严格上界在循环内不变；循环体只包含加正常数、
+对正常数取模和归纳更新。要求 `0 < C < M <= INT32_MAX/2`。
+
+**变换：** 在 `count > 0 && x <= INT32_MAX-C` 的 guard 下计算
+`(x % M + (count*C) % M) % M`，其中乘法在 i64 中完成；guard 不成立时执行原循环。
+首步通过 guard 排除溢出，首轮取模后所有后续 `x+C` 都由模数上界证明不会溢出。
+
+**识别示例：** PRNG stepping、环形计数和模状态机中反复执行常量增量取模的循环；不读取
+函数名、调用实参值或测试输入。
 
 ### 3.3 `bitwise-loop-idiom`
 
@@ -506,7 +520,10 @@ return value % 8;
 
 **限制：** canonical、无嵌套循环、无 call、无 break/continue、body cost 不超过 96，且包含整数除法并只有一次归纳变量更新。
 
-**变换：** 克隆四份 body，在第 2、3、4 份前插入循环条件 guard，保证非 4 倍 trip count 的语义正确。
+**变换：** 运行时除数使用四份 body 的主循环和原始标量尾循环，减少稳态 guard 并扩大
+独立 `sdiv` 调度窗口；短路主条件只在 `iv < upper` 时计算 `upper-iv`，且要求非负初值，
+因此差值不会溢出。常量除数已经使用 magic-number lowering，继续采用第 2、3、4 份前
+逐次 guard 的旧形态，避免额外尾循环建址成本。
 
 **取舍：** 增加约 25% 的相关函数代码体积，换取减少约四分之三的循环回边和更大的调度窗口。当前 factor-4 是在新后端上重新测量后启用的版本。
 
@@ -521,8 +538,13 @@ return value % 8;
 - 无 call、逃逸当前候选循环的 break/continue/return 和自定义向量节点；嵌套循环内部的
   break/continue 不视为逃逸；
 - 除归纳变量和循环局部变量外，不存在 loop-carried scalar 写；
-- 每个数组写都由归纳变量唯一分区；
+- 每个数组写都由归纳变量唯一分区；连续行布局还可证明
+  `base[outer*stride+inner]`、`inner in [0,stride)` 的切片互不相交；
 - 同一数组的其他访问在同一维度使用相同归纳变量，其他维度不依赖归纳变量。
+
+指针形参默认可能 alias。闭世界中所有调用点若都把一对形参绑定到两个不同的全局或局部
+数组对象，则记录该参数对为 distinct；任一调用点来自参数转发、子数组或同一对象时仍按
+may-alias 处理。
 
 整数 `+ / & / | / ^` 环绕 reduction 可以直接分块。形如
 `acc = (acc + contribution) % M` 的 i32 reduction 还可在 `0 < M <= INT32_MAX/2` 时进入
@@ -1136,6 +1158,7 @@ instruction selection
 Phase A: 一次性高层复杂度和递归 idiom
   memoize-pure-recursion
   repeat-reduction
+  repeat-modular-add
   bitwise-loop-idiom
   modular-multiply-idiom
   inline-tail-recursive
@@ -1302,8 +1325,10 @@ Machine CFG simplify / computation sinking / live-range splitting
 ## 12.1 自动并行与连续行交换
 
 `parallel-mark` 对 canonical loop 收集数组读写、affine induction slice、标量 exposed-use、
-private 定义和整数 `+ / & / | / ^ / mod+` reduction。指针形参之间默认可能 alias；只有所有写入都能
-按归纳维度分区且不存在未知 call/control transfer 时才标记候选。
+private 定义和整数 `+ / & / | / ^ / mod+` reduction。指针形参之间默认可能 alias；闭世界
+所有调用点均传入不同的具体数组对象时，才把对应参数对标为 distinct。除普通 affine
+维度外，还证明 `outer*stride+inner` 且 `inner in [0,stride)` 的连续行切片。只有所有写入
+均分区且不存在未知 call/control transfer 时才标记候选。
 
 `parallel-outline` 将候选循环变为独立 worker。运行时采用四路静态分块，主线程执行 tid 0，
 三条 pthread 持久等待 generation；trip count 未达到按循环成本计算的阈值时直接调用完整顺序

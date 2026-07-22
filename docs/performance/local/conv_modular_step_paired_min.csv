@@ -1,0 +1,4 @@
+case,baseline_min_seconds,candidate_min_seconds,speedup
+conv2d-1,0.429648,0.005157,83.3136
+conv2d-2,0.136316,0.001711,79.6704
+conv2d-3,0.059259,0.000536,110.5578

@@ -7,6 +7,12 @@ functional_timeout=${FUNCTIONAL_TIMEOUT:-20}
 performance_timeout=${PERFORMANCE_TIMEOUT:-30}
 functional_jobs=${FUNCTIONAL_JOBS:-4}
 performance_report=${FULL_TEST_REPORT:-"$root_dir/docs/performance/local/latest_full_test.csv"}
+performance_previous_report=${FULL_TEST_PREVIOUS_REPORT:-"${performance_report%.csv}_previous.csv"}
+performance_comparison_report=${FULL_TEST_COMPARISON_REPORT:-"${performance_report%.csv}_vs_previous.csv"}
+
+if [[ -f "$performance_report" ]]; then
+  cp "$performance_report" "$performance_previous_report"
+fi
 
 echo '=== optimizer compliance audit ==='
 "$root_dir/scripts/check_optimizer_compliance.sh"
@@ -31,10 +37,24 @@ TEST_SUITES="performance" COMPILER_OPT_LEVEL=1 \
   "$root_dir/scripts/run_apple_asm_tests.sh"
 performance_status=$?
 
+comparison_status=0
+if [[ $performance_status -eq 0 && -f "$performance_previous_report" ]]; then
+  echo
+  echo '=== O1 performance comparison with previous full test ==='
+  "$root_dir/scripts/compare_performance_csv.sh" "$performance_previous_report" \
+    "$performance_report" "$performance_comparison_report"
+  comparison_status=$?
+fi
+
 echo
 printf 'full-test status: compliance=%d optimizer-O1=%d functional-O0=%d performance-O1=%d\n' \
   "$compliance_status" "$optimizer_status" "$functional_status" "$performance_status"
 echo "performance-report=$performance_report"
+if [[ -f "$performance_previous_report" ]]; then
+  echo "previous-performance-report=$performance_previous_report"
+  echo "performance-comparison-report=$performance_comparison_report"
+fi
 
 [[ $compliance_status -eq 0 && $optimizer_status -eq 0 && \
-   $functional_status -eq 0 && $performance_status -eq 0 ]]
+   $functional_status -eq 0 && $performance_status -eq 0 && \
+   $comparison_status -eq 0 ]]

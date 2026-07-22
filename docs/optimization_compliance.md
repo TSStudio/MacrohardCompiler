@@ -63,6 +63,7 @@ def-use 关系识别两个输入的 `% 2` 取位、`/ 2` 移位、位权翻倍�
 | --- | --- |
 | `memoize-pure-recursion` | 纯度、调用图、状态单调性和统一缓存预算；缓存按调用隔离。 |
 | `repeat-reduction` | 与迭代变量无关的重复块和唯一加法 reduction；拒绝 call、外部写入和控制转移。 |
+| `repeat-modular-add` | 常量正增量/模数的完整 stepping 循环；i64 摘要受首步无溢出 guard 保护，否则执行原循环。 |
 | `bitwise-loop-idiom` | 第 2.1 节的数据流证明和非负 guard。 |
 | `modular-multiply-idiom` | 第 2.2 节的递推证明和溢出 guard。 |
 | `inline-tail-recursive` / `tail-recursion` | 自递归尾位置、参数替换和通用代码增长预算。 |
@@ -80,7 +81,7 @@ def-use 关系识别两个输入的 `% 2` 取位、`/ 2` 移位、位权翻倍�
 | `memory-cell-promote` | 完整地址等价、range/alias 事实、无 call/冲突访存和 flush 边界。 |
 | `wrap-affine` | 仅对无副作用 i32 表达式按模 2^32 收集系数，并且只在运算成本严格下降时重建。 |
 | `vectorize-muladd` / `vectorize-fill` / `vectorize-axpy` / `vectorize-divadd` | 连续地址、归纳步长、完整循环体和运行时 alias/overlap guard；浮点保持原来的逐元素运算顺序，不生成融合乘加。 |
-| `parallel-mark` | 规范循环、affine slice、参数 alias、private scalar、整数环绕 reduction，以及带范围版本化的非负模加 reduction 证明。 |
+| `parallel-mark` | 规范循环、affine/连续行 slice、闭世界调用点参数 alias、private scalar、整数环绕 reduction，以及带范围版本化的非负模加 reduction 证明。 |
 | `parallel-outline` | 仅 outline 已证明的循环；四路静态分块，主线程执行第 0 块，短循环和线程创建失败时顺序执行。模加贡献越界时恢复并行前快照并重跑原循环。 |
 | `parallel-row-interchange` | 仅匹配已 outline 的列独立 worker；验证完整点积归约后使用 worker-private 临时行，保持每个元素的 reduction 次序。 |
 
@@ -130,7 +131,7 @@ scripts/run_full_tests.sh
 静态检查会拒绝优化器源码中的用例路径、输入输出文件后缀、公开 benchmark 标识符和
 未审核的函数字面量比较。定向回归覆盖泛化模乘、泛化低位按位重构、全局状态变化
 前后对同一个四参数纯递归函数的两次外层调用、常量实参有状态区域内联、有符号二次幂
-余数的正负与 `INT_MIN` 边界，以及非负模加
+余数的正负与 `INT_MIN` 边界、重复模加的摘要与溢出 fallback，以及非负模加
 并行的成功路径、贡献越界回退和初值越界回退。标准全量回归仍为 O0
 functional/h_functional、O1 performance。
 
