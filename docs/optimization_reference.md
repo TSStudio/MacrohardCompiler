@@ -1341,10 +1341,11 @@ worker，线程创建失败时主线程补做缺失分块。整数 reduction 每
 原循环。合法 partial 在每次相加后取模，因此四路合并同样不会溢出。
 
 `parallel-row-interchange` 是通用后续变换：当一个已证明列独立的 worker 完整计算
-`out[row][j] = reduction_k(coef[row][k] * src[k][j])` 时，为每个 worker 建立静态容量的私有
-结果行，将 `j-k` 改为 `k-j`，内部连续区间降为 NEON AXPY，最后拷回该 worker 的列块。
-每个 `j` 的 `k` 次序不变，因此 i32 环绕结果与严格浮点逐元素结果均保持；维度未知、表达式不纯、
-控制流或归约形状不完整时不触发。
+`out[row][j] = reduction_k(coef[row][k] * src[k][j])` 时，整数路径按 8 列分块，使用两个
+NEON 累加器跨完整 `k` 循环驻留，并在归约结束后一次写回；4 列和标量路径处理尾部。
+这消除了原先每个 `k` 对 worker-private 结果行的读写。若 coefficient 读取目标对象，或
+coefficient/source 不是连续的规范地址，变换会拒绝。浮点路径仍使用私有结果行和 NEON AXPY，
+不改变每个元素的浮点归约次序。维度未知、表达式不纯、控制流或归约形状不完整时不触发。
 
 ## 12.2 Affine 与除法强度削减
 

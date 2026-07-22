@@ -444,6 +444,15 @@ void appendStmtXml(pugi::xml_node parent, const MirStmt& stmt) {
       }
       pugi::xml_node count = node.append_child("Count");
       if (stmt.expr) appendExprXml(count, *stmt.expr);
+      if (stmt.secondaryExpr) {
+        appendExprXml(node.append_child("ReductionCount"), *stmt.secondaryExpr);
+      }
+      if (!stmt.operands.empty()) {
+        pugi::xml_node operands = node.append_child("Operands");
+        for (const MirExprPtr& operand : stmt.operands) {
+          appendExprXml(operands, *operand);
+        }
+      }
       return;
     }
     case MirStmtKind::VectorFill: {

@@ -6733,6 +6733,38 @@ bool interchangeParallelRowWorker(MirFunction& function,
     return false;
   }
   Type elementType = outputStore.expr->type;
+  const MirAddress* coefficientAddress = loadedVectorAddress(coefficient);
+  if (elementType.scalar == ScalarKind::Int && outputStore.address && coefficientAddress &&
+      continuousVectorAddress(*coefficientAddress, reduction) &&
+      !exprReadsName(coefficient, outputStore.address->name)) {
+    SourceLocation loc = columnLoop.loc;
+    std::unordered_map<std::string, MirExprPtr> substitutions;
+    substitutions[reduction] = makeIntConst(loc, 0);
+    auto dot = std::make_unique<MirStmt>();
+    dot->kind = MirStmtKind::VectorMulAdd;
+    dot->loc = loc;
+    dot->address = cloneMirAddress(*outputStore.address);
+    dot->sourceAddress = substituteAddress(*source, substitutions);
+    dot->coefficientAddress = substituteAddress(*coefficientAddress, substitutions);
+    dot->expr = makeBinaryExpr(
+        loc, "-", cloneMirExpr(*columnLoop.condition->operands[1]),
+        makeScalarLoad(loc, column, Type::intType()));
+    dot->secondaryExpr = cloneMirExpr(*reductionLoop.condition->operands[1]);
+    dot->operands.push_back(
+        makeIntConst(loc, static_cast<std::int64_t>(sourceType->second.dims.back())));
+    dot->metadata["mode"] = "dot-row-i32";
+    dot->metadata["register_block"] = "8";
+    dot->metadata["source_stride_elements"] =
+        std::to_string(sourceType->second.dims.back());
+
+    std::vector<MirStmtPtr> replacement;
+    replacement.push_back(std::move(dot));
+    replacement.push_back(std::move(function.body->statements.back()));
+    function.body->statements = std::move(replacement);
+    function.metadata["parallel_row_interchange"] = "neon_dot_row_8";
+    return true;
+  }
+
   Type rowType = elementType;
   rowType.dims = {sourceType->second.dims.back()};
   const std::string beginName = uniqueMirName(types, "__mc_row_begin");

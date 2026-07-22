@@ -1,0 +1,46 @@
+int source[40][40];
+int coefficient[40][40];
+
+int main() {
+  int n = getint();
+  int i = 0;
+  while (i < n) {
+    int j = 0;
+    while (j < n) {
+      source[i][j] = i * 37 + j * 3 + 1;
+      coefficient[i][j] = (i + j) % 7 - 3;
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+
+  i = 0;
+  while (i < n) {
+    int j = 0;
+    while (j < n) {
+      int k = 0;
+      int sum = 0;
+      while (k < n) {
+        sum = sum + coefficient[i][k] * source[k][j];
+        k = k + 1;
+      }
+      source[i][j] = sum;
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+
+  int checksum = 0;
+  i = 0;
+  while (i < n) {
+    int j = 0;
+    while (j < n) {
+      checksum = checksum + source[i][j] * (i + j + 1);
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+  putint(checksum);
+  putch(10);
+  return 0;
+}

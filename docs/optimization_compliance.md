@@ -83,7 +83,7 @@ def-use 关系识别两个输入的 `% 2` 取位、`/ 2` 移位、位权翻倍�
 | `vectorize-muladd` / `vectorize-fill` / `vectorize-axpy` / `vectorize-divadd` | 连续地址、归纳步长、完整循环体和运行时 alias/overlap guard；浮点保持原来的逐元素运算顺序，不生成融合乘加。 |
 | `parallel-mark` | 规范循环、affine/连续行 slice、闭世界调用点参数 alias、private scalar、整数环绕 reduction，以及带范围版本化的非负模加 reduction 证明。 |
 | `parallel-outline` | 仅 outline 已证明的循环；四路静态分块，主线程执行第 0 块，短循环和线程创建失败时顺序执行。模加贡献越界时恢复并行前快照并重跑原循环。 |
-| `parallel-row-interchange` | 仅匹配已 outline 的列独立 worker；验证完整点积归约后使用 worker-private 临时行，保持每个元素的 reduction 次序。 |
+| `parallel-row-interchange` | 仅匹配已 outline 的列独立 worker和完整点积归约；整数路径要求连续列地址、连续 coefficient、静态行 stride，且 coefficient 不读取目标对象，再使用 8 列 NEON 寄存器块；浮点路径保留逐元素 reduction 次序。 |
 
 部分 loop/vector idiom 会要求循环体只包含若干语义角色。这是为了证明不存在未处理的
 副作用，不是用于识别测试身份。角色按 opcode、def-use、地址和控制流匹配，不按源码

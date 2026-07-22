@@ -1095,6 +1095,105 @@ class FunctionEmitter {
     commitDefinition(instruction.definition, destination);
   }
 
+  void emitVectorDotRow(const MachineInstruction& instruction) {
+    moveRegister("x9", readOperand(instruction.operands.at(0), 0),
+                 MachineValueClass::Gpr64);
+    moveRegister("x10", readOperand(instruction.operands.at(1), 1),
+                 MachineValueClass::Gpr64);
+    moveRegister("x11", readOperand(instruction.operands.at(2), 2),
+                 MachineValueClass::Gpr64);
+    moveRegister("w12", readOperand(instruction.operands.at(3), 3),
+                 MachineValueClass::Gpr32);
+    moveRegister("w13", readOperand(instruction.operands.at(4), 4),
+                 MachineValueClass::Gpr32);
+    moveRegister("w14", readOperand(instruction.operands.at(5), 5),
+                 MachineValueClass::Gpr32);
+    out_ << "  sxtw x14, w14\n";
+    out_ << "  lsl x14, x14, #2\n";
+    out_ << "  mov w17, w13\n";
+
+    std::string block8 = localLabel("dot_row_block8");
+    std::string block8Rows = localLabel("dot_row_block8_rows");
+    std::string block8Store = localLabel("dot_row_block8_store");
+    std::string block4 = localLabel("dot_row_block4");
+    std::string block4Rows = localLabel("dot_row_block4_rows");
+    std::string block4Store = localLabel("dot_row_block4_store");
+    std::string scalar = localLabel("dot_row_scalar");
+    std::string scalarRows = localLabel("dot_row_scalar_rows");
+    std::string scalarStore = localLabel("dot_row_scalar_store");
+    std::string done = localLabel("dot_row_done");
+
+    out_ << "  cmp w13, #8\n";
+    out_ << "  b.lt " << block4 << '\n';
+    out_ << block8 << ":\n";
+    out_ << "  movi v16.4s, #0\n";
+    out_ << "  movi v19.4s, #0\n";
+    out_ << "  mov x15, x10\n";
+    out_ << "  mov x16, x11\n";
+    out_ << "  mov w7, w12\n";
+    out_ << "  cbz w7, " << block8Store << '\n';
+    out_ << block8Rows << ":\n";
+    out_ << "  ldr w6, [x16], #4\n";
+    out_ << "  ldp q17, q20, [x15]\n";
+    out_ << "  dup v18.4s, w6\n";
+    out_ << "  add x15, x15, x14\n";
+    out_ << "  mla v16.4s, v17.4s, v18.4s\n";
+    out_ << "  mla v19.4s, v20.4s, v18.4s\n";
+    out_ << "  subs w7, w7, #1\n";
+    out_ << "  b.ne " << block8Rows << '\n';
+    out_ << block8Store << ":\n";
+    out_ << "  stp q16, q19, [x9], #32\n";
+    out_ << "  add x10, x10, #32\n";
+    out_ << "  sub w13, w13, #8\n";
+    out_ << "  cmp w13, #8\n";
+    out_ << "  b.ge " << block8 << '\n';
+
+    out_ << block4 << ":\n";
+    out_ << "  cmp w13, #4\n";
+    out_ << "  b.lt " << scalar << '\n';
+    out_ << "  movi v16.4s, #0\n";
+    out_ << "  mov x15, x10\n";
+    out_ << "  mov x16, x11\n";
+    out_ << "  mov w7, w12\n";
+    out_ << "  cbz w7, " << block4Store << '\n';
+    out_ << block4Rows << ":\n";
+    out_ << "  ldr w6, [x16], #4\n";
+    out_ << "  ldr q17, [x15]\n";
+    out_ << "  dup v18.4s, w6\n";
+    out_ << "  add x15, x15, x14\n";
+    out_ << "  mla v16.4s, v17.4s, v18.4s\n";
+    out_ << "  subs w7, w7, #1\n";
+    out_ << "  b.ne " << block4Rows << '\n';
+    out_ << block4Store << ":\n";
+    out_ << "  str q16, [x9], #16\n";
+    out_ << "  add x10, x10, #16\n";
+    out_ << "  sub w13, w13, #4\n";
+
+    out_ << scalar << ":\n";
+    out_ << "  cbz w13, " << done << '\n';
+    out_ << "  mov w6, wzr\n";
+    out_ << "  mov x15, x10\n";
+    out_ << "  mov x16, x11\n";
+    out_ << "  mov w7, w12\n";
+    out_ << "  cbz w7, " << scalarStore << '\n';
+    out_ << scalarRows << ":\n";
+    out_ << "  ldr w5, [x16], #4\n";
+    out_ << "  ldr w4, [x15]\n";
+    out_ << "  add x15, x15, x14\n";
+    out_ << "  madd w6, w4, w5, w6\n";
+    out_ << "  subs w7, w7, #1\n";
+    out_ << "  b.ne " << scalarRows << '\n';
+    out_ << scalarStore << ":\n";
+    out_ << "  str w6, [x9], #4\n";
+    out_ << "  add x10, x10, #4\n";
+    out_ << "  subs w13, w13, #1\n";
+    out_ << "  b.ne " << scalar << '\n';
+    out_ << done << ":\n";
+    std::string destination = definitionRegister(instruction.definition);
+    moveRegister(destination, "w17", MachineValueClass::Gpr32);
+    commitDefinition(instruction.definition, destination);
+  }
+
   void emitVectorDivAdd(const MachineInstruction& instruction) {
     moveRegister("x9", readOperand(instruction.operands.at(0), 0),
                  MachineValueClass::Gpr64);
@@ -1298,6 +1397,9 @@ class FunctionEmitter {
       }
       case MachineOpcode::VectorMulAddI32:
         emitVectorMulAdd(instruction);
+        return;
+      case MachineOpcode::VectorDotRowI32:
+        emitVectorDotRow(instruction);
         return;
       case MachineOpcode::VectorFill2I32:
         emitVectorFill(instruction);
