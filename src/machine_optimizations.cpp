@@ -601,8 +601,12 @@ bool sameAllocatedRegister(const MachineFunction& function, int lhs, int rhs) {
 
 void retargetPostAllocationCopyDefinitions(MachineFunction& function) {
   std::vector<std::size_t> useCounts(function.virtualRegisters.size(), 0);
+  std::vector<std::size_t> definitionCounts(function.virtualRegisters.size(), 0);
   for (const MachineBlock& block : function.blocks) {
     for (const MachineInstruction& instruction : block.instructions) {
+      if (instruction.definition >= 0) {
+        ++definitionCounts[static_cast<std::size_t>(instruction.definition)];
+      }
       for (int use : instructionUses(instruction)) {
         ++useCounts[static_cast<std::size_t>(use)];
       }
@@ -618,6 +622,7 @@ void retargetPostAllocationCopyDefinitions(MachineFunction& function) {
       MachineInstruction& producer = instructions[index];
       const MachineInstruction& copy = instructions[index + 1];
       if (!isSinkable(producer) || producer.definition < 0 ||
+          definitionCounts[static_cast<std::size_t>(producer.definition)] != 1 ||
           useCounts[static_cast<std::size_t>(producer.definition)] != 1 ||
           copy.opcode != MachineOpcode::Copy || copy.definition < 0 ||
           copy.operands.size() != 1 ||
@@ -635,6 +640,14 @@ void retargetPostAllocationCopyDefinitions(MachineFunction& function) {
           function.allocation[static_cast<std::size_t>(copy.definition)];
       if (source.spilled || destination.spilled || source.physicalRegister < 0 ||
           destination.physicalRegister < 0) {
+        ++index;
+        continue;
+      }
+      bool destructiveDefinition = false;
+      for (int use : instructionUses(producer)) {
+        destructiveDefinition |= sameAllocatedRegister(function, producer.definition, use);
+      }
+      if (destructiveDefinition) {
         ++index;
         continue;
       }

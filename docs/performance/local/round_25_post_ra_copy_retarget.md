@@ -7,6 +7,10 @@ adjacent copy may write the copy's physical destination directly. Both allocatio
 register-resident and have the same value class. The transformation is local and does not alter
 the allocation, frame, spill count, or instruction order.
 
+The retained implementation also requires a single definition and rejects producers whose
+original physical destination aliases an input register. The latter is a destructive update that
+may carry state on another phi edge even when the producer's virtual result has one explicit use.
+
 For the h-8 inner recurrence, `add x19, x23, x10; mov x23, x19` becomes
 `add x23, x23, x10`, removing one instruction from every `k` iteration.
 
@@ -32,3 +36,5 @@ in-order Cortex-A53.
 - All 60 O1 performance assemblies were accepted by Clang's Cortex-A53 assembler.
 - h-8-01/02/03 Apple executables matched expected output (excluding the harness-appended exit
   status line).
+- A full-suite run exposed the missing destructive-update guard through h-9; after adding the
+  guard, h-9-01/02/03 complete under a 10-second timeout and match expected output.
