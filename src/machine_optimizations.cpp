@@ -599,6 +599,51 @@ bool sameAllocatedRegister(const MachineFunction& function, int lhs, int rhs) {
          lhsLocation.physicalRegister == rhsLocation.physicalRegister;
 }
 
+void retargetPostAllocationCopyDefinitions(MachineFunction& function) {
+  std::vector<std::size_t> useCounts(function.virtualRegisters.size(), 0);
+  for (const MachineBlock& block : function.blocks) {
+    for (const MachineInstruction& instruction : block.instructions) {
+      for (int use : instructionUses(instruction)) {
+        ++useCounts[static_cast<std::size_t>(use)];
+      }
+    }
+    for (int use : terminatorUses(block.terminator)) {
+      ++useCounts[static_cast<std::size_t>(use)];
+    }
+  }
+
+  for (MachineBlock& block : function.blocks) {
+    auto& instructions = block.instructions;
+    for (std::size_t index = 0; index + 1 < instructions.size();) {
+      MachineInstruction& producer = instructions[index];
+      const MachineInstruction& copy = instructions[index + 1];
+      if (!isSinkable(producer) || producer.definition < 0 ||
+          useCounts[static_cast<std::size_t>(producer.definition)] != 1 ||
+          copy.opcode != MachineOpcode::Copy || copy.definition < 0 ||
+          copy.operands.size() != 1 ||
+          copy.operands.front().kind != MachineOperandKind::VirtualRegister ||
+          copy.operands.front().virtualRegister != producer.definition ||
+          function.virtualRegisters[static_cast<std::size_t>(producer.definition)] !=
+              function.virtualRegisters[static_cast<std::size_t>(copy.definition)]) {
+        ++index;
+        continue;
+      }
+
+      MachineRegisterLocation& source =
+          function.allocation[static_cast<std::size_t>(producer.definition)];
+      const MachineRegisterLocation& destination =
+          function.allocation[static_cast<std::size_t>(copy.definition)];
+      if (source.spilled || destination.spilled || source.physicalRegister < 0 ||
+          destination.physicalRegister < 0) {
+        ++index;
+        continue;
+      }
+      source.physicalRegister = destination.physicalRegister;
+      instructions.erase(instructions.begin() + static_cast<std::ptrdiff_t>(index + 1));
+    }
+  }
+}
+
 void removeCoalescedCopies(MachineFunction& function) {
   for (MachineBlock& block : function.blocks) {
     block.instructions.erase(
@@ -1079,12 +1124,15 @@ void optimizeAArch64Machine(MachineModule& module) {
 void scheduleAArch64Machine(MachineModule& module) {
   for (MachineFunction& function : module.functions) {
     foldPostAllocationSelectDiamonds(function);
+    retargetPostAllocationCopyDefinitions(function);
     removeCoalescedCopies(function);
     simplifyMachineControlFlow(function);
     FlowInfo flow = analyzeFlow(function);
     std::vector<MachineLoop> loops = findNaturalLoops(function, flow);
     if (loops.empty()) continue;
     scheduleLoopBlocks(function, loops);
+    retargetPostAllocationCopyDefinitions(function);
+    removeCoalescedCopies(function);
   }
 }
 

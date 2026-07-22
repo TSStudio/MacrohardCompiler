@@ -77,6 +77,9 @@ Files:
   hot-loop body without adding stores or spills; median timing improves on all three variants.
 - `local/round_24_affine_memory_forwarding.md`: assembly and timing interpretation, including
   the anomalously fast baseline `sl3` sample that makes minimum-only analysis misleading.
+- `local/round_25_post_ra_copy_retarget.csv`: five cooled, interleaved h-8 measurements for
+  post-RA single-use definition retargeting; minimum and median speedup are both about 1.0094x.
+- `local/round_25_post_ra_copy_retarget.md`: ablation result and 60-case assembly-size audit.
 - `local/round_07_vs_round_06.csv`: raw per-case wall-clock comparison against round 06.
 - `local/round_07_summary.md`: interpretation of the raw 0.9614x result and the conflicting
   interleaved program-internal measurements.
