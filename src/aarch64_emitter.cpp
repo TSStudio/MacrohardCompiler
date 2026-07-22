@@ -1343,6 +1343,8 @@ class FunctionEmitter {
                  MachineValueClass::Gpr32);
 
     std::string zeroTemp = localLabel("dot_row_a53_zero");
+    std::string rows4 = localLabel("dot_row_a53_rows4");
+    std::string rows4Block8 = localLabel("dot_row_a53_rows4_block8");
     std::string rows = localLabel("dot_row_a53_rows");
     std::string block8 = localLabel("dot_row_a53_block8");
     std::string block4 = localLabel("dot_row_a53_block4");
@@ -1379,6 +1381,49 @@ class FunctionEmitter {
     out_ << "  mov w7, w12\n";
     out_ << "  cmp w7, #0\n";
     out_ << "  b.le " << copy << '\n';
+    out_ << "  cmp w7, #4\n";
+    out_ << "  b.lt " << rows << '\n';
+    out_ << "  tst w13, #7\n";
+    out_ << "  b.ne " << rows << '\n';
+
+    // Four adjacent source rows occupy a small cache working set while keeping the
+    // two output vectors in registers. This cuts temporary-buffer traffic by 4x.
+    out_ << rows4 << ":\n";
+    out_ << "  ldp w6, w8, [x16], #8\n";
+    out_ << "  dup v18.4s, w6\n";
+    out_ << "  dup v21.4s, w8\n";
+    out_ << "  ldp w6, w8, [x16], #8\n";
+    out_ << "  dup v22.4s, w6\n";
+    out_ << "  dup v23.4s, w8\n";
+    out_ << "  mov x0, sp\n";
+    out_ << "  mov x1, x15\n";
+    out_ << "  add x3, x1, x2\n";
+    out_ << "  add x4, x3, x2\n";
+    out_ << "  add x5, x4, x2\n";
+    out_ << "  mov w6, w13\n";
+    out_ << rows4Block8 << ":\n";
+    out_ << "  ldp q16, q17, [x0]\n";
+    out_ << "  ldp q19, q20, [x1], #32\n";
+    out_ << "  ldp q24, q25, [x3], #32\n";
+    out_ << "  mla v16.4s, v19.4s, v18.4s\n";
+    out_ << "  mla v17.4s, v20.4s, v18.4s\n";
+    out_ << "  ldp q19, q20, [x4], #32\n";
+    out_ << "  mla v16.4s, v24.4s, v21.4s\n";
+    out_ << "  mla v17.4s, v25.4s, v21.4s\n";
+    out_ << "  ldp q24, q25, [x5], #32\n";
+    out_ << "  mla v16.4s, v19.4s, v22.4s\n";
+    out_ << "  mla v17.4s, v20.4s, v22.4s\n";
+    out_ << "  sub w6, w6, #8\n";
+    out_ << "  mla v16.4s, v24.4s, v23.4s\n";
+    out_ << "  mla v17.4s, v25.4s, v23.4s\n";
+    out_ << "  stp q16, q17, [x0], #32\n";
+    out_ << "  cbnz w6, " << rows4Block8 << '\n';
+    out_ << "  add x15, x15, x2, lsl #2\n";
+    out_ << "  sub w7, w7, #4\n";
+    out_ << "  cmp w7, #4\n";
+    out_ << "  b.ge " << rows4 << '\n';
+    out_ << "  cbz w7, " << copy << '\n';
+
     out_ << rows << ":\n";
     out_ << "  ldr w6, [x16], #4\n";
     out_ << "  dup v18.4s, w6\n";
