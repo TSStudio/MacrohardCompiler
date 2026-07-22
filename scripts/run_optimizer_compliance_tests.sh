@@ -24,6 +24,19 @@ check_proof() {
   fi
 }
 
+check_llvm_absent() {
+  local source=$1
+  local output=$2
+  local forbidden=$3
+  if ! "$compiler" --emit-llvm -O1 "$source" -o "$output"; then
+    echo "FAIL LLVM generation: $source" >&2
+    status=1
+  elif rg -q "$forbidden" "$output"; then
+    echo "FAIL forbidden optimized LLVM pattern '$forbidden': $source" >&2
+    status=1
+  fi
+}
+
 check_proof "$root_dir/cases/optimizer_compliance/general_bitwise.sy" \
   "$mir_dir/general_bitwise.mir.xml" 'bitwise_idiom_proof='
 check_proof "$root_dir/cases/optimizer_compliance/general_modmul.sy" \
@@ -34,5 +47,8 @@ check_proof "$root_dir/cases/optimizer_compliance/memo_invocation_scope.sy" \
 check_proof "$root_dir/cases/optimizer_compliance/general_modular_reduction.sy" \
   "$mir_dir/general_modular_reduction.mir.xml" \
   'parallel_version="nonnegative_modular_reduction"'
+check_llvm_absent "$root_dir/cases/optimizer_compliance/constant_argument_region_inline.sy" \
+  "$mir_dir/constant_argument_region_inline.ll" \
+  'call i32 @advance_window'
 
 exit "$status"

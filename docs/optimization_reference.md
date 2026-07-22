@@ -552,6 +552,15 @@ CFG 优化在 `-O1` 下运行。Pass 不是独立 CLI 开关，而是在每个�
 
 **识别示例：** `for (...) sum += square(a[i]);` 中，`square` 是短小、无递归的叶函数时，把 `a[i] * a[i]` 直接放进热点循环。
 
+热循环调用若包含编译期常量标量实参，还可进行受预算约束的区域内联。该路径允许 callee
+访问内存或继续调用普通函数，但要求调用图无环、无指针参数、无 alloca/并行/向量伪指令，
+并限制 CFG block、指令数、每 caller 总增长量和站点数。管线采用
+`inline -> bounded SCCP cleanup -> inline -> global localization`，第二轮消费第一轮暴露的
+常量 select、dispatch 和新常量调用实参。
+
+**识别示例：** 热循环反复调用 `consume(3)`，而 `consume(width)` 内按 width 选择不同
+状态更新路径时，内联后 SCCP 只保留 `width == 3` 的路径；动态 width 调用不走此路径。
+
 ### 4.2 跨函数纯度分析
 
 模块先假设源函数纯，然后迭代删除以下函数的纯属性：

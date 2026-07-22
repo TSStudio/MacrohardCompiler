@@ -1,0 +1,29 @@
+int stream_state = 12345;
+
+int advance_window(int width) {
+  int current = stream_state;
+  if (width == 1) {
+    stream_state = stream_state / 2 + 17;
+  } else if (width == 2) {
+    stream_state = stream_state / 4 + 31;
+  } else if (width == 3) {
+    stream_state = stream_state / 8 + 47;
+  } else {
+    stream_state = stream_state + width;
+  }
+  return current % 97;
+}
+
+int main() {
+  int iteration = 0;
+  int checksum = 0;
+  while (iteration < 5000) {
+    checksum = checksum + advance_window(3);
+    iteration = iteration + 1;
+  }
+  putint(checksum);
+  putch(10);
+  putint(stream_state);
+  putch(10);
+  return 0;
+}

@@ -185,6 +185,9 @@ std::optional<CfgValue> foldInstruction(const CfgInstruction& instruction,
   }
   if (instruction.opcode == "fpext") return floatValue("double", floatConstant(operands[0]));
   if (instruction.opcode == "fneg") return floatValue("float", -floatConstant(operands[0]));
+  if (instruction.opcode == "select" && operands.size() == 3) {
+    return constantTruth(operands[0]) ? operands[1] : operands[2];
+  }
 
   if (instruction.opcode == "icmp") {
     std::int32_t lhs = intConstant(operands[0]);
@@ -1989,11 +1992,127 @@ bool runHotLeafInlining(CfgModule& module) {
   return changed;
 }
 
+bool isConstantArgumentInlineCandidate(const CfgFunction& function,
+                                       std::size_t& instructionCount) {
+  if (!function.entryPrologue.empty() || function.blocks.empty() ||
+      function.blocks.size() > 80) {
+    return false;
+  }
+  for (const CfgParameter& parameter : function.params) {
+    if (parameter.value.type == "ptr") return false;
+  }
+  instructionCount = 0;
+  for (const auto& block : function.blocks) {
+    instructionCount += block->instructions.size() + block->phis.size();
+    for (const CfgInstruction& instruction : block->instructions) {
+      if (instruction.opcode == "alloca" || instruction.opcode == "parallel_for" ||
+          instruction.opcode == "repeat_div_rem_pow2" ||
+          instruction.opcode.rfind("vector_", 0) == 0) {
+        return false;
+      }
+    }
+  }
+  return instructionCount <= 360;
+}
+
+bool callGraphReaches(
+    const std::string& start, const std::string& target,
+    const std::unordered_map<std::string, std::unordered_set<std::string>>& calls) {
+  std::vector<std::string> work = {start};
+  std::unordered_set<std::string> visited;
+  while (!work.empty()) {
+    std::string function = std::move(work.back());
+    work.pop_back();
+    if (function == target) return true;
+    if (!visited.insert(function).second) continue;
+    auto found = calls.find(function);
+    if (found == calls.end()) continue;
+    work.insert(work.end(), found->second.begin(), found->second.end());
+  }
+  return false;
+}
+
+bool runHotConstantArgumentInlining(CfgModule& module) {
+  struct Candidate {
+    const CfgFunction* function = nullptr;
+    std::size_t cost = 0;
+  };
+  std::unordered_map<std::string, Candidate> candidates;
+  std::unordered_map<std::string, std::unordered_set<std::string>> calls;
+  for (const CfgFunction& function : module.functions) {
+    std::size_t cost = 0;
+    if (function.name != "main" && isConstantArgumentInlineCandidate(function, cost)) {
+      candidates[function.name] = {&function, cost};
+    }
+    for (const auto& block : function.blocks) {
+      for (const CfgInstruction& instruction : block->instructions) {
+        if (instruction.opcode == "call") calls[function.name].insert(instruction.symbol);
+      }
+    }
+  }
+
+  bool changed = false;
+  std::size_t callId = 0;
+  for (CfgFunction& caller : module.functions) {
+    std::size_t inlinedInstructions = 0;
+    std::size_t inlinedSites = 0;
+    for (;;) {
+      bool inlined = false;
+      for (std::size_t blockId = 0; blockId < caller.blocks.size() && !inlined; ++blockId) {
+        if (!blockExecutesInCycle(caller, blockId)) continue;
+        for (std::size_t index = 0; index < caller.blocks[blockId]->instructions.size(); ++index) {
+          const CfgInstruction& instruction = caller.blocks[blockId]->instructions[index];
+          if (instruction.opcode != "call" || instruction.symbol == caller.name ||
+              !std::any_of(instruction.operands.begin(), instruction.operands.end(),
+                           [](const CfgValue& operand) { return isConstant(operand); })) {
+            continue;
+          }
+          auto candidate = candidates.find(instruction.symbol);
+          if (candidate == candidates.end() ||
+              callGraphReaches(instruction.symbol, caller.name, calls) ||
+              inlinedInstructions + candidate->second.cost > 900 || inlinedSites >= 4) {
+            continue;
+          }
+          if (inlineCallSite(caller, blockId, index, *candidate->second.function, callId++)) {
+            inlinedInstructions += candidate->second.cost;
+            ++inlinedSites;
+            changed = inlined = true;
+            break;
+          }
+        }
+      }
+      if (!inlined) break;
+    }
+  }
+  return changed;
+}
+
+void runEarlyScalarCleanup(CfgFunction& function) {
+  for (int round = 0; round < 3; ++round) {
+    bool changed = false;
+    changed |= eliminateTrivialPhis(function);
+    changed |= runSccp(function);
+    changed |= runAlgebraicSimplify(function);
+    changed |= runStrengthReduction(function);
+    changed |= runRemainderTestSimplify(function);
+    changed |= runLocalCse(function);
+    changed |= runLocalMemoryForwarding(function);
+    changed |= runSinglePredecessorCse(function);
+    changed |= runSmallDiamondIfConversion(function);
+    changed |= runDce(function);
+    if (!changed) break;
+  }
+  rebuildEdges(function);
+}
+
 }  // namespace
 
 void CfgOptimizationPipeline::run(CfgModule& module) {
   if (optLevel_ <= 0) return;
   runHotLeafInlining(module);
+  runHotConstantArgumentInlining(module);
+  for (CfgFunction& function : module.functions) runEarlyScalarCleanup(function);
+  runHotConstantArgumentInlining(module);
   std::unordered_set<std::string> constantGlobals;
   for (const CfgGlobal& global : module.globals) {
     if (global.isConst) constantGlobals.insert("@" + global.name);
