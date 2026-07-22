@@ -64,6 +64,12 @@ check_proof "$root_dir/cases/optimizer_compliance/memo_invocation_scope.sy" \
 check_proof "$root_dir/cases/optimizer_compliance/general_modular_reduction.sy" \
   "$mir_dir/general_modular_reduction.mir.xml" \
   'parallel_version="nonnegative_modular_reduction"'
+check_proof "$root_dir/cases/optimizer_compliance/pure_call_cse.sy" \
+  "$mir_dir/pure_call_cse.mir.xml" \
+  'pure_call_cse="closed_world_scalar_inputs"'
+check_proof "$root_dir/cases/optimizer_compliance/ordered_recurrence_unroll.sy" \
+  "$mir_dir/ordered_recurrence_unroll.mir.xml" \
+  'partial_unroll="2-ordered-recurrence-main-tail"'
 check_llvm_absent "$root_dir/cases/optimizer_compliance/constant_argument_region_inline.sy" \
   "$mir_dir/constant_argument_region_inline.ll" \
   'call i32 @advance_window'

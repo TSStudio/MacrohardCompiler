@@ -534,6 +534,37 @@ if (loop_condition) {
 
 **识别示例：** `a[i]=3; b[i]=7;` 的双数组常量填充，或 `a[i]=i; if (i%16==0) a[i]=0;` 的周期 iota 填充。
 
+### 3.24.1 `unroll-and-jam`
+
+**目的：** 将相邻两个外层迭代的同界标量归约合并进一个内层循环，形成两个独立 accumulator，
+让 A53 能交错发射 load/multiply/subtract。
+
+**证明：** 内外层必须都是 `<`、step-1 canonical loop；外层体严格由 accumulator 初始化、
+内层初始化、唯一内层归约、唯一数组写和 latch update 构成。内层上界等于外层下界；对写入
+同一数组对象的每个 load，必须能由 `inner < inner_upper <= outer` 在某一数组维度证明不别名。
+相邻 accumulator 的初值还必须读取与最终写回完全相同的地址形式，且写地址有一个维度直接
+等于外层 induction。变换保留两个迭代内部及两次最终 store 的源程序顺序。
+
+### 3.24.2 `pure-call-cse`
+
+**目的：** 在结构化基本块内只计算一次完全相同的昂贵纯调用表达式，供后续语句复用。
+
+纯度由闭世界递归 fixed point 证明：函数只能操作标量形参/局部量、读取 const scalar 全局并
+调用同样已证明纯的函数。CSE 候选必须只有标量输入且结构、类型、callee 与全部 operand
+完全一致；缓存不跨 scalar store、控制流、自定义向量/并行语句或任何不纯/未知 call，含动态
+数组读取的实参也不缓存。首次出现被物化为带 `pure_call_cse` proof metadata 的局部量。
+
+**识别示例：** 同一循环迭代的两个输出都使用 `f(x,y)`，且 `f` 闭世界纯、两次之间只写数组
+输出时，第二次复用第一次结果；若参数直接读取数组或中间更新了标量，则拒绝。
+
+### 3.24.3 `ordered-recurrence-unroll`
+
+对 MemorySSA 已将固定数组单元提升为标量的条件式 DP recurrence 做 factor-2 顺序展开。
+候选必须形如“条件读取旧 DP 单元，成立时以不读取旧值的候选表达式替换”，并至少包含
+两个随归纳变量变化的数组 load；call、嵌套循环、数组 store、整数除法和普通局部 reduction
+均不进入该 pass。主循环使用 `iv + 1 < upper` 证明两次迭代都存在，两个克隆体仍按源码
+次序执行，随后由原循环处理 0/1 个尾迭代，因此不重关联递推。
+
 ### 3.25 `partial-unroll`
 
 **目的：** 对 A53 上整数除法占主导的循环做 guarded factor-4 展开。
@@ -567,8 +598,8 @@ O1 preset：在 `h-1-02` 的五轮冷热交替 Apple 配对中，原始 backedge
 
 它对 canonical loop 收集标量写和数组访问，要求：
 
-- 无 call、逃逸当前候选循环的 break/continue/return 和自定义向量节点；嵌套循环内部的
-  break/continue 不视为逃逸；
+- 无未知/不纯 call、逃逸当前候选循环的 break/continue/return 和自定义向量节点；闭世界
+  证明只读 const scalar 的纯函数允许调用，嵌套循环内部的 break/continue 不视为逃逸；
 - 除归纳变量和循环局部变量外，不存在 loop-carried scalar 写；
 - 每个数组写都由归纳变量唯一分区；连续行布局还可证明
   `base[outer*stride+inner]`、`inner in [0,stride)` 的切片互不相交；
@@ -583,6 +614,11 @@ may-alias 处理。
 运行时版本化：初值和每次贡献均落在 `[0, M)` 才使用并行结果，否则从并行前快照恢复并
 顺序重跑。结果写入 `parallel_candidate`、`parallel_reason` 和 reduction metadata，随后由
 `parallel-outline` 生成 pthread worker。
+
+除单位步长外，还接受 `iv += invariant_stride` 的 `<` 循环。outline 前必须证明 stride
+是循环不变标量、归纳变量在循环后不再读取，并在运行时检查 `stride > 0`；trip count 使用
+64 位 ceiling division 计算，分块端点超出 i32 时回退顺序路径。动态步长的 `mod+` 仅在
+静态范围分析已证明每次贡献位于 `[0, M)` 时并行，避免分块改变 C 有符号余数的代表元。
 
 **识别示例：** `for (i=0; i<n; i++) a[i]=b[i]+1;` 是分区写候选；
 `sum += a[i]` 是整数加法 reduction 候选；带未知 call 或跨迭代数组依赖的循环仍拒绝。
@@ -677,9 +713,10 @@ Unknown -> Constant -> Overdefined
 
 ### 4.6 SSA 代数化简
 
-处理常见整数恒等式，并额外消除 `zext i1` 后再与 0 比较的布尔往返。替换完成后统一重写 operands、phi 和 terminator。
+处理常见整数恒等式，并额外消除 `select i1 c, 1, 0`、`zext i1` 后再与 0 比较的布尔往返。
+`select c, zext d, 0 != 0` 规范为 `c && d`，替换完成后统一重写 operands、phi 和 terminator。
 
-**识别示例：** `%y = add %x, 0` 变为 `%x`；`icmp ne (zext (icmp slt a,b)), 0` 恢复为原始比较结果。
+**识别示例：** `%y = add %x, 0` 变为 `%x`；`icmp ne (zext (icmp slt a,b)), 0` 恢复为原始比较结果；嵌套布尔 guard 不再产生连续 `cset/csel/cmp` 往返。
 
 ### 4.7 remainder-test simplify
 
@@ -1070,7 +1107,7 @@ Apple 目标用于本机链接和功能验证；最终比赛目标仍是 Cortex-
 
 #### 10.1.1 Structured MacroIR
 
-当前 O1 按 10.4 的七阶段序列执行，共 70 次 MIR pass invocation。以下 pass 会按阶段
+当前 O1 按 10.4 的七阶段序列执行，共 74 次 MIR pass invocation。以下 pass 会按阶段
 重复，其余 pass 只运行一次：
 
 ```text
@@ -1152,7 +1189,11 @@ instruction selection
 - `loop-canon` 位于所有依赖 canonical metadata 的循环变换之前。
 - `repeat-div-rem-pow2` 位于 full unroll 之前，否则它要识别的完整循环会被拆散；
   `licm-lite` 也位于 unroll 之前，避免复制本可外提的计算。
+- `pure-call-cse` 紧随递归基例内联，消费内联后暴露出的重复纯表达式，再交给标量清理。
 - 精确 SIMD idiom 位于通用 `partial-unroll` 前，优先选择数量级更高的 NEON 变换；未向量化的除法循环才走展开 fallback。
+- `unroll-and-jam` 位于普通 partial unroll 前，只合并经二维 affine/range 证明互不依赖的相邻归约。
+- `ordered-recurrence-unroll` 位于 MemorySSA promotion 和向量识别之后、普通 partial
+  unroll 之前，只展开经固定内存单元提升证明的条件 replacement recurrence。
 - `parallel-mark` 位于最后，只分析最终剩余循环，不让 metadata 因后续改写失效。
 - 每次 `const-prop` 后继续运行 fold/algebraic/control-flow cleanup，及时消费新常量；大型
   循环改写后再次清理和 canonicalize。
@@ -1390,6 +1431,10 @@ private 定义和整数 `+ / & / | / ^ / mod+` reduction。指针形参之间默
 worker，线程创建失败时主线程补做缺失分块。整数 reduction 每线程使用 identity 初始化，结束后
 按固定 tid 顺序合并。
 
+对 `iv += invariant_stride` 的正动态步长循环，outline 以 64 位 ceiling division 计算迭代数，
+再把每个 iteration chunk 映射回与原序列对齐的 i32 边界。stride 非正、端点越界或循环后仍
+需要原归纳变量时保留顺序执行；动态步长模加还要求静态证明 contribution 非负且小于模数。
+
 `mod+` 只匹配纯 i32 贡献与编译期正常数模数，并限制 `M <= INT32_MAX/2`，从而在已证明
 范围内保证 `acc + contribution` 不发生有符号溢出。worker 每次只计算一次 contribution，
 越界时写入粘滞失败标记；主线程发现任意失败后恢复累加器和归纳变量快照，执行未改写的
@@ -1399,8 +1444,9 @@ worker，线程创建失败时主线程补做缺失分块。整数 reduction 每
 `out[row][j] = reduction_k(coef[row][k] * src[k][j])` 时生成整数 dot-row 伪指令。
 Apple Silicon 后端按 8 列分块，使用两个 NEON 累加器跨完整 `k` 循环驻留；Cortex-A53
 后端使用每线程私有临时行，按 `k` 顺序对连续 source row 做双向量 AXPY，最后一次写回。
-后者避免在 32 KiB L1D、顺序执行的 A53 上反复进行大 stride 访存，并以两条独立 `mla`
-降低累加依赖。4 列和标量路径处理尾部。若 coefficient 读取目标对象，或 coefficient/source
+后者避免在 32 KiB L1D、顺序执行的 A53 上反复进行大 stride 访存；8 个连续 source row
+共享一次临时行 load/store，两对 source 向量交替预取以拉开 `ldp -> mla` 依赖，并以两条独立
+`mla` 降低累加链延迟。4 列和标量路径处理尾部。若 coefficient 读取目标对象，或 coefficient/source
 不是连续的规范地址，变换会拒绝。浮点路径仍使用私有结果行和 NEON AXPY，不改变每个元素的
 浮点归约次序。维度未知、表达式不纯、控制流或归约形状不完整时不触发。
 

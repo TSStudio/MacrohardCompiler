@@ -4,6 +4,7 @@
 #include <cerrno>
 #include <cmath>
 #include <cstdlib>
+#include <functional>
 #include <limits>
 #include <map>
 #include <set>
@@ -1243,7 +1244,7 @@ std::unordered_map<std::string, SimpleFunction> collectSimpleFunctions(const Mir
       continue;
     }
     MirExprPtr ret = simpleFunctionExpr(fn);
-    if (!ret || expressionCost(*ret) > 256 || exprHasSideEffects(*ret) ||
+    if (!ret || expressionCost(*ret) > 1024 || exprHasSideEffects(*ret) ||
         exprMentionsCallTo(*ret, fn.name)) {
       continue;
     }
@@ -3468,6 +3469,18 @@ bool matchStepExpr(const MirExpr* expr, const std::string& iv, std::string& step
     step = "-" + expr->operands[1]->value;
     return true;
   }
+  if (expr->op == "+" && isLoadOf(expr->operands[0].get(), iv) &&
+      scalarLoadName(expr->operands[1].get()) &&
+      *scalarLoadName(expr->operands[1].get()) != iv) {
+    step = *scalarLoadName(expr->operands[1].get());
+    return true;
+  }
+  if (expr->op == "+" && isLoadOf(expr->operands[1].get(), iv) &&
+      scalarLoadName(expr->operands[0].get()) &&
+      *scalarLoadName(expr->operands[0].get()) != iv) {
+    step = *scalarLoadName(expr->operands[0].get());
+    return true;
+  }
   return false;
 }
 
@@ -4618,6 +4631,237 @@ std::unordered_map<std::string, bool> analyzePureScalarFunctions(const MirModule
   }
   return pureFunctions;
 }
+
+bool expressionCallsOnlyPureFunctions(
+    const MirExpr& expr, const std::unordered_map<std::string, bool>& pureFunctions,
+    bool& containsCall);
+void collectCallExpressions(const MirStmt& stmt, std::vector<const MirExpr*>& calls);
+
+std::string pureExpressionKey(const MirExpr& expr) {
+  std::string key = std::to_string(static_cast<int>(expr.kind)) + ":" +
+                    std::to_string(static_cast<int>(expr.type.scalar)) + ":" +
+                    std::to_string(expr.type.dims.size()) + ":" + expr.value + ":" +
+                    expr.op + ":" + expr.callee;
+  if (expr.address) {
+    key += "@[" + expr.address->name;
+    for (const MirExprPtr& index : expr.address->indices) {
+      key += "," + pureExpressionKey(*index);
+    }
+    key += "]";
+  }
+  key += "(";
+  for (const MirExprPtr& operand : expr.operands) {
+    key += pureExpressionKey(*operand) + ";";
+  }
+  return key + ")";
+}
+
+bool expressionHasOnlyScalarInputs(const MirExpr& expr) {
+  if (expr.address &&
+      (!expr.address->indices.empty() || expr.address->type.isArray())) {
+    return false;
+  }
+  return std::all_of(expr.operands.begin(), expr.operands.end(),
+                     [](const MirExprPtr& operand) {
+                       return expressionHasOnlyScalarInputs(*operand);
+                     });
+}
+
+bool pureCallCseCandidate(
+    const MirExpr& expr,
+    const std::unordered_map<std::string, bool>& pureFunctions) {
+  if (!expr.type.isScalar() || !expressionHasOnlyScalarInputs(expr)) return false;
+  bool containsCall = false;
+  return expressionCallsOnlyPureFunctions(expr, pureFunctions, containsCall) &&
+         containsCall;
+}
+
+void countPureCallExpressions(
+    const MirExpr* expr,
+    const std::unordered_map<std::string, bool>& pureFunctions,
+    std::unordered_map<std::string, std::size_t>& counts) {
+  if (!expr) return;
+  if (pureCallCseCandidate(*expr, pureFunctions)) {
+    ++counts[pureExpressionKey(*expr)];
+  }
+  if (expr->address) {
+    for (const MirExprPtr& index : expr->address->indices) {
+      countPureCallExpressions(index.get(), pureFunctions, counts);
+    }
+  }
+  for (const MirExprPtr& operand : expr->operands) {
+    countPureCallExpressions(operand.get(), pureFunctions, counts);
+  }
+}
+
+template <typename Callback>
+void forEachStatementExpression(MirStmt& stmt, Callback&& callback) {
+  if (stmt.local.init && stmt.local.init->expr) callback(stmt.local.init->expr);
+  callback(stmt.expr);
+  callback(stmt.secondaryExpr);
+  callback(stmt.condition);
+  for (MirExprPtr& operand : stmt.operands) callback(operand);
+  auto visitAddress = [&](std::unique_ptr<MirAddress>& address) {
+    if (!address) return;
+    for (MirExprPtr& index : address->indices) callback(index);
+  };
+  visitAddress(stmt.address);
+  visitAddress(stmt.sourceAddress);
+  visitAddress(stmt.coefficientAddress);
+}
+
+void replaceRepeatedPureCallExpression(
+    MirExprPtr& expr, const std::unordered_map<std::string, bool>& pureFunctions,
+    const std::unordered_map<std::string, std::size_t>& counts,
+    std::unordered_map<std::string, std::string>& available,
+    std::vector<MirStmtPtr>& prefix, std::set<std::string>& usedNames,
+    std::size_t& nextId, bool& changed) {
+  if (!expr) return;
+  if (pureCallCseCandidate(*expr, pureFunctions)) {
+    const std::string key = pureExpressionKey(*expr);
+    auto count = counts.find(key);
+    if (count != counts.end() && count->second > 1) {
+      auto found = available.find(key);
+      if (found == available.end()) {
+        std::string name;
+        do {
+          name = "__macrohard_pure_cse_" + std::to_string(nextId++);
+        } while (usedNames.find(name) != usedNames.end());
+        usedNames.insert(name);
+        SourceLocation loc = expr->loc;
+        Type type = expr->type;
+        prefix.push_back(makeInitializedScalarLocal(loc, name, type, std::move(expr)));
+        prefix.back()->metadata["pure_call_cse"] = "closed_world_scalar_inputs";
+        available.emplace(key, name);
+        expr = makeScalarLoad(loc, name, type);
+      } else {
+        SourceLocation loc = expr->loc;
+        Type type = expr->type;
+        expr = makeScalarLoad(loc, found->second, type);
+      }
+      changed = true;
+      return;
+    }
+  }
+  if (expr->address) {
+    for (MirExprPtr& index : expr->address->indices) {
+      replaceRepeatedPureCallExpression(index, pureFunctions, counts, available, prefix,
+                                        usedNames, nextId, changed);
+    }
+  }
+  for (MirExprPtr& operand : expr->operands) {
+    replaceRepeatedPureCallExpression(operand, pureFunctions, counts, available, prefix,
+                                      usedNames, nextId, changed);
+  }
+}
+
+bool pureCallCseBarrier(
+    const MirStmt& stmt,
+    const std::unordered_map<std::string, bool>& pureFunctions) {
+  if (stmt.kind == MirStmtKind::If || stmt.kind == MirStmtKind::While ||
+      stmt.kind == MirStmtKind::Block || stmt.kind == MirStmtKind::Return ||
+      stmt.kind == MirStmtKind::Break || stmt.kind == MirStmtKind::Continue ||
+      stmt.kind == MirStmtKind::ParallelFor || stmt.kind == MirStmtKind::VectorMulAdd ||
+      stmt.kind == MirStmtKind::VectorFill || stmt.kind == MirStmtKind::VectorAxpy ||
+      stmt.kind == MirStmtKind::VectorDivAdd) {
+    return true;
+  }
+  if (stmt.kind == MirStmtKind::Store && stmt.address && stmt.address->indices.empty()) {
+    return true;
+  }
+  std::vector<const MirExpr*> calls;
+  collectCallExpressions(stmt, calls);
+  return std::any_of(calls.begin(), calls.end(), [&](const MirExpr* call) {
+    auto found = pureFunctions.find(call->callee);
+    return found == pureFunctions.end() || !found->second;
+  });
+}
+
+bool csePureCallsInStmt(MirStmt& stmt,
+                        const std::unordered_map<std::string, bool>& pureFunctions,
+                        std::set<std::string>& usedNames, std::size_t& nextId);
+
+bool csePureCallsInBlock(MirStmt& block,
+                         const std::unordered_map<std::string, bool>& pureFunctions,
+                         std::set<std::string>& usedNames, std::size_t& nextId) {
+  bool changed = false;
+  std::vector<MirStmtPtr> result;
+  std::vector<MirStmtPtr> segment;
+  auto flush = [&]() {
+    if (segment.empty()) return;
+    std::unordered_map<std::string, std::size_t> counts;
+    for (const MirStmtPtr& stmt : segment) {
+      forEachStatementExpression(*stmt, [&](const MirExprPtr& expr) {
+        countPureCallExpressions(expr.get(), pureFunctions, counts);
+      });
+    }
+    std::unordered_map<std::string, std::string> available;
+    for (MirStmtPtr& stmt : segment) {
+      std::vector<MirStmtPtr> prefix;
+      forEachStatementExpression(*stmt, [&](MirExprPtr& expr) {
+        replaceRepeatedPureCallExpression(expr, pureFunctions, counts, available, prefix,
+                                          usedNames, nextId, changed);
+      });
+      for (MirStmtPtr& local : prefix) result.push_back(std::move(local));
+      result.push_back(std::move(stmt));
+    }
+    segment.clear();
+  };
+
+  for (MirStmtPtr& stmt : block.statements) {
+    if (pureCallCseBarrier(*stmt, pureFunctions)) {
+      flush();
+      changed |= csePureCallsInStmt(*stmt, pureFunctions, usedNames, nextId);
+      result.push_back(std::move(stmt));
+    } else {
+      segment.push_back(std::move(stmt));
+    }
+  }
+  flush();
+  block.statements = std::move(result);
+  return changed;
+}
+
+bool csePureCallsInStmt(MirStmt& stmt,
+                        const std::unordered_map<std::string, bool>& pureFunctions,
+                        std::set<std::string>& usedNames, std::size_t& nextId) {
+  bool changed = false;
+  if (stmt.kind == MirStmtKind::Block) {
+    changed |= csePureCallsInBlock(stmt, pureFunctions, usedNames, nextId);
+  } else {
+    if (stmt.thenStmt) {
+      changed |= csePureCallsInStmt(*stmt.thenStmt, pureFunctions, usedNames, nextId);
+    }
+    if (stmt.elseStmt) {
+      changed |= csePureCallsInStmt(*stmt.elseStmt, pureFunctions, usedNames, nextId);
+    }
+    if (stmt.body) {
+      changed |= csePureCallsInStmt(*stmt.body, pureFunctions, usedNames, nextId);
+    }
+  }
+  return changed;
+}
+
+class PureCallCsePass final : public MirPass {
+ public:
+  std::string name() const override { return "pure-call-cse"; }
+
+  bool run(MirModule& module) override {
+    const auto pureFunctions = analyzePureScalarFunctions(module);
+    bool changed = false;
+    for (MirFunction& function : module.functions) {
+      if (!function.body) continue;
+      std::set<std::string> usedNames;
+      collectFunctionLocalNames(*function.body, usedNames);
+      for (const ParameterInfo& parameter : function.params) {
+        usedNames.insert(parameter.name);
+      }
+      std::size_t nextId = 0;
+      changed |= csePureCallsInStmt(*function.body, pureFunctions, usedNames, nextId);
+    }
+    return changed;
+  }
+};
 
 bool expressionCallsOnlyPureFunctions(
     const MirExpr& expr, const std::unordered_map<std::string, bool>& pureFunctions,
@@ -5841,8 +6085,157 @@ MirStmtPtr makePartialUnrollGuard(const MirStmt& loop) {
   return guard;
 }
 
+void countInductionIndexedLoads(const MirExpr* expr, const std::string& induction,
+                                std::size_t& count) {
+  if (!expr) return;
+  if (expr->kind == MirExprKind::Load && expr->address &&
+      !expr->address->indices.empty()) {
+    for (const MirExprPtr& index : expr->address->indices) {
+      if (exprReadsName(index.get(), induction)) {
+        ++count;
+        break;
+      }
+    }
+  }
+  if (expr->address) {
+    for (const MirExprPtr& index : expr->address->indices) {
+      countInductionIndexedLoads(index.get(), induction, count);
+    }
+  }
+  for (const MirExprPtr& operand : expr->operands) {
+    countInductionIndexedLoads(operand.get(), induction, count);
+  }
+}
+
+bool analyzeOrderedRecurrenceBody(const MirStmt& stmt, const std::string& induction,
+                                  std::size_t& indexedLoads) {
+  if ((stmt.kind == MirStmtKind::Store && stmt.address &&
+       !stmt.address->indices.empty()) ||
+      stmt.kind == MirStmtKind::VectorMulAdd || stmt.kind == MirStmtKind::VectorFill ||
+      stmt.kind == MirStmtKind::VectorAxpy || stmt.kind == MirStmtKind::VectorDivAdd ||
+      stmt.kind == MirStmtKind::ParallelFor) {
+    return false;
+  }
+  if (stmt.local.init && stmt.local.init->expr) {
+    countInductionIndexedLoads(stmt.local.init->expr.get(), induction, indexedLoads);
+  }
+  countInductionIndexedLoads(stmt.expr.get(), induction, indexedLoads);
+  countInductionIndexedLoads(stmt.secondaryExpr.get(), induction, indexedLoads);
+  countInductionIndexedLoads(stmt.condition.get(), induction, indexedLoads);
+  for (const MirExprPtr& operand : stmt.operands) {
+    countInductionIndexedLoads(operand.get(), induction, indexedLoads);
+  }
+  if (stmt.thenStmt &&
+      !analyzeOrderedRecurrenceBody(*stmt.thenStmt, induction, indexedLoads)) {
+    return false;
+  }
+  if (stmt.elseStmt &&
+      !analyzeOrderedRecurrenceBody(*stmt.elseStmt, induction, indexedLoads)) {
+    return false;
+  }
+  if (stmt.body && !analyzeOrderedRecurrenceBody(*stmt.body, induction, indexedLoads)) {
+    return false;
+  }
+  for (const MirStmtPtr& child : stmt.statements) {
+    if (!analyzeOrderedRecurrenceBody(*child, induction, indexedLoads)) return false;
+  }
+  return true;
+}
+
+bool hasConditionalReplacementStore(const MirStmt& stmt, const std::string& accumulator,
+                                    bool conditionReadsAccumulator) {
+  if (stmt.kind == MirStmtKind::Store &&
+      isScalarAddressOf(stmt.address.get(), accumulator)) {
+    return conditionReadsAccumulator && stmt.expr &&
+           !exprReadsName(stmt.expr.get(), accumulator);
+  }
+  bool found = false;
+  if (stmt.kind == MirStmtKind::If && stmt.condition) {
+    conditionReadsAccumulator |= exprReadsName(stmt.condition.get(), accumulator);
+  }
+  if (stmt.thenStmt) {
+    found |= hasConditionalReplacementStore(*stmt.thenStmt, accumulator,
+                                            conditionReadsAccumulator);
+  }
+  if (stmt.elseStmt) {
+    found |= hasConditionalReplacementStore(*stmt.elseStmt, accumulator,
+                                            conditionReadsAccumulator);
+  }
+  if (stmt.body) {
+    found |= hasConditionalReplacementStore(*stmt.body, accumulator,
+                                            conditionReadsAccumulator);
+  }
+  for (const MirStmtPtr& child : stmt.statements) {
+    found |= hasConditionalReplacementStore(*child, accumulator,
+                                            conditionReadsAccumulator);
+  }
+  return found;
+}
+
+bool tryMainTailUnrollOrderedRecurrenceLoop(
+    MirStmt& stmt, const std::set<std::string>& promotedMemoryCells) {
+  if (stmt.metadata["bound_op"] != "<" || stmt.metadata["step"] != "1" ||
+      !stmt.condition || stmt.condition->kind != MirExprKind::Binary ||
+      stmt.condition->op != "<" || stmt.condition->operands.size() != 2) {
+    return false;
+  }
+  const std::string induction = stmt.metadata["induction"];
+  if (!isLoadOf(stmt.condition->operands[0].get(), induction)) return false;
+
+  std::set<std::string> reads;
+  std::set<std::string> writes;
+  collectStmtReadsWrites(*stmt.body, reads, writes);
+  writes.erase(induction);
+  if (writes.size() != 1 || reads.find(*writes.begin()) == reads.end() ||
+      promotedMemoryCells.find(*writes.begin()) == promotedMemoryCells.end() ||
+      scalarStoreCount(*stmt.body, *writes.begin()) != 1 ||
+      !hasConditionalReplacementStore(*stmt.body, *writes.begin(), false)) {
+    return false;
+  }
+
+  std::size_t indexedLoads = 0;
+  if (!analyzeOrderedRecurrenceBody(*stmt.body, induction, indexedLoads) ||
+      indexedLoads < 2) {
+    return false;
+  }
+
+  auto mainLoop = std::make_unique<MirStmt>(std::move(stmt));
+  MirStmtPtr tailLoop = cloneMirStmt(*mainLoop);
+  MirStmtPtr first = std::move(mainLoop->body);
+  MirStmtPtr second = cloneMirStmt(*first);
+  first->metadata["partial_unroll_iteration"] = "0";
+  second->metadata["partial_unroll_iteration"] = "1";
+  mainLoop->body = std::make_unique<MirStmt>();
+  mainLoop->body->kind = MirStmtKind::Block;
+  mainLoop->body->loc = mainLoop->loc;
+  mainLoop->body->statements.push_back(std::move(first));
+  mainLoop->body->statements.push_back(std::move(second));
+
+  MirExprPtr originalCondition = cloneMirExpr(*mainLoop->condition);
+  MirExprPtr nextInduction = makeBinaryExpr(
+      mainLoop->loc, "+", makeScalarLoad(mainLoop->loc, induction, Type::intType()),
+      makeIntConst(mainLoop->loc, 1));
+  MirExprPtr nextAvailable =
+      makeBinaryExpr(mainLoop->loc, "<", std::move(nextInduction),
+                     cloneMirExpr(*mainLoop->condition->operands[1]));
+  mainLoop->condition = makeBinaryExpr(mainLoop->loc, "&&", std::move(originalCondition),
+                                       std::move(nextAvailable));
+  mainLoop->metadata["partial_unroll"] = "2-ordered-recurrence-main";
+  tailLoop->metadata["partial_unroll"] = "2-ordered-recurrence-tail";
+
+  MirStmt replacement;
+  replacement.kind = MirStmtKind::Block;
+  replacement.loc = mainLoop->loc;
+  replacement.metadata["partial_unroll"] = "2-ordered-recurrence-main-tail";
+  replacement.statements.push_back(std::move(mainLoop));
+  replacement.statements.push_back(std::move(tailLoop));
+  stmt = std::move(replacement);
+  return true;
+}
+
 bool tryGuardedPartialUnrollDivisionLoop(MirStmt& stmt) {
-  if (stmtContainsLoop(*stmt.body) || !stmtContainsIntegerDivision(*stmt.body)) {
+  if (stmtContainsLoop(*stmt.body) || !stmtContainsIntegerDivision(*stmt.body) ||
+      (stmt.metadata["canonical"] == "true" && stmt.metadata["step"] != "1")) {
     return false;
   }
   MirStmtPtr first = std::move(stmt.body);
@@ -5867,6 +6260,64 @@ bool tryGuardedPartialUnrollDivisionLoop(MirStmt& stmt) {
   return true;
 }
 
+void collectPromotedMemoryCellLocals(const MirStmt& stmt,
+                                     std::set<std::string>& promotedMemoryCells) {
+  if (stmt.kind == MirStmtKind::Local &&
+      stmt.local.metadata.find("promoted_memory_cell") != stmt.local.metadata.end()) {
+    promotedMemoryCells.insert(stmt.local.name);
+  }
+  if (stmt.thenStmt) collectPromotedMemoryCellLocals(*stmt.thenStmt, promotedMemoryCells);
+  if (stmt.elseStmt) collectPromotedMemoryCellLocals(*stmt.elseStmt, promotedMemoryCells);
+  if (stmt.body) collectPromotedMemoryCellLocals(*stmt.body, promotedMemoryCells);
+  for (const MirStmtPtr& child : stmt.statements) {
+    collectPromotedMemoryCellLocals(*child, promotedMemoryCells);
+  }
+}
+
+bool unrollOrderedRecurrenceStmt(MirStmt& stmt,
+                                 const std::set<std::string>& promotedMemoryCells) {
+  bool changed = false;
+  if (stmt.thenStmt) {
+    changed |= unrollOrderedRecurrenceStmt(*stmt.thenStmt, promotedMemoryCells);
+  }
+  if (stmt.elseStmt) {
+    changed |= unrollOrderedRecurrenceStmt(*stmt.elseStmt, promotedMemoryCells);
+  }
+  if (stmt.body) changed |= unrollOrderedRecurrenceStmt(*stmt.body, promotedMemoryCells);
+  for (MirStmtPtr& child : stmt.statements) {
+    changed |= unrollOrderedRecurrenceStmt(*child, promotedMemoryCells);
+  }
+  if (stmt.kind != MirStmtKind::While || !stmt.body ||
+      stmt.body->kind != MirStmtKind::Block || stmt.metadata["canonical"] != "true" ||
+      !stmt.metadata["partial_unroll"].empty() || stmtHasBreakOrContinue(*stmt.body) ||
+      stmtHasCall(*stmt.body) || stmtContainsLoop(*stmt.body) ||
+      statementCost(*stmt.body) > 32) {
+    return changed;
+  }
+  const std::string induction = stmt.metadata["induction"];
+  if (induction.empty() || scalarStoreCount(*stmt.body, induction) != 1 ||
+      !stmt.condition || exprHasSideEffects(*stmt.condition) ||
+      stmtContainsIntegerDivision(*stmt.body)) {
+    return changed;
+  }
+  return tryMainTailUnrollOrderedRecurrenceLoop(stmt, promotedMemoryCells) || changed;
+}
+
+class OrderedRecurrenceUnrollPass final : public MirPass {
+ public:
+  std::string name() const override { return "ordered-recurrence-unroll"; }
+  bool run(MirModule& module) override {
+    bool changed = false;
+    for (MirFunction& function : module.functions) {
+      if (!function.body) continue;
+      std::set<std::string> promotedMemoryCells;
+      collectPromotedMemoryCellLocals(*function.body, promotedMemoryCells);
+      changed |= unrollOrderedRecurrenceStmt(*function.body, promotedMemoryCells);
+    }
+    return changed;
+  }
+};
+
 bool partiallyUnrollStmt(MirStmt& stmt) {
   bool changed = partiallyUnrollChildren(stmt);
   if (stmt.kind != MirStmtKind::While || !stmt.body ||
@@ -5883,7 +6334,10 @@ bool partiallyUnrollStmt(MirStmt& stmt) {
   if (stmtContainsRuntimeIntegerDivision(*stmt.body)) {
     return tryMainTailUnrollDivisionLoop(stmt) || changed;
   }
-  return tryGuardedPartialUnrollDivisionLoop(stmt) || changed;
+  if (stmtContainsIntegerDivision(*stmt.body)) {
+    return tryGuardedPartialUnrollDivisionLoop(stmt) || changed;
+  }
+  return changed;
 }
 
 class PartialUnrollPass final : public MirPass {
@@ -5893,6 +6347,229 @@ class PartialUnrollPass final : public MirPass {
     bool changed = false;
     for (MirFunction& function : module.functions) {
       if (function.body) changed |= partiallyUnrollStmt(*function.body);
+    }
+    return changed;
+  }
+};
+
+void substituteScalarExpressions(
+    MirStmt& stmt, const std::unordered_map<std::string, MirExprPtr>& replacements) {
+  if (stmt.local.init && stmt.local.init->expr) {
+    stmt.local.init->expr = substituteExpr(*stmt.local.init->expr, replacements);
+  }
+  if (stmt.address) {
+    for (MirExprPtr& index : stmt.address->indices) {
+      index = substituteExpr(*index, replacements);
+    }
+  }
+  if (stmt.expr) stmt.expr = substituteExpr(*stmt.expr, replacements);
+  if (stmt.secondaryExpr) {
+    stmt.secondaryExpr = substituteExpr(*stmt.secondaryExpr, replacements);
+  }
+  if (stmt.condition) stmt.condition = substituteExpr(*stmt.condition, replacements);
+  if (stmt.thenStmt) substituteScalarExpressions(*stmt.thenStmt, replacements);
+  if (stmt.elseStmt) substituteScalarExpressions(*stmt.elseStmt, replacements);
+  if (stmt.body) substituteScalarExpressions(*stmt.body, replacements);
+  for (MirStmtPtr& child : stmt.statements) {
+    substituteScalarExpressions(*child, replacements);
+  }
+}
+
+void collectLoadAddresses(const MirExpr* expr, std::vector<const MirAddress*>& addresses) {
+  if (!expr) return;
+  if (expr->kind == MirExprKind::Load && expr->address && !expr->address->indices.empty()) {
+    addresses.push_back(expr->address.get());
+  }
+  if (expr->address) {
+    for (const MirExprPtr& index : expr->address->indices) {
+      collectLoadAddresses(index.get(), addresses);
+    }
+  }
+  for (const MirExprPtr& operand : expr->operands) {
+    collectLoadAddresses(operand.get(), addresses);
+  }
+}
+
+bool jamAccessDisjoint(const MirAddress& load, const MirAddress& output,
+                       const std::string& outer, const std::string& inner,
+                       const std::string& innerUpper) {
+  if (load.name != output.name) return true;
+  if (load.indices.size() != output.indices.size()) return false;
+  for (std::size_t dimension = 0; dimension < load.indices.size(); ++dimension) {
+    const std::string* loadName = scalarLoadName(load.indices[dimension].get());
+    const std::string* outputName = scalarLoadName(output.indices[dimension].get());
+    if (!loadName || *loadName != inner) continue;
+    if ((outputName && *outputName == outer) ||
+        exprSummary(*output.indices[dimension]) == innerUpper) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool tryUnrollAndJamReduction(MirStmt& outer, std::set<std::string>& usedNames,
+                              std::size_t& nextId) {
+  if (outer.kind != MirStmtKind::While || outer.metadata["canonical"] != "true" ||
+      outer.metadata["step"] != "1" || outer.metadata["bound_op"] != "<" ||
+      !outer.condition || outer.condition->kind != MirExprKind::Binary ||
+      outer.condition->op != "<" || outer.condition->operands.size() != 2 ||
+      !outer.body || outer.body->kind != MirStmtKind::Block ||
+      outer.body->statements.size() != 5 || stmtHasCall(*outer.body) ||
+      stmtHasBreakOrContinue(*outer.body)) {
+    return false;
+  }
+  const std::string outerName = outer.metadata["induction"];
+  MirStmt& accumulatorInit = *outer.body->statements[0];
+  MirStmt& innerInit = *outer.body->statements[1];
+  MirStmt& inner = *outer.body->statements[2];
+  MirStmt& output = *outer.body->statements[3];
+  MirStmt& outerUpdate = *outer.body->statements[4];
+  if (accumulatorInit.kind != MirStmtKind::Store || !accumulatorInit.address ||
+      !accumulatorInit.address->indices.empty() || !accumulatorInit.expr ||
+      accumulatorInit.address->type.scalar != ScalarKind::Int ||
+      innerInit.kind != MirStmtKind::Store || !innerInit.address ||
+      !innerInit.address->indices.empty() || !innerInit.expr ||
+      inner.kind != MirStmtKind::While || inner.metadata["canonical"] != "true" ||
+      inner.metadata["step"] != "1" || inner.metadata["bound_op"] != "<" ||
+      !inner.body || inner.body->kind != MirStmtKind::Block ||
+      inner.body->statements.size() != 2 || output.kind != MirStmtKind::Store ||
+      !output.address || output.address->indices.empty() || !output.expr ||
+      outerUpdate.kind != MirStmtKind::Store ||
+      !isScalarAddressOf(outerUpdate.address.get(), outerName)) {
+    return false;
+  }
+  const std::string accumulator = accumulatorInit.address->name;
+  const std::string innerName = inner.metadata["induction"];
+  const std::string innerUpper = inner.metadata["upper"];
+  if (innerName.empty() || innerInit.address->name != innerName ||
+      outer.metadata["lower"] != innerUpper || exprReadsName(inner.condition.get(), outerName) ||
+      !isLoadOf(output.expr.get(), accumulator)) {
+    return false;
+  }
+  MirStmt& accumulatorUpdate = *inner.body->statements[0];
+  MirStmt& innerUpdate = *inner.body->statements[1];
+  if (accumulatorUpdate.kind != MirStmtKind::Store ||
+      !isScalarAddressOf(accumulatorUpdate.address.get(), accumulator) ||
+      !accumulatorUpdate.expr || scalarStoreCount(*inner.body, accumulator) != 1 ||
+      !isScalarAddressOf(innerUpdate.address.get(), innerName) ||
+      !exprReadsName(accumulatorUpdate.expr.get(), accumulator)) {
+    return false;
+  }
+  std::vector<const MirAddress*> loads;
+  std::vector<const MirAddress*> initialLoads;
+  collectLoadAddresses(accumulatorInit.expr.get(), initialLoads);
+  if (initialLoads.size() != 1 ||
+      !sameVectorAddress(*initialLoads.front(), *output.address)) {
+    return false;
+  }
+  collectLoadAddresses(accumulatorUpdate.expr.get(), loads);
+  for (const MirAddress* load : loads) {
+    if (!jamAccessDisjoint(*load, *output.address, outerName, innerName, innerUpper)) {
+      return false;
+    }
+  }
+  bool outputUsesOuter = false;
+  for (const MirExprPtr& index : output.address->indices) {
+    const std::string* indexName = scalarLoadName(index.get());
+    outputUsesOuter |= indexName && *indexName == outerName;
+  }
+  if (!outputUsesOuter) return false;
+
+  std::string secondAccumulator;
+  do {
+    secondAccumulator = "__mc_jam_acc_" + std::to_string(nextId++);
+  } while (usedNames.find(secondAccumulator) != usedNames.end());
+  usedNames.insert(secondAccumulator);
+  SourceLocation loc = outer.loc;
+  MirExprPtr nextOuter = makeBinaryExpr(
+      loc, "+", makeScalarLoad(loc, outerName, Type::intType()), makeIntConst(loc, 1));
+  std::unordered_map<std::string, MirExprPtr> outerReplacement;
+  outerReplacement[outerName] = cloneMirExpr(*nextOuter);
+  std::unordered_map<std::string, MirExprPtr> secondReplacement;
+  secondReplacement[outerName] = cloneMirExpr(*nextOuter);
+  secondReplacement[accumulator] =
+      makeScalarLoad(loc, secondAccumulator, Type::intType());
+
+  MirStmtPtr tail = cloneMirStmt(outer);
+  auto mainLoop = std::make_unique<MirStmt>(std::move(outer));
+  std::vector<MirStmtPtr>& statements = mainLoop->body->statements;
+  MirStmtPtr firstInit = std::move(statements[0]);
+  MirStmtPtr sharedInnerInit = std::move(statements[1]);
+  MirStmtPtr jammedInner = std::move(statements[2]);
+  MirStmtPtr firstOutput = std::move(statements[3]);
+
+  auto secondInit = std::make_unique<MirStmt>();
+  secondInit->kind = MirStmtKind::Local;
+  secondInit->loc = loc;
+  secondInit->local.loc = loc;
+  secondInit->local.name = secondAccumulator;
+  secondInit->local.type = Type::intType();
+  secondInit->local.init = std::make_unique<MirInit>();
+  secondInit->local.init->kind = MirInitKind::Expr;
+  secondInit->local.init->loc = accumulatorInit.loc;
+  secondInit->local.init->expr = substituteExpr(*accumulatorInit.expr, outerReplacement);
+
+  MirStmtPtr secondUpdate = cloneMirStmt(*jammedInner->body->statements[0]);
+  secondUpdate->address->name = secondAccumulator;
+  substituteScalarExpressions(*secondUpdate, secondReplacement);
+  jammedInner->body->statements.insert(jammedInner->body->statements.begin() + 1,
+                                       std::move(secondUpdate));
+
+  MirStmtPtr secondOutput = cloneMirStmt(*firstOutput);
+  substituteScalarExpressions(*secondOutput, secondReplacement);
+  auto updateByTwo = makeScalarStore(
+      loc, outerName, Type::intType(),
+      makeBinaryExpr(loc, "+", makeScalarLoad(loc, outerName, Type::intType()),
+                     makeIntConst(loc, 2)));
+
+  statements.clear();
+  statements.push_back(std::move(firstInit));
+  statements.push_back(std::move(secondInit));
+  statements.push_back(std::move(sharedInnerInit));
+  statements.push_back(std::move(jammedInner));
+  statements.push_back(std::move(firstOutput));
+  statements.push_back(std::move(secondOutput));
+  statements.push_back(std::move(updateByTwo));
+  mainLoop->condition = makeBinaryExpr(
+      loc, "<", std::move(nextOuter), cloneMirExpr(*mainLoop->condition->operands[1]));
+  mainLoop->metadata["unroll_jam"] = "2-main";
+  tail->metadata["unroll_jam"] = "2-tail";
+
+  MirStmt replacement;
+  replacement.kind = MirStmtKind::Block;
+  replacement.loc = loc;
+  replacement.metadata["unroll_jam"] = "2-main-tail";
+  replacement.statements.push_back(std::move(mainLoop));
+  replacement.statements.push_back(std::move(tail));
+  outer = std::move(replacement);
+  return true;
+}
+
+bool unrollAndJamStmt(MirStmt& stmt, std::set<std::string>& usedNames,
+                      std::size_t& nextId) {
+  bool changed = false;
+  if (stmt.thenStmt) changed |= unrollAndJamStmt(*stmt.thenStmt, usedNames, nextId);
+  if (stmt.elseStmt) changed |= unrollAndJamStmt(*stmt.elseStmt, usedNames, nextId);
+  if (stmt.body) changed |= unrollAndJamStmt(*stmt.body, usedNames, nextId);
+  for (MirStmtPtr& child : stmt.statements) {
+    changed |= unrollAndJamStmt(*child, usedNames, nextId);
+  }
+  changed |= tryUnrollAndJamReduction(stmt, usedNames, nextId);
+  return changed;
+}
+
+class UnrollAndJamPass final : public MirPass {
+ public:
+  std::string name() const override { return "unroll-and-jam"; }
+  bool run(MirModule& module) override {
+    bool changed = false;
+    for (MirFunction& function : module.functions) {
+      if (!function.body) continue;
+      std::set<std::string> usedNames;
+      collectFunctionLocalNames(*function.body, usedNames);
+      for (const ParameterInfo& parameter : function.params) usedNames.insert(parameter.name);
+      std::size_t nextId = 0;
+      changed |= unrollAndJamStmt(*function.body, usedNames, nextId);
     }
     return changed;
   }
@@ -5908,6 +6585,7 @@ struct ParallelScalarUse {
   std::set<std::string> writes;
   std::unordered_map<std::string, std::string> reductions;
   std::unordered_map<std::string, std::int64_t> reductionModuli;
+  std::unordered_map<std::string, bool> nonnegativeModularContribution;
   std::unordered_map<std::string, std::size_t> storeCounts;
   std::unordered_map<std::string, std::size_t> reductionCounts;
   bool invalidReduction = false;
@@ -5964,22 +6642,38 @@ bool matchNonnegativeModularReduction(const MirStmt& stmt, std::string& name,
   }
   modulus = intValue(*stmt.expr->operands[1]);
   if (modulus <= 0 || modulus > std::numeric_limits<std::int32_t>::max() / 2) return false;
-  const MirExpr& addition = *stmt.expr->operands[0];
-  if (addition.kind != MirExprKind::Binary || addition.op != "+" ||
-      addition.operands.size() != 2) {
-    return false;
-  }
   name = stmt.address->name;
-  const MirExpr* contribution = nullptr;
-  if (isLoadOf(addition.operands[0].get(), name)) contribution = addition.operands[1].get();
-  if (isLoadOf(addition.operands[1].get(), name)) contribution = addition.operands[0].get();
-  return contribution && !exprReadsName(contribution, name) &&
+  const MirExpr& addition = *stmt.expr->operands[0];
+  std::function<MirExprPtr(const MirExpr&, std::size_t&, bool&)> removeAccumulator =
+      [&](const MirExpr& expr, std::size_t& occurrences, bool& valid) -> MirExprPtr {
+    if (isLoadOf(&expr, name)) {
+      ++occurrences;
+      return nullptr;
+    }
+    if (expr.kind == MirExprKind::Binary && expr.op == "+" &&
+        expr.operands.size() == 2) {
+      MirExprPtr lhs = removeAccumulator(*expr.operands[0], occurrences, valid);
+      MirExprPtr rhs = removeAccumulator(*expr.operands[1], occurrences, valid);
+      if (!valid) return nullptr;
+      if (!lhs) return rhs;
+      if (!rhs) return lhs;
+      return makeBinaryExpr(expr.loc, "+", std::move(lhs), std::move(rhs));
+    }
+    if (exprReadsName(&expr, name)) {
+      valid = false;
+      return nullptr;
+    }
+    return cloneMirExpr(expr);
+  };
+  std::size_t occurrences = 0;
+  bool valid = true;
+  MirExprPtr contribution = removeAccumulator(addition, occurrences, valid);
+  return valid && occurrences == 1 && contribution &&
          !exprHasSideEffects(*contribution);
 }
 
-const MirExpr* modularReductionContribution(const MirStmt& stmt,
-                                            const std::string& name,
-                                            std::int64_t modulus) {
+MirExprPtr modularReductionContribution(const MirStmt& stmt, const std::string& name,
+                                        std::int64_t modulus) {
   std::string matchedName;
   std::int64_t matchedModulus = 0;
   if (!matchNonnegativeModularReduction(stmt, matchedName, matchedModulus) ||
@@ -5987,15 +6681,70 @@ const MirExpr* modularReductionContribution(const MirStmt& stmt,
     return nullptr;
   }
   const MirExpr& addition = *stmt.expr->operands[0];
-  return isLoadOf(addition.operands[0].get(), name) ? addition.operands[1].get()
-                                                    : addition.operands[0].get();
+  std::function<MirExprPtr(const MirExpr&)> removeAccumulator =
+      [&](const MirExpr& expr) -> MirExprPtr {
+    if (isLoadOf(&expr, name)) return nullptr;
+    if (expr.kind == MirExprKind::Binary && expr.op == "+" &&
+        expr.operands.size() == 2) {
+      MirExprPtr lhs = removeAccumulator(*expr.operands[0]);
+      MirExprPtr rhs = removeAccumulator(*expr.operands[1]);
+      if (!lhs) return rhs;
+      if (!rhs) return lhs;
+      return makeBinaryExpr(expr.loc, "+", std::move(lhs), std::move(rhs));
+    }
+    return cloneMirExpr(expr);
+  };
+  return removeAccumulator(addition);
+}
+
+bool integerExpressionRange(const MirExpr& expr, std::int64_t& lower,
+                            std::int64_t& upper) {
+  if (isScalarConst(expr)) {
+    lower = upper = intValue(expr);
+    return true;
+  }
+  if (expr.kind == MirExprKind::Select && expr.operands.size() == 3) {
+    std::int64_t thenLower = 0;
+    std::int64_t thenUpper = 0;
+    std::int64_t elseLower = 0;
+    std::int64_t elseUpper = 0;
+    if (!integerExpressionRange(*expr.operands[1], thenLower, thenUpper) ||
+        !integerExpressionRange(*expr.operands[2], elseLower, elseUpper)) {
+      return false;
+    }
+    lower = std::min(thenLower, elseLower);
+    upper = std::max(thenUpper, elseUpper);
+    return true;
+  }
+  if (expr.kind != MirExprKind::Binary || expr.operands.size() != 2) return false;
+  if (expr.op == "%" && isScalarConst(*expr.operands[1])) {
+    std::int64_t modulus = std::abs(intValue(*expr.operands[1]));
+    if (modulus == 0) return false;
+    lower = -modulus + 1;
+    upper = modulus - 1;
+    return true;
+  }
+  if (expr.op != "+" && expr.op != "-") return false;
+  std::int64_t lhsLower = 0;
+  std::int64_t lhsUpper = 0;
+  std::int64_t rhsLower = 0;
+  std::int64_t rhsUpper = 0;
+  if (!integerExpressionRange(*expr.operands[0], lhsLower, lhsUpper) ||
+      !integerExpressionRange(*expr.operands[1], rhsLower, rhsUpper)) {
+    return false;
+  }
+  lower = expr.op == "+" ? lhsLower + rhsLower : lhsLower - rhsUpper;
+  upper = expr.op == "+" ? lhsUpper + rhsUpper : lhsUpper - rhsLower;
+  return lower >= std::numeric_limits<std::int32_t>::min() &&
+         upper <= std::numeric_limits<std::int32_t>::max();
 }
 
 void guardModularReductionStores(MirStmtPtr& stmt, const std::string& reduction,
                                  std::int64_t modulus, std::set<std::string>& usedNames,
                                  std::size_t& nextTemporary) {
   if (!stmt) return;
-  if (modularReductionContribution(*stmt, reduction, modulus) != nullptr) {
+  MirExprPtr contribution = modularReductionContribution(*stmt, reduction, modulus);
+  if (contribution) {
     SourceLocation loc = stmt->loc;
     std::string temporary;
     do {
@@ -6005,11 +6754,10 @@ void guardModularReductionStores(MirStmtPtr& stmt, const std::string& reduction,
     usedNames.insert(temporary);
 
     MirStmtPtr original = std::move(stmt);
-    MirExpr& addition = *original->expr->operands[0];
-    std::size_t contributionIndex = isLoadOf(addition.operands[0].get(), reduction) ? 1 : 0;
-    MirExprPtr value = cloneMirExpr(*addition.operands[contributionIndex]);
-    addition.operands[contributionIndex] =
-        makeScalarLoad(loc, temporary, Type::intType());
+    MirExprPtr value = std::move(contribution);
+    original->expr->operands[0] = makeBinaryExpr(
+        loc, "+", makeScalarLoad(loc, reduction, Type::intType()),
+        makeScalarLoad(loc, temporary, Type::intType()));
     MirExprPtr invalid = makeBinaryExpr(
         loc, "||",
         makeBinaryExpr(loc, "<", makeScalarLoad(loc, reduction, Type::intType()),
@@ -6073,6 +6821,15 @@ void collectParallelScalars(const MirStmt& stmt, ParallelScalarUse& scalars) {
         scalars.reductions[reductionName] = reductionOp;
         if (reductionOp == "mod+") {
           scalars.reductionModuli[reductionName] = reductionModulus;
+          MirExprPtr contribution =
+              modularReductionContribution(stmt, reductionName, reductionModulus);
+          std::int64_t lower = 0;
+          std::int64_t upper = 0;
+          bool safe = contribution && integerExpressionRange(*contribution, lower, upper) &&
+                      lower >= 0 && upper < reductionModulus;
+          auto prior = scalars.nonnegativeModularContribution.find(reductionName);
+          scalars.nonnegativeModularContribution[reductionName] =
+              safe && (prior == scalars.nonnegativeModularContribution.end() || prior->second);
         }
         ++scalars.reductionCounts[reductionName];
       }
@@ -6394,8 +7151,22 @@ std::string joinParallelNames(const std::set<std::string>& names) {
   return result;
 }
 
+void collectCallExpressions(const MirStmt& stmt, std::vector<const MirExpr*>& calls);
+
+bool stmtCallsOnlyPureScalarFunctions(
+    const MirStmt& stmt,
+    const std::unordered_map<std::string, bool>& pureFunctions) {
+  std::vector<const MirExpr*> calls;
+  collectCallExpressions(stmt, calls);
+  return std::all_of(calls.begin(), calls.end(), [&](const MirExpr* call) {
+    auto found = pureFunctions.find(call->callee);
+    return found != pureFunctions.end() && found->second;
+  });
+}
+
 bool markParallelStmt(MirStmt& stmt, const std::set<std::string>& parameterArrays,
-                      const std::set<std::string>& distinctParameterPairs) {
+                      const std::set<std::string>& distinctParameterPairs,
+                      const std::unordered_map<std::string, bool>& pureFunctions) {
   bool changed = false;
   if (stmt.kind == MirStmtKind::While) {
     auto canonicalAttr = stmt.metadata.find("canonical");
@@ -6426,7 +7197,8 @@ bool markParallelStmt(MirStmt& stmt, const std::set<std::string>& parameterArray
     }
     std::vector<ParallelAccess> accesses;
     scalarSafe = scalarSafe && collectParallelStmtAccesses(*stmt.body, accesses);
-    bool ok = scalarSafe && !stmtHasCall(*stmt.body) &&
+    const bool callsAreSafe = stmtCallsOnlyPureScalarFunctions(*stmt.body, pureFunctions);
+    bool ok = scalarSafe && callsAreSafe &&
               !stmtHasEscapingLoopControl(*stmt.body) &&
               parallelMemoryIsPartitioned(accesses, induction, parameterArrays,
                                           distinctParameterPairs, stmt.body.get());
@@ -6439,14 +7211,27 @@ bool markParallelStmt(MirStmt& stmt, const std::set<std::string>& parameterArray
       auto modulus = scalars.reductionModuli.find(reduction);
       if (modulus != scalars.reductionModuli.end()) {
         stmt.metadata["parallel_reduction_modulus"] = std::to_string(modulus->second);
+        if (scalars.nonnegativeModularContribution[reduction]) {
+          stmt.metadata["parallel_modular_contribution_nonnegative"] = "true";
+        }
       }
+    }
+    bool unsupportedStridedModularReduction =
+        ok && stmt.metadata["parallel_reduction_op"] == "mod+" &&
+        stmt.metadata["step"] != "1" &&
+        stmt.metadata["parallel_modular_contribution_nonnegative"] != "true";
+    if (unsupportedStridedModularReduction) {
+      ok = false;
+      stmt.metadata["parallel_candidate"] = "false";
     }
     if (!canonical)
       stmt.metadata["parallel_reason"] = "not_canonical";
     else if (!scalarSafe)
       stmt.metadata["parallel_reason"] = "loop_carried_scalar";
-    else if (stmtHasCall(*stmt.body) || stmtHasEscapingLoopControl(*stmt.body))
+    else if (!callsAreSafe || stmtHasEscapingLoopControl(*stmt.body))
       stmt.metadata["parallel_reason"] = "side_effect_or_control";
+    else if (unsupportedStridedModularReduction)
+      stmt.metadata["parallel_reason"] = "signed_modular_stride_not_composable";
     else if (!parallelMemoryIsPartitioned(accesses, induction, parameterArrays,
                                           distinctParameterPairs, stmt.body.get()))
       stmt.metadata["parallel_reason"] = "memory_dependence";
@@ -6460,16 +7245,20 @@ bool markParallelStmt(MirStmt& stmt, const std::set<std::string>& parameterArray
     changed = true;
   }
   if (stmt.thenStmt) {
-    changed |= markParallelStmt(*stmt.thenStmt, parameterArrays, distinctParameterPairs);
+    changed |= markParallelStmt(*stmt.thenStmt, parameterArrays, distinctParameterPairs,
+                                pureFunctions);
   }
   if (stmt.elseStmt) {
-    changed |= markParallelStmt(*stmt.elseStmt, parameterArrays, distinctParameterPairs);
+    changed |= markParallelStmt(*stmt.elseStmt, parameterArrays, distinctParameterPairs,
+                                pureFunctions);
   }
   if (stmt.body) {
-    changed |= markParallelStmt(*stmt.body, parameterArrays, distinctParameterPairs);
+    changed |= markParallelStmt(*stmt.body, parameterArrays, distinctParameterPairs,
+                                pureFunctions);
   }
   for (auto& child : stmt.statements) {
-    changed |= markParallelStmt(*child, parameterArrays, distinctParameterPairs);
+    changed |= markParallelStmt(*child, parameterArrays, distinctParameterPairs,
+                                pureFunctions);
   }
   return changed;
 }
@@ -6598,6 +7387,7 @@ class ParallelMarkPass final : public MirPass {
   bool run(MirModule& module) override {
     bool changed = false;
     const auto distinctPairs = computeDistinctArrayParameterPairs(module);
+    const auto pureFunctions = analyzePureScalarFunctions(module);
     for (MirFunction& fn : module.functions) {
       if (fn.body) {
         std::set<std::string> parameterArrays;
@@ -6607,7 +7397,8 @@ class ParallelMarkPass final : public MirPass {
         auto pairs = distinctPairs.find(fn.name);
         static const std::set<std::string> none;
         changed |= markParallelStmt(*fn.body, parameterArrays,
-                                    pairs == distinctPairs.end() ? none : pairs->second);
+                                    pairs == distinctPairs.end() ? none : pairs->second,
+                                    pureFunctions);
       }
     }
     return changed;
@@ -6717,13 +7508,30 @@ bool outlineParallelLoop(MirStmtPtr& loop, MirFunction& function,
       loop->metadata["parallel_candidate"] != "true" || !loop->condition ||
       loop->condition->kind != MirExprKind::Binary ||
       (loop->condition->op != "<" && loop->condition->op != "<=") ||
-      loop->condition->operands.size() != 2 || !loop->body ||
-      loop->metadata["step"] != "1") {
+      loop->condition->operands.size() != 2 || !loop->body) {
     return false;
   }
   const std::string induction = loop->metadata["induction"];
   if (induction.empty() || !isLoadOf(loop->condition->operands[0].get(), induction)) {
     return false;
+  }
+  std::string strideName;
+  const bool strided = loop->metadata["step"] != "1";
+  if (strided) {
+    MirStmt* update = lastStmtInBody(loop->body.get());
+    std::string matchedStep;
+    if (loop->condition->op != "<" || !update || update->kind != MirStmtKind::Store ||
+        !isScalarAddressOf(update->address.get(), induction) ||
+        !matchStepExpr(update->expr.get(), induction, matchedStep) ||
+        matchedStep != loop->metadata["step"] ||
+        !scalarLoadName(update->expr->operands[0].get()) ||
+        !scalarLoadName(update->expr->operands[1].get())) {
+      return false;
+    }
+    const std::string* lhs = scalarLoadName(update->expr->operands[0].get());
+    const std::string* rhs = scalarLoadName(update->expr->operands[1].get());
+    strideName = lhs && *lhs != induction ? *lhs : (rhs && *rhs != induction ? *rhs : "");
+    if (strideName.empty() || liveAfter.find(induction) != liveAfter.end()) return false;
   }
   const std::int64_t minTrip = parallelTripThreshold(*loop);
   if (isScalarConst(*loop->condition->operands[1])) {
@@ -6738,6 +7546,10 @@ bool outlineParallelLoop(MirStmtPtr& loop, MirFunction& function,
   std::set<std::string> reductions = splitParallelNames(loop->metadata["parallel_reductions"]);
   if (reductions.size() > 1) return false;
   const bool modularReduction = loop->metadata["parallel_reduction_op"] == "mod+";
+  if (strided && modularReduction &&
+      loop->metadata["parallel_modular_contribution_nonnegative"] != "true") {
+    return false;
+  }
   const bool inclusiveBound = loop->condition->op == "<=";
   if (inclusiveBound && !modularReduction) return false;
   std::int64_t reductionModulus = 0;
@@ -6779,6 +7591,16 @@ bool outlineParallelLoop(MirStmtPtr& loop, MirFunction& function,
             [](const ParameterInfo& lhs, const ParameterInfo& rhs) {
               return lhs.name < rhs.name;
             });
+  int strideCapture = -1;
+  if (strided) {
+    for (std::size_t index = 0; index < captures.size(); ++index) {
+      if (captures[index].name == strideName) {
+        strideCapture = static_cast<int>(index);
+        break;
+      }
+    }
+    if (strideCapture < 0) return false;
+  }
   std::size_t gprCaptures = 2;
   std::size_t fprCaptures = 0;
   for (const ParameterInfo& capture : captures) {
@@ -6877,6 +7699,9 @@ bool outlineParallelLoop(MirStmtPtr& loop, MirFunction& function,
   parallel->metadata["parallel_end_param"] = endName;
   parallel->metadata["parallel_min_trip"] = std::to_string(minTrip);
   parallel->metadata["parallel_outlined"] = "true";
+  if (strideCapture >= 0) {
+    parallel->metadata["parallel_stride_capture"] = std::to_string(strideCapture);
+  }
   workers.push_back(std::move(worker));
   if (!modularReduction) {
     loop = std::move(parallel);
@@ -7007,8 +7832,6 @@ class ParallelOutlinePass final : public MirPass {
   std::string name() const override { return "parallel-outline"; }
 
   bool run(MirModule& module) override {
-    ParallelMarkPass marker;
-    marker.run(module);
     std::set<std::string> globals;
     std::unordered_map<std::string, Type> globalTypes;
     for (const MirDecl& global : module.globals) {
@@ -7317,7 +8140,8 @@ std::vector<std::string> passRegistry() {
   return {"memoize-pure-recursion", "repeat-reduction",    "repeat-modular-add",
           "bitwise-loop-idiom",
           "modular-multiply-idiom", "inline-tail-recursive", "recursive-base-inline",
-          "nonzero-prop",           "tail-recursion",       "collapse-even-runs",
+          "pure-call-cse",          "nonzero-prop",         "tail-recursion",
+          "collapse-even-runs",
           "inline-simple",
           "wrap-affine",
           "const-fold",             "algebraic-simplify",   "const-prop",
@@ -7326,7 +8150,8 @@ std::vector<std::string> passRegistry() {
           "licm-lite",
           "repeat-div-rem-pow2",    "loop-unroll",          "memory-cell-promote",
           "vectorize-muladd",       "vectorize-axpy",       "vectorize-divadd",
-          "vectorize-fill",         "partial-unroll",
+          "vectorize-fill",         "unroll-and-jam",       "ordered-recurrence-unroll",
+          "partial-unroll",
           "parallel-mark",          "parallel-outline", "parallel-row-interchange"};
 }
 
@@ -7341,7 +8166,8 @@ std::vector<std::string> optimizedPassSchedule() {
       "memoize-pure-recursion", "repeat-reduction",     "repeat-modular-add",
       "bitwise-loop-idiom",
       "modular-multiply-idiom", "inline-tail-recursive", "recursive-base-inline",
-      "nonzero-prop",           "tail-recursion",       "collapse-even-runs",
+      "pure-call-cse",          "nonzero-prop",         "tail-recursion",
+      "collapse-even-runs",
       "inline-simple",
       "wrap-affine"};
 
@@ -7362,6 +8188,7 @@ std::vector<std::string> optimizedPassSchedule() {
                                    "const-fold", "algebraic-simplify", "cf-simplify", "dce",
                                    "loop-canon", "memory-cell-promote", "vectorize-muladd",
                                    "vectorize-axpy", "vectorize-divadd", "vectorize-fill",
+                                   "unroll-and-jam", "ordered-recurrence-unroll",
                                    "partial-unroll", "const-fold",
                                    "algebraic-simplify", "cf-simplify", "dce", "loop-canon",
                                    "parallel-mark", "parallel-outline",
@@ -7396,6 +8223,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   }
   if (name == "recursive-base-inline") {
     return std::make_unique<RecursiveBaseInlinePass>();
+  }
+  if (name == "pure-call-cse") {
+    return std::make_unique<PureCallCsePass>();
   }
   if (name == "nonzero-prop") {
     return std::make_unique<NonzeroPropPass>();
@@ -7457,8 +8287,14 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   if (name == "vectorize-divadd") {
     return std::make_unique<VectorizeDivAddPass>();
   }
+  if (name == "ordered-recurrence-unroll") {
+    return std::make_unique<OrderedRecurrenceUnrollPass>();
+  }
   if (name == "partial-unroll") {
     return std::make_unique<PartialUnrollPass>();
+  }
+  if (name == "unroll-and-jam") {
+    return std::make_unique<UnrollAndJamPass>();
   }
   if (name == "parallel-mark") {
     return std::make_unique<ParallelMarkPass>();

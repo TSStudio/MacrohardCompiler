@@ -719,14 +719,40 @@ class FunctionEmitter {
     }
     out_ << "  ldr w13, [x15]\n";
     out_ << "  ldr w14, [x15, #8]\n";
-    out_ << "  subs w12, w14, w13\n";
-    out_ << "  b.le " << sequential << '\n';
     std::int64_t threshold = std::max<std::int64_t>(1, instruction.immediate);
-    if (threshold <= 4095) {
-      out_ << "  cmp w12, #" << threshold << '\n';
+    if (region.strideCapture >= 0) {
+      std::size_t strideOffset =
+          layout.captureBase + static_cast<std::size_t>(region.strideCapture) * 8;
+      out_ << "  ldr w11, [x15, #" << strideOffset << "]\n";
+      out_ << "  cmp w11, #0\n";
+      out_ << "  b.le " << sequential << '\n';
+      out_ << "  sxtw x12, w14\n";
+      out_ << "  sxtw x13, w13\n";
+      out_ << "  sub x12, x12, x13\n";
+      out_ << "  cmp x12, #0\n";
+      out_ << "  b.le " << sequential << '\n';
+      out_ << "  sxtw x11, w11\n";
+      out_ << "  add x10, x12, x11\n";
+      out_ << "  sub x10, x10, #1\n";
+      out_ << "  sdiv x12, x10, x11\n";
+      out_ << "  sxtw x10, w14\n";
+      out_ << "  add x10, x10, x11\n";
+      out_ << "  sub x10, x10, #1\n";
+      emitLoadInteger("x9", static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max()),
+                      true);
+      out_ << "  cmp x10, x9\n";
+      out_ << "  b.gt " << sequential << '\n';
     } else {
-      emitLoadInteger("w11", static_cast<std::uint32_t>(threshold), false);
-      out_ << "  cmp w12, w11\n";
+      out_ << "  subs w12, w14, w13\n";
+      out_ << "  b.le " << sequential << '\n';
+    }
+    if (threshold <= 4095) {
+      out_ << "  cmp " << (region.strideCapture >= 0 ? "x12" : "w12") << ", #"
+           << threshold << '\n';
+    } else {
+      emitLoadInteger(region.strideCapture >= 0 ? "x11" : "w11",
+                      static_cast<std::uint64_t>(threshold), region.strideCapture >= 0);
+      out_ << "  cmp " << (region.strideCapture >= 0 ? "x12, x11" : "w12, w11") << '\n';
     }
     out_ << "  b.lt " << sequential << '\n';
 
@@ -1343,8 +1369,8 @@ class FunctionEmitter {
                  MachineValueClass::Gpr32);
 
     std::string zeroTemp = localLabel("dot_row_a53_zero");
-    std::string rows4 = localLabel("dot_row_a53_rows4");
-    std::string rows4Block8 = localLabel("dot_row_a53_rows4_block8");
+    std::string rows8 = localLabel("dot_row_a53_rows8");
+    std::string rows8Block8 = localLabel("dot_row_a53_rows8_block8");
     std::string rows = localLabel("dot_row_a53_rows");
     std::string block8 = localLabel("dot_row_a53_block8");
     std::string block4 = localLabel("dot_row_a53_block4");
@@ -1381,47 +1407,70 @@ class FunctionEmitter {
     out_ << "  mov w7, w12\n";
     out_ << "  cmp w7, #0\n";
     out_ << "  b.le " << copy << '\n';
-    out_ << "  cmp w7, #4\n";
+    out_ << "  cmp w7, #8\n";
     out_ << "  b.lt " << rows << '\n';
     out_ << "  tst w13, #7\n";
     out_ << "  b.ne " << rows << '\n';
 
-    // Four adjacent source rows occupy a small cache working set while keeping the
-    // two output vectors in registers. This cuts temporary-buffer traffic by 4x.
-    out_ << rows4 << ":\n";
-    out_ << "  ldp w6, w8, [x16], #8\n";
-    out_ << "  dup v18.4s, w6\n";
-    out_ << "  dup v21.4s, w8\n";
-    out_ << "  ldp w6, w8, [x16], #8\n";
-    out_ << "  dup v22.4s, w6\n";
-    out_ << "  dup v23.4s, w8\n";
+    // Eight source rows fill at most the A53 L1D for a 1024-element row and are
+    // consumed as streams. Keeping both output vectors live halves temporary-row
+    // traffic relative to the four-row kernel without adding spills.
+    out_ << rows8 << ":\n";
+    out_ << "  ldp w10, w11, [x16], #8\n";
+    out_ << "  dup v18.4s, w10\n";
+    out_ << "  dup v19.4s, w11\n";
+    out_ << "  ldp w10, w11, [x16], #8\n";
+    out_ << "  dup v20.4s, w10\n";
+    out_ << "  dup v21.4s, w11\n";
+    out_ << "  ldp w10, w11, [x16], #8\n";
+    out_ << "  dup v22.4s, w10\n";
+    out_ << "  dup v23.4s, w11\n";
+    out_ << "  ldp w10, w11, [x16], #8\n";
+    out_ << "  dup v24.4s, w10\n";
+    out_ << "  dup v25.4s, w11\n";
     out_ << "  mov x0, sp\n";
     out_ << "  mov x1, x15\n";
     out_ << "  add x3, x1, x2\n";
     out_ << "  add x4, x3, x2\n";
     out_ << "  add x5, x4, x2\n";
-    out_ << "  mov w6, w13\n";
-    out_ << rows4Block8 << ":\n";
+    out_ << "  add x6, x5, x2\n";
+    out_ << "  add x8, x6, x2\n";
+    out_ << "  add x11, x8, x2\n";
+    out_ << "  add x12, x11, x2\n";
+    out_ << "  mov w10, w13\n";
+    out_ << rows8Block8 << ":\n";
     out_ << "  ldp q16, q17, [x0]\n";
-    out_ << "  ldp q19, q20, [x1], #32\n";
-    out_ << "  ldp q24, q25, [x3], #32\n";
-    out_ << "  mla v16.4s, v19.4s, v18.4s\n";
-    out_ << "  mla v17.4s, v20.4s, v18.4s\n";
-    out_ << "  ldp q19, q20, [x4], #32\n";
-    out_ << "  mla v16.4s, v24.4s, v21.4s\n";
-    out_ << "  mla v17.4s, v25.4s, v21.4s\n";
-    out_ << "  ldp q24, q25, [x5], #32\n";
-    out_ << "  mla v16.4s, v19.4s, v22.4s\n";
-    out_ << "  mla v17.4s, v20.4s, v22.4s\n";
-    out_ << "  sub w6, w6, #8\n";
-    out_ << "  mla v16.4s, v24.4s, v23.4s\n";
-    out_ << "  mla v17.4s, v25.4s, v23.4s\n";
+    out_ << "  ldp q26, q27, [x1], #32\n";
+    out_ << "  ldp q28, q29, [x3], #32\n";
+    out_ << "  mla v16.4s, v26.4s, v18.4s\n";
+    out_ << "  mla v17.4s, v27.4s, v18.4s\n";
+    out_ << "  ldp q26, q27, [x4], #32\n";
+    out_ << "  mla v16.4s, v28.4s, v19.4s\n";
+    out_ << "  mla v17.4s, v29.4s, v19.4s\n";
+    out_ << "  ldp q28, q29, [x5], #32\n";
+    out_ << "  mla v16.4s, v26.4s, v20.4s\n";
+    out_ << "  mla v17.4s, v27.4s, v20.4s\n";
+    out_ << "  ldp q26, q27, [x6], #32\n";
+    out_ << "  mla v16.4s, v28.4s, v21.4s\n";
+    out_ << "  mla v17.4s, v29.4s, v21.4s\n";
+    out_ << "  ldp q28, q29, [x8], #32\n";
+    out_ << "  mla v16.4s, v26.4s, v22.4s\n";
+    out_ << "  mla v17.4s, v27.4s, v22.4s\n";
+    out_ << "  ldp q26, q27, [x11], #32\n";
+    out_ << "  mla v16.4s, v28.4s, v23.4s\n";
+    out_ << "  mla v17.4s, v29.4s, v23.4s\n";
+    out_ << "  ldp q28, q29, [x12], #32\n";
+    out_ << "  mla v16.4s, v26.4s, v24.4s\n";
+    out_ << "  mla v17.4s, v27.4s, v24.4s\n";
+    out_ << "  mla v16.4s, v28.4s, v25.4s\n";
+    out_ << "  mla v17.4s, v29.4s, v25.4s\n";
+    out_ << "  sub w10, w10, #8\n";
     out_ << "  stp q16, q17, [x0], #32\n";
-    out_ << "  cbnz w6, " << rows4Block8 << '\n';
-    out_ << "  add x15, x15, x2, lsl #2\n";
-    out_ << "  sub w7, w7, #4\n";
-    out_ << "  cmp w7, #4\n";
-    out_ << "  b.ge " << rows4 << '\n';
+    out_ << "  cbnz w10, " << rows8Block8 << '\n';
+    out_ << "  add x15, x15, x2, lsl #3\n";
+    out_ << "  sub w7, w7, #8\n";
+    out_ << "  cmp w7, #8\n";
+    out_ << "  b.ge " << rows8 << '\n';
     out_ << "  cbz w7, " << copy << '\n';
 
     out_ << rows << ":\n";
@@ -2471,15 +2520,35 @@ void writeParallelThunks(std::ostream& out, const MachineModule& module) {
     out << "  ldr w11, [x9, #8]\n";
     out << "  cmp x19, #4\n";
     out << "  b.eq " << full << '\n';
-    out << "  sub w12, w11, w10\n";
-    out << "  sxtw x12, w12\n";
-    out << "  mul x13, x12, x19\n";
-    out << "  asr x13, x13, #2\n";
-    out << "  add w0, w10, w13\n";
-    out << "  add x14, x19, #1\n";
-    out << "  mul x13, x12, x14\n";
-    out << "  asr x13, x13, #2\n";
-    out << "  add w1, w10, w13\n";
+    if (region.strideCapture >= 0) {
+      std::size_t strideOffset =
+          layout.captureBase + static_cast<std::size_t>(region.strideCapture) * 8;
+      out << "  ldr w15, [x9, #" << strideOffset << "]\n";
+      out << "  sxtw x15, w15\n";
+      out << "  sxtw x10, w10\n";
+      out << "  sxtw x11, w11\n";
+      out << "  sub x12, x11, x10\n";
+      out << "  add x12, x12, x15\n";
+      out << "  sub x12, x12, #1\n";
+      out << "  sdiv x12, x12, x15\n";
+      out << "  mul x13, x12, x19\n";
+      out << "  asr x13, x13, #2\n";
+      out << "  madd x0, x13, x15, x10\n";
+      out << "  add x14, x19, #1\n";
+      out << "  mul x13, x12, x14\n";
+      out << "  asr x13, x13, #2\n";
+      out << "  madd x1, x13, x15, x10\n";
+    } else {
+      out << "  sub w12, w11, w10\n";
+      out << "  sxtw x12, w12\n";
+      out << "  mul x13, x12, x19\n";
+      out << "  asr x13, x13, #2\n";
+      out << "  add w0, w10, w13\n";
+      out << "  add x14, x19, #1\n";
+      out << "  mul x13, x12, x14\n";
+      out << "  asr x13, x13, #2\n";
+      out << "  add w1, w10, w13\n";
+    }
     out << "  b " << args << '\n';
     out << full << ":\n";
     out << "  mov w0, w10\n";

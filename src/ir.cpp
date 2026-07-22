@@ -394,7 +394,7 @@ void appendInitXml(pugi::xml_node parent, const MirInit& init) {
   }
 }
 
-void appendDeclXml(pugi::xml_node parent, const MirDecl& decl, const char* name) {
+pugi::xml_node appendDeclXml(pugi::xml_node parent, const MirDecl& decl, const char* name) {
   pugi::xml_node node = appendNode(parent, name, decl.loc, decl.metadata);
   node.append_attribute("name").set_value(decl.name.c_str());
   node.append_attribute("type").set_value(decl.type.str().c_str());
@@ -402,6 +402,7 @@ void appendDeclXml(pugi::xml_node parent, const MirDecl& decl, const char* name)
   if (decl.init) {
     appendInitXml(node, *decl.init);
   }
+  return node;
 }
 
 void appendStmtXml(pugi::xml_node parent, const MirStmt& stmt);
@@ -419,7 +420,7 @@ void appendStmtXml(pugi::xml_node parent, const MirStmt& stmt) {
       appendNode(parent, "Nop", stmt.loc, stmt.metadata);
       return;
     case MirStmtKind::Local:
-      appendDeclXml(parent, stmt.local, "Local");
+      addMetadata(appendDeclXml(parent, stmt.local, "Local"), stmt.metadata);
       return;
     case MirStmtKind::Store: {
       pugi::xml_node node = appendNode(parent, "Store", stmt.loc, stmt.metadata);

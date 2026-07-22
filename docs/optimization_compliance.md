@@ -77,13 +77,16 @@ def-use 关系识别两个输入的 `% 2` 取位、`/ 2` 移位、位权翻倍�
 | `loop-guard-clamp` | 单调边界、continue 结构和循环不变性证明。 |
 | `licm-lite` | 循环定义集、纯表达式和无未知内存读取。 |
 | `pure-call-licm` | 闭世界递归纯度 fixed point、循环定义集和首个必执行表达式；生成零次循环 guard，CFG 层禁止投机移动 call。 |
+| `pure-call-cse` | 闭世界递归纯度 fixed point、完全结构等价的标量表达式、仅标量输入，以及不跨 scalar store、控制流或不纯 call 的局部可用性。 |
+| `ordered-recurrence-unroll` | 仅处理 MemorySSA 已证明可提升的固定数组单元；条件读取旧单元值、分支执行不读取旧值的 replacement store、两个以上归纳相关数组 load，且无 call、内层循环、数组 store 或整数除法。两次迭代严格按源顺序执行并保留原循环作为尾部。 |
 | `repeat-div-rem-pow2` | 精确循环摘要、2 的幂除数和保留符号语义的专用 lowering。 |
 | `loop-unroll` / `partial-unroll` | trip count、循环体成本、全函数增长预算和控制流限制。 |
 | `memory-cell-promote` | 完整地址等价、range/alias 事实、无 call/冲突访存和 flush 边界。 |
 | `wrap-affine` | 仅对无副作用 i32 表达式按模 2^32 收集系数，并且只在运算成本严格下降时重建。 |
 | `vectorize-muladd` / `vectorize-fill` / `vectorize-axpy` / `vectorize-divadd` | 连续地址、归纳步长、完整循环体和运行时 alias/overlap guard；浮点保持原来的逐元素运算顺序，不生成融合乘加。 |
-| `parallel-mark` | 规范循环、affine/连续行 slice、闭世界调用点参数 alias、private scalar、整数环绕 reduction，以及带范围版本化的非负模加 reduction 证明。 |
-| `parallel-outline` | 仅 outline 已证明的循环；四路静态分块，主线程执行第 0 块，短循环和线程创建失败时顺序执行。模加贡献越界时恢复并行前快照并重跑原循环。 |
+| `unroll-and-jam` | 相邻外层迭代、共享内层范围、双 accumulator，以及由 `inner < upper <= outer` 证明的逐维不别名关系。 |
+| `parallel-mark` | 规范循环、affine/连续行 slice、闭世界调用点参数 alias、private scalar、整数环绕 reduction，以及带范围版本化的非负模加 reduction 证明；只读 const scalar 的闭世界纯调用可在线程间执行，动态正步长模加必须有静态非负贡献证明。 |
+| `parallel-outline` | 仅 outline 已证明的循环；四路静态分块，主线程执行第 0 块，短循环和线程创建失败时顺序执行。动态步长使用 64 位 trip count、正步长和 i32 端点 guard；模加贡献越界时恢复并行前快照并重跑原循环。 |
 | `parallel-row-interchange` | 仅匹配已 outline 的列独立 worker和完整点积归约；整数路径要求连续列地址、连续 coefficient、静态行 stride，且 coefficient 不读取目标对象。Apple 使用 8 列寄存器块，A53 使用线程私有临时行与连续 AXPY；浮点路径保留逐元素 reduction 次序。 |
 
 部分 loop/vector idiom 会要求循环体只包含若干语义角色。这是为了证明不存在未处理的
@@ -110,6 +113,8 @@ SSA CFG 管线只使用 lattice、支配关系、use-def、Memory clobber、自�
 alloca、并行和向量伪指令。除常量实参区域外，也允许内联统一规模上限内、无子调用的
 封闭小区域；该规则允许有状态 leaf，但不读取函数名或参数的运行时取值。内联前后运行
 有界 SCCP/CFG 清理，使调用边界消失后再进行全局标量局部化。
+布尔清理只规范 `select c,1,0`、`zext i1` 和与零比较的等价 def-use 链；不会根据分支概率、
+输入值或源码标识符猜测条件结果。
 全局标量若同时被 outlined worker 与其他函数直接访问，则禁止在这些函数中局部化；普通
 非并行叶函数仍可各自在入口加载、返回前回写。这样既保留局部化收益，也保证并行调用期间的
 跨函数可见性。普通调用使用逐全局量的跨过程 mod/ref 摘要：只要任意可达 callee 读取或

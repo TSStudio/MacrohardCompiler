@@ -1,0 +1,4 @@
+case,status,enabled_min_seconds,disabled_min_seconds,pass_benefit,output_match,enabled_run1_seconds,disabled_run1_seconds,enabled_run2_seconds,disabled_run2_seconds,enabled_run3_seconds,disabled_run3_seconds
+h-8-01,AC,0.304409,0.330149,1.084557,true,0.304409,0.341785,0.305095,0.330149,0.305968,0.330607
+h-8-02,AC,0.304027,0.332954,1.095146,true,0.308721,0.334113,0.305183,0.345970,0.304027,0.332954
+h-8-03,AC,0.303649,0.329780,1.086057,true,0.307945,0.331418,0.303649,0.329780,0.305441,0.332068

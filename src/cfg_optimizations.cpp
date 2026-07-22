@@ -450,7 +450,7 @@ bool runSccp(CfgFunction& function) {
                        block->phis.end());
     block->instructions.erase(
         std::remove_if(block->instructions.begin(), block->instructions.end(),
-                       [&](const CfgInstruction& instruction) {
+                       [&](CfgInstruction& instruction) {
                          return instruction.resultValue.valid() && isPure(instruction) &&
                                 replacements.find(instruction.resultValue.name) != replacements.end();
                        }),
@@ -474,6 +474,21 @@ bool runSccp(CfgFunction& function) {
 bool runAlgebraicSimplify(CfgFunction& function) {
   std::unordered_map<std::string, CfgValue> replacements;
   bool changed = false;
+  for (auto& block : function.blocks) {
+    for (CfgInstruction& instruction : block->instructions) {
+      if (instruction.opcode != "select" || instruction.resultValue.type != "i32" ||
+          instruction.operands.size() != 3 || instruction.operands[0].type != "i1" ||
+          !isConstant(instruction.operands[1]) ||
+          !isConstant(instruction.operands[2]) ||
+          intConstant(instruction.operands[1]) != 1 ||
+          intConstant(instruction.operands[2]) != 0) {
+        continue;
+      }
+      instruction.opcode = "zext";
+      instruction.operands = {instruction.operands[0]};
+      changed = true;
+    }
+  }
   std::unordered_map<std::string, CfgValue> booleanSources;
   for (const auto& block : function.blocks) {
     for (const CfgInstruction& instruction : block->instructions) {
@@ -483,11 +498,27 @@ bool runAlgebraicSimplify(CfgFunction& function) {
       }
     }
   }
+  std::unordered_map<std::string, std::pair<CfgValue, CfgValue>> booleanAndSelects;
+  for (const auto& block : function.blocks) {
+    for (const CfgInstruction& instruction : block->instructions) {
+      if (instruction.opcode != "select" || instruction.resultValue.type != "i32" ||
+          instruction.operands.size() != 3 || instruction.operands[0].type != "i1" ||
+          !isConstant(instruction.operands[2]) ||
+          intConstant(instruction.operands[2]) != 0) {
+        continue;
+      }
+      auto source = booleanSources.find(instruction.operands[1].name);
+      if (source != booleanSources.end()) {
+        booleanAndSelects[instruction.resultValue.name] =
+            {instruction.operands[0], source->second};
+      }
+    }
+  }
   for (auto& block : function.blocks) {
     auto& instructions = block->instructions;
     instructions.erase(
         std::remove_if(instructions.begin(), instructions.end(),
-                       [&](const CfgInstruction& instruction) {
+                       [&](CfgInstruction& instruction) {
                          if (instruction.opcode != "icmp" || instruction.symbol != "ne" ||
                              instruction.resultValue.type != "i1" ||
                              instruction.operands.size() != 2) {
@@ -503,7 +534,20 @@ bool runAlgebraicSimplify(CfgFunction& function) {
                            auto found = booleanSources.find(instruction.operands[1].name);
                            if (found != booleanSources.end()) converted = &found->second;
                          }
-                         if (!converted) return false;
+                         if (!converted) {
+                           const CfgValue& selected =
+                               isConstant(instruction.operands[1])
+                                   ? instruction.operands[0]
+                                   : instruction.operands[1];
+                           auto conjunction = booleanAndSelects.find(selected.name);
+                           if (conjunction == booleanAndSelects.end()) return false;
+                           instruction.opcode = "and";
+                           instruction.symbol.clear();
+                           instruction.operands = {conjunction->second.first,
+                                                   conjunction->second.second};
+                           changed = true;
+                           return false;
+                         }
                          replacements[instruction.resultValue.name] = *converted;
                          changed = true;
                          return true;
