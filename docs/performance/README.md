@@ -56,6 +56,15 @@ Files:
   0.9170x geometric speedup, with the three many-matrix cases running only 0.239-0.247x as fast.
 - `official_run_10_analysis.md`: root-cause assembly comparison and the target-specific A53
   corrective lowering.
+- `official_run_11_2026-07-22.csv`: remote report after restoring the A53 contiguous-row
+  `many_mat_cal` lowering. It records 57 AC and three `h-9` failures caused by the subsequently
+  fixed post-RA destructive-update bug.
+- `official_run_11_vs_leader.csv`: round 11 versus the reported leader. Across 47 accepted,
+  positive-time comparable cases, Macrohard's geometric time ratio is 1.2586x.
+- `official_run_11_vs_run_10.csv`: round 10/11 comparison. Across 48 accepted, positive-time
+  common cases, round 11 is 1.1095x faster geometrically; failed and zero-time cases are excluded.
+- `official_run_11_analysis.md`: performance interpretation, `h-9` root cause, the `a66f999`
+  correctness fix, and fixed-version full-test results.
 - `local/round_04_before_5addcea.csv`: local M5 baseline from commit `5addcea`.
 - `local/round_04_after_worktree.csv`: local M5 result after the current optimization round.
 - `local/round_04_comparison.csv`: per-case local speedup (`before / after`).
