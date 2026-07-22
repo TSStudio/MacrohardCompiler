@@ -642,6 +642,14 @@ class FunctionSelector {
       selected.immediate = instruction.immediate;
       return;
     }
+    if (instruction.opcode == "cttz32") {
+      MachineInstruction& selected =
+          append(blockId, MachineOpcode::CountTrailingZeros32,
+                 definitionFor(instruction), instruction.loc);
+      selected.operands.push_back(
+          operand(instruction.operands.at(0), blockId, true, instruction.loc));
+      return;
+    }
     if (instruction.opcode == "parallel_for") {
       std::vector<MachineOperand> operands;
       for (const CfgValue& value : instruction.operands) {
@@ -690,6 +698,9 @@ class FunctionSelector {
     if (instruction.opcode == "or") return selectSimple(instruction, blockId, MachineOpcode::Or32);
     if (instruction.opcode == "xor") return selectSimple(instruction, blockId, MachineOpcode::Xor32);
     if (instruction.opcode == "shl") return selectSimple(instruction, blockId, MachineOpcode::ShiftLeft32);
+    if (instruction.opcode == "ashr") {
+      return selectSimple(instruction, blockId, MachineOpcode::ShiftRightArithmetic32);
+    }
     if (instruction.opcode == "fadd") return selectSimple(instruction, blockId, MachineOpcode::FloatAdd32);
     if (instruction.opcode == "fsub") return selectSimple(instruction, blockId, MachineOpcode::FloatSub32);
     if (instruction.opcode == "fmul") return selectSimple(instruction, blockId, MachineOpcode::FloatMul32);

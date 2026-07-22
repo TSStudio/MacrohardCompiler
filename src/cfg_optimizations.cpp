@@ -274,6 +274,10 @@ std::optional<CfgValue> foldInstruction(const CfgInstruction& instruction,
   if (instruction.opcode == "mul") return intValue(instruction.resultValue.type, lhs * rhs);
   if (instruction.opcode == "xor") return intValue(instruction.resultValue.type, lhs ^ rhs);
   if (instruction.opcode == "shl") return intValue(instruction.resultValue.type, lhs << (rhs & 31));
+  if (instruction.opcode == "ashr") {
+    return intValue(instruction.resultValue.type,
+                    static_cast<std::int32_t>(lhs) >> (rhs & 31));
+  }
   if (instruction.opcode == "sdiv" || instruction.opcode == "srem") {
     std::int32_t signedLhs = static_cast<std::int32_t>(lhs);
     std::int32_t signedRhs = static_cast<std::int32_t>(rhs);
@@ -1012,7 +1016,7 @@ bool runSinglePredecessorCse(CfgFunction& function) {
 bool safeForSmallIfConversion(const CfgInstruction& instruction) {
   if (!instruction.resultValue.valid() || !isPure(instruction)) return false;
   static const std::unordered_set<std::string> safe = {
-      "add", "sub", "mul", "and", "or", "xor", "shl", "zext", "sext", "trunc",
+      "add", "sub", "mul", "and", "or", "xor", "shl", "ashr", "zext", "sext", "trunc",
       "sitofp", "fptosi", "fpext", "fneg", "fadd", "fsub", "fmul", "icmp", "fcmp",
       "getelementptr"};
   return safe.find(instruction.opcode) != safe.end();

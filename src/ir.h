@@ -33,6 +33,7 @@ enum class MirExprKind {
   Select,
   WideMulMod,
   RepeatedDivRemPow2,
+  CountTrailingZeros,
   Call,
 };
 

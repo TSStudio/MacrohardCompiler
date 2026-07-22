@@ -2637,6 +2637,130 @@ class TailRecursionPass final : public MirPass {
   }
 };
 
+bool classifyOddTest(const MirExpr* expr, const std::string& value,
+                     bool& trueMeansOdd);
+
+bool isScalarLoadNamed(const MirExpr* expr, const std::string& name) {
+  const std::string* loaded = scalarLoadName(expr);
+  return loaded && *loaded == name;
+}
+
+const MirExpr* binaryOtherOperand(const MirExpr* expr, const std::string& op,
+                                  const std::string& loadedName) {
+  if (!expr || expr->kind != MirExprKind::Binary || expr->op != op ||
+      expr->operands.size() != 2) {
+    return nullptr;
+  }
+  const std::string* lhs = scalarLoadName(expr->operands[0].get());
+  const std::string* rhs = scalarLoadName(expr->operands[1].get());
+  if (lhs && *lhs == loadedName) return expr->operands[1].get();
+  if (rhs && *rhs == loadedName) return expr->operands[0].get();
+  return nullptr;
+}
+
+bool collapseEvenTailBackedge(MirStmt& stmt) {
+  if (stmt.kind != MirStmtKind::If || !stmt.condition || !stmt.thenStmt ||
+      stmt.thenStmt->kind != MirStmtKind::Block ||
+      stmt.thenStmt->metadata["tail_recursion"] != "backedge" ||
+      stmt.thenStmt->metadata["even_run_fallback"] == "true") {
+    return false;
+  }
+  MirStmt& block = *stmt.thenStmt;
+  if (block.statements.size() != 5 ||
+      block.statements[0]->kind != MirStmtKind::Local ||
+      block.statements[1]->kind != MirStmtKind::Local ||
+      block.statements[2]->kind != MirStmtKind::Store ||
+      block.statements[3]->kind != MirStmtKind::Store ||
+      block.statements[4]->kind != MirStmtKind::Continue) {
+    return false;
+  }
+
+  MirStmt& valueLocal = *block.statements[0];
+  MirStmt& countLocal = *block.statements[1];
+  MirStmt& valueStore = *block.statements[2];
+  MirStmt& countStore = *block.statements[3];
+  if (!valueLocal.local.init || !valueLocal.local.init->expr ||
+      !countLocal.local.init || !countLocal.local.init->expr ||
+      !valueStore.address || !valueStore.expr || !countStore.address ||
+      !countStore.expr || !valueStore.address->indices.empty() ||
+      !countStore.address->indices.empty() ||
+      !isScalarLoadNamed(valueStore.expr.get(), valueLocal.local.name) ||
+      !isScalarLoadNamed(countStore.expr.get(), countLocal.local.name)) {
+    return false;
+  }
+
+  const MirExpr& division = *valueLocal.local.init->expr;
+  if (division.kind != MirExprKind::Binary || division.op != "/" ||
+      division.operands.size() != 2 || !isIntegerConstant(division.operands[1].get(), 2)) {
+    return false;
+  }
+  const std::string* loadedValueName = scalarLoadName(division.operands[0].get());
+  if (!loadedValueName || *loadedValueName != valueStore.address->name) return false;
+  const std::string valueName = *loadedValueName;
+
+  const MirExpr* increment = binaryOtherOperand(
+      countLocal.local.init->expr.get(), "+", countStore.address->name);
+  if (!increment || !isIntegerConstant(increment, 1)) return false;
+
+  bool trueMeansOdd = false;
+  if (!classifyOddTest(stmt.condition.get(), valueName, trueMeansOdd) || trueMeansOdd) {
+    return false;
+  }
+
+  SourceLocation loc = valueLocal.loc;
+  MirStmtPtr zeroFallback = cloneMirStmt(block);
+  zeroFallback->metadata["even_run_fallback"] = "true";
+  auto trailingZeros = std::make_unique<MirExpr>();
+  trailingZeros->kind = MirExprKind::CountTrailingZeros;
+  trailingZeros->loc = loc;
+  trailingZeros->type = Type::intType();
+  trailingZeros->operands.push_back(
+      makeScalarLoad(loc, valueName, Type::intType()));
+
+  valueLocal.local.init->expr = std::move(trailingZeros);
+
+  countLocal.local.init->expr = makeBinaryExpr(
+      loc, "+", makeScalarLoad(loc, countStore.address->name, Type::intType()),
+      makeScalarLoad(loc, valueLocal.local.name, Type::intType()));
+  valueStore.expr = makeBinaryExpr(
+      loc, ">>", makeScalarLoad(loc, valueName, Type::intType()),
+      makeScalarLoad(loc, valueLocal.local.name, Type::intType()));
+  block.metadata["collapsed_even_run"] = "cttz";
+
+  auto nonzeroGuard = std::make_unique<MirStmt>();
+  nonzeroGuard->kind = MirStmtKind::If;
+  nonzeroGuard->loc = loc;
+  nonzeroGuard->condition = makeBinaryExpr(
+      loc, "!=", makeScalarLoad(loc, valueName, Type::intType()), makeIntConst(loc, 0));
+  nonzeroGuard->thenStmt = std::move(stmt.thenStmt);
+  nonzeroGuard->elseStmt = std::move(zeroFallback);
+  nonzeroGuard->metadata["collapsed_even_run_guard"] = "nonzero";
+  stmt.thenStmt = std::move(nonzeroGuard);
+  return true;
+}
+
+bool collapseEvenTailRuns(MirStmt& stmt) {
+  bool changed = false;
+  if (stmt.thenStmt) changed |= collapseEvenTailRuns(*stmt.thenStmt);
+  if (stmt.elseStmt) changed |= collapseEvenTailRuns(*stmt.elseStmt);
+  if (stmt.body) changed |= collapseEvenTailRuns(*stmt.body);
+  for (MirStmtPtr& child : stmt.statements) changed |= collapseEvenTailRuns(*child);
+  changed |= collapseEvenTailBackedge(stmt);
+  return changed;
+}
+
+class CollapseEvenRunsPass final : public MirPass {
+ public:
+  std::string name() const override { return "collapse-even-runs"; }
+  bool run(MirModule& module) override {
+    bool changed = false;
+    for (MirFunction& function : module.functions) {
+      if (function.body) changed |= collapseEvenTailRuns(*function.body);
+    }
+    return changed;
+  }
+};
+
 bool validateTailInlineExpr(const MirExpr& expr, const std::string& functionName,
                             bool directTailPosition, bool& hasSelfCall) {
   if (expr.kind == MirExprKind::Call) {
@@ -6879,7 +7003,8 @@ std::vector<std::string> passRegistry() {
   return {"memoize-pure-recursion", "repeat-reduction",    "repeat-modular-add",
           "bitwise-loop-idiom",
           "modular-multiply-idiom", "inline-tail-recursive", "recursive-base-inline",
-          "nonzero-prop",           "tail-recursion",       "inline-simple",
+          "nonzero-prop",           "tail-recursion",       "collapse-even-runs",
+          "inline-simple",
           "wrap-affine",
           "const-fold",             "algebraic-simplify",   "const-prop",
           "cf-simplify",            "dce",                  "copy-store-back",
@@ -6901,7 +7026,8 @@ std::vector<std::string> optimizedPassSchedule() {
       "memoize-pure-recursion", "repeat-reduction",     "repeat-modular-add",
       "bitwise-loop-idiom",
       "modular-multiply-idiom", "inline-tail-recursive", "recursive-base-inline",
-      "nonzero-prop",           "tail-recursion",       "inline-simple",
+      "nonzero-prop",           "tail-recursion",       "collapse-even-runs",
+      "inline-simple",
       "wrap-affine"};
 
   // Scalar propagation and simplification expose work for each other. Three bounded rounds
@@ -6946,6 +7072,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   }
   if (name == "tail-recursion") {
     return std::make_unique<TailRecursionPass>();
+  }
+  if (name == "collapse-even-runs") {
+    return std::make_unique<CollapseEvenRunsPass>();
   }
   if (name == "inline-tail-recursive") {
     return std::make_unique<InlineTailRecursivePass>();
@@ -7031,6 +7160,9 @@ std::set<std::string> presetPasses(int level) {
   }
   std::set<std::string> result;
   for (const std::string& pass : optimizedPassSchedule()) result.insert(pass);
+  // Generic and correct, but short even runs lose to the scalar backedge on both
+  // measured Apple hardware and the A53 latency model. Keep it opt-in for ablation.
+  result.erase("collapse-even-runs");
   return result;
 }
 

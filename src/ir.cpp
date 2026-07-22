@@ -362,6 +362,12 @@ void appendExprXml(pugi::xml_node parent, const MirExpr& expr) {
     for (const auto& operand : expr.operands) appendExprXml(node, *operand);
     return;
   }
+  if (expr.kind == MirExprKind::CountTrailingZeros) {
+    pugi::xml_node node = appendNode(parent, "CountTrailingZeros", expr.loc, expr.metadata);
+    node.append_attribute("type").set_value(expr.type.str().c_str());
+    for (const auto& operand : expr.operands) appendExprXml(node, *operand);
+    return;
+  }
   if (expr.kind == MirExprKind::Call) {
     pugi::xml_node node = appendNode(parent, "Call", expr.loc, expr.metadata);
     node.append_attribute("callee").set_value(expr.callee.c_str());

@@ -1656,6 +1656,14 @@ class FunctionEmitter {
     commitDefinition(instruction.definition, destination);
   }
 
+  void emitCountTrailingZeros(const MachineInstruction& instruction) {
+    std::string source = readOperand(instruction.operands.at(0), 0);
+    std::string destination = definitionRegister(instruction.definition);
+    out_ << "  rbit " << destination << ", " << source << '\n';
+    out_ << "  clz " << destination << ", " << destination << '\n';
+    commitDefinition(instruction.definition, destination);
+  }
+
   void emitInstruction(const MachineInstruction& instruction) {
     switch (instruction.opcode) {
       case MachineOpcode::Copy: {
@@ -1726,6 +1734,9 @@ class FunctionEmitter {
         return;
       case MachineOpcode::RepeatDivRemPow2:
         emitRepeatDivRemPow2(instruction);
+        return;
+      case MachineOpcode::CountTrailingZeros32:
+        emitCountTrailingZeros(instruction);
         return;
       case MachineOpcode::ParallelFor:
         emitParallelFor(instruction);
@@ -1878,6 +1889,10 @@ class FunctionEmitter {
           out_ << "  lsl " << destination << ", " << source << ", " << shift << '\n';
         }
         commitDefinition(instruction.definition, destination);
+        return;
+      }
+      case MachineOpcode::ShiftRightArithmetic32: {
+        emitBinary(instruction, "asr");
         return;
       }
       case MachineOpcode::SignedRem32: {

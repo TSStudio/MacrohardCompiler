@@ -67,6 +67,8 @@ enum class MachineOpcode {
   Or32,
   Xor32,
   ShiftLeft32,
+  ShiftRightArithmetic32,
+  CountTrailingZeros32,
   Add64,
   Mul64,
   SignedRem64,

@@ -1036,6 +1036,7 @@ CfgValue FunctionLowerer::lowerBinary(const MirExpr& expr, CfgValue lhs) {
     if (expr.op == "&") opcode = "and";
     if (expr.op == "|") opcode = "or";
     if (expr.op == "^") opcode = "xor";
+    if (expr.op == ">>") opcode = "ashr";
   }
   if (opcode.empty()) {
     throw std::runtime_error("unsupported MIR binary operator `" + expr.op + "`");
@@ -1115,6 +1116,9 @@ bool FunctionLowerer::isSpeculatableIntegerExpr(const MirExpr& expr) const {
              isSpeculatableIntegerExpr(*expr.operands[0]) &&
              isSpeculatableIntegerExpr(*expr.operands[1]) &&
              isSpeculatableIntegerExpr(*expr.operands[2]);
+    case MirExprKind::CountTrailingZeros:
+      return expr.operands.size() == 1 &&
+             isSpeculatableIntegerExpr(*expr.operands.front());
     default:
       return false;
   }
@@ -1264,6 +1268,17 @@ CfgValue FunctionLowerer::lowerExpr(const MirExpr& expr) {
           expr.loc);
       lastInstruction().operands = {value, count};
       lastInstruction().immediate = shift;
+      return result;
+    }
+    case MirExprKind::CountTrailingZeros: {
+      if (expr.operands.size() != 1) {
+        throw std::runtime_error("CountTrailingZeros expects one operand");
+      }
+      CfgValue value = castTo(lowerExpr(*expr.operands.front()), "i32", expr.loc);
+      CfgValue result = emitValue(
+          "i32", "cttz32",
+          "call i32 @llvm.cttz.i32(i32 " + value.name + ", i1 false)", expr.loc);
+      lastInstruction().operands = {value};
       return result;
     }
     case MirExprKind::Call:
@@ -1830,6 +1845,9 @@ std::string formatCfgInstruction(const CfgInstruction& instruction) {
     out << "call i32 @__macrohard.repeat.divrem.pow2(i32 "
         << instruction.operands.at(0).name << ", i32 " << instruction.operands.at(1).name
         << ", i32 " << (1U << instruction.immediate) << ')';
+  } else if (instruction.opcode == "cttz32") {
+    out << "call i32 @llvm.cttz.i32(i32 " << instruction.operands.at(0).name
+        << ", i1 false)";
   } else if (instruction.opcode == "parallel_for") {
     out << "call i32 @" << instruction.symbol << '(';
     for (std::size_t index = 0; index < instruction.operands.size(); ++index) {
@@ -2038,6 +2056,7 @@ void writeLlvmIr(std::ostream& out, const CfgModule& module) {
   bool usesVectorAxpyF32Sub = false;
   bool usesVectorDivAddF32 = false;
   bool usesRepeatDivRem = false;
+  bool usesCttz = false;
   for (const CfgFunction& function : module.functions) {
     for (const auto& block : function.blocks) {
       for (const CfgInstruction& instruction : block->instructions) {
@@ -2055,8 +2074,12 @@ void writeLlvmIr(std::ostream& out, const CfgModule& module) {
             instruction.opcode == "vector_axpy_f32" && instruction.symbol == "-";
         usesVectorDivAddF32 |= instruction.opcode == "vector_divadd_f32";
         usesRepeatDivRem |= instruction.opcode == "repeat_div_rem_pow2";
+        usesCttz |= instruction.opcode == "cttz32";
       }
     }
+  }
+  if (usesCttz) {
+    out << "declare i32 @llvm.cttz.i32(i32, i1 immarg)\n\n";
   }
   if (usesVectorMulAdd) {
     out << "define internal i32 @__macrohard.vector.muladd.i32(ptr %dst, ptr %src, "

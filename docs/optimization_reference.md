@@ -529,6 +529,18 @@ return value % 8;
 
 **识别示例：** `for (i=0; i<n; i++) sum += a[i] / divisor;` 被 guarded 地展开四份，尾部不足四次时逐份检查条件。
 
+### 3.24.1 `collapse-even-runs`（实验性，O1 默认关闭）
+
+该 pass 在尾递归消除后识别 `value % 2 == 0` 分支中的
+`value = value / 2; count = count + 1; continue`，用 `cttz(value)`、一次算术右移和一次
+计数更新折叠连续偶数段。零值走原始 backedge，AArch64 将 `cttz` 降为 `rbit + clz`。
+
+变换完全基于递推结构，不读取函数名、输入值或数组规模。它保留为显式实验 pass，但不属于
+O1 preset：在 `h-1-02` 的五轮冷热交替 Apple 配对中，原始 backedge 内部计时约
+`366-370 ms`，折叠版约 `434-437 ms`，短偶数段不足以偿还分支和 `rbit -> clz` 延迟。
+可通过 `--mir-pipeline=tail-recursion,collapse-even-runs` 单独研究；只有将来能静态证明较长
+连续偶数段时，才应重新考虑默认启用。
+
 ### 3.25 `parallel-mark`
 
 **状态：O1 默认启用，并由后续 `parallel-outline` 消费分析结果。**
