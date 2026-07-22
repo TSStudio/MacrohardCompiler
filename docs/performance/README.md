@@ -47,6 +47,15 @@ Files:
   cases where Macrohard takes at least one second, it is 1.3176x.
 - `official_run_06_analysis.md`: source/MIR/A53/Clang comparison for the remaining gaps and a
   compliance-safe optimization order, including the case for four-core parallel lowering.
+- `official_run_10_2026-07-22.csv`: first remote report after the register-resident integer
+  dot-row experiment. All 60 cases pass, but `many_mat_cal` regresses from about 2.2 seconds to
+  about 9 seconds on Cortex-A53 despite a large local Apple improvement.
+- `official_run_10_vs_leader.csv`: round 10 Macrohard time versus the reported leader; the 47
+  positive comparable cases have a 1.4046x geometric time ratio.
+- `official_run_10_vs_run_09.csv`: round 09/10 speedup. The 49 positive common cases have a
+  0.9170x geometric speedup, with the three many-matrix cases running only 0.239-0.247x as fast.
+- `official_run_10_analysis.md`: root-cause assembly comparison and the target-specific A53
+  corrective lowering.
 - `local/round_04_before_5addcea.csv`: local M5 baseline from commit `5addcea`.
 - `local/round_04_after_worktree.csv`: local M5 result after the current optimization round.
 - `local/round_04_comparison.csv`: per-case local speedup (`before / after`).

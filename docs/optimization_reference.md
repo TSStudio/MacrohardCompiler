@@ -1341,11 +1341,13 @@ worker，线程创建失败时主线程补做缺失分块。整数 reduction 每
 原循环。合法 partial 在每次相加后取模，因此四路合并同样不会溢出。
 
 `parallel-row-interchange` 是通用后续变换：当一个已证明列独立的 worker 完整计算
-`out[row][j] = reduction_k(coef[row][k] * src[k][j])` 时，整数路径按 8 列分块，使用两个
-NEON 累加器跨完整 `k` 循环驻留，并在归约结束后一次写回；4 列和标量路径处理尾部。
-这消除了原先每个 `k` 对 worker-private 结果行的读写。若 coefficient 读取目标对象，或
-coefficient/source 不是连续的规范地址，变换会拒绝。浮点路径仍使用私有结果行和 NEON AXPY，
-不改变每个元素的浮点归约次序。维度未知、表达式不纯、控制流或归约形状不完整时不触发。
+`out[row][j] = reduction_k(coef[row][k] * src[k][j])` 时生成整数 dot-row 伪指令。
+Apple Silicon 后端按 8 列分块，使用两个 NEON 累加器跨完整 `k` 循环驻留；Cortex-A53
+后端使用每线程私有临时行，按 `k` 顺序对连续 source row 做双向量 AXPY，最后一次写回。
+后者避免在 32 KiB L1D、顺序执行的 A53 上反复进行大 stride 访存，并以两条独立 `mla`
+降低累加依赖。4 列和标量路径处理尾部。若 coefficient 读取目标对象，或 coefficient/source
+不是连续的规范地址，变换会拒绝。浮点路径仍使用私有结果行和 NEON AXPY，不改变每个元素的
+浮点归约次序。维度未知、表达式不纯、控制流或归约形状不完整时不触发。
 
 ## 12.2 Affine 与除法强度削减
 

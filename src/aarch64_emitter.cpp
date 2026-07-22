@@ -1095,7 +1095,7 @@ class FunctionEmitter {
     commitDefinition(instruction.definition, destination);
   }
 
-  void emitVectorDotRow(const MachineInstruction& instruction) {
+  void emitVectorDotRowRegisterBlock(const MachineInstruction& instruction) {
     moveRegister("x9", readOperand(instruction.operands.at(0), 0),
                  MachineValueClass::Gpr64);
     moveRegister("x10", readOperand(instruction.operands.at(1), 1),
@@ -1192,6 +1192,135 @@ class FunctionEmitter {
     std::string destination = definitionRegister(instruction.definition);
     moveRegister(destination, "w17", MachineValueClass::Gpr32);
     commitDefinition(instruction.definition, destination);
+  }
+
+  void emitVectorDotRowA53(const MachineInstruction& instruction) {
+    moveRegister("x9", readOperand(instruction.operands.at(0), 0),
+                 MachineValueClass::Gpr64);
+    moveRegister("x10", readOperand(instruction.operands.at(1), 1),
+                 MachineValueClass::Gpr64);
+    moveRegister("x11", readOperand(instruction.operands.at(2), 2),
+                 MachineValueClass::Gpr64);
+    moveRegister("w12", readOperand(instruction.operands.at(3), 3),
+                 MachineValueClass::Gpr32);
+    moveRegister("w13", readOperand(instruction.operands.at(4), 4),
+                 MachineValueClass::Gpr32);
+    moveRegister("w14", readOperand(instruction.operands.at(5), 5),
+                 MachineValueClass::Gpr32);
+
+    std::string zeroTemp = localLabel("dot_row_a53_zero");
+    std::string rows = localLabel("dot_row_a53_rows");
+    std::string block8 = localLabel("dot_row_a53_block8");
+    std::string block4 = localLabel("dot_row_a53_block4");
+    std::string scalar = localLabel("dot_row_a53_scalar");
+    std::string nextRow = localLabel("dot_row_a53_next_row");
+    std::string copy = localLabel("dot_row_a53_copy");
+    std::string copy8 = localLabel("dot_row_a53_copy8");
+    std::string copy4 = localLabel("dot_row_a53_copy4");
+    std::string copyScalar = localLabel("dot_row_a53_copy_scalar");
+    std::string restore = localLabel("dot_row_a53_restore");
+    std::string done = localLabel("dot_row_a53_done");
+
+    out_ << "  mov w17, w13\n";
+    out_ << "  cmp w13, #0\n";
+    out_ << "  b.le " << done << '\n';
+    out_ << "  sxtw x2, w14\n";
+    out_ << "  lsl x2, x2, #2\n";
+    out_ << "  sxtw x14, w13\n";
+    out_ << "  lsl x14, x14, #2\n";
+    out_ << "  add x14, x14, #15\n";
+    out_ << "  and x14, x14, #-16\n";
+    out_ << "  sub sp, sp, x14\n";
+
+    out_ << "  movi v16.4s, #0\n";
+    out_ << "  mov x15, sp\n";
+    out_ << "  mov x16, x14\n";
+    out_ << zeroTemp << ":\n";
+    out_ << "  str q16, [x15], #16\n";
+    out_ << "  subs x16, x16, #16\n";
+    out_ << "  b.ne " << zeroTemp << '\n';
+
+    out_ << "  mov x15, x10\n";
+    out_ << "  mov x16, x11\n";
+    out_ << "  mov w7, w12\n";
+    out_ << "  cmp w7, #0\n";
+    out_ << "  b.le " << copy << '\n';
+    out_ << rows << ":\n";
+    out_ << "  ldr w6, [x16], #4\n";
+    out_ << "  dup v18.4s, w6\n";
+    out_ << "  mov x0, sp\n";
+    out_ << "  mov x1, x15\n";
+    out_ << "  mov w5, w13\n";
+    out_ << "  cmp w5, #8\n";
+    out_ << "  b.lt " << block4 << '\n';
+    out_ << block8 << ":\n";
+    out_ << "  ldp q16, q17, [x0]\n";
+    out_ << "  ldp q19, q20, [x1], #32\n";
+    out_ << "  mla v16.4s, v19.4s, v18.4s\n";
+    out_ << "  mla v17.4s, v20.4s, v18.4s\n";
+    out_ << "  stp q16, q17, [x0], #32\n";
+    out_ << "  sub w5, w5, #8\n";
+    out_ << "  cmp w5, #8\n";
+    out_ << "  b.ge " << block8 << '\n';
+    out_ << block4 << ":\n";
+    out_ << "  cmp w5, #4\n";
+    out_ << "  b.lt " << scalar << '\n';
+    out_ << "  ldr q16, [x0]\n";
+    out_ << "  ldr q19, [x1], #16\n";
+    out_ << "  mla v16.4s, v19.4s, v18.4s\n";
+    out_ << "  str q16, [x0], #16\n";
+    out_ << "  sub w5, w5, #4\n";
+    out_ << scalar << ":\n";
+    out_ << "  cbz w5, " << nextRow << '\n';
+    out_ << "  ldr w4, [x0]\n";
+    out_ << "  ldr w3, [x1], #4\n";
+    out_ << "  madd w4, w3, w6, w4\n";
+    out_ << "  str w4, [x0], #4\n";
+    out_ << "  subs w5, w5, #1\n";
+    out_ << "  b.ne " << scalar << '\n';
+    out_ << nextRow << ":\n";
+    out_ << "  add x15, x15, x2\n";
+    out_ << "  subs w7, w7, #1\n";
+    out_ << "  b.ne " << rows << '\n';
+
+    out_ << copy << ":\n";
+    out_ << "  mov x0, sp\n";
+    out_ << "  mov x1, x9\n";
+    out_ << "  mov w5, w13\n";
+    out_ << "  cmp w5, #8\n";
+    out_ << "  b.lt " << copy4 << '\n';
+    out_ << copy8 << ":\n";
+    out_ << "  ldp q16, q17, [x0], #32\n";
+    out_ << "  stp q16, q17, [x1], #32\n";
+    out_ << "  sub w5, w5, #8\n";
+    out_ << "  cmp w5, #8\n";
+    out_ << "  b.ge " << copy8 << '\n';
+    out_ << copy4 << ":\n";
+    out_ << "  cmp w5, #4\n";
+    out_ << "  b.lt " << copyScalar << '\n';
+    out_ << "  ldr q16, [x0], #16\n";
+    out_ << "  str q16, [x1], #16\n";
+    out_ << "  sub w5, w5, #4\n";
+    out_ << copyScalar << ":\n";
+    out_ << "  cbz w5, " << restore << '\n';
+    out_ << "  ldr w4, [x0], #4\n";
+    out_ << "  str w4, [x1], #4\n";
+    out_ << "  subs w5, w5, #1\n";
+    out_ << "  b.ne " << copyScalar << '\n';
+    out_ << restore << ":\n";
+    out_ << "  add sp, sp, x14\n";
+    out_ << done << ":\n";
+    std::string destination = definitionRegister(instruction.definition);
+    moveRegister(destination, "w17", MachineValueClass::Gpr32);
+    commitDefinition(instruction.definition, destination);
+  }
+
+  void emitVectorDotRow(const MachineInstruction& instruction) {
+    if (apple()) {
+      emitVectorDotRowRegisterBlock(instruction);
+    } else {
+      emitVectorDotRowA53(instruction);
+    }
   }
 
   void emitVectorDivAdd(const MachineInstruction& instruction) {
