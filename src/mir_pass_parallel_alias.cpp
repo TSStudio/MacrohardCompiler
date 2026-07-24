@@ -195,7 +195,12 @@ bool markParallelStmt(MirStmt& stmt, const std::set<std::string>& parameterArray
                       const std::set<std::string>& distinctParameterPairs,
                       const std::unordered_map<std::string, bool>& pureFunctions) {
   bool changed = false;
-  if (stmt.kind == MirStmtKind::While) {
+  if (stmt.kind == MirStmtKind::While &&
+      stmt.metadata["fixed_point_support"] != "") {
+    stmt.metadata["parallel_candidate"] = "false";
+    stmt.metadata["parallel_reason"] = "fixed_point_support";
+    changed = true;
+  } else if (stmt.kind == MirStmtKind::While) {
     auto canonicalAttr = stmt.metadata.find("canonical");
     bool canonical = canonicalAttr != stmt.metadata.end() && canonicalAttr->second == "true";
     std::string induction = stmt.metadata["induction"];

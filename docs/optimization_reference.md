@@ -434,6 +434,28 @@ while (i < bound) {
 
 **收益：** 避免大量只执行比较、递增和 continue 的迭代，特别适合三角区域遍历。
 
+### 3.17.1 `fixed-point-loop-collapse`
+
+**目的：** 当长计数循环反复计算同一个确定性状态变换时，在证明状态已经达到固定点后
+跳过剩余迭代。
+
+Pass 首先要求 canonical loop 具有静态 trip count，归纳变量除 latch update 外不参与
+循环体计算，并且循环后不再读取归纳变量。随后在闭世界调用图上递归汇总持久标量和数组
+写集合。存在外部调用、递归调用、数组形参、未知内存效果或 escaping loop control 时
+拒绝变换。
+
+对于仅含顺序标量覆盖的循环，若每个旧状态读取都被本轮支配写覆盖，可以静态缩成一轮。
+对于包含内部循环和用户函数调用的复杂状态，生成精确版本化：
+
+1. 执行第一轮并保存所有可能被修改的持久标量和一维整数数组；
+2. 执行第二轮，逐标量和逐数组元素比较完整状态；
+3. 状态完全相同表示确定性变换满足 `F(S) = S`，直接跳过剩余轮次；
+4. 任一状态不同则从第二轮后的原始状态继续执行原循环。
+
+比较不使用哈希，因此不存在碰撞；不检查函数名、源码字符串或输入特征。快照总元素数有
+固定上限，且只有静态长循环、传递调用中含循环、并实际写数组时才启用动态版本化。
+编译器生成的复制和比较循环明确禁止自动并行化，避免为一次性检查启动线程池。
+
 ### 3.18 `licm-lite`
 
 **目的：** 将循环内纯标量 local initializer 外提到循环前。
@@ -1261,6 +1283,8 @@ instruction selection
 #### C. 通常只应运行一次
 
 - `memoize-pure-recursion`：重复会尝试再次包装已经生成缓存的函数。
+- `fixed-point-loop-collapse`：静态折叠后模式消失；动态 fallback 带有
+  `fixed_point_versioned` metadata，禁止再次套版本。
 - `repeat-reduction`：属于一次性的复杂度改写。
 - `bitwise-loop-idiom`、`modular-multiply-idiom`、`repeat-div-rem-pow2`：命中后源模式已消失。
 - `tail-recursion`：命中后函数已经变成循环。
@@ -1306,6 +1330,11 @@ Phase C: 内存局部模式清理
 Phase D: 循环规范化和先外提后复制
   loop-canon
   loop-guard-clamp
+  fixed-point-loop-collapse        # 静态覆盖证明或精确状态 fixed-point versioning
+  const-prop
+  cf-simplify
+  dce
+  loop-canon                       # 分析版本化后生成的支持循环
   licm-lite                        # 运行到 fixed point，最多 3 轮
   const-prop
   const-fold

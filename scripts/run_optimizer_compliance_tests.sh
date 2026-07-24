@@ -88,6 +88,12 @@ check_proof "$root_dir/cases/optimizer_compliance/row_update_interchange.sy" \
 check_proof "$root_dir/cases/optimizer_compliance/annihilator_recurrence.sy" \
   "$mir_dir/annihilator_recurrence.mir.xml" \
   'annihilator_recurrence_skip="true"'
+check_proof "$root_dir/cases/optimizer_compliance/fixed_point_loop.sy" \
+  "$mir_dir/fixed_point_loop.mir.xml" \
+  'fixed_point_collapsed="runtime"'
+check_proof "$root_dir/cases/optimizer_compliance/fixed_point_loop.sy" \
+  "$mir_dir/fixed_point_loop.mir.xml" \
+  'fixed_point_collapsed="static"'
 check_proof "$root_dir/cases/optimizer_compliance/transpose_conditional_dot.sy" \
   "$mir_dir/transpose_conditional_dot.mir.xml" \
   'axis_swap_relation="proven_complete_no_intervening_write"'

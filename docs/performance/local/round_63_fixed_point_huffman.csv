@@ -1,0 +1,4 @@
+case,status,enabled_min_seconds,disabled_min_seconds,pass_benefit,output_match,enabled_run1_seconds,disabled_run1_seconds,enabled_run2_seconds,disabled_run2_seconds,enabled_run3_seconds,disabled_run3_seconds
+huffman-01,AC,0.000726,0.422436,581.867769,true,0.001097,0.435990,0.000726,0.422436,0.001137,0.422619
+huffman-02,AC,0.000901,0.402038,446.213097,true,0.000961,0.413721,0.001126,0.440003,0.000901,0.402038
+huffman-03,AC,0.000518,0.407057,785.824324,true,0.000518,0.414691,0.000803,0.407057,0.001270,0.418284

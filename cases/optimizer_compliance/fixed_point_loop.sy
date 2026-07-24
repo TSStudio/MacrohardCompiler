@@ -1,0 +1,57 @@
+int input[32];
+int stable[32];
+int changing[32];
+int stable_state;
+int changing_state;
+
+void materialize_stable() {
+  int i = 0;
+  while (i < 32) {
+    stable[i] = input[i] * 2;
+    i = i + 1;
+  }
+  stable_state = 4;
+}
+
+void materialize_changing() {
+  int i = 0;
+  while (i < 32) {
+    changing[i] = input[i] + changing_state;
+    i = i + 1;
+  }
+  changing_state = changing_state + 1;
+}
+
+int main() {
+  int count = getarray(input);
+  int scalar = 0;
+  int scalar_count = 100;
+  while (scalar_count > 0) {
+    scalar = 9;
+    scalar_count = scalar_count - 1;
+  }
+
+  int n = 100;
+  while (n > 0) {
+    materialize_stable();
+    n = n - 1;
+  }
+
+  int m = 100;
+  while (m > 0) {
+    materialize_changing();
+    m = m - 1;
+  }
+
+  putint(scalar);
+  putch(10);
+  putint(stable[2]);
+  putch(32);
+  putint(stable_state);
+  putch(10);
+  putint(changing_state);
+  putch(32);
+  putint(changing[2]);
+  putch(10);
+  return count - 3;
+}

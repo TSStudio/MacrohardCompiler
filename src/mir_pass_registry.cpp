@@ -14,7 +14,8 @@ std::vector<std::string> passRegistry() {
           "wrap-affine",
           "const-fold",             "algebraic-simplify",   "const-prop",
           "cf-simplify",            "dce",                  "copy-store-back",
-          "loop-canon",             "loop-guard-clamp",     "pure-call-licm",
+          "loop-canon",             "loop-guard-clamp",
+          "fixed-point-loop-collapse", "pure-call-licm",
           "licm-lite",
           "repeat-div-rem-pow2",    "loop-unroll",          "memory-cell-promote",
           "row-update-interchange",
@@ -57,7 +58,9 @@ std::vector<std::string> optimizedPassSchedule() {
   for (int round = 0; round < 3; ++round) appendScalarCleanup(schedule);
 
   schedule.insert(schedule.end(), {"copy-store-back", "const-fold", "algebraic-simplify",
-                                   "dce", "loop-canon", "loop-guard-clamp"});
+                                   "dce", "loop-canon", "loop-guard-clamp",
+                                   "fixed-point-loop-collapse", "const-prop",
+                                   "cf-simplify", "dce", "loop-canon"});
 
   // Hoist invariants before any transform that duplicates loop bodies. Multiple LICM rounds
   // handle chains where one invariant local depends on another newly hoisted local.
@@ -157,6 +160,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   }
   if (name == "loop-guard-clamp") {
     return createLoopGuardClampPass();
+  }
+  if (name == "fixed-point-loop-collapse") {
+    return createFixedPointLoopCollapsePass();
   }
   if (name == "repeat-div-rem-pow2") {
     return createRepeatDivRemPow2Pass();

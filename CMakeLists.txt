@@ -88,6 +88,7 @@ add_executable(compiler
   src/mir_pass_reductions.cpp
   src/mir_pass_modular_add.cpp
   src/mir_pass_loop_canon.cpp
+  src/mir_pass_fixed_point.cpp
   src/mir_pass_loop_unroll.cpp
   src/mir_pass_pure_call.cpp
   src/mir_pass_licm.cpp

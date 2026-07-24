@@ -195,7 +195,8 @@ MacroIR 已经是独立的内存类模型，并支持结构化 MIR pass pipeline
 `modular-multiply-idiom`、`inline-tail-recursive`、
 `recursive-base-inline`、`nonzero-prop`、`tail-recursion`、`inline-simple`、`const-fold`、
 `algebraic-simplify`、`const-prop`、`cf-simplify`、`dce`、`copy-store-back`、
-`loop-canon`、`loop-guard-clamp`、`repeat-div-rem-pow2`、`loop-unroll`、`licm-lite`、
+`loop-canon`、`loop-guard-clamp`、`fixed-point-loop-collapse`、
+`repeat-div-rem-pow2`、`loop-unroll`、`licm-lite`、
 `memory-cell-promote`、`vectorize-muladd`、`vectorize-fill`、`partial-unroll` 和
 `parallel-mark`。SSA CFG 的 O1 管线包括
 lattice SCCP、trivial phi 消除、循环热调用点的受限叶函数内联、代数化简、局部 CSE、
