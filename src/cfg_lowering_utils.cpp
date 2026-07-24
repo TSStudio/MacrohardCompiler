@@ -1,0 +1,147 @@
+#include "cfg_lowering_utils.h"
+
+#include <cerrno>
+#include <cstdlib>
+#include <cstring>
+#include <iomanip>
+#include <sstream>
+#include <stdexcept>
+
+namespace mc::cfg_detail {
+std::string llvmScalarType(ScalarKind scalar) {
+  switch (scalar) {
+    case ScalarKind::Void:
+      return "void";
+    case ScalarKind::Int:
+      return "i32";
+    case ScalarKind::Float:
+      return "float";
+    case ScalarKind::String:
+      return "ptr";
+    case ScalarKind::Invalid:
+      break;
+  }
+  throw std::runtime_error("cannot lower invalid type to LLVM IR");
+}
+
+std::string llvmObjectType(const Type& type) {
+  std::string result = llvmScalarType(type.scalar);
+  for (auto it = type.dims.rbegin(); it != type.dims.rend(); ++it) {
+    if (*it < 0) {
+      throw std::runtime_error("unsized array cannot be used as an LLVM object type");
+    }
+    result = "[" + std::to_string(*it) + " x " + result + "]";
+  }
+  return result;
+}
+
+std::string llvmParameterType(const Type& type) {
+  return type.isArray() || type.scalar == ScalarKind::String ? "ptr" : llvmScalarType(type.scalar);
+}
+
+Type scalarTypeOf(const Type& type) {
+  Type result = type;
+  result.dims.clear();
+  return result;
+}
+
+std::size_t elementCount(const Type& type) {
+  std::size_t result = 1;
+  for (std::int64_t dim : type.dims) {
+    if (dim < 0) {
+      throw std::runtime_error("cannot determine size of unsized array");
+    }
+    result *= static_cast<std::size_t>(dim);
+  }
+  return result;
+}
+
+std::size_t byteSize(const Type& type) {
+  return elementCount(type) * 4;
+}
+
+std::int64_t parseInteger(const std::string& text) {
+  errno = 0;
+  char* end = nullptr;
+  long long value = std::strtoll(text.c_str(), &end, 0);
+  if (errno != 0 || end == text.c_str()) {
+    throw std::runtime_error("invalid integer literal in MIR: " + text);
+  }
+  return static_cast<std::int64_t>(value);
+}
+
+double parseFloating(const std::string& text) {
+  errno = 0;
+  char* end = nullptr;
+  double value = std::strtod(text.c_str(), &end);
+  if (errno != 0 || end == text.c_str()) {
+    throw std::runtime_error("invalid floating literal in MIR: " + text);
+  }
+  return value;
+}
+
+std::string llvmFloatConstant(double value) {
+  float rounded = static_cast<float>(value);
+  double widened = static_cast<double>(rounded);
+  std::uint64_t bits = 0;
+  static_assert(sizeof(bits) == sizeof(widened), "unexpected double representation");
+  std::memcpy(&bits, &widened, sizeof(bits));
+  std::ostringstream out;
+  out << "0x" << std::uppercase << std::hex << std::setw(16) << std::setfill('0') << bits;
+  return out.str();
+}
+
+std::string escapeLlvmString(const std::string& text) {
+  std::ostringstream out;
+  for (unsigned char ch : text) {
+    if (ch >= 32 && ch <= 126 && ch != '"' && ch != '\\') {
+      out << static_cast<char>(ch);
+    } else {
+      out << '\\' << std::uppercase << std::hex << std::setw(2) << std::setfill('0')
+          << static_cast<unsigned>(ch) << std::dec;
+    }
+  }
+  return out.str();
+}
+
+std::string decodeStringLiteral(const std::string& literal) {
+  std::string result;
+  std::size_t begin = !literal.empty() && literal.front() == '"' ? 1 : 0;
+  std::size_t end = literal.size() > begin && literal.back() == '"' ? literal.size() - 1
+                                                                     : literal.size();
+  for (std::size_t i = begin; i < end; ++i) {
+    char ch = literal[i];
+    if (ch != '\\' || i + 1 >= end) {
+      result.push_back(ch);
+      continue;
+    }
+    char escaped = literal[++i];
+    switch (escaped) {
+      case 'n':
+        result.push_back('\n');
+        break;
+      case 't':
+        result.push_back('\t');
+        break;
+      case 'r':
+        result.push_back('\r');
+        break;
+      case '0':
+        result.push_back('\0');
+        break;
+      case '\\':
+        result.push_back('\\');
+        break;
+      case '"':
+        result.push_back('"');
+        break;
+      default:
+        result.push_back(escaped);
+        break;
+    }
+  }
+  return result;
+}
+
+
+}  // namespace mc::cfg_detail

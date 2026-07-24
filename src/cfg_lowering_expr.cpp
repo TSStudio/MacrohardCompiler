@@ -1,0 +1,415 @@
+#include "cfg_lowering_internal.h"
+
+#include <algorithm>
+#include <sstream>
+#include <stdexcept>
+#include <utility>
+
+#include "cfg_lowering_utils.h"
+
+namespace mc::cfg_detail {
+FunctionLowerer::AddressResult FunctionLowerer::lowerAddress(const MirAddress& address) {
+  const Binding* binding = lookup(address.name);
+  if (binding == nullptr) {
+    throw std::runtime_error("unknown MIR address `" + address.name + "`");
+  }
+  std::vector<CfgValue> indices;
+  for (const auto& index : address.indices) {
+    indices.push_back(castTo(lowerExpr(*index), "i32", index->loc));
+  }
+
+  if (binding->storage == BindingStorage::ScalarSsa) {
+    if (!indices.empty()) throw std::runtime_error("scalar SSA value indexed as an array");
+    return {{}, binding->type, false};
+  }
+  if (indices.empty()) {
+    return {binding->pointer, address.type, binding->parameterArray};
+  }
+  return {elementPointer(*binding, indices, address.loc), address.type, false};
+}
+
+CfgValue FunctionLowerer::elementPointer(const Binding& binding,
+                                         const std::vector<CfgValue>& indices,
+                                         SourceLocation loc) {
+  Type sourceType = binding.type;
+  CfgValue pointer = binding.pointer;
+  std::size_t firstRegularIndex = 0;
+  if (binding.parameterArray) {
+    sourceType.dims.erase(sourceType.dims.begin());
+    CfgValue result = emitValue("ptr", "getelementptr",
+                                "getelementptr inbounds " + llvmObjectType(sourceType) +
+                                    ", ptr " + pointer.name + ", i32 " + indices.front().name,
+                                loc);
+    lastInstruction().operands = {pointer, indices.front()};
+    lastInstruction().objectType = sourceType;
+    lastInstruction().flag = true;
+    pointer = result;
+    firstRegularIndex = 1;
+  }
+  for (std::size_t i = firstRegularIndex; i < indices.size(); ++i) {
+    CfgValue result = emitValue("ptr", "getelementptr",
+                                "getelementptr inbounds " + llvmObjectType(sourceType) +
+                                    ", ptr " + pointer.name + ", i32 0, i32 " +
+                                    indices[i].name,
+                                loc);
+    lastInstruction().operands = {pointer, indices[i]};
+    lastInstruction().objectType = sourceType;
+    lastInstruction().flag = false;
+    pointer = result;
+    if (!sourceType.dims.empty()) sourceType.dims.erase(sourceType.dims.begin());
+  }
+  return pointer;
+}
+
+CfgValue FunctionLowerer::decayAddress(const MirExpr& expr, AddressResult address) {
+  if (address.bareParameterArray) return address.pointer;
+  if (!expr.type.isArray()) return address.pointer;
+  std::string objectType = llvmObjectType(expr.type);
+  CfgValue result = emitValue("ptr", "getelementptr",
+                              "getelementptr inbounds " + objectType + ", ptr " +
+                                  address.pointer.name + ", i32 0, i32 0",
+                              expr.loc);
+  lastInstruction().operands = {address.pointer, {"i32", "0"}};
+  lastInstruction().objectType = expr.type;
+  lastInstruction().flag = false;
+  return result;
+}
+
+CfgValue FunctionLowerer::lowerLogical(const MirExpr& expr, CfgValue lhs) {
+  lhs = toBoolean(std::move(lhs), expr.operands[0]->loc);
+  std::size_t lhsBlock = *current_;
+  std::size_t rhsBlock = createBlock(expr.op == "&&" ? "land.rhs" : "lor.rhs");
+  std::size_t mergeBlock = createBlock(expr.op == "&&" ? "land.end" : "lor.end");
+  if (expr.op == "&&") {
+    emitCondBranch(lhs, rhsBlock, mergeBlock, expr.loc);
+  } else {
+    emitCondBranch(lhs, mergeBlock, rhsBlock, expr.loc);
+  }
+
+  sealBlock(rhsBlock);
+  current_ = rhsBlock;
+  CfgValue rhs = booleanAsInt(lowerExpr(*expr.operands[1]), expr.operands[1]->loc);
+  std::size_t rhsEnd = *current_;
+  emitBranch(mergeBlock, expr.loc);
+
+  sealBlock(mergeBlock);
+  current_ = mergeBlock;
+  CfgPhi phi;
+  phi.loc = expr.loc;
+  phi.result = {"i32", freshValue()};
+  phi.incoming.push_back({{"i32", expr.op == "&&" ? "0" : "1"}, lhsBlock});
+  phi.incoming.push_back({rhs, rhsEnd});
+  block(mergeBlock).phis.push_back(std::move(phi));
+  return block(mergeBlock).phis.back().result;
+}
+
+CfgValue FunctionLowerer::lowerBinary(const MirExpr& expr, CfgValue lhs) {
+  if (expr.op == "&&" || expr.op == "||") {
+    return lowerLogical(expr, std::move(lhs));
+  }
+  CfgValue rhs = lowerExpr(*expr.operands[1]);
+  bool comparison = expr.op == "==" || expr.op == "!=" || expr.op == "<" ||
+                    expr.op == ">" || expr.op == "<=" || expr.op == ">=";
+  std::string operandType = lhs.type == "float" || rhs.type == "float" ? "float" : "i32";
+  lhs = castTo(std::move(lhs), operandType, expr.loc);
+  rhs = castTo(std::move(rhs), operandType, expr.loc);
+  if (comparison) {
+    std::string predicate;
+    if (operandType == "float") {
+      if (expr.op == "==") predicate = "oeq";
+      if (expr.op == "!=") predicate = "une";
+      if (expr.op == "<") predicate = "olt";
+      if (expr.op == ">") predicate = "ogt";
+      if (expr.op == "<=") predicate = "ole";
+      if (expr.op == ">=") predicate = "oge";
+      CfgValue cmp = emitValue("i1", "fcmp", "fcmp " + predicate + " float " + lhs.name +
+                                                    ", " + rhs.name, expr.loc);
+      lastInstruction().operands = {lhs, rhs};
+      lastInstruction().symbol = predicate;
+      return castTo(std::move(cmp), "i32", expr.loc);
+    }
+    if (expr.op == "==") predicate = "eq";
+    if (expr.op == "!=") predicate = "ne";
+    if (expr.op == "<") predicate = "slt";
+    if (expr.op == ">") predicate = "sgt";
+    if (expr.op == "<=") predicate = "sle";
+    if (expr.op == ">=") predicate = "sge";
+    CfgValue cmp = emitValue("i1", "icmp", "icmp " + predicate + " i32 " + lhs.name +
+                                                  ", " + rhs.name, expr.loc);
+    lastInstruction().operands = {lhs, rhs};
+    lastInstruction().symbol = predicate;
+    return castTo(std::move(cmp), "i32", expr.loc);
+  }
+
+  std::string opcode;
+  if (operandType == "float") {
+    if (expr.op == "+") opcode = "fadd";
+    if (expr.op == "-") opcode = "fsub";
+    if (expr.op == "*") opcode = "fmul";
+    if (expr.op == "/") opcode = "fdiv";
+  } else {
+    if (expr.op == "+") opcode = "add";
+    if (expr.op == "-") opcode = "sub";
+    if (expr.op == "*") opcode = "mul";
+    if (expr.op == "/") opcode = "sdiv";
+    if (expr.op == "%") opcode = "srem";
+    if (expr.op == "&") opcode = "and";
+    if (expr.op == "|") opcode = "or";
+    if (expr.op == "^") opcode = "xor";
+    if (expr.op == ">>") opcode = "ashr";
+  }
+  if (opcode.empty()) {
+    throw std::runtime_error("unsupported MIR binary operator `" + expr.op + "`");
+  }
+  CfgValue result = emitValue(operandType, opcode,
+                              opcode + " " + operandType + " " + lhs.name + ", " + rhs.name,
+                              expr.loc);
+  lastInstruction().operands = {lhs, rhs};
+  if (opcode == "sdiv" &&
+      expr.metadata.find("exact_power_of_two_division") != expr.metadata.end()) {
+    lastInstruction().flag = true;
+  }
+  return result;
+}
+
+CfgValue FunctionLowerer::lowerCall(const MirExpr& expr) {
+  auto found = signatures_.find(expr.callee);
+  if (found == signatures_.end()) {
+    throw std::runtime_error("unknown MIR callee `" + expr.callee + "`");
+  }
+  const Signature& signature = found->second;
+  std::vector<CfgValue> args;
+  for (std::size_t i = 0; i < expr.operands.size(); ++i) {
+    CfgValue value = lowerExpr(*expr.operands[i]);
+    if (i < signature.params.size()) {
+      value = castTo(std::move(value), llvmParameterType(signature.params[i]),
+                     expr.operands[i]->loc);
+    } else if (value.type == "float") {
+      value = castTo(std::move(value), "double", expr.operands[i]->loc);
+    }
+    args.push_back(std::move(value));
+  }
+
+  std::string callee = expr.callee;
+  if (callee == "starttime" || callee == "stoptime") {
+    callee = callee == "starttime" ? "_sysy_starttime" : "_sysy_stoptime";
+    args.push_back({"i32", std::to_string(expr.loc.line)});
+  }
+  std::ostringstream call;
+  call << "call " << llvmScalarType(signature.returnType.scalar) << " @" << callee << '(';
+  for (std::size_t i = 0; i < args.size(); ++i) {
+    if (i != 0) call << ", ";
+    call << args[i].type << ' ' << args[i].name;
+  }
+  call << ')';
+  if (signature.returnType.isVoid()) {
+    emitVoid("call", call.str(), expr.loc);
+    lastInstruction().operands = args;
+    lastInstruction().symbol = callee;
+    return {"void", "void"};
+  }
+  CfgValue result =
+      emitValue(llvmScalarType(signature.returnType.scalar), "call", call.str(), expr.loc);
+  lastInstruction().operands = args;
+  lastInstruction().symbol = callee;
+  return result;
+}
+
+bool FunctionLowerer::isSpeculatableIntegerExpr(const MirExpr& expr) const {
+  if (expr.type.scalar != ScalarKind::Int) return false;
+  switch (expr.kind) {
+    case MirExprKind::Const:
+      return true;
+    case MirExprKind::Load: {
+      if (!expr.address || !expr.address->indices.empty()) return false;
+      const Binding* binding = lookup(expr.address->name);
+      return binding && binding->storage == BindingStorage::ScalarSsa;
+    }
+    case MirExprKind::Unary:
+      return expr.operands.size() == 1 &&
+             isSpeculatableIntegerExpr(*expr.operands.front());
+    case MirExprKind::Binary:
+      if (expr.op == "/" || expr.op == "%" || expr.op == "&&" || expr.op == "||" ||
+          expr.operands.size() != 2) {
+        return false;
+      }
+      return isSpeculatableIntegerExpr(*expr.operands[0]) &&
+             isSpeculatableIntegerExpr(*expr.operands[1]);
+    case MirExprKind::Select:
+      return expr.operands.size() == 3 &&
+             isSpeculatableIntegerExpr(*expr.operands[0]) &&
+             isSpeculatableIntegerExpr(*expr.operands[1]) &&
+             isSpeculatableIntegerExpr(*expr.operands[2]);
+    case MirExprKind::CountTrailingZeros:
+      return expr.operands.size() == 1 &&
+             isSpeculatableIntegerExpr(*expr.operands.front());
+    default:
+      return false;
+  }
+}
+
+CfgValue FunctionLowerer::lowerExpr(const MirExpr& expr) {
+  switch (expr.kind) {
+    case MirExprKind::Const:
+      if (expr.type.scalar == ScalarKind::Float) {
+        return {"float", llvmFloatConstant(parseFloating(expr.value))};
+      }
+      return {"i32", std::to_string(static_cast<std::int32_t>(parseInteger(expr.value)))};
+    case MirExprKind::String:
+      return owner_.internString(expr.value);
+    case MirExprKind::Address:
+      if (!expr.address) throw std::runtime_error("MIR Address expression has no address");
+      return decayAddress(expr, lowerAddress(*expr.address));
+    case MirExprKind::Load: {
+      if (!expr.address) throw std::runtime_error("MIR Load expression has no address");
+      const Binding* binding = lookup(expr.address->name);
+      if (binding == nullptr) {
+        throw std::runtime_error("unknown MIR load address: " + expr.address->name);
+      }
+      if (binding->storage == BindingStorage::ScalarSsa && expr.address->indices.empty()) {
+        return readVariable(binding->variable, llvmScalarType(binding->type.scalar), *current_,
+                            expr.loc);
+      }
+      AddressResult address = lowerAddress(*expr.address);
+      std::string type = llvmScalarType(expr.type.scalar);
+      CfgValue result =
+          emitValue(type, "load", "load " + type + ", ptr " + address.pointer.name, expr.loc);
+      lastInstruction().operands = {address.pointer};
+      return result;
+    }
+    case MirExprKind::Unary: {
+      CfgValue operand = lowerExpr(*expr.operands.front());
+      if (expr.op == "+") return castTo(std::move(operand), llvmScalarType(expr.type.scalar), expr.loc);
+      if (expr.op == "!") {
+        CfgValue boolean = toBoolean(std::move(operand), expr.loc);
+        CfgValue inverted =
+            emitValue("i1", "xor", "xor i1 " + boolean.name + ", true", expr.loc);
+        lastInstruction().operands = {boolean, {"i1", "1"}};
+        return castTo(std::move(inverted), "i32", expr.loc);
+      }
+      if (operand.type == "float") {
+        CfgValue result = emitValue("float", "fneg", "fneg float " + operand.name, expr.loc);
+        lastInstruction().operands = {operand};
+        return result;
+      }
+      CfgValue result = emitValue("i32", "sub", "sub i32 0, " + operand.name, expr.loc);
+      lastInstruction().operands = {{"i32", "0"}, operand};
+      return result;
+    }
+    case MirExprKind::Binary: {
+      std::vector<const MirExpr*> leftSpine;
+      const MirExpr* cursor = &expr;
+      while (cursor->kind == MirExprKind::Binary) {
+        leftSpine.push_back(cursor);
+        cursor = cursor->operands[0].get();
+      }
+      CfgValue accumulated = lowerExpr(*cursor);
+      for (auto it = leftSpine.rbegin(); it != leftSpine.rend(); ++it) {
+        accumulated = lowerBinary(**it, std::move(accumulated));
+      }
+      return accumulated;
+    }
+    case MirExprKind::Select: {
+      if (expr.operands.size() != 3) throw std::runtime_error("MIR Select expects 3 operands");
+      CfgValue condition = toBoolean(lowerExpr(*expr.operands[0]), expr.operands[0]->loc);
+      if (isSpeculatableIntegerExpr(*expr.operands[1]) &&
+          isSpeculatableIntegerExpr(*expr.operands[2])) {
+        CfgValue thenValue = castTo(lowerExpr(*expr.operands[1]), "i32",
+                                    expr.operands[1]->loc);
+        CfgValue elseValue = castTo(lowerExpr(*expr.operands[2]), "i32",
+                                    expr.operands[2]->loc);
+        CfgValue result = emitValue(
+            "i32", "select",
+            "select i1 " + condition.name + ", i32 " + thenValue.name + ", i32 " +
+                elseValue.name,
+            expr.loc);
+        lastInstruction().operands = {condition, thenValue, elseValue};
+        return result;
+      }
+      std::size_t thenBlock = createBlock("select.then");
+      std::size_t elseBlock = createBlock("select.else");
+      std::size_t mergeBlock = createBlock("select.end");
+      emitCondBranch(condition, thenBlock, elseBlock, expr.loc);
+
+      sealBlock(thenBlock);
+      current_ = thenBlock;
+      CfgValue thenValue = castTo(lowerExpr(*expr.operands[1]), llvmScalarType(expr.type.scalar),
+                                  expr.operands[1]->loc);
+      std::size_t thenExit = *current_;
+      emitBranch(mergeBlock, expr.loc);
+
+      sealBlock(elseBlock);
+      current_ = elseBlock;
+      CfgValue elseValue = castTo(lowerExpr(*expr.operands[2]), llvmScalarType(expr.type.scalar),
+                                  expr.operands[2]->loc);
+      std::size_t elseExit = *current_;
+      emitBranch(mergeBlock, expr.loc);
+
+      sealBlock(mergeBlock);
+      current_ = mergeBlock;
+      CfgPhi phi;
+      phi.loc = expr.loc;
+      phi.result = {llvmScalarType(expr.type.scalar), freshValue()};
+      phi.incoming = {{thenValue, thenExit}, {elseValue, elseExit}};
+      block(mergeBlock).phis.push_back(std::move(phi));
+      return block(mergeBlock).phis.back().result;
+    }
+    case MirExprKind::WideMulMod: {
+      if (expr.operands.size() != 3) {
+        throw std::runtime_error("MIR WideMulMod expects 3 operands");
+      }
+      std::vector<CfgValue> wide;
+      for (const MirExprPtr& operandExpr : expr.operands) {
+        CfgValue operand = castTo(lowerExpr(*operandExpr), "i32", operandExpr->loc);
+        CfgValue extended = emitValue(
+            "i64", "sext", "sext i32 " + operand.name + " to i64", operandExpr->loc);
+        lastInstruction().operands = {operand};
+        wide.push_back(extended);
+      }
+      CfgValue product = emitValue("i64", "mul",
+                                   "mul i64 " + wide[0].name + ", " + wide[1].name, expr.loc);
+      lastInstruction().operands = {wide[0], wide[1]};
+      CfgValue remainder =
+          emitValue("i64", "srem",
+                    "srem i64 " + product.name + ", " + wide[2].name, expr.loc);
+      lastInstruction().operands = {product, wide[2]};
+      CfgValue result = emitValue("i32", "trunc",
+                                  "trunc i64 " + remainder.name + " to i32", expr.loc);
+      lastInstruction().operands = {remainder};
+      return result;
+    }
+    case MirExprKind::RepeatedDivRemPow2: {
+      if (expr.operands.size() != 2) {
+        throw std::runtime_error("RepeatedDivRemPow2 expects value and count");
+      }
+      CfgValue value = castTo(lowerExpr(*expr.operands[0]), "i32", expr.loc);
+      CfgValue count = castTo(lowerExpr(*expr.operands[1]), "i32", expr.loc);
+      int shift = static_cast<int>(parseInteger(expr.op));
+      CfgValue result = emitValue(
+          "i32", "repeat_div_rem_pow2",
+          "call i32 @__macrohard.repeat.divrem.pow2(i32 " + value.name + ", i32 " +
+              count.name + ", i32 " + std::to_string(1U << shift) + ")",
+          expr.loc);
+      lastInstruction().operands = {value, count};
+      lastInstruction().immediate = shift;
+      return result;
+    }
+    case MirExprKind::CountTrailingZeros: {
+      if (expr.operands.size() != 1) {
+        throw std::runtime_error("CountTrailingZeros expects one operand");
+      }
+      CfgValue value = castTo(lowerExpr(*expr.operands.front()), "i32", expr.loc);
+      CfgValue result = emitValue(
+          "i32", "cttz32",
+          "call i32 @llvm.cttz.i32(i32 " + value.name + ", i1 false)", expr.loc);
+      lastInstruction().operands = {value};
+      return result;
+    }
+    case MirExprKind::Call:
+      return lowerCall(expr);
+  }
+  throw std::runtime_error("unknown MIR expression kind");
+}
+
+
+}  // namespace mc::cfg_detail

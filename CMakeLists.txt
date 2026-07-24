@@ -18,15 +18,26 @@ target_include_directories(pugixml
 add_executable(compiler
   src/aarch64_emitter.cpp
   src/ast.cpp
+  src/cfg_format.cpp
   src/cfg_ir.cpp
+  src/cfg_lowering_expr.cpp
+  src/cfg_lowering_function.cpp
+  src/cfg_lowering_module.cpp
+  src/cfg_lowering_stmt.cpp
+  src/cfg_lowering_utils.cpp
+  src/cfg_lowering_vector.cpp
   src/cfg_optimizations.cpp
+  src/cfg_xml.cpp
   src/diagnostic.cpp
-  src/ir.cpp
+  src/ir_builder.cpp
   src/instruction_selection.cpp
   src/lexer.cpp
+  src/llvm_writer.cpp
   src/machine_optimizations.cpp
   src/main.cpp
+  src/mir_clone.cpp
   src/mir_passes.cpp
+  src/mir_xml.cpp
   src/parser.cpp
   src/register_allocation.cpp
   src/semantic.cpp
