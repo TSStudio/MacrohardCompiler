@@ -48,8 +48,15 @@ add_executable(compiler
   src/mir_passes.cpp
   src/mir_xml.cpp
   src/parser.cpp
+  src/parser_decl.cpp
+  src/parser_expr.cpp
+  src/parser_stmt.cpp
   src/register_allocation.cpp
   src/semantic.cpp
+  src/semantic_const.cpp
+  src/semantic_expr.cpp
+  src/semantic_scope.cpp
+  src/semantic_stmt.cpp
   src/token.cpp
   src/type.cpp
   src/xml_writer.cpp
