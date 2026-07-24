@@ -96,7 +96,7 @@ def-use 关系识别两个输入的 `% 2` 取位、`/ 2` 移位、位权翻倍�
 | `axis-swap-conditional-dot` | 第 3.1 节的完整转置、无 clobber、连续地址和整数奇偶归约证明。 |
 | `loop-canon` | 初始化、条件和 latch update 的归纳变量关系，仅写分析 metadata。 |
 | `loop-guard-clamp` | 单调边界、continue 结构和循环不变性证明。 |
-| `fixed-point-loop-collapse` | 默认关闭。只处理静态长 trip-count 且计数器在循环后死亡的确定性循环。闭世界调用图汇总所有持久写入，拒绝外部调用、递归和数组形参别名；复杂状态在运行时逐标量、逐数组元素比较连续两轮的完整状态，只有证明达到固定点才跳过余下迭代，否则从第二轮状态继续原循环。 |
+| `fixed-point-loop-collapse` | O1 默认启用。只处理静态长 trip-count 且计数器在循环后死亡的确定性循环。闭世界调用图汇总所有持久写入，拒绝外部调用、递归和数组形参别名；复杂状态在运行时逐标量、逐数组元素比较连续两轮的完整状态，只有证明达到固定点才跳过余下迭代，否则从第二轮状态继续原循环。 |
 | `licm-lite` | 循环定义集、纯表达式和无未知内存读取。 |
 | `pure-call-licm` | 闭世界递归纯度 fixed point、循环定义集和首个必执行表达式；生成零次循环 guard，CFG 层禁止投机移动 call。 |
 | `pure-call-cse` | 闭世界递归纯度 fixed point、完全结构等价的标量表达式、仅标量输入，以及不跨 scalar store、控制流或不纯 call 的局部可用性。 |

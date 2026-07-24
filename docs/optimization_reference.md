@@ -1330,7 +1330,7 @@ Phase C: 内存局部模式清理
 Phase D: 循环规范化和先外提后复制
   loop-canon
   loop-guard-clamp
-  fixed-point-loop-collapse        # 默认关闭；静态覆盖证明或精确状态 versioning
+  fixed-point-loop-collapse        # O1 默认启用；静态覆盖证明或精确状态 versioning
   const-prop
   cf-simplify
   dce
