@@ -1600,6 +1600,8 @@ void FunctionLowerer::lowerParallelFor(const MirStmt& stmt) {
   auto reductionOp = stmt.metadata.find("parallel_reduction_op");
   auto reductionModulus = stmt.metadata.find("parallel_reduction_modulus");
   auto strideCapture = stmt.metadata.find("parallel_stride_capture");
+  auto cyclicStrideCapture =
+      stmt.metadata.find("parallel_cyclic_stride_capture");
   std::int64_t modulus = reductionModulus == stmt.metadata.end()
                              ? 0
                              : parseInteger(reductionModulus->second);
@@ -1611,7 +1613,11 @@ void FunctionLowerer::lowerParallelFor(const MirStmt& stmt) {
                                  parallel.immediate,
                                  strideCapture == stmt.metadata.end()
                                      ? -1
-                                     : static_cast<int>(parseInteger(strideCapture->second))});
+                                     : static_cast<int>(parseInteger(strideCapture->second)),
+                                 cyclicStrideCapture == stmt.metadata.end()
+                                     ? -1
+                                     : static_cast<int>(
+                                           parseInteger(cyclicStrideCapture->second))});
 
   if (stmt.address && stmt.condition && reductionOp != stmt.metadata.end()) {
     CfgValue initial = castTo(lowerExpr(*stmt.condition), "i32", stmt.loc);

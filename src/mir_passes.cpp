@@ -8851,9 +8851,7 @@ bool markConditionalModularAdds(MirStmtPtr& stmt) {
   bool changed = false;
   if (stmt->kind == MirStmtKind::While &&
       stmt->metadata["parallel_candidate"] == "true" &&
-      stmt->metadata["parallel_reduction_op"] == "mod+" &&
-      (stmt->metadata["parallel_modular_contribution_nonnegative"] == "true" ||
-       stmt->metadata["parallel_modular_runtime_version"] == "true")) {
+      stmt->metadata["parallel_reduction_op"] == "mod+") {
     changed |= stmt->metadata["parallel_modular_conditional_subtract"] != "true";
     stmt->metadata["parallel_modular_conditional_subtract"] = "true";
   }
@@ -8874,6 +8872,60 @@ class ModularAddStrengthReducePass final : public MirPass {
     bool changed = false;
     for (MirFunction& function : module.functions) {
       changed |= markConditionalModularAdds(function.body);
+    }
+    return changed;
+  }
+};
+
+bool containsIrregularNestedLoop(const MirStmt& stmt) {
+  if (stmt.kind == MirStmtKind::While) {
+    auto canonical = stmt.metadata.find("canonical");
+    auto tailInline = stmt.metadata.find("tail_call_inline");
+    const bool stateMachineLoop =
+        (tailInline != stmt.metadata.end() && !tailInline->second.empty()) ||
+        isIntegerConstant(stmt.condition.get(), 1);
+    if ((canonical == stmt.metadata.end() || canonical->second != "true") &&
+        stateMachineLoop) {
+      return true;
+    }
+  }
+  if (stmt.thenStmt && containsIrregularNestedLoop(*stmt.thenStmt)) return true;
+  if (stmt.elseStmt && containsIrregularNestedLoop(*stmt.elseStmt)) return true;
+  if (stmt.body && containsIrregularNestedLoop(*stmt.body)) return true;
+  return std::any_of(stmt.statements.begin(), stmt.statements.end(),
+                     [](const MirStmtPtr& child) {
+                       return containsIrregularNestedLoop(*child);
+                     });
+}
+
+bool markCyclicParallelSchedules(MirStmtPtr& stmt) {
+  if (!stmt) return false;
+  bool changed = false;
+  changed |= markCyclicParallelSchedules(stmt->thenStmt);
+  changed |= markCyclicParallelSchedules(stmt->elseStmt);
+  changed |= markCyclicParallelSchedules(stmt->body);
+  for (MirStmtPtr& child : stmt->statements) {
+    changed |= markCyclicParallelSchedules(child);
+  }
+  if (stmt->kind == MirStmtKind::While &&
+      stmt->metadata["parallel_candidate"] == "true" &&
+      stmt->metadata["step"] == "1" && stmt->body &&
+      containsIrregularNestedLoop(*stmt->body) &&
+      stmt->metadata["parallel_schedule"] != "cyclic") {
+    stmt->metadata["parallel_schedule"] = "cyclic";
+    changed = true;
+  }
+  return changed;
+}
+
+class ParallelCyclicSchedulePass final : public MirPass {
+ public:
+  std::string name() const override { return "parallel-cyclic-schedule"; }
+
+  bool run(MirModule& module) override {
+    bool changed = false;
+    for (MirFunction& function : module.functions) {
+      changed |= markCyclicParallelSchedules(function.body);
     }
     return changed;
   }
@@ -9051,6 +9103,7 @@ bool outlineParallelLoop(MirStmtPtr& loop, MirFunction& function,
   if (induction.empty() || !isLoadOf(loop->condition->operands[0].get(), induction)) {
     return false;
   }
+  const bool cyclicSchedule = loop->metadata["parallel_schedule"] == "cyclic";
   std::string strideName;
   const bool strided = loop->metadata["step"] != "1";
   if (strided) {
@@ -9128,6 +9181,17 @@ bool outlineParallelLoop(MirStmtPtr& loop, MirFunction& function,
             [](const ParameterInfo& lhs, const ParameterInfo& rhs) {
               return lhs.name < rhs.name;
             });
+  int cyclicStrideCapture = -1;
+  std::string cyclicStrideName;
+  if (cyclicSchedule) {
+    cyclicStrideName = "__macrohard_parallel_cyclic_stride";
+    while (types.find(cyclicStrideName) != types.end() ||
+           usedNames.find(cyclicStrideName) != usedNames.end()) {
+      cyclicStrideName += '_';
+    }
+    cyclicStrideCapture = static_cast<int>(captures.size());
+    captures.push_back({cyclicStrideName, Type::intType()});
+  }
   int strideCapture = -1;
   if (strided) {
     for (std::size_t index = 0; index < captures.size(); ++index) {
@@ -9192,6 +9256,21 @@ bool outlineParallelLoop(MirStmtPtr& loop, MirFunction& function,
   workerLoop->condition->op = "<";
   workerLoop->metadata["bound_op"] = "<";
   workerLoop->metadata["parallel_worker_loop"] = "true";
+  if (cyclicSchedule) {
+    MirStmt* update = lastStmtInBody(workerLoop->body.get());
+    std::string matchedStep;
+    if (!update || update->kind != MirStmtKind::Store ||
+        !isScalarAddressOf(update->address.get(), induction) ||
+        !matchStepExpr(update->expr.get(), induction, matchedStep) ||
+        matchedStep != "1") {
+      return false;
+    }
+    update->expr = makeBinaryExpr(
+        update->loc, "+", makeScalarLoad(update->loc, induction, Type::intType()),
+        makeScalarLoad(update->loc, cyclicStrideName, Type::intType()));
+    workerLoop->metadata["step"] = cyclicStrideName;
+    workerLoop->metadata["parallel_schedule"] = "cyclic";
+  }
   if (modularReduction) {
     usedNames.insert(endName);
     usedNames.insert(induction);
@@ -9223,8 +9302,11 @@ bool outlineParallelLoop(MirStmtPtr& loop, MirFunction& function,
                                                  makeIntConst(loop->loc, 1))
                                 : cloneMirExpr(*loop->condition->operands[1]);
   parallel->captures = captures;
-  for (const ParameterInfo& capture : captures) {
-    parallel->operands.push_back(makeCapturedValue(loop->loc, capture));
+  for (std::size_t index = 0; index < captures.size(); ++index) {
+    parallel->operands.push_back(
+        static_cast<int>(index) == cyclicStrideCapture
+            ? makeIntConst(loop->loc, 4)
+            : makeCapturedValue(loop->loc, captures[index]));
   }
   if (!reductionName.empty()) {
     parallel->condition = makeScalarLoad(loop->loc, reductionName, Type::intType());
@@ -9240,6 +9322,10 @@ bool outlineParallelLoop(MirStmtPtr& loop, MirFunction& function,
   parallel->metadata["parallel_outlined"] = "true";
   if (strideCapture >= 0) {
     parallel->metadata["parallel_stride_capture"] = std::to_string(strideCapture);
+  }
+  if (cyclicStrideCapture >= 0) {
+    parallel->metadata["parallel_cyclic_stride_capture"] =
+        std::to_string(cyclicStrideCapture);
   }
   workers.push_back(std::move(worker));
   if (!modularReduction) {
@@ -9758,6 +9844,7 @@ std::vector<std::string> passRegistry() {
           "partial-unroll",
           "parallel-mark",          "parallel-modular-versioning",
           "modular-add-strength-reduce",
+          "parallel-cyclic-schedule",
           "parallel-outline",       "parallel-worker-unroll",
           "parallel-row-interchange"};
 }
@@ -9808,6 +9895,7 @@ std::vector<std::string> optimizedPassSchedule() {
                                    "algebraic-simplify", "cf-simplify", "dce", "loop-canon",
                                    "parallel-mark", "parallel-modular-versioning",
                                    "modular-add-strength-reduce",
+                                   "parallel-cyclic-schedule",
                                    "parallel-outline",
                                    "vectorize-affine",
                                    "parallel-worker-unroll",
@@ -9950,6 +10038,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   }
   if (name == "modular-add-strength-reduce") {
     return std::make_unique<ModularAddStrengthReducePass>();
+  }
+  if (name == "parallel-cyclic-schedule") {
+    return std::make_unique<ParallelCyclicSchedulePass>();
   }
   if (name == "parallel-outline") {
     return std::make_unique<ParallelOutlinePass>();

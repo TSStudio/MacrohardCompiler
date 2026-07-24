@@ -207,6 +207,7 @@ struct MachineParallelRegion {
   std::int64_t reductionModulus = 0;
   std::int64_t minTrip = 1;
   int strideCapture = -1;
+  int cyclicStrideCapture = -1;
 };
 
 struct MachineModule {

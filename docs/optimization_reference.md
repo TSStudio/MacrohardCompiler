@@ -132,7 +132,7 @@ SSA 构造使用 sealed-block 方法：
 
 ## 3. Structured MacroIR Pass
 
-当前可枚举的 MIR Pass 共 48 个。`-O1` 启用通过正确性证明和本地消融门槛的子集；
+当前可枚举的 MIR Pass 共 49 个。`-O1` 启用通过正确性证明和本地消融门槛的子集；
 `parallel-worker-unroll`、`vectorize-affine`、
 `parallel-modular-versioning`、`inline-modular-multiply-fastpath` 和
 `axis-swap-conditional-row` 保留为显式可选实验，
@@ -1348,6 +1348,7 @@ Phase G: 最终清理和分析
   parallel-mark
   parallel-modular-versioning      # 默认关闭
   modular-add-strength-reduce
+  parallel-cyclic-schedule
   parallel-outline
   parallel-worker-unroll           # 默认关闭
   parallel-row-interchange
@@ -1475,15 +1476,20 @@ worker，线程创建失败时主线程补做缺失分块。整数 reduction 每
 `mod+` 只匹配纯 i32 贡献与编译期正常数模数，并限制 `M <= INT32_MAX/2`，从而在已证明
 范围内保证 `acc + contribution` 不发生有符号溢出。worker 每次只计算一次 contribution，
 越界时写入粘滞失败标记；主线程发现任意失败后恢复累加器和归纳变量快照，执行未改写的
-原循环。合法 partial 在每次相加后取模，因此四路合并同样不会溢出。
+原循环。合法 partial 在每次相加后使用一次条件减法代替余数指令，四路合并同样不会溢出。
+
+`parallel-cyclic-schedule` 只处理已经通过上述依赖与 reduction 证明、单位步长且包含明确
+状态机内层循环的候选，例如尾递归消除产生的循环或规范化的 `while (1)`。四个 worker
+分别执行 `lower + tid + 4*k`，以均衡由数据相关迭代次数造成的静态分块偏斜；顺序回退仍以
+步长 1 运行原范围。规则 canonical 内层循环不触发该变换。
 
 `parallel-row-interchange` 是通用后续变换：当一个已证明列独立的 worker 完整计算
 `out[row][j] = reduction_k(coef[row][k] * src[k][j])` 时生成整数 dot-row 伪指令。
 Apple Silicon 后端按 8 列分块，使用两个 NEON 累加器跨完整 `k` 循环驻留；Cortex-A53
-后端使用每线程私有临时行，按 `k` 顺序对连续 source row 做双向量 AXPY，最后一次写回。
+后端使用每线程私有临时行，按 `k` 顺序对连续 source row 做四向量 AXPY，最后一次写回。
 后者避免在 32 KiB L1D、顺序执行的 A53 上反复进行大 stride 访存；8 个连续 source row
-共享一次临时行 load/store，两对 source 向量交替预取以拉开 `ldp -> mla` 依赖，并以两条独立
-`mla` 降低累加链延迟。4 列和标量路径处理尾部。若 coefficient 读取目标对象，或 coefficient/source
+共享一次临时行 load/store，16 列主路径使用四条独立累加链并交错 load/MLA，以拉开
+`ldr -> mla` 依赖。8 列、4 列和标量路径处理尾部。若 coefficient 读取目标对象，或 coefficient/source
 不是连续的规范地址，变换会拒绝。浮点路径仍使用私有结果行和 NEON AXPY，不改变每个元素的
 浮点归约次序。维度未知、表达式不纯、控制流或归约形状不完整时不触发。
 

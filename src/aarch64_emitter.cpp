@@ -1,6 +1,7 @@
 #include "machine_ir.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstdint>
 #include <cstdlib>
@@ -1756,7 +1757,7 @@ class FunctionEmitter {
 
     std::string zeroTemp = localLabel("dot_row_a53_zero");
     std::string rows8 = localLabel("dot_row_a53_rows8");
-    std::string rows8Block8 = localLabel("dot_row_a53_rows8_block8");
+    std::string rows8Block16 = localLabel("dot_row_a53_rows8_block16");
     std::string rows = localLabel("dot_row_a53_rows");
     std::string block8 = localLabel("dot_row_a53_block8");
     std::string block4 = localLabel("dot_row_a53_block4");
@@ -1795,16 +1796,13 @@ class FunctionEmitter {
     out_ << "  b.le " << copy << '\n';
     out_ << "  cmp w7, #8\n";
     out_ << "  b.lt " << rows << '\n';
-    out_ << "  tst w13, #7\n";
+    out_ << "  tst w13, #15\n";
     out_ << "  b.ne " << rows << '\n';
 
-    // Eight source rows fill at most the A53 L1D for a 1024-element row and are
-    // consumed as streams. Keeping both output vectors live halves temporary-row
-    // traffic relative to the four-row kernel without adding spills.
+    // Four independent accumulators cover 16 columns. This keeps dependent MLA
+    // operations far enough apart for the in-order A53 and halves coefficient
+    // setup relative to two separate eight-column blocks.
     out_ << rows8 << ":\n";
-    out_ << "  ldp w10, w11, [x16], #8\n";
-    out_ << "  dup v18.4s, w10\n";
-    out_ << "  dup v19.4s, w11\n";
     out_ << "  ldp w10, w11, [x16], #8\n";
     out_ << "  dup v20.4s, w10\n";
     out_ << "  dup v21.4s, w11\n";
@@ -1814,6 +1812,9 @@ class FunctionEmitter {
     out_ << "  ldp w10, w11, [x16], #8\n";
     out_ << "  dup v24.4s, w10\n";
     out_ << "  dup v25.4s, w11\n";
+    out_ << "  ldp w10, w11, [x16], #8\n";
+    out_ << "  dup v26.4s, w10\n";
+    out_ << "  dup v27.4s, w11\n";
     out_ << "  mov x0, sp\n";
     out_ << "  mov x1, x15\n";
     out_ << "  add x3, x1, x2\n";
@@ -1824,35 +1825,26 @@ class FunctionEmitter {
     out_ << "  add x11, x8, x2\n";
     out_ << "  add x12, x11, x2\n";
     out_ << "  mov w10, w13\n";
-    out_ << rows8Block8 << ":\n";
+    out_ << rows8Block16 << ":\n";
     out_ << "  ldp q16, q17, [x0]\n";
-    out_ << "  ldp q26, q27, [x1], #32\n";
-    out_ << "  ldp q28, q29, [x3], #32\n";
-    out_ << "  mla v16.4s, v26.4s, v18.4s\n";
-    out_ << "  mla v17.4s, v27.4s, v18.4s\n";
-    out_ << "  ldp q26, q27, [x4], #32\n";
-    out_ << "  mla v16.4s, v28.4s, v19.4s\n";
-    out_ << "  mla v17.4s, v29.4s, v19.4s\n";
-    out_ << "  ldp q28, q29, [x5], #32\n";
-    out_ << "  mla v16.4s, v26.4s, v20.4s\n";
-    out_ << "  mla v17.4s, v27.4s, v20.4s\n";
-    out_ << "  ldp q26, q27, [x6], #32\n";
-    out_ << "  mla v16.4s, v28.4s, v21.4s\n";
-    out_ << "  mla v17.4s, v29.4s, v21.4s\n";
-    out_ << "  ldp q28, q29, [x8], #32\n";
-    out_ << "  mla v16.4s, v26.4s, v22.4s\n";
-    out_ << "  mla v17.4s, v27.4s, v22.4s\n";
-    out_ << "  ldp q26, q27, [x11], #32\n";
-    out_ << "  mla v16.4s, v28.4s, v23.4s\n";
-    out_ << "  mla v17.4s, v29.4s, v23.4s\n";
-    out_ << "  ldp q28, q29, [x12], #32\n";
-    out_ << "  mla v16.4s, v26.4s, v24.4s\n";
-    out_ << "  mla v17.4s, v27.4s, v24.4s\n";
-    out_ << "  mla v16.4s, v28.4s, v25.4s\n";
-    out_ << "  mla v17.4s, v29.4s, v25.4s\n";
-    out_ << "  sub w10, w10, #8\n";
-    out_ << "  stp q16, q17, [x0], #32\n";
-    out_ << "  cbnz w10, " << rows8Block8 << '\n';
+    out_ << "  ldp q18, q19, [x0, #32]\n";
+    const std::array<const char*, 8> rowPointers = {
+        "x1", "x3", "x4", "x5", "x6", "x8", "x11", "x12"};
+    for (std::size_t row = 0; row < rowPointers.size(); ++row) {
+      out_ << "  ldr q28, [" << rowPointers[row] << "], #16\n";
+      out_ << "  ldr q29, [" << rowPointers[row] << "], #16\n";
+      out_ << "  mla v16.4s, v28.4s, v" << (20 + row) << ".4s\n";
+      out_ << "  ldr q28, [" << rowPointers[row] << "], #16\n";
+      out_ << "  mla v17.4s, v29.4s, v" << (20 + row) << ".4s\n";
+      out_ << "  ldr q29, [" << rowPointers[row] << "], #16\n";
+      out_ << "  mla v18.4s, v28.4s, v" << (20 + row) << ".4s\n";
+      out_ << "  mla v19.4s, v29.4s, v" << (20 + row) << ".4s\n";
+    }
+    out_ << "  sub w10, w10, #16\n";
+    out_ << "  stp q16, q17, [x0]\n";
+    out_ << "  stp q18, q19, [x0, #32]\n";
+    out_ << "  add x0, x0, #64\n";
+    out_ << "  cbnz w10, " << rows8Block16 << '\n';
     out_ << "  add x15, x15, x2, lsl #3\n";
     out_ << "  sub w7, w7, #8\n";
     out_ << "  cmp w7, #8\n";
@@ -2927,7 +2919,10 @@ void writeParallelThunks(std::ostream& out, const MachineModule& module) {
     out << "  ldr w11, [x9, #8]\n";
     out << "  cmp x19, #4\n";
     out << "  b.eq " << full << '\n';
-    if (region.strideCapture >= 0) {
+    if (region.cyclicStrideCapture >= 0) {
+      out << "  add w0, w10, w19\n";
+      out << "  mov w1, w11\n";
+    } else if (region.strideCapture >= 0) {
       std::size_t strideOffset =
           layout.captureBase + static_cast<std::size_t>(region.strideCapture) * 8;
       out << "  ldr w15, [x9, #" << strideOffset << "]\n";
@@ -2963,10 +2958,14 @@ void writeParallelThunks(std::ostream& out, const MachineModule& module) {
     out << args << ":\n";
     int nextGpr = 2;
     int nextFpr = 0;
+    int cyclicStrideRegister = -1;
     for (std::size_t index = 0; index < region.captureClasses.size(); ++index) {
       MachineValueClass cls = region.captureClasses[index];
       std::size_t offset = layout.captureBase + index * 8;
       if (isGpr(cls)) {
+        if (static_cast<int>(index) == region.cyclicStrideCapture) {
+          cyclicStrideRegister = nextGpr;
+        }
         out << "  ldr " << (is64Bit(cls) ? "x" : "w") << nextGpr << ", [x9, #" << offset
             << "]\n";
         ++nextGpr;
@@ -2975,6 +2974,15 @@ void writeParallelThunks(std::ostream& out, const MachineModule& module) {
             << "]\n";
         ++nextFpr;
       }
+    }
+    if (region.cyclicStrideCapture >= 0) {
+      if (cyclicStrideRegister < 0) {
+        throw std::runtime_error("cyclic parallel stride is not a GPR capture");
+      }
+      out << "  mov w15, #1\n";
+      out << "  cmp x19, #4\n";
+      out << "  csel w" << cyclicStrideRegister << ", w15, w"
+          << cyclicStrideRegister << ", eq\n";
     }
     out << "  bl " << worker << '\n';
     emitModuleAddress(out, module, "x9", parallelContextName(region));

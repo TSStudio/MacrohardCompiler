@@ -1,0 +1,7 @@
+case,status,compile_seconds,run_seconds,exit_code,output_match
+h-1-01,AC,0.03,1.678371,0,true
+h-1-02,AC,0.02,0.147950,0,true
+h-1-03,AC,0.02,0.865106,0,true
+many_mat_cal-1,AC,0.02,0.071296,0,true
+many_mat_cal-2,AC,0.02,0.087811,0,true
+many_mat_cal-3,AC,0.02,0.087468,0,true

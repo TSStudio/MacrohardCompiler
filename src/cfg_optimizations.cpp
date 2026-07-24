@@ -1544,9 +1544,19 @@ bool runGlobalScalarLocalization(CfgModule& module) {
       users.push_back(&function);
       usedByParallelWorker |= parallelWorkers.find(function.name) != parallelWorkers.end();
     }
-    if (usedByParallelWorker && users.size() > 1) continue;
     std::string type = global.type.scalar == ScalarKind::Float ? "float" : "i32";
     for (CfgFunction* function : users) {
+      if (usedByParallelWorker && users.size() > 1) {
+        if (parallelWorkers.find(function->name) == parallelWorkers.end()) continue;
+        std::size_t loadCount = 0;
+        std::size_t storeCount = 0;
+        std::unordered_set<std::size_t> definitionBlocks;
+        if (!directScalarGlobalUsesOnly(*function, symbol, type, loadCount, storeCount,
+                                        definitionBlocks) ||
+            storeCount != 0) {
+          continue;
+        }
+      }
       changed |= promoteDirectGlobal(*function, symbol, type,
                                      callsMayAccessGlobal(*function, symbol, accesses));
     }
