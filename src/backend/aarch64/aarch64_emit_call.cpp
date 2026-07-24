@@ -1,5 +1,6 @@
 #include "aarch64_emitter_internal.h"
 
+#include <limits>
 #include <stdexcept>
 
 namespace mc::aarch64_detail {

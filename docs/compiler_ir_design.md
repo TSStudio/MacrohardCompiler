@@ -364,7 +364,7 @@ Structured MacroIR
   -> LLVM IR writer
 ```
 
-CFG 内存模型定义在 `src/cfg_ir.h`：
+CFG 内存模型定义在 `src/cfg/cfg_ir.h`：
 
 - `CfgModule`：全局定义、外部声明、字符串常量和函数。
 - `CfgFunction`：参数、entry prologue 和基本块列表。
@@ -531,7 +531,7 @@ terminator 和源码位置。LLVM IR 使用标准 `.ll` 文本，不包装为 XM
 - `collapse-even-runs`
 - `loop-canon`
 - `loop-guard-clamp`
-- `fixed-point-loop-collapse`
+- `fixed-point-loop-collapse`（默认关闭）
 - `repeat-div-rem-pow2`
 - `loop-unroll`
 - `licm-lite`

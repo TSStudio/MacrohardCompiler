@@ -24,6 +24,33 @@ check_proof() {
   fi
 }
 
+check_opt_in_proof() {
+  local source=$1
+  local output=$2
+  local pass=$3
+  local proof=$4
+  if ! "$compiler" --emit-mir -O1 "$source" "--mir-opt=$pass" -o "$output"; then
+    echo "FAIL MIR generation with opt-in pass '$pass': $source" >&2
+    status=1
+  elif ! rg -q "$proof" "$output"; then
+    echo "FAIL expected opt-in proof metadata '$proof': $source" >&2
+    status=1
+  fi
+}
+
+check_mir_absent() {
+  local source=$1
+  local output=$2
+  local forbidden=$3
+  if ! "$compiler" --emit-mir -O1 "$source" -o "$output"; then
+    echo "FAIL MIR generation: $source" >&2
+    status=1
+  elif rg -q "$forbidden" "$output"; then
+    echo "FAIL forbidden default MIR pattern '$forbidden': $source" >&2
+    status=1
+  fi
+}
+
 check_llvm_absent() {
   local source=$1
   local output=$2
@@ -88,11 +115,16 @@ check_proof "$root_dir/cases/optimizer_compliance/row_update_interchange.sy" \
 check_proof "$root_dir/cases/optimizer_compliance/annihilator_recurrence.sy" \
   "$mir_dir/annihilator_recurrence.mir.xml" \
   'annihilator_recurrence_skip="true"'
-check_proof "$root_dir/cases/optimizer_compliance/fixed_point_loop.sy" \
+check_mir_absent "$root_dir/cases/optimizer_compliance/fixed_point_loop.sy" \
+  "$mir_dir/fixed_point_loop.default.mir.xml" \
+  'fixed_point_collapsed='
+check_opt_in_proof "$root_dir/cases/optimizer_compliance/fixed_point_loop.sy" \
   "$mir_dir/fixed_point_loop.mir.xml" \
+  'fixed-point-loop-collapse' \
   'fixed_point_collapsed="runtime"'
-check_proof "$root_dir/cases/optimizer_compliance/fixed_point_loop.sy" \
+check_opt_in_proof "$root_dir/cases/optimizer_compliance/fixed_point_loop.sy" \
   "$mir_dir/fixed_point_loop.mir.xml" \
+  'fixed-point-loop-collapse' \
   'fixed_point_collapsed="static"'
 check_proof "$root_dir/cases/optimizer_compliance/transpose_conditional_dot.sy" \
   "$mir_dir/transpose_conditional_dot.mir.xml" \

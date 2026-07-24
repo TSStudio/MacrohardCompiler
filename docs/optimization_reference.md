@@ -4,13 +4,13 @@
 
 相关实现主要位于：
 
-- `src/mir_passes.cpp`：Structured MacroIR 优化。
-- `src/cfg_optimizations.cpp`：SSA CFG 优化。
-- `src/instruction_selection.cpp`：AArch64 指令选择与模式融合。
-- `src/machine_optimizations.cpp`：MachineIR 控制流、活跃区间和 A53 调度。
-- `src/register_allocation.cpp`：活跃性分析、图着色、合并和 spill。
-- `src/aarch64_emitter.cpp`：AArch64 汇编编码、常数除法、成对访存和栈帧。
-- `src/cfg_ir.cpp`：Structured MIR 到 SSA CFG 的 lowering。
+- `src/mir/`：Structured MacroIR 及优化。
+- `src/cfg/`：SSA CFG lowering、分析和优化。
+- `src/machine/instruction_selector_*.cpp`：AArch64 指令选择与模式融合。
+- `src/machine/machine_opt*.cpp`：MachineIR 控制流、活跃区间和 A53 调度。
+- `src/machine/register_allocation.cpp`：活跃性分析、图着色、合并和 spill。
+- `src/backend/aarch64/`：AArch64 汇编编码、常数除法、成对访存和栈帧。
+- `src/cfg/cfg_ir.cpp`：Structured MIR 到 SSA CFG 的 lowering。
 - `src/main.cpp`：完整管线与优化级别控制。
 
 ## 1. 总体管线
@@ -1330,7 +1330,7 @@ Phase C: 内存局部模式清理
 Phase D: 循环规范化和先外提后复制
   loop-canon
   loop-guard-clamp
-  fixed-point-loop-collapse        # 静态覆盖证明或精确状态 fixed-point versioning
+  fixed-point-loop-collapse        # 默认关闭；静态覆盖证明或精确状态 versioning
   const-prop
   cf-simplify
   dce

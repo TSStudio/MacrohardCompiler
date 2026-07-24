@@ -1,6 +1,7 @@
 #include "instruction_selector_internal.h"
 
 #include <algorithm>
+#include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
 

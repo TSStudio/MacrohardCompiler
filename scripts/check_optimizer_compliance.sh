@@ -6,12 +6,13 @@ root_dir=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root_dir"
 
 optimizer_files=(
-  src/mir_passes.cpp
-  src/cfg_optimizations.cpp
-  src/instruction_selection.cpp
-  src/machine_optimizations.cpp
-  src/register_allocation.cpp
-  src/aarch64_emitter.cpp
+  src/mir/mir_pass*.cpp
+  src/cfg/cfg_opt*.cpp
+  src/machine/instruction_selection.cpp
+  src/machine/instruction_selector_*.cpp
+  src/machine/machine_opt*.cpp
+  src/machine/register_allocation.cpp
+  src/backend/aarch64/*.cpp
 )
 
 status=0
