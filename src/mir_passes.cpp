@@ -7986,6 +7986,148 @@ class RowRecurrenceInterchangePass final : public MirPass {
   }
 };
 
+MirExprPtr makeAddressLoad(std::unique_ptr<MirAddress> address) {
+  auto load = std::make_unique<MirExpr>();
+  load->kind = MirExprKind::Load;
+  load->loc = address->loc;
+  load->type = address->type;
+  load->address = std::move(address);
+  return load;
+}
+
+bool skipsMultiplicativeIdentity(const MirExpr* condition,
+                                 const MirAddress& coefficient) {
+  if (!condition || condition->kind != MirExprKind::Unary ||
+      condition->op != "!" || condition->operands.size() != 1) {
+    return false;
+  }
+  const MirExpr* equality = condition->operands[0].get();
+  if (!equality || equality->kind != MirExprKind::Binary ||
+      equality->op != "==" || equality->operands.size() != 2) {
+    return false;
+  }
+  for (int side = 0; side < 2; ++side) {
+    const MirExpr* loaded = equality->operands[side].get();
+    const MirExpr* identity = equality->operands[1 - side].get();
+    if (loaded && loaded->kind == MirExprKind::Load && loaded->address &&
+        sameVectorAddress(*loaded->address, coefficient) &&
+        identity && isScalarConst(*identity) && intValue(*identity) == 1) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool addAnnihilatorRecurrenceSkip(MirStmtPtr& stmt) {
+  if (!stmt) return false;
+  bool changed = false;
+  changed |= addAnnihilatorRecurrenceSkip(stmt->thenStmt);
+  changed |= addAnnihilatorRecurrenceSkip(stmt->elseStmt);
+  changed |= addAnnihilatorRecurrenceSkip(stmt->body);
+  for (MirStmtPtr& child : stmt->statements) {
+    changed |= addAnnihilatorRecurrenceSkip(child);
+  }
+  if (stmt->kind != MirStmtKind::While ||
+      stmt->metadata["row_recurrence_interchange"] != "row_outer" ||
+      stmt->metadata["annihilator_recurrence_skip"] == "true" ||
+      !stmt->body || stmt->body->kind != MirStmtKind::Block ||
+      stmt->body->statements.size() < 3) {
+    return changed;
+  }
+
+  MirStmt& reductionInit = *stmt->body->statements[0];
+  MirStmt& reductionLoop = *stmt->body->statements[1];
+  if (reductionInit.kind != MirStmtKind::Store || !reductionInit.address ||
+      !reductionInit.address->indices.empty() ||
+      reductionLoop.kind != MirStmtKind::While || !reductionLoop.condition ||
+      reductionLoop.condition->kind != MirExprKind::Binary ||
+      reductionLoop.condition->op != "<" ||
+      reductionLoop.condition->operands.size() != 2 ||
+      reductionLoop.metadata["row_recurrence_interchange"] != "reduction_inner" ||
+      !reductionLoop.body || reductionLoop.body->kind != MirStmtKind::Block ||
+      reductionLoop.body->statements.size() != 2) {
+    return changed;
+  }
+  const std::string reduction = reductionInit.address->name;
+  if (!isLoadOf(reductionLoop.condition->operands[0].get(), reduction)) {
+    return changed;
+  }
+  MirStmt& execute = *reductionLoop.body->statements[0];
+  if (execute.kind != MirStmtKind::If || !execute.thenStmt ||
+      execute.thenStmt->kind != MirStmtKind::Block ||
+      execute.thenStmt->statements.size() != 2) {
+    return changed;
+  }
+  MirStmt& vector = *execute.thenStmt->statements[1];
+  if (vector.kind != MirStmtKind::VectorMulAdd || !vector.coefficientAddress ||
+      vector.metadata.count("mode") != 0 ||
+      !skipsMultiplicativeIdentity(execute.condition.get(),
+                                   *vector.coefficientAddress)) {
+    return changed;
+  }
+
+  SourceLocation loc = reductionLoop.loc;
+  MirExprPtr upper = cloneMirExpr(*reductionLoop.condition->operands[1]);
+  reductionInit.expr = makeBinaryExpr(
+      loc, "-", cloneMirExpr(*upper), makeIntConst(loc, 1));
+
+  auto scan = std::make_unique<MirStmt>();
+  scan->kind = MirStmtKind::While;
+  scan->loc = loc;
+  scan->condition = makeBinaryExpr(
+      loc, ">=", makeScalarLoad(loc, reduction, Type::intType()),
+      makeIntConst(loc, 0));
+  scan->body = std::make_unique<MirStmt>();
+  scan->body->kind = MirStmtKind::Block;
+  scan->body->loc = loc;
+
+  auto found = std::make_unique<MirStmt>();
+  found->kind = MirStmtKind::If;
+  found->loc = loc;
+  found->condition = makeBinaryExpr(
+      loc, "==", makeAddressLoad(cloneMirAddress(*vector.coefficientAddress)),
+      makeIntConst(loc, 0));
+  found->thenStmt = std::make_unique<MirStmt>();
+  found->thenStmt->kind = MirStmtKind::Break;
+  found->thenStmt->loc = loc;
+  scan->body->statements.push_back(std::move(found));
+  scan->body->statements.push_back(makeScalarStore(
+      loc, reduction, Type::intType(),
+      makeBinaryExpr(loc, "-", makeScalarLoad(loc, reduction, Type::intType()),
+                     makeIntConst(loc, 1))));
+  scan->metadata["annihilator"] = "i32_zero";
+
+  auto normalize = std::make_unique<MirStmt>();
+  normalize->kind = MirStmtKind::If;
+  normalize->loc = loc;
+  normalize->condition = makeBinaryExpr(
+      loc, "<", makeScalarLoad(loc, reduction, Type::intType()),
+      makeIntConst(loc, 0));
+  normalize->thenStmt =
+      makeScalarStore(loc, reduction, Type::intType(), makeIntConst(loc, 0));
+  normalize->metadata["annihilator_fallback"] = "no_zero";
+
+  stmt->body->statements.insert(stmt->body->statements.begin() + 1,
+                                std::move(scan));
+  stmt->body->statements.insert(stmt->body->statements.begin() + 2,
+                                std::move(normalize));
+  stmt->metadata["annihilator_recurrence_skip"] = "true";
+  return true;
+}
+
+class AnnihilatorRecurrenceSkipPass final : public MirPass {
+ public:
+  std::string name() const override { return "annihilator-recurrence-skip"; }
+
+  bool run(MirModule& module) override {
+    bool changed = false;
+    for (MirFunction& function : module.functions) {
+      changed |= addAnnihilatorRecurrenceSkip(function.body);
+    }
+    return changed;
+  }
+};
+
 bool propagateProvenVectorNoAlias(MirStmtPtr& stmt, bool proven) {
   if (!stmt) return false;
   proven |= stmt->metadata["row_recurrence_interchange"] ==
@@ -8161,9 +8303,51 @@ MirExprPtr makeAddressExpr(std::unique_ptr<MirAddress> address) {
   return expr;
 }
 
+bool addressUsesIndices(const MirAddress& address, const std::string& first,
+                        const std::string& second) {
+  return address.indices.size() == 2 &&
+         isLoadOf(address.indices[0].get(), first) &&
+         isLoadOf(address.indices[1].get(), second);
+}
+
+bool splitConditionalRowOperands(const MirAddress& lhs, const MirAddress& rhs,
+                                 const std::string& row, const std::string& column,
+                                 const std::string& reduction,
+                                 const MirAddress*& scalarRow,
+                                 const MirAddress*& matrixRows) {
+  if (addressUsesIndices(lhs, row, reduction) &&
+      addressUsesIndices(rhs, reduction, column)) {
+    scalarRow = &lhs;
+    matrixRows = &rhs;
+    return true;
+  }
+  if (addressUsesIndices(rhs, row, reduction) &&
+      addressUsesIndices(lhs, reduction, column)) {
+    scalarRow = &rhs;
+    matrixRows = &lhs;
+    return true;
+  }
+  return false;
+}
+
+std::unique_ptr<MirAddress> matrixOrigin(const MirAddress& address) {
+  std::unique_ptr<MirAddress> result = cloneMirAddress(address);
+  result->indices[0] = makeIntConst(address.loc, 0);
+  result->indices[1] = makeIntConst(address.loc, 0);
+  return result;
+}
+
+std::unique_ptr<MirAddress> scalarRowBase(const MirAddress& address) {
+  std::unique_ptr<MirAddress> result = cloneMirAddress(address);
+  result->indices[1] = makeIntConst(address.loc, 0);
+  return result;
+}
+
 bool tryVectorizeAxisSwapConditionalDot(
     MirStmt& previous, MirStmt& outer,
-    const std::unordered_map<std::string, std::string>& axisSwaps) {
+    const std::unordered_map<std::string, std::string>& axisSwaps,
+    const std::unordered_map<std::string, Type>& globalTypes,
+    bool allowRowKernel) {
   std::string row;
   if (!canonicalZeroBasedUnitLoop(outer, row) ||
       !scalarZeroDefinition(previous, row) || outer.body->statements.size() != 3) {
@@ -8238,6 +8422,52 @@ bool tryVectorizeAxisSwapConditionalDot(
   const MirAddress* productRhs = loadedAddress(product->operands[1].get());
   if (!productLhs || !productRhs) return false;
 
+  const MirAddress* maskScalar = nullptr;
+  const MirAddress* maskMatrix = nullptr;
+  const MirAddress* productScalar = nullptr;
+  const MirAddress* productMatrix = nullptr;
+  auto outputType = globalTypes.find(outputStore.address->name);
+  if (allowRowKernel &&
+      splitConditionalRowOperands(*maskLhs, *maskRhs, row, column, reduction,
+                                  maskScalar, maskMatrix) &&
+      splitConditionalRowOperands(*productLhs, *productRhs, row, column, reduction,
+                                  productScalar, productMatrix) &&
+      outputStore.address->indices.size() == 2 &&
+      addressUsesIndices(*outputStore.address, row, column) &&
+      outputStore.address->name != maskScalar->name &&
+      outputStore.address->name != maskMatrix->name &&
+      outputStore.address->name != productScalar->name &&
+      outputStore.address->name != productMatrix->name &&
+      outputType != globalTypes.end() && outputType->second.dims.size() == 2) {
+    auto maskType = globalTypes.find(maskMatrix->name);
+    auto productType = globalTypes.find(productMatrix->name);
+    if (maskType != globalTypes.end() && productType != globalTypes.end() &&
+        maskType->second.dims == outputType->second.dims &&
+        productType->second.dims == outputType->second.dims) {
+      auto vector = std::make_unique<MirStmt>();
+      vector->kind = MirStmtKind::VectorMulAdd;
+      vector->loc = reductionLoop.loc;
+      vector->address = cloneMirAddress(*outputStore.address);
+      vector->address->indices[1] = makeIntConst(outputStore.loc, 0);
+      vector->sourceAddress = matrixOrigin(*maskMatrix);
+      vector->coefficientAddress = matrixOrigin(*productMatrix);
+      vector->condition = makeAddressExpr(scalarRowBase(*maskScalar));
+      vector->secondaryExpr = makeAddressExpr(scalarRowBase(*productScalar));
+      vector->expr = cloneMirExpr(*columnLoop.condition->operands[1]);
+      vector->operands.push_back(
+          cloneMirExpr(*reductionLoop.condition->operands[1]));
+      vector->operands.push_back(makeIntConst(
+          vector->loc, static_cast<std::int64_t>(outputType->second.dims[1])));
+      vector->metadata["mode"] = "conditional-dot-row-i32";
+      vector->metadata["vector_width"] = "8";
+      vector->metadata["axis_swap_relation"] =
+          "proven_complete_no_intervening_write";
+      outer.body->statements[1] = std::move(vector);
+      outer.metadata["axis_swap_conditional_dot"] = "row-kernel";
+      return true;
+    }
+  }
+
   auto maskLhsBase = continuousMatrixBase(*maskLhs, reduction, axisSwaps);
   auto maskRhsBase = continuousMatrixBase(*maskRhs, reduction, axisSwaps);
   auto productLhsBase = continuousMatrixBase(*productLhs, reduction, axisSwaps);
@@ -8287,7 +8517,8 @@ void invalidateAxisSwapRelations(
 }
 
 bool vectorizeAxisSwapConditionalDots(
-    MirStmt& stmt, const std::unordered_map<std::string, Type>& globalTypes) {
+    MirStmt& stmt, const std::unordered_map<std::string, Type>& globalTypes,
+    bool allowRowKernel) {
   if (stmt.kind != MirStmtKind::Block) return false;
   bool changed = false;
   std::unordered_map<std::string, std::string> axisSwaps;
@@ -8295,7 +8526,8 @@ bool vectorizeAxisSwapConditionalDots(
     MirStmt& current = *stmt.statements[index];
     if (index != 0) {
       changed |= tryVectorizeAxisSwapConditionalDot(
-          *stmt.statements[index - 1], current, axisSwaps);
+          *stmt.statements[index - 1], current, axisSwaps, globalTypes,
+          allowRowKernel);
     }
 
     invalidateAxisSwapRelations(current, axisSwaps);
@@ -8323,7 +8555,28 @@ class AxisSwapConditionalDotPass final : public MirPass {
     bool changed = false;
     for (MirFunction& function : module.functions) {
       if (function.body) {
-        changed |= vectorizeAxisSwapConditionalDots(*function.body, globalTypes);
+        changed |= vectorizeAxisSwapConditionalDots(*function.body, globalTypes,
+                                                    false);
+      }
+    }
+    return changed;
+  }
+};
+
+class AxisSwapConditionalRowPass final : public MirPass {
+ public:
+  std::string name() const override { return "axis-swap-conditional-row"; }
+
+  bool run(MirModule& module) override {
+    std::unordered_map<std::string, Type> globalTypes;
+    for (const MirDecl& global : module.globals) {
+      if (global.type.dims.size() == 2) globalTypes[global.name] = global.type;
+    }
+    bool changed = false;
+    for (MirFunction& function : module.functions) {
+      if (function.body) {
+        changed |= vectorizeAxisSwapConditionalDots(*function.body, globalTypes,
+                                                    true);
       }
     }
     return changed;
@@ -9229,7 +9482,9 @@ std::vector<std::string> passRegistry() {
           "vectorize-muladd",       "vectorize-axpy",       "vectorize-affine",
           "vectorize-divadd",
           "vectorize-fill",         "row-recurrence-interchange",
+          "annihilator-recurrence-skip",
           "vector-noalias-propagation",
+          "axis-swap-conditional-row",
           "axis-swap-conditional-dot",
           "unroll-and-jam",         "ordered-recurrence-unroll",
           "partial-unroll",
@@ -9275,7 +9530,9 @@ std::vector<std::string> optimizedPassSchedule() {
                                    "loop-canon", "memory-cell-promote", "vectorize-muladd",
                                    "vectorize-axpy", "vectorize-divadd", "vectorize-fill",
                                    "row-recurrence-interchange",
+                                   "annihilator-recurrence-skip",
                                    "vector-noalias-propagation",
+                                   "axis-swap-conditional-row",
                                    "axis-swap-conditional-dot", "unroll-and-jam",
                                    "ordered-recurrence-unroll",
                                    "partial-unroll", "const-fold",
@@ -9392,11 +9649,17 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   if (name == "row-recurrence-interchange") {
     return std::make_unique<RowRecurrenceInterchangePass>();
   }
+  if (name == "annihilator-recurrence-skip") {
+    return std::make_unique<AnnihilatorRecurrenceSkipPass>();
+  }
   if (name == "vector-noalias-propagation") {
     return std::make_unique<VectorNoAliasPropagationPass>();
   }
   if (name == "axis-swap-conditional-dot") {
     return std::make_unique<AxisSwapConditionalDotPass>();
+  }
+  if (name == "axis-swap-conditional-row") {
+    return std::make_unique<AxisSwapConditionalRowPass>();
   }
   if (name == "ordered-recurrence-unroll") {
     return std::make_unique<OrderedRecurrenceUnrollPass>();
@@ -9441,6 +9704,7 @@ std::set<std::string> presetPasses(int level) {
   result.erase("vectorize-affine");
   result.erase("parallel-modular-versioning");
   result.erase("inline-modular-multiply-fastpath");
+  result.erase("axis-swap-conditional-row");
   return result;
 }
 

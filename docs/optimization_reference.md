@@ -132,9 +132,10 @@ SSA 构造使用 sealed-block 方法：
 
 ## 3. Structured MacroIR Pass
 
-当前可枚举的 MIR Pass 共 45 个。`-O1` 启用通过正确性证明和本地消融门槛的子集；
+当前可枚举的 MIR Pass 共 47 个。`-O1` 启用通过正确性证明和本地消融门槛的子集；
 `collapse-even-runs`、`parallel-worker-unroll`、`vectorize-affine`、
-`parallel-modular-versioning` 和 `inline-modular-multiply-fastpath` 保留为显式可选实验，
+`parallel-modular-versioning`、`inline-modular-multiply-fastpath` 和
+`axis-swap-conditional-row` 保留为显式可选实验，
 默认关闭。命令行可逐项启用、禁用或使用 `--mir-pipeline` 重排并重复执行。
 本节按理论上更理想的处理顺序介绍各项优化；当前代码中的真实顺序单独列在 10.1，
 二者不要混淆。
@@ -1322,7 +1323,9 @@ Phase F: 内存提升和 SIMD
   vectorize-fill
   vectorize-divadd
   row-recurrence-interchange
+  annihilator-recurrence-skip
   vector-noalias-propagation
+  axis-swap-conditional-row         # 默认关闭
   axis-swap-conditional-dot
   partial-unroll                   # SIMD 未命中的除法循环 fallback
 

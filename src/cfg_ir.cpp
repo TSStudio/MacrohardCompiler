@@ -1418,6 +1418,31 @@ void FunctionLowerer::lowerVectorMulAdd(const MirStmt& stmt) {
     throw std::runtime_error("incomplete vector mul-add MIR statement");
   }
   auto mode = stmt.metadata.find("mode");
+  if (mode != stmt.metadata.end() && mode->second == "conditional-dot-row-i32") {
+    if (!stmt.condition || !stmt.secondaryExpr || stmt.operands.size() != 2) {
+      throw std::runtime_error("incomplete vector conditional-dot-row MIR statement");
+    }
+    AddressResult destination = lowerAddress(*stmt.address);
+    AddressResult maskMatrix = lowerAddress(*stmt.sourceAddress);
+    AddressResult productMatrix = lowerAddress(*stmt.coefficientAddress);
+    CfgValue maskScalar = lowerExpr(*stmt.condition);
+    CfgValue productScalar = lowerExpr(*stmt.secondaryExpr);
+    CfgValue columns = castTo(lowerExpr(*stmt.expr), "i32", stmt.loc);
+    CfgValue rows = castTo(lowerExpr(*stmt.operands[0]), "i32", stmt.loc);
+    CfgValue stride = castTo(lowerExpr(*stmt.operands[1]), "i32", stmt.loc);
+    emitValue(
+        "i32", "vector_conditional_dot_row_i32",
+        "call i32 @__macrohard.vector.conditional.dot.row.i32(ptr " +
+            destination.pointer.name + ", ptr " + maskMatrix.pointer.name +
+            ", ptr " + productMatrix.pointer.name + ", ptr " + maskScalar.name +
+            ", ptr " + productScalar.name + ", i32 " + rows.name + ", i32 " +
+            columns.name + ", i32 " + stride.name + ")",
+        stmt.loc);
+    lastInstruction().operands = {
+        destination.pointer, maskMatrix.pointer, productMatrix.pointer,
+        maskScalar, productScalar, rows, columns, stride};
+    return;
+  }
   if (mode != stmt.metadata.end() && mode->second == "conditional-dot-i32") {
     if (!stmt.condition || stmt.operands.size() != 0) {
       throw std::runtime_error("incomplete vector conditional-dot MIR statement");
@@ -1886,6 +1911,16 @@ std::string formatCfgInstruction(const CfgInstruction& instruction) {
         << instruction.operands.at(2).name << ", ptr "
         << instruction.operands.at(3).name << ", i32 "
         << instruction.operands.at(4).name << ')';
+  } else if (instruction.opcode == "vector_conditional_dot_row_i32") {
+    out << "call i32 @__macrohard.vector.conditional.dot.row.i32(ptr "
+        << instruction.operands.at(0).name << ", ptr "
+        << instruction.operands.at(1).name << ", ptr "
+        << instruction.operands.at(2).name << ", ptr "
+        << instruction.operands.at(3).name << ", ptr "
+        << instruction.operands.at(4).name << ", i32 "
+        << instruction.operands.at(5).name << ", i32 "
+        << instruction.operands.at(6).name << ", i32 "
+        << instruction.operands.at(7).name << ')';
   } else if (instruction.opcode == "vector_dot_row_i32") {
     out << "call i32 @__macrohard.vector.dot.row.i32(ptr "
         << instruction.operands.at(0).name << ", ptr " << instruction.operands.at(1).name
@@ -2130,6 +2165,7 @@ void writeLlvmIr(std::ostream& out, const CfgModule& module) {
 
   bool usesVectorMulAdd = false;
   bool usesVectorConditionalDot = false;
+  bool usesVectorConditionalDotRow = false;
   bool usesVectorDotRow = false;
   bool usesVectorFill = false;
   bool usesVectorIotaFill = false;
@@ -2147,6 +2183,8 @@ void writeLlvmIr(std::ostream& out, const CfgModule& module) {
         usesVectorMulAdd |= instruction.opcode == "vector_muladd_i32";
         usesVectorConditionalDot |=
             instruction.opcode == "vector_conditional_dot_i32";
+        usesVectorConditionalDotRow |=
+            instruction.opcode == "vector_conditional_dot_row_i32";
         usesVectorDotRow |= instruction.opcode == "vector_dot_row_i32";
         usesVectorFill |= instruction.opcode == "vector_fill2_i32";
         usesVectorIotaFill |= instruction.opcode == "vector_iota_fill_i32";
@@ -2222,6 +2260,49 @@ void writeLlvmIr(std::ostream& out, const CfgModule& module) {
            "  br label %loop\n"
            "exit:\n"
            "  ret i32 %sum\n"
+           "}\n\n";
+  }
+  if (usesVectorConditionalDotRow) {
+    out << "define internal i32 @__macrohard.vector.conditional.dot.row.i32("
+           "ptr %dst, ptr %mask.matrix, ptr %product.matrix, ptr %mask.scalar, "
+           "ptr %product.scalar, i32 %rows, i32 %columns, i32 %stride) {\n"
+           "entry:\n"
+           "  br label %column.loop\n"
+           "column.loop:\n"
+           "  %column = phi i32 [ 0, %entry ], [ %column.next, %column.exit ]\n"
+           "  %column.cond = icmp slt i32 %column, %columns\n"
+           "  br i1 %column.cond, label %row.loop, label %exit\n"
+           "row.loop:\n"
+           "  %row = phi i32 [ 0, %column.loop ], [ %row.next, %row.body ]\n"
+           "  %sum = phi i32 [ 0, %column.loop ], [ %sum.next, %row.body ]\n"
+           "  %row.cond = icmp slt i32 %row, %rows\n"
+           "  br i1 %row.cond, label %row.body, label %column.exit\n"
+           "row.body:\n"
+           "  %row.offset = mul i32 %row, %stride\n"
+           "  %matrix.index = add i32 %row.offset, %column\n"
+           "  %mask.matrix.ptr = getelementptr i32, ptr %mask.matrix, i32 %matrix.index\n"
+           "  %product.matrix.ptr = getelementptr i32, ptr %product.matrix, i32 %matrix.index\n"
+           "  %mask.scalar.ptr = getelementptr i32, ptr %mask.scalar, i32 %row\n"
+           "  %product.scalar.ptr = getelementptr i32, ptr %product.scalar, i32 %row\n"
+           "  %mask.matrix.value = load i32, ptr %mask.matrix.ptr\n"
+           "  %product.matrix.value = load i32, ptr %product.matrix.ptr\n"
+           "  %mask.scalar.value = load i32, ptr %mask.scalar.ptr\n"
+           "  %product.scalar.value = load i32, ptr %product.scalar.ptr\n"
+           "  %mask.product = mul i32 %mask.matrix.value, %mask.scalar.value\n"
+           "  %remainder = srem i32 %mask.product, 2\n"
+           "  %include = icmp eq i32 %remainder, 0\n"
+           "  %product = mul i32 %product.matrix.value, %product.scalar.value\n"
+           "  %selected = select i1 %include, i32 %product, i32 0\n"
+           "  %sum.next = add i32 %sum, %selected\n"
+           "  %row.next = add i32 %row, 1\n"
+           "  br label %row.loop\n"
+           "column.exit:\n"
+           "  %dst.ptr = getelementptr i32, ptr %dst, i32 %column\n"
+           "  store i32 %sum, ptr %dst.ptr\n"
+           "  %column.next = add i32 %column, 1\n"
+           "  br label %column.loop\n"
+           "exit:\n"
+           "  ret i32 %column\n"
            "}\n\n";
   }
   if (usesVectorDotRow) {

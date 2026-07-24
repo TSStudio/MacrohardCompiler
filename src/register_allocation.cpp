@@ -167,7 +167,8 @@ AllocationGraph buildGraph(const MachineFunction& function) {
       int definition = instruction.definition;
       if (instruction.opcode == MachineOpcode::Call ||
           instruction.opcode == MachineOpcode::ParallelFor ||
-          instruction.opcode == MachineOpcode::VectorConditionalDotI32) {
+          instruction.opcode == MachineOpcode::VectorConditionalDotI32 ||
+          instruction.opcode == MachineOpcode::VectorConditionalDotRowI32) {
         live.forEach([&](int value) {
           if (value != definition) result.liveAcrossCall[static_cast<std::size_t>(value)] = true;
         });

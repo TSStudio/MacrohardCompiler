@@ -1,0 +1,5 @@
+case,before_seconds,after_seconds,speedup
+matmul1,0.038688,0.036219,1.068169
+matmul2,0.038581,0.036285,1.063277
+matmul3,0.038357,0.036489,1.051194
+geomean,,,1.060856

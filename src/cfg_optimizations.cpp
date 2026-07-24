@@ -101,6 +101,7 @@ bool isPure(const CfgInstruction& instruction) {
          instruction.opcode != "vector_axpy_f32" &&
          instruction.opcode != "vector_affine_i32" &&
          instruction.opcode != "vector_conditional_dot_i32" &&
+         instruction.opcode != "vector_conditional_dot_row_i32" &&
          instruction.opcode != "vector_divadd_f32";
 }
 
@@ -988,6 +989,7 @@ bool instructionClobbersMemory(const CfgInstruction& instruction) {
          instruction.opcode == "vector_axpy_f32" ||
          instruction.opcode == "vector_affine_i32" ||
          instruction.opcode == "vector_conditional_dot_i32" ||
+         instruction.opcode == "vector_conditional_dot_row_i32" ||
          instruction.opcode == "vector_divadd_f32";
 }
 

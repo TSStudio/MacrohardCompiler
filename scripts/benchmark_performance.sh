@@ -8,6 +8,7 @@ runtime=${RUNTIME:-"$root_dir/build/libsysy_runtime.a"}
 label=${BENCHMARK_LABEL:-local}
 timeout_seconds=${RUN_TIMEOUT:-30}
 run_repetitions=${RUN_REPETITIONS:-1}
+case_filter=${CASE_FILTER:-}
 result_csv=${RESULT_CSV:-"$root_dir/docs/performance/local/${label}.csv"}
 work_root="$root_dir/build/performance-benchmark/$label"
 initial_cooldown=${PERFORMANCE_INITIAL_COOLDOWN_SECONDS:-5}
@@ -21,11 +22,20 @@ fi
 mkdir -p "$(dirname "$result_csv")" "$work_root"
 printf 'case,status,compile_seconds,run_seconds,exit_code,output_match\n' >"$result_csv"
 
-total=$(find "$root_dir/cases/performance" -maxdepth 1 -name '*.sy' | wc -l | tr -d '[:space:]')
+sources=()
+while IFS= read -r source; do sources+=("$source"); done < <(
+  find "$root_dir/cases/performance" -maxdepth 1 -name '*.sy' | sort | awk \
+    -v filter="$case_filter" 'filter == "" || $0 ~ filter'
+)
+if [[ ${#sources[@]} -eq 0 ]]; then
+  echo "error: no performance cases selected" >&2
+  exit 2
+fi
+total=${#sources[@]}
 current=0
 failed=0
 
-while IFS= read -r source; do
+for source in "${sources[@]}"; do
   current=$((current + 1))
   name=$(basename "${source%.sy}")
   expected=${source%.sy}.out
@@ -73,7 +83,16 @@ while IFS= read -r source; do
         "$timeout_seconds" "$executable" </dev/null >"$stdout_file" 2>>"$stderr_file"
     fi
     return_code=$?
-    awk '$1 == "real" { print $2 }' "$run_time" >>"$samples"
+    sample_seconds=$(perl -ne '
+      if (/TOTAL:\s*(\d+)H-(\d+)M-(\d+)S-(\d+)us/) {
+        $last = $1 * 3600 + $2 * 60 + $3 + $4 / 1000000;
+      }
+      END { printf "%.6f", $last if defined $last }
+    ' "$stderr_file")
+    if [[ -z "$sample_seconds" ]]; then
+      sample_seconds=$(awk '$1 == "real" { print $2 }' "$run_time")
+    fi
+    printf '%s\n' "$sample_seconds" >>"$samples"
     if [[ $return_code -ne 0 ]]; then break; fi
   done
   run_seconds=$(sort -n "$samples" | awk '{ sample[NR] = $1 } END {
@@ -100,7 +119,7 @@ while IFS= read -r source; do
   if [[ "$status" != AC || "$output_match" != true ]]; then failed=$((failed + 1)); fi
   printf '%s,%s,%s,%s,%d,%s\n' "$name" "$status" "$compile_seconds" "$run_seconds" \
     "$return_code" "$output_match" >>"$result_csv"
-done < <(find "$root_dir/cases/performance" -maxdepth 1 -name '*.sy' | sort)
+done
 
 echo "results=$result_csv"
 echo "total=$total failed=$failed"

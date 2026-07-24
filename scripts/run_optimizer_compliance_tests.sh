@@ -82,6 +82,9 @@ check_proof "$root_dir/cases/optimizer_compliance/row_recurrence_interchange.sy"
 check_proof "$root_dir/cases/optimizer_compliance/row_recurrence_interchange.sy" \
   "$mir_dir/row_recurrence_interchange.mir.xml" \
   'alias_guard="proven-noalias"'
+check_proof "$root_dir/cases/optimizer_compliance/annihilator_recurrence.sy" \
+  "$mir_dir/annihilator_recurrence.mir.xml" \
+  'annihilator_recurrence_skip="true"'
 check_proof "$root_dir/cases/optimizer_compliance/transpose_conditional_dot.sy" \
   "$mir_dir/transpose_conditional_dot.mir.xml" \
   'axis_swap_relation="proven_complete_no_intervening_write"'

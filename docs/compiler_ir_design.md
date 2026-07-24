@@ -547,3 +547,5 @@ terminator 和源码位置。LLVM IR 使用标准 `.ll` 文本，不包装为 XM
 - `parallel-worker-unroll`（默认关闭）
 - `parallel-row-interchange`
 - `vector-noalias-propagation`
+- `annihilator-recurrence-skip`
+- `axis-swap-conditional-row`（默认关闭）
