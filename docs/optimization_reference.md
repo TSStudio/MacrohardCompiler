@@ -2,6 +2,274 @@
 
 本文档描述当前代码库中已经实现的全部优化，以及正常编译流程里为了生成高性能代码而采用的设计。内容以当前源码为准，不把实验计划、仅有分析结论的想法或已经拒绝的实现写成现有能力。
 
+## 0. 答辩用整体架构与源码阅读路线
+
+本节应当先于具体 Pass 阅读。评委询问“这个编译器整体怎么工作”时，可以先给出下面的
+三十秒版本：
+
+> MacrohardCompiler 是一个 C++17 编写的 SysY 编译器。前端把源码解析为带源码位置的
+> AST，语义分析建立符号和类型信息，随后构造保留结构化控制流的 MacroIR。O1 先在
+> MacroIR 上完成递归、循环、内存、向量化和自动并行变换，再用 sealed-block 算法直接
+> 构造 SSA CFG，在 CFG 上运行 SCCP、CSE、LICM、归纳变量和强度削减。LLVM `.ll` 是
+> 从 SSA CFG 打印出来的验证产物；比赛提交所需的 `.s` 不依赖 clang，而是继续经过
+> 自研 AArch64 指令选择、phi 消除、MachineIR、活跃性分析、图着色寄存器分配、spill、
+> Cortex-A53 调度和手写汇编发射器生成。
+
+### 0.1 模块所有权
+
+| 层次 | 核心数据 | 代码目录 | 负责什么 | 不负责什么 |
+|---|---|---|---|---|
+| Driver | `Options` | [`src/main.cpp`](../src/main.cpp#L15) | 解析命令行并串起所有阶段 | 不实现任何优化算法 |
+| Lexer/Parser | `Token`、`AstNode` | `src/frontend/` | 词法、递归下降语法分析、AST 构造 | 不做类型推断或代码生成 |
+| Semantic | `SemanticResult` | `src/frontend/semantic*.cpp` | 作用域、类型、函数签名、常量表达式、初始化合法性 | 不改写程序控制流 |
+| Structured MIR | `MirModule`、`MirStmt`、`MirExpr` | `src/mir/` | 保留源码结构，适合循环和高层语义变换 | 不要求 SSA，也不直接分配寄存器 |
+| SSA CFG | `CfgFunction`、`CfgBlock`、`CfgPhi` | `src/cfg/` | 显式基本块、边、phi、SSA 数据流优化 | 不携带目标寄存器和 AArch64 编码 |
+| LLVM writer | SSA CFG | `src/llvm/` | 打印 `.ll`，用于检查 IR 语义 | 不是比赛最终后端 |
+| MachineIR | `MachineFunction`、`MachineInstruction` | `src/machine/` | AArch64 指令模式、虚拟寄存器、机器 CFG | 尚未决定全部物理寄存器和栈槽 |
+| Register allocation | MachineIR + allocation map | [`register_allocation.cpp`](../src/machine/register_allocation.cpp#L117) | liveness、干涉图、着色、spill、frame layout | 不改变源程序语义 |
+| AArch64 emitter | 已分配 MachineIR | `src/backend/aarch64/` | ABI、立即数、地址、NEON、`.s` 文本和 pthread runtime | 不调用 LLVM 做代码生成 |
+
+这套分层的关键取舍是“在最有信息的层做对应优化”：循环结构和依赖关系在 MIR 最清楚，
+SSA 值关系在 CFG 最清楚，寄存器压力和 A53 latency 在 MachineIR 最清楚，合法立即数、
+`ldp/stp` 和 ABI 细节在 emitter 最清楚。
+
+### 0.2 从 `main` 精确追踪一次 `-S -O1`
+
+真实控制流集中在 [`main.cpp:184-308`](../src/main.cpp#L184-L308)，重要行可以按下面顺序
+向评委解释：
+
+| 源码行 | 行为 | 为什么放在这里 |
+|---|---|---|
+| [`249`](../src/main.cpp#L249) | 读取源文件为 `SourceFile` | 所有 token、诊断和 IR 节点都可引用同一源码位置 |
+| [`250-253`](../src/main.cpp#L250-L253) | `Lexer::tokenize()` 后调用 `Parser::parseCompUnit()` | `--parse` 到这里已经能输出完整 AST |
+| [`255-258`](../src/main.cpp#L255-L258) | `--parse` 提前返回 | parse 模式不会偷偷运行语义分析或优化 |
+| [`260-261`](../src/main.cpp#L260-L261) | `SemanticAnalyzer::analyze()` | 后续 MIR builder 依赖已验证的类型、符号和常量 |
+| [`263`](../src/main.cpp#L263) / [`273`](../src/main.cpp#L273) | `buildMacroIr()` | AST 只负责语法形状，编译后端统一消费内存中的 MIR |
+| [`264-270`](../src/main.cpp#L264-L270) | 组装并执行 `MirPassPipeline` | O0/O1、显式 enable/disable 和自定义 pipeline 在此汇合 |
+| [`281`](../src/main.cpp#L281) | `lowerStructuredMirToCfg()` | 在 lowering 过程中直接建立 SSA 和 phi |
+| [`282-284`](../src/main.cpp#L282-L284) | 运行 CFG O1 并 `verifyCfg()` | 每个优化阶段结束后检查边和 terminator 等结构不变量 |
+| [`288-290`](../src/main.cpp#L288-L290) | 可选打印 LLVM IR | `.ll` 与手写后端共享同一份优化后 SSA CFG |
+| [`292`](../src/main.cpp#L292) | AArch64 instruction selection | 从目标无关 CFG 进入目标相关 MachineIR |
+| [`293`](../src/main.cpp#L293) | pre-RA MachineIR 优化 | 仍能自由调整虚拟寄存器 live range |
+| [`294`](../src/main.cpp#L294) | liveness + register allocation | 为每个虚拟寄存器选择物理寄存器或 spill slot |
+| [`295`](../src/main.cpp#L295) | post-RA/A53 schedule | 调度知道最终物理寄存器，因此不会增加 spill 或 move |
+| [`296-297`](../src/main.cpp#L296-L297) | 手写发射 `.s` | 最终比赛路径到此结束，不经过 clang |
+
+### 0.3 四种核心 IR 的形状与不变量
+
+#### AST
+
+AST 由 [`Parser::parseCompUnit`](../src/frontend/parser.cpp#L24) 创建，声明、语句和表达式
+分别由 `parser_decl.cpp`、`parser_stmt.cpp` 和 `parser_expr.cpp` 处理。AST 保存语法结构和
+`SourceLocation`，但类型正确性由
+[`SemanticAnalyzer::analyze`](../src/frontend/semantic.cpp#L38) 建立。这样 parser 不需要
+提前猜测标识符是变量还是函数，也不会让错误恢复与类型规则耦合。
+
+#### Structured MacroIR
+
+[`ir.h:26-61`](../src/mir/ir.h#L26-L61) 定义表达式、语句和初始化器 kind；
+[`ir.h:63-117`](../src/mir/ir.h#L63-L117) 定义地址、表达式、声明和语句对象；
+[`ir.h:119-134`](../src/mir/ir.h#L119-L134) 定义函数与模块。
+
+重要不变量：
+
+- 所有拥有关系使用 `std::unique_ptr`，Pass 移动节点时不会出现共享可变子树。
+- 每个表达式都有 `Type`，地址单独保存对象名、元素类型和多维 index。
+- 标量变量在 MIR 仍是 `Load/Store`，便于按源码结构传播和分析；数组访问保持显式地址。
+- `If/While/Block` 仍是树，不需要在每个高层 Pass 中重复恢复自然循环。
+- metadata 只保存分析证明或 lowering 提示；程序语义仍由节点本体表达。
+- XML writer [`mir_xml.cpp:340`](../src/mir/mir_xml.cpp#L340) 只读这些对象，XML 不是主 IR。
+
+#### SSA CFG
+
+[`cfg_ir.h:14-73`](../src/cfg/cfg_ir.h#L14-L73) 定义 SSA value、instruction、phi、terminator
+和 block；[`cfg_ir.h:80-101`](../src/cfg/cfg_ir.h#L80-L101) 保存循环分析结果。
+
+重要不变量：
+
+- 一个 `CfgValue` 的 `%vN` 结果只定义一次。
+- 每个 block 恰有一个 terminator；`None` 只允许出现在尚未完成的构造阶段。
+- `predecessors` 与 `successors` 双向一致。
+- phi 的每个 incoming 都标出 predecessor；封闭 block 后 incoming 集合完整。
+- scalar local 尽量直接成为 SSA 值，数组和取地址对象才真正进入内存。
+- `llvmText` 是可打印表示，优化依赖的是结构化 `opcode/operands/resultValue` 字段。
+
+#### MachineIR
+
+[`machine_ir.h:19-48`](../src/machine/machine_ir.h#L19-L48) 定义寄存器 bank、operand 和地址；
+[`machine_ir.h:50-111`](../src/machine/machine_ir.h#L50-L111) 定义标量、浮点、访存、NEON、
+并行和调用 opcode；[`machine_ir.h:168-186`](../src/machine/machine_ir.h#L168-L186) 保存
+虚拟寄存器、spill weight、栈对象、allocation 和 frame 信息。
+
+重要不变量：
+
+- 指令选择后 operand 仍可引用 virtual register，物理寄存器只存在 allocation map 中。
+- GPR32/GPR64 与 FPR32/FPR64 分 bank 分配，避免非法跨类着色。
+- address 是 `base + constant offset`，尽可能延迟物化指针加法。
+- phi 已被 edge block 中的并行 copy 消除，MachineIR 本身没有 phi opcode。
+- post-RA Pass 不创建新的长期 live virtual value，保证不会使已完成的着色失效。
+
+### 0.4 Pass 管理器是怎样工作的
+
+接口定义在 [`mir_passes.h:11-38`](../src/mir/mir_passes.h#L11-L38)：
+
+```cpp
+class MirPass {
+ public:
+  virtual std::string name() const = 0;
+  virtual bool run(MirModule& module) = 0;
+};
+```
+
+这里 `run()` 返回“是否改写模块”，而不是“是否成功”；失败匹配必须返回 `false` 并保持
+IR 不变。工厂宏在 [`mir_pass_support.h:20-21`](../src/mir/mir_pass_support.h#L20-L21)，
+名称到实现类的唯一映射在
+[`mir_pass_registry.cpp:94-245`](../src/mir/mir_pass_registry.cpp#L94-L245)。
+
+管线构造在 [`mir_passes.cpp:26-54`](../src/mir/mir_passes.cpp#L26-L54)：
+
+1. 第 27-35 行先用 `makePass` 验证所有命令行名称，未知 pass 立即报错。
+2. 第 37 行建立 disabled 集合。
+3. 第 39-49 行在显式 pipeline 与 O0/O1 preset 之间二选一，再叠加 `--mir-opt`。
+4. 第 51-53 行删除被禁用名称的全部 invocation，并按顺序创建实例。
+5. 第 56-71 行逐个运行，并把实际 pass 序列写入模块 metadata，方便 XML 审计。
+
+O1 的模板在
+[`mir_pass_registry.cpp:44-91`](../src/mir/mir_pass_registry.cpp#L44-L91)，默认集合在
+[`mir_pass_registry.cpp:248-260`](../src/mir/mir_pass_registry.cpp#L248-L260)。当前注册
+50 个 pass，O1 默认启用 45 个；由于 cleanup、LICM 和 loop-canon 有界重复，默认管线
+共有 88 次 invocation。运行
+`build/compiler --list-mir-pipeline -O1` 得到的输出是判断真实顺序的最终依据。
+
+### 0.5 sealed-block SSA 是怎样构造的
+
+入口 [`lowerStructuredMirToCfg`](../src/cfg/cfg_ir.cpp#L7-L11) 创建 `ModuleLowerer`，完成后
+立即调用 `verifyCfg`。每个函数由 `FunctionLowerer` 处理：
+
+1. [`createBlock`](../src/cfg/cfg_lowering_function.cpp#L26-L34) 分配稳定 block id，并为
+   incomplete phi 建立同下标存储。
+2. [`emitBranch`](../src/cfg/cfg_lowering_function.cpp#L73-L80) 与
+   [`emitCondBranch`](../src/cfg/cfg_lowering_function.cpp#L82-L94) 同时写 terminator 和边，
+   然后清空 `current_`，防止向已终结路径继续发射指令。
+3. [`readVariable`](../src/cfg/cfg_lowering_function.cpp#L118-L147) 先查当前定义；未封闭块
+   建 incomplete phi，单前驱块递归读取，多前驱块建立 phi 并收集 incoming。
+4. [`writeVariable`](../src/cfg/cfg_lowering_function.cpp#L149-L151) 更新
+   `(variable, block)` 的当前 SSA 定义。
+5. [`sealBlock`](../src/cfg/cfg_lowering_function.cpp#L153-L168) 在 predecessor 已知后补齐
+   incomplete phi。
+6. [`lowerIf`](../src/cfg/cfg_lowering_stmt.cpp#L79-L107) 和
+   [`lowerWhile`](../src/cfg/cfg_lowering_stmt.cpp#L109-L129) 决定何时 block 可以 seal。
+
+因此这里不是“先生成栈变量，再靠优化碰运气 mem2reg”，而是在 CFG 构造时就保证普通
+scalar 是 SSA；即使 `-O0` 也使用 SSA，因为这是正确 lowering 设计，不属于可关闭优化。
+
+### 0.6 从 SSA 到 AArch64 的关键实现
+
+#### 指令选择与 phi 消除
+
+[`selectAArch64Instructions`](../src/machine/instruction_selection.cpp#L7-L36) 复制全局对象、
+字符串和并行 region，再逐函数运行 `FunctionSelector`。
+[`FunctionSelector::run`](../src/machine/instruction_selector_core.cpp#L16-L24) 的顺序是：
+建块、选择参数、收集栈对象、收集全局基址、选择每个 block、最后创建 phi edge blocks。
+
+- [`materializeAddress`](../src/machine/instruction_selector_core.cpp#L95-L149) 仅在需要真实
+  pointer operand 时物化地址，常量 offset 和 scaled index 尽量留给 load/store。
+- [`collectGlobalBases`](../src/machine/instruction_selector_core.cpp#L208-L230) 在 entry
+  预取同一函数使用的全局基址，避免循环内反复 `adrp/add`。
+- [`selectParameters`](../src/machine/instruction_selector_core.cpp#L237-L260) 按目标 ABI
+  分配前八个整数/浮点参数并计算栈参数偏移。
+- [`emitParallelCopies`](../src/machine/instruction_selector_phi.cpp#L9-L58) 先发射无环 copy；
+  遇到 copy cycle 时引入一个临时虚拟寄存器。
+- [`createPhiEdgeBlocks`](../src/machine/instruction_selector_phi.cpp#L60-L87) 为每条 phi
+  predecessor edge 生成并行 copy，保证 critical edge 上的值选择正确。
+
+#### MachineIR pre-RA
+
+入口 [`optimizeAArch64Machine`](../src/machine/machine_optimizations.cpp#L5-L15) 每个函数依次：
+
+1. 简化空块和 branch chain。
+2. 将纯计算尽量下沉到使用点，缩短 live range。
+3. 分析 predecessor、liveness 和 dominator。
+4. 恢复自然循环并提高循环内 use 的 spill weight。
+5. 对高压力 loop live-through value 做受限 live-range splitting。
+
+顺序不能随意交换：sinking 和 CFG 简化会改变 liveness，故 `analyzeFlow` 必须在其后；
+splitting 需要循环和 flow 结果，故位于最后。
+
+#### 活跃性、着色和 spill
+
+[`buildGraph`](../src/machine/register_allocation.cpp#L117-L197) 是寄存器分配的核心：
+
+- 第 125-137 行计算每个 block 的 `use/def`。
+- 第 139-155 行迭代数据流方程
+  `liveOut[B] = union(liveIn[S])`、
+  `liveIn[B] = use[B] union (liveOut[B] - def[B])` 到不再变化。
+- 第 161-195 行逆序扫描每条指令；definition 与当时 live 集合中的同 bank value 建干涉边。
+- 第 168-175 行标记跨 call 存活的 value。
+- 第 176-190 行把 copy 源/目标记为 coalescing preference，并避免给该 copy 人为增加干涉边。
+
+[`colorBank`](../src/machine/register_allocation.cpp#L199-L297) 分 GPR/FPR 构造简化栈。低度数
+节点优先移除；必须猜 spill 时按 `spillWeight / degree` 选择代价最低者；回填颜色时先尝试
+preference partner 的颜色。无可用颜色才设置 `spilled=true`。
+
+[`allocateAArch64Function`](../src/machine/register_allocation.cpp#L430-L469) 会实际计算两套
+候选方案：保守 callee-saved bank 与更大的 caller-saved/mixed bank。第 448-466 行比较
+加权 spill、spill 数和残余 copy，只有第二套不更差才保留。最后
+[`layoutFrame`](../src/machine/register_allocation.cpp#L320-L384) 统一布局 outgoing arguments、
+局部栈对象、spill slots 和需要保存的物理寄存器，frame 按 ABI 对齐。
+
+#### Post-RA 与 Cortex-A53 调度
+
+入口 [`scheduleAArch64Machine`](../src/machine/machine_optimizations.cpp#L17-L31) 先把合适的
+小 diamond 折成 select，重定向单用途 copy definition，删除已 coalesce 的 copy，再恢复
+loop 并调度。调度实现
+[`scheduleLoopBlocks`](../src/machine/machine_opt_scheduler.cpp#L172) 限于单个基本块：
+
+- 只在数据依赖、内存依赖和 terminator 允许时移动。
+- 优先拉开 load 与其 use，避免 A53 紧邻 load-use stall。
+- 避免连续堆叠同类 load，尝试让整数、访存和分支资源交错。
+- 不跨 block，不增加 virtual register，不重新打开寄存器分配，因此不会凭调度新增 spill。
+
+#### 汇编发射
+
+[`writeAArch64Assembly`](../src/backend/aarch64/aarch64_emitter.cpp#L5-L26) 是最终入口。Linux
+目标写 `.arch armv8-a` 和 `.cpu cortex-a53`，Apple 目标使用 Mach-O section；两者共用
+同一 MachineIR，只在 ABI 和 object-format 细节处分叉。
+
+关键实现：
+
+- [`emitLoadInteger`](../src/backend/aarch64/aarch64_emit_address.cpp#L10) 选择
+  `movz/movn/movk`，不假设任意常量都能放进一条指令。
+- [`emitLoadStorePair`](../src/backend/aarch64/aarch64_emit_address.cpp#L169) 检查地址、
+  宽度、寄存器和合法偏移后才把相邻访存合成 `ldp/stp`。
+- [`emitSignedConstantQuotient`](../src/backend/aarch64/aarch64_emit_scalar.cpp#L55) 处理
+  32 位常数除法，幂次除数走符号修正移位，其余使用 magic multiplier 和 `smull`。
+- [`emitSignedConstantQuotient64`](../src/backend/aarch64/aarch64_emit_scalar.cpp#L94) 对
+  64 位除法使用 `smulh`，保留 C/SysY 向零取整语义。
+- [`emitPrologue`](../src/backend/aarch64/aarch64_emit_control.cpp#L107) 与
+  [`emitEpilogue`](../src/backend/aarch64/aarch64_emit_control.cpp#L182) 根据 frame layout
+  保存/恢复寄存器；叶函数在允许时省略 frame record。
+- [`writeParallelRuntime`](../src/backend/aarch64/aarch64_module_emitter.cpp#L51) 直接输出
+  基于 pthread 的持久 worker runtime，主线程也参与四路静态分块。
+- `aarch64_emit_vector_*.cpp` 发射经过 MIR 严格模式证明后的 NEON kernel；通用 scalar
+  指令选择不会偷偷变成某个测试用例专用汇编。
+
+### 0.7 正确性防线
+
+答辩时应把“匹配到了模式”和“证明可以变换”分开说明。当前实现有五层防线：
+
+1. **前端语义防线：** 类型、数组维度、调用签名和常量表达式先通过 semantic analysis。
+2. **MIR 拒绝式匹配：** 高层 Pass 的每个证明条件失败都返回 `false`，不做猜测式变换。
+3. **版本化与 fallback：** 无法静态证明但可运行时验证的场景保存初态，guard 失败时恢复并
+   顺序执行原循环，例如模归约并行版本。
+4. **CFG verifier：** lowering 和 CFG 优化后验证 block id、边、phi 和 terminator。
+5. **双目标执行测试：** Apple Silicon `.s` 用于本机链接运行；Cortex-A53 `.s` 是比赛
+   目标，并通过全量 O0 functional、O1 performance 和 optimizer compliance 测试。
+
+任何依赖函数名、测试输入、固定输出或未定义行为的“优化”都不属于本编译器设计。Pass
+可以识别通用的语义形状，例如 canonical recurrence、affine address 或 closed-world pure
+call graph，但不能识别样例身份。
+
 相关实现主要位于：
 
 - `src/mir/`：Structured MacroIR 及优化。
@@ -132,13 +400,104 @@ SSA 构造使用 sealed-block 方法：
 
 ## 3. Structured MacroIR Pass
 
-当前可枚举的 MIR Pass 共 49 个。`-O1` 启用通过正确性证明和本地消融门槛的子集；
+当前可枚举的 MIR Pass 共 50 个。`-O1` 启用通过正确性证明和本地消融门槛的 45 个；
 `parallel-worker-unroll`、`vectorize-affine`、
 `parallel-modular-versioning`、`inline-modular-multiply-fastpath` 和
 `axis-swap-conditional-row` 保留为显式可选实验，
 默认关闭。命令行可逐项启用、禁用或使用 `--mir-pipeline` 重排并重复执行。
 本节按理论上更理想的处理顺序介绍各项优化；当前代码中的真实顺序单独列在 10.1，
 二者不要混淆。
+
+### 3.0 MIR Pass 源码实现地图
+
+下面的“入口”链接定位到 Pass 类的 `run()` 所在区域；“关键证明/改写”给出评委继续追问时
+应当展开的代码。所有 Pass 都通过 `MirPass::run(MirModule&)` 修改内存对象，不操作 XML。
+
+#### 递归、调用与整数 idiom
+
+| Pass | 实现入口 | 关键证明与改写 |
+|---|---|---|
+| `memoize-pure-recursion` | [`mir_pass_recursion.cpp:5`](../src/mir/mir_pass_recursion.cpp#L5) | 外层 driver；实际纯度、参数单调下降、调用收集、cache 作用域和返回改写在 [`mir_pass_memoize.cpp`](../src/mir/mir_pass_memoize.cpp#L21) |
+| `repeat-reduction` | [`mir_pass_reductions.cpp:272`](../src/mir/mir_pass_reductions.cpp#L272) | 前半文件匹配相同状态转移、闭式重复次数和副作用边界；只替换已证明的完整循环 |
+| `repeat-modular-add` | [`mir_pass_modular_add.cpp:109`](../src/mir/mir_pass_modular_add.cpp#L109) | [`tryFoldRepeatedModularAdd`](../src/mir/mir_pass_modular_add.cpp#L5) 同时验证 induction、正增量、正模数和归约形状 |
+| `bitwise-loop-idiom` | [`mir_pass_integer_idioms.cpp:409`](../src/mir/mir_pass_integer_idioms.cpp#L409) | [`versionBitwiseLoopIdiom`](../src/mir/mir_pass_integer_idioms.cpp#L235) 匹配逐 bit 运算并生成有范围保护的等价快路径 |
+| `modular-multiply-idiom` | [`mir_pass_modular_multiply.cpp:284`](../src/mir/mir_pass_modular_multiply.cpp#L284) | [`versionModularMultiplyIdiom`](../src/mir/mir_pass_modular_multiply.cpp#L69) 从语义结构辨认 double-and-add 模乘，不读取函数名或样例输入 |
+| `inline-modular-multiply-fastpath` | [`mir_pass_modular_multiply.cpp:408`](../src/mir/mir_pass_modular_multiply.cpp#L408) | 实验 pass；[`inlineModularMultiplyExpr`](../src/mir/mir_pass_modular_multiply.cpp#L300) 只消费前一 pass 写下的角色和证明 metadata |
+| `inline-tail-recursive` | [`mir_pass_tail_inline.cpp:92`](../src/mir/mir_pass_tail_inline.cpp#L92) | 验证小型尾递归函数、无逃逸控制流、参数替换安全后在调用点展开 |
+| `recursive-base-inline` | [`mir_pass_inline.cpp:326`](../src/mir/mir_pass_inline.cpp#L326) | [`extractGuardedReturn`](../src/mir/mir_pass_inline.cpp#L220) 提取 base-case guard，递归分支仍保留原调用 |
+| `pure-call-cse` | [`mir_pass_pure_call.cpp:351`](../src/mir/mir_pass_pure_call.cpp#L351) | 闭世界纯度 fixed point、表达式结构等价、scalar 参数和 clobber 边界在该文件前半部共同决定可用性 |
+| `nonzero-prop` | [`mir_pass_tail_inline.cpp:251`](../src/mir/mir_pass_tail_inline.cpp#L251) | 只在支配条件建立非零事实的区域改写除法/条件；store、未知 call 和 merge 使事实失效 |
+| `exact-divisibility` | [`mir_pass_integer_idioms.cpp:158`](../src/mir/mir_pass_integer_idioms.cpp#L158) | [`matchExactDivisibilityCondition`](../src/mir/mir_pass_integer_idioms.cpp#L42) 证明 `% 2^k == 0`，再由 [`markExactDivisionExpr`](../src/mir/mir_pass_integer_idioms.cpp#L68) 标记对应除法 |
+| `tail-recursion` | [`mir_pass_recursion.cpp:130`](../src/mir/mir_pass_recursion.cpp#L130) | 把严格 tail call 改成参数更新加循环；非尾位置、自递归实参副作用和复杂 alias 均拒绝 |
+| `collapse-even-runs` | [`mir_pass_recursion.cpp:275`](../src/mir/mir_pass_recursion.cpp#L275) | 证明连续若干递归步骤只改变可闭式更新的偶数状态后合并，仍保留通用剩余路径 |
+| `inline-simple` | [`mir_pass_inline.cpp:424`](../src/mir/mir_pass_inline.cpp#L424) | [`inlineExprAtDepth`](../src/mir/mir_pass_inline.cpp#L339) 使用表达式成本和深度预算，拒绝数组、递归和危险副作用实参 |
+| `wrap-affine` | [`mir_pass_wrapping_affine.cpp:176`](../src/mir/mir_pass_wrapping_affine.cpp#L176) | 将 i32 modulo \(2^{32}\) 下的 affine 链规范化；证明依赖语言的 32 位环绕语义而非某个常量输入 |
+
+#### 通用标量、控制流与循环
+
+| Pass | 实现入口 | 关键证明与改写 |
+|---|---|---|
+| `const-fold` | [`mir_pass_const_fold.cpp:159`](../src/mir/mir_pass_const_fold.cpp#L159) | [`foldUnary`](../src/mir/mir_pass_const_fold.cpp#L5)、[`foldBinary`](../src/mir/mir_pass_const_fold.cpp#L29) 按类型折叠；除零和非法常量操作不折叠 |
+| `algebraic-simplify` | [`mir_pass_algebra.cpp:115`](../src/mir/mir_pass_algebra.cpp#L115) | [`simplifyBinary`](../src/mir/mir_pass_algebra.cpp#L10) 做 `x+0` 等恒等式，删除 operand 前检查副作用 |
+| `const-prop` | [`mir_pass_const_prop.cpp:199`](../src/mir/mir_pass_const_prop.cpp#L199) | [`propagateStmt`](../src/mir/mir_pass_const_prop.cpp#L85) 维护结构化常量环境，分支取交；call/store 按影响杀死事实 |
+| `cf-simplify` | [`mir_pass_control.cpp:70`](../src/mir/mir_pass_control.cpp#L70) | [`simplifyControlStmt`](../src/mir/mir_pass_control.cpp#L32) 选择常量分支、删除 `while(0)`、扁平化 block |
+| `dce` | [`mir_pass_control.cpp:139`](../src/mir/mir_pass_control.cpp#L139) | [`dceStmt`](../src/mir/mir_pass_control.cpp#L87) 删除无读取 local、纯 Eval 和 terminator 后不可达语句；副作用表达式保留 |
+| `copy-store-back` | [`mir_pass_memory.cpp:76`](../src/mir/mir_pass_memory.cpp#L76) | [`eliminateCopyStoreBackInBlock`](../src/mir/mir_pass_memory.cpp#L33) 验证中间无别名 store/call 后消除回写并 forward load |
+| `loop-canon` | [`mir_pass_loop_canon.cpp:106`](../src/mir/mir_pass_loop_canon.cpp#L106) | [`tryMarkLoopCanon`](../src/mir/mir_pass_loop_canon.cpp#L34) 识别 init/header/latch，写入 induction、lower、upper、step、bound-op metadata |
+| `loop-guard-clamp` | [`mir_pass_loop_canon.cpp:231`](../src/mir/mir_pass_loop_canon.cpp#L231) | [`matchMonotonicUpperGuard`](../src/mir/mir_pass_loop_canon.cpp#L122) 证明内部 guard 与单调 induction 的关系后收紧循环界 |
+| `fixed-point-loop-collapse` | [`mir_pass_fixed_point.cpp:493`](../src/mir/mir_pass_fixed_point.cpp#L493) | 详细实现见 3.17.1 和 3.17.2；入口只在 O1 默认 pipeline 中运行一次 |
+| `pure-call-licm` | [`mir_pass_licm.cpp:103`](../src/mir/mir_pass_licm.cpp#L103) | [`guardPureCallsInStmt`](../src/mir/mir_pass_licm.cpp#L25) 只外提闭世界纯函数，并为可能零次执行的 loop 生成 guard |
+| `licm-lite` | [`mir_pass_licm.cpp:123`](../src/mir/mir_pass_licm.cpp#L123) | 依赖 loop write set、无 call、无未知 memory read；默认重复三次以外提依赖链 |
+| `repeat-div-rem-pow2` | [`mir_pass_loop_canon.cpp:336`](../src/mir/mir_pass_loop_canon.cpp#L336) | [`collapseRepeatedDivRemFunction`](../src/mir/mir_pass_loop_canon.cpp#L259) 把固定次数的有符号 2 次幂除/余闭合为专用语义节点 |
+| `loop-unroll` | [`mir_pass_loop_unroll.cpp:134`](../src/mir/mir_pass_loop_unroll.cpp#L134) | [`constantTripCount`](../src/mir/mir_pass_loop_unroll.cpp#L24) 精确求 trip；[`unrollLoopsInBlock`](../src/mir/mir_pass_loop_unroll.cpp#L103) 受全函数代码量预算约束 |
+| `memory-cell-promote` | [`mir_pass_memory.cpp:419`](../src/mir/mir_pass_memory.cpp#L419) | [`memoryAddressesCannotAlias`](../src/mir/mir_pass_memory.cpp#L170) 与 [`validateCellPromotionStmt`](../src/mir/mir_pass_memory.cpp#L246) 证明固定 cell 可标量化，退出前写回 |
+
+#### 向量、递推、循环交换与展开
+
+| Pass | 实现入口 | 关键证明与改写 |
+|---|---|---|
+| `vectorize-muladd` | [`mir_pass_vector_basic.cpp:111`](../src/mir/mir_pass_vector_basic.cpp#L111) | 匹配 canonical 连续地址和整数 mul-add reduction，生成 `MirStmtKind::VectorMulAdd` |
+| `row-update-interchange` | [`mir_pass_vector_rows.cpp:220`](../src/mir/mir_pass_vector_rows.cpp#L220) | 证明目标行、系数和源行不重叠后交换 `j/k`，保持每个元素的 k 顺序 |
+| `vectorize-axpy` | [`mir_pass_vector_basic.cpp:304`](../src/mir/mir_pass_vector_basic.cpp#L304) | 匹配连续 i32/f32 `dst += coeff*src`；检查方向和 overlap，生成 `VectorAxpy` |
+| `vectorize-affine` | [`mir_pass_vector_basic.cpp:282`](../src/mir/mir_pass_vector_basic.cpp#L282) | 实验 pass；两个连续 source 的线性组合，需要完整 no-overlap guard |
+| `vectorize-divadd` | [`mir_pass_vector_rows.cpp:287`](../src/mir/mir_pass_vector_rows.cpp#L287) | 匹配连续 float 除加，divisor/addend 必须循环不变且求值无副作用 |
+| `vectorize-fill` | [`mir_pass_vector_fill.cpp:136`](../src/mir/mir_pass_vector_fill.cpp#L136) | 识别常量 fill、周期 2 fill 和 iota fill；尾部由 emitter 标量处理 |
+| `row-recurrence-interchange` | [`mir_pass_recurrence.cpp:5`](../src/mir/mir_pass_recurrence.cpp#L5) | 依赖闭世界 call-site noalias pairs，交换独立 row 与 recurrence 维但不改变 recurrence 次序 |
+| `annihilator-recurrence-skip` | [`mir_pass_recurrence.cpp:151`](../src/mir/mir_pass_recurrence.cpp#L151) | 证明某 recurrence 状态进入吸收元后后续迭代不再改变可观察状态 |
+| `vector-noalias-propagation` | [`mir_pass_recurrence.cpp:183`](../src/mir/mir_pass_recurrence.cpp#L183) | 把已证明 distinct 的 array roots 传播给后续向量/行 kernel，不凭类型默认 `restrict` |
+| `axis-swap-conditional-dot` | [`mir_pass_axis_swap.cpp:391`](../src/mir/mir_pass_axis_swap.cpp#L391) | [`matchCompleteMatrixAxisSwap`](../src/mir/mir_pass_axis_swap.cpp#L26) 建立完整转置关系，再证明中间无 clobber 与条件点积地址对应 |
+| `axis-swap-conditional-row` | [`mir_pass_axis_swap.cpp:411`](../src/mir/mir_pass_axis_swap.cpp#L411) | 实验 row kernel；只在相同完整关系上工作，因 cache 收益不稳定默认关闭 |
+| `unroll-and-jam` | [`mir_pass_unroll_jam.cpp:188`](../src/mir/mir_pass_unroll_jam.cpp#L188) | 同时验证外层 trip、内层同构和内存独立，复制外层并融合内循环 |
+| `ordered-recurrence-unroll` | [`mir_pass_partial_unroll.cpp:391`](../src/mir/mir_pass_partial_unroll.cpp#L391) | 对必须保序的 recurrence 每次复制两轮，严格维持源迭代顺序并保留尾循环 |
+| `partial-unroll` | [`mir_pass_partial_unroll.cpp:428`](../src/mir/mir_pass_partial_unroll.cpp#L428) | [`makePartialUnrollGuard`](../src/mir/mir_pass_partial_unroll.cpp#L153) 周边逻辑建立 main/tail，受 statement cost 和控制流限制 |
+
+#### 自动并行
+
+| Pass | 实现入口 | 关键证明与改写 |
+|---|---|---|
+| `parallel-mark` | [`mir_pass_parallel_mark.cpp:5`](../src/mir/mir_pass_parallel_mark.cpp#L5) | driver 调用 access、scalar、alias 和 pure-call 分析；只写 candidate/private/reduction metadata |
+| `parallel-modular-versioning` | [`mir_pass_parallel_mark.cpp:135`](../src/mir/mir_pass_parallel_mark.cpp#L135) | 实验 pass；为无法静态证明贡献非负的模归约增加运行时 range guard |
+| `modular-add-strength-reduce` | [`mir_pass_parallel_mark.cpp:48`](../src/mir/mir_pass_parallel_mark.cpp#L48) | 将已证明范围内 `% M` 改成条件减，越界风险存在时不改 |
+| `parallel-cyclic-schedule` | [`mir_pass_parallel_mark.cpp:102`](../src/mir/mir_pass_parallel_mark.cpp#L102) | 仅为负载不均而迭代间独立的 candidate 标记四路 cyclic stride |
+| `parallel-outline` | [`mir_pass_parallel_worker.cpp:5`](../src/mir/mir_pass_parallel_worker.cpp#L5) | 实际核心 [`outlineParallelLoop`](../src/mir/mir_pass_parallel_outline.cpp#L5) 构造 worker、capture、reduction 和顺序 fallback |
+| `parallel-worker-unroll` | [`mir_pass_parallel_worker.cpp:86`](../src/mir/mir_pass_parallel_worker.cpp#L86) | 实验 pass；只处理已 outlined 且结构简单的 worker loop |
+| `parallel-row-interchange` | [`mir_pass_parallel_rows.cpp:261`](../src/mir/mir_pass_parallel_rows.cpp#L261) | 在已证明 row partition 的并行 region 内交换循环，使 worker 连续访问内存 |
+
+自动并行不是一个“看到大循环就并行”的 pass。核心分析数据结构
+`ParallelAccess/ParallelScalarUse` 在
+[`mir_pass_internal.h:14-28`](../src/mir/mir_pass_internal.h#L14-L28)：
+
+- [`collectParallelScalars`](../src/mir/mir_pass_parallel_access.cpp#L227) 区分 shared read、
+  shared write、private assignment 与合法整数 reduction。
+- [`affineInductionIndex`](../src/mir/mir_pass_parallel_access.cpp#L392) 将下标限制为可证明的
+  `a*i+b`。
+- [`parallelMemoryIsPartitioned`](../src/mir/mir_pass_parallel_alias.cpp#L107) 检查不同迭代
+  写集合不重叠，并处理 row-major partition。
+- [`stmtCallsOnlyPureScalarFunctions`](../src/mir/mir_pass_parallel_alias.cpp#L183) 拒绝外部
+  effect 和数组参数 alias 不明确的 call。
+- [`outlineParallelLoop`](../src/mir/mir_pass_parallel_outline.cpp#L5) 再次验证 induction、
+  bound、stride、live-after、capture ABI 数量、reduction modulus 和 runtime threshold；
+  metadata 不完整时不会生成 `ParallelFor`。
 
 ### 3.1 `memoize-pure-recursion`
 
@@ -456,6 +815,47 @@ Pass 首先要求 canonical loop 具有静态 trip count，归纳变量除 latch
 固定上限，且只有静态长循环、传递调用中含循环、并实际写数组时才启用动态版本化。
 编译器生成的复制和比较循环明确禁止自动并行化，避免为一次性检查启动线程池。
 
+### 3.17.2 `fixed-point-loop-collapse` 源码逐段讲解
+
+这个 Pass 容易在答辩中被追问，因为它看起来像“只运行一次循环”。实际实现不是按样例或
+输出猜测，而是证明重复执行的是确定性状态函数 \(F\)，然后分别处理两种情况。
+
+1. [`FunctionEffects`](../src/mir/mir_pass_fixed_point.cpp#L6-L12) 保存函数是否可分析、
+   是否含循环、读集合、写集合和调用集合。
+2. [`EffectAnalyzer::summary`](../src/mir/mir_pass_fixed_point.cpp#L23-L44) 沿闭世界调用图递归
+   合并 effect。第 26 行用 `visiting_` 拒绝递归环；第 28 行拒绝外部函数。
+3. [`scanStmt`](../src/mir/mir_pass_fixed_point.cpp#L79-L112) 只把真正的 global persistent
+   store 加入 writes；遇到 `ParallelFor` 或专用 vector statement 把 summary 标为 invalid，
+   因为该 Pass 不尝试解释其他复杂语义节点。
+4. [`directEffects`](../src/mir/mir_pass_fixed_point.cpp#L114-L129) 把参数和 local 排除出
+   persistent global 集，并拒绝 array 参数，避免调用点 alias 破坏状态枚举完整性。
+5. [`constantTripCount`](../src/mir/mir_pass_fixed_point.cpp#L209-L235) 只消费 `loop-canon`
+   写入的 lower/upper/step/bound-op，处理正负 step、严格和非严格比较；未知或不单调返回 -1。
+6. [`staticallyOverwritesState`](../src/mir/mir_pass_fixed_point.cpp#L274-L294) 检查循环体是否
+   按顺序完整覆盖 persistent scalar。某个 store RHS 若读取尚未在本轮覆盖的旧 persistent
+   值，立即失败。只有 `assigned` 覆盖全部 persistent 才证明 \(F(F(S))=F(S)\)。
+7. [`arrayElements`](../src/mir/mir_pass_fixed_point.cpp#L296-L306) 对动态版本化限制数组必须
+   静态定长且总元素数不超过 262144，防止编译器注入不受控的大快照。
+8. [`makeArrayCopy`](../src/mir/mir_pass_fixed_point.cpp#L308-L332) 和
+   [`makeArrayCompare`](../src/mir/mir_pass_fixed_point.cpp#L334-L365) 生成普通 MIR 循环逐元素
+   复制/比较，不使用 hash，因此“相等”没有碰撞概率。
+9. 主匹配函数 [`collapseLoop`](../src/mir/mir_pass_fixed_point.cpp#L367-L491) 先拒绝 induction
+   live-out、缺少 latch update、escaping break/continue、循环体局部声明和未知调用。
+10. [`413-418`](../src/mir/mir_pass_fixed_point.cpp#L413-L418) 是静态路径：完整覆盖证明成立
+    后保留一轮 body，并标记 `fixed_point_collapsed="static"`。
+11. [`419`](../src/mir/mir_pass_fixed_point.cpp#L419) 是动态路径的成本门槛：trip 至少 16，
+    必须有调用且传递 effect 中确实含昂贵循环，否则比较状态可能得不偿失。
+12. [`421-433`](../src/mir/mir_pass_fixed_point.cpp#L421-L433) 要求 persistent 状态是 i32
+    scalar 或一维静态 i32 array，并累计快照大小。
+13. 动态改写执行第一轮、保存状态、执行第二轮并比较；相等才跳过剩余轮次，不等则从真实
+    第二轮状态继续原循环。因此所有运行期输入都走语义正确的路径，没有训练输入假设。
+14. [`FixedPointLoopCollapsePass::run`](../src/mir/mir_pass_fixed_point.cpp#L493-L526) 先建立
+    全模块类型表和函数 effect analyzer，再按 block 的 live-after 信息递归尝试每个 loop。
+
+对“为什么不直接比较两次函数返回值”的回答是：返回值不代表完整可观察状态；实现比较
+effect analyzer 枚举出的所有 persistent scalar 和 array 元素。对“为什么可以跳过”的回答
+是：确定性函数满足 `S2 = F(S1)` 且验证 `S2 == S1` 后，归纳可得所有后续状态均为 `S1`。
+
 ### 3.18 `licm-lite`
 
 **目的：** 将循环内纯标量 local initializer 外提到循环前。
@@ -676,6 +1076,45 @@ CFG 优化在 `-O1` 下运行。Pass 不是独立 CLI 开关。模块先运行 h
 
 每轮函数级优化的固定顺序是：trivial phi elimination、SCCP、SSA 代数化简、常数乘法强度削减、remainder-test simplify、局部 CSE、局部内存 forwarding、单前驱跨块 CSE/forwarding、小 diamond if-conversion、循环分析与 LICM、指针归纳变量强度削减、标量归纳变量强度削减、DCE。后一个优化因此可以消费前一个优化暴露出的模式，下一轮再清理新产生的机会。
 
+### 4.0 CFG 管线源码实现地图
+
+真实 driver 是
+[`CfgOptimizationPipeline::run`](../src/cfg/cfg_optimizations.cpp#L27-L108)，不是本节标题的
+排列顺序。答辩时可以直接沿代码解释：
+
+- 第 28 行让 O0 立即返回。
+- 第 29-33 行依次做 const global propagation、hot leaf inline、常量实参 inline、三轮
+  early scalar cleanup，再做第二轮常量实参 inline。
+- 第 34-83 行在模块内做纯函数 fixed point。初始假设内部函数纯；一旦发现 clobber、
+  非 const global load 或未知/非纯 callee 就单调降为 impure，因此迭代必然终止。
+- 第 84 行做 global scalar localization。
+- 第 85-102 行每函数最多四轮完整 pipeline，`changed==false` 提前停止。
+- 第 106 行统一 `rebuildEdges`，确保 predecessor/successor 与最终 terminator 一致。
+
+| 优化 | 实现入口 | 关键数据/算法 |
+|---|---|---|
+| const global propagation | [`cfg_opt_globals.cpp:288`](../src/cfg/cfg_opt_globals.cpp#L288) | 只传播初始化可表示、地址未逃逸、无写入的 scalar const global |
+| hot leaf inline | [`cfg_opt_inline.cpp:182`](../src/cfg/cfg_opt_inline.cpp#L182) | 调用图无环、热循环站点、callee/block/instruction/caller growth 多重预算 |
+| constant argument inline | [`cfg_opt_inline.cpp:279`](../src/cfg/cfg_opt_inline.cpp#L279) | 常量实参克隆后立即交给 SCCP 删除不可达区域 |
+| global scalar localization | [`cfg_opt_globals.cpp:251`](../src/cfg/cfg_opt_globals.cpp#L251) | 跨过程 mod/ref 摘要、dominance frontier phi、入口 load 和必要出口 write-back |
+| trivial phi | [`cfg_opt_common.cpp:121`](../src/cfg/cfg_opt_common.cpp#L121) | 忽略 self incoming 后只剩唯一 value 才替换 |
+| SCCP | [`cfg_opt_sccp.cpp:186`](../src/cfg/cfg_opt_sccp.cpp#L186) | lattice 与 executable edge/worklist 见 4.5 |
+| algebraic simplify | [`cfg_opt_scalar.cpp:4`](../src/cfg/cfg_opt_scalar.cpp#L4) | SSA operand 恒等式、compare/select 简化，保留有副作用指令 |
+| strength reduction | [`cfg_opt_scalar.cpp:122`](../src/cfg/cfg_opt_scalar.cpp#L122) | 常数乘法变 shift/add/sub；基于 i32 环绕语义 |
+| remainder test | [`cfg_opt_scalar.cpp:161`](../src/cfg/cfg_opt_scalar.cpp#L161) | 对 2 次幂 `%` 比较使用 mask，保留 signed remainder 语义条件 |
+| local CSE | [`cfg_opt_scalar.cpp:225`](../src/cfg/cfg_opt_scalar.cpp#L225) | block 内 expression key；memory/call clobber 清空相应可用集 |
+| local memory forwarding | [`cfg_opt_memory.cpp:159`](../src/cfg/cfg_opt_memory.cpp#L159) | address root、constant offset、store/load width 与 clobber |
+| single-predecessor forwarding | [`cfg_opt_memory.cpp:277`](../src/cfg/cfg_opt_memory.cpp#L277) | 只沿唯一 predecessor 传播，避免 merge 路径不一致 |
+| diamond if-conversion | [`cfg_opt_memory.cpp:357`](../src/cfg/cfg_opt_memory.cpp#L357) | 两臂短小、无副作用、单 merge phi 时生成 select |
+| loop/dominator/LICM | [`cfg_opt_loop_analysis.cpp:52`](../src/cfg/cfg_opt_loop_analysis.cpp#L52) | rebuild edges、dominator、backedge、自然循环、preheader、invariant fixed point |
+| pointer induction | [`cfg_opt_loop_strength.cpp:148`](../src/cfg/cfg_opt_loop_strength.cpp#L148) | 把重复 GEP 化为 loop-carried pointer phi；需 base/stride invariant |
+| scalar induction | [`cfg_opt_loop_strength.cpp:4`](../src/cfg/cfg_opt_loop_strength.cpp#L4) | 从 primary induction 构造 derived recurrence，删除每轮 multiply |
+| DCE | [`cfg_opt_graph.cpp:8`](../src/cfg/cfg_opt_graph.cpp#L8) | 从 terminator、store、call 等 root 反向标活 SSA definition |
+
+CFG Pass 没有独立命令行开关，是因为它们共享并维护 SSA/edge/loop 不变量，当前只以经过
+全量验证的固定顺序运行。MIR 自定义 pipeline 面向高层优化消融；CFG 层的答辩重点应放在
+算法和正确性，而不是把每个内部 helper 暴露成不稳定 CLI。
+
 ### 4.1 受限 hot leaf inlining
 
 先收集无递归、可安全复制的小型叶函数，再只在循环热点调用点内联。当前策略包括：
@@ -754,6 +1193,25 @@ Unknown -> Constant -> Overdefined
 除零、`INT_MIN/-1` 和不能安全计算的浮点转换不会折叠。
 
 **识别示例：** `%c = icmp eq 2, 2; br %c, T, F` 只保留到 `T` 的边，并使只来自 `F` 的 SSA 值变为不可达。
+
+**源码实现：** lattice 在
+[`cfg_opt_sccp.cpp:122-150`](../src/cfg/cfg_opt_sccp.cpp#L122-L150) 定义为
+`Unknown / Constant / Overdefined`。`mergeLattice` 只沿
+`Unknown -> Constant -> Overdefined` 单调移动；两个不同常量合并成 Overdefined，因此迭代
+不会振荡。[`runSccp:186-239`](../src/cfg/cfg_opt_sccp.cpp#L186-L239) 将参数和 entry
+prologue 结果初始化为 Overdefined，只扫描 executable block；phi 只合并 executable
+predecessor 的 incoming。纯指令且全部 operand 为常量时才调用
+[`foldInstruction`](../src/cfg/cfg_opt_sccp.cpp#L4-L120)。其中：
+
+- 第 21-26 行拒绝 NaN/Infinity 或超出 i32 的 `fptosi`；
+- 第 49-59 行显式实现 ordered/unordered 浮点比较；
+- 第 84-93 和 108-118 行拒绝除零与 `INT_MIN / -1`；
+- i32 加减乘用 `uint32_t` 计算 bits，避免优化器宿主 C++ 有符号溢出。
+
+terminator 若条件是 lattice constant，只把可达 successor 标为 executable。收敛后替换
+constant result、改写条件分支、删除不可达块，再由
+[`rebuildEdges`](../src/cfg/cfg_opt_sccp.cpp#L152-L184) 清掉失效 predecessor 和 phi
+incoming。这里“稀疏”指只传播可执行边和值，而不是在所有路径上做稠密环境合并。
 
 ### 4.6 SSA 代数化简
 
@@ -861,6 +1319,22 @@ Unknown -> Constant -> Overdefined
 
 这些模式随 AArch64 lowering 始终可用，不是单独的 O1 Pass；但许多模式需要 O1 提供更干净的 CFG 才能命中。
 
+### 5.0 指令选择源码地图
+
+| 文件 | 负责内容 | 重要入口 |
+|---|---|---|
+| `instruction_selection.cpp` | module/global/string/parallel region 转换 | [`selectAArch64Instructions`](../src/machine/instruction_selection.cpp#L7) |
+| `instruction_selector_core.cpp` | virtual register、operand、参数、全局 base、地址延迟物化 | [`FunctionSelector::run`](../src/machine/instruction_selector_core.cpp#L16)、[`materializeAddress`](../src/machine/instruction_selector_core.cpp#L95) |
+| `instruction_selector_block.cpp` | block、terminator、compare-branch 和 test-bit branch | [`selectBlock`](../src/machine/instruction_selector_block.cpp#L33) |
+| `instruction_selector_ops.cpp` | CFG opcode 到 MachineOpcode、madd/msub/select/call 模式 | [`selectInstruction`](../src/machine/instruction_selector_ops.cpp#L84) |
+| `instruction_selector_gep.cpp` | GEP 分解为 base/constant offset/scaled index | [`instruction_selector_gep.cpp`](../src/machine/instruction_selector_gep.cpp#L1) |
+| `instruction_selector_phi.cpp` | edge block 和 parallel-copy cycle breaking | [`emitParallelCopies`](../src/machine/instruction_selector_phi.cpp#L9) |
+| `instruction_selector_utils.cpp` | LLVM type 到 register class、常量 bits 和 opcode helper | [`instruction_selector_utils.cpp`](../src/machine/instruction_selector_utils.cpp#L1) |
+
+选择器不会输出汇编字符串。它只选择 `MachineOpcode`、operand 和 address；合法立即数、
+scratch register、ELF/Mach-O spelling 留给 emitter。这个边界使 instruction selection
+可测试，也避免字符串 peephole 成为主要后端表示。
+
 ### 5.1 延迟地址物化和 GEP folding
 
 指令选择器维护 `AddressAlias {base, constant_offset, index, shift}`，而不是每见一个 GEP 就立即生成指针寄存器。
@@ -920,6 +1394,23 @@ phi 在 predecessor-successor edge 上 lowering 为 copy。必要时创建专用
 
 ## 6. MachineIR 优化与活跃区间管理
 
+### 6.0 Pre-RA 源码地图
+
+[`optimizeAArch64Machine`](../src/machine/machine_optimizations.cpp#L5-L15) 是唯一公开入口。
+
+| 顺序 | 实现 | 为什么在这个位置 |
+|---|---|---|
+| 1 | [`simplifyMachineControlFlow`](../src/machine/machine_opt_control_flow.cpp#L10) | 删除跳板和不可达块，减少后续分析规模 |
+| 2 | [`sinkPureComputations`](../src/machine/machine_opt_sinking.cpp#L10) | 在尚未分配寄存器时缩短 live range |
+| 3 | [`analyzeFlow`](../src/machine/machine_opt_analysis.cpp#L9) | 计算 predecessor、live-in/out 和 dominator |
+| 4 | [`findNaturalLoops`](../src/machine/machine_opt_analysis.cpp#L89) | 用 backedge `header dominates latch` 恢复循环 |
+| 5 | [`applyLoopAwareWeights`](../src/machine/machine_opt_pressure.cpp#L9) | 在着色前提高热循环 value 的 spill cost |
+| 6 | [`splitHighPressureLiveThroughValues`](../src/machine/machine_opt_pressure.cpp#L77) | 仅对分析确认的高压力循环插入 preheader spill/exit reload |
+
+MachineIR 的优化必须显式维护 block id、successor、virtual register class 和 spill weight。
+它不再具有 MIR 的变量名和高层数组维度，因此依赖证明应在 MIR/CFG 完成，不能在这里根据
+指令长相猜测高级语义。
+
 ### 6.1 Machine CFG 简化
 
 pre-RA 和 post-RA 都会运行控制流清理：
@@ -966,6 +1457,28 @@ MachineIR 重新分析 predecessor、dominator、live-in/live-out 和 natural lo
 **识别示例：** `saved` 在循环前定义、循环体完全不用、退出后才使用时，在 preheader 暂存并于 exit reload，避免它贯穿整个高压力循环。
 
 ## 7. 活跃性分析、寄存器分配与 spill
+
+### 7.0 分配器代码阅读顺序
+
+整个分配器在 [`register_allocation.cpp`](../src/machine/register_allocation.cpp#L1)，建议按
+以下顺序阅读：
+
+1. [`BitSet`](../src/machine/register_allocation.cpp#L39-L81)：动态位集合，用于 use/def 和
+   live-in/out；`forEach` 用 `ctz` 遍历置位。
+2. [`instructionUses`](../src/machine/register_allocation.cpp#L89-L102)：统一收集普通 operand、
+   address base 和 terminator use。
+3. [`buildGraph`](../src/machine/register_allocation.cpp#L117-L197)：数据流、live-across-call、
+   interference 和 copy preference。
+4. [`colorBank`](../src/machine/register_allocation.cpp#L199-L297)：简化、spill 猜测、select
+   和 preference coloring。
+5. [`outgoingArgumentSize`](../src/machine/register_allocation.cpp#L299-L318)：按目标 ABI
+   计算调用参数区，Apple variadic 是显式分支而非偶然复用 Linux 规则。
+6. [`layoutFrame`](../src/machine/register_allocation.cpp#L320)：栈对象、spill 和保存区布局。
+7. [`allocateAArch64Function`](../src/machine/register_allocation.cpp#L430-L469)：比较两套颜色
+   集并提交成本更低的方案。
+
+这里的“coalescing”是 preference coloring，不是先破坏性合并节点。这样实现更保守：
+source/destination 若后来发现有干涉，只会分到不同颜色并保留 copy，不需要撤销 union。
 
 ### 7.1 数据流活跃性分析
 
@@ -1019,6 +1532,20 @@ GPR32/GPR64 共用 GPR bank，FPR32/FPR64 共用 FPR bank。简化阶段优先�
 **识别示例：** 当同一位置活跃值超过可用颜色时，低权重 `%cold` 获得 stack slot；每个 use 前 reload、每个 def 后 store，frame 总大小向上对齐到 16 字节。
 
 ## 8. Post-RA 优化与 Cortex-A53 调度
+
+### 8.0 Post-RA 源码地图
+
+公开入口是 [`scheduleAArch64Machine`](../src/machine/machine_optimizations.cpp#L17-L31)。
+第 20-23 行先折叠 select diamond、重定向 producer、删 coalesced copy 并清理 CFG；第
+24-27 行重新分析 flow/loop 后才调度；第 28-29 行再次消费调度产生的 producer-copy 相邻
+机会。
+
+| 实现 | 源码 | 安全边界 |
+|---|---|---|
+| select diamond folding | [`machine_opt_postalloc.cpp:105`](../src/machine/machine_opt_postalloc.cpp#L105) | 两臂形状、分配位置和副作用均满足 |
+| producer retarget | [`machine_opt_postalloc.cpp:22`](../src/machine/machine_opt_postalloc.cpp#L22) | 单 def/单 use、未 spill、物理输入不被破坏 |
+| coalesced copy removal | [`machine_opt_postalloc.cpp:80`](../src/machine/machine_opt_postalloc.cpp#L80) | 源目标已经是同一物理寄存器 |
+| dependency scheduler | [`machine_opt_scheduler.cpp:172`](../src/machine/machine_opt_scheduler.cpp#L172) | loop block 内、固定窗口、barrier/alias/RAW/WAR/WAW 约束 |
 
 ### 8.1 post-RA scalar diamond folding
 
@@ -1074,6 +1601,24 @@ Apple Silicon 本地时间不用于决定该调度器是否启用，因为 Apple
 **识别示例：** ready 集合中同时有普通整数 `add` 和独立 load 时优先交错发射；两个存在 RAW 的 `add` 不会仅为双发射外观而交换。
 
 ## 9. AArch64 emitter 中的性能实现
+
+### 9.0 Emitter 文件职责
+
+| 文件 | 负责内容 |
+|---|---|
+| [`aarch64_emitter.cpp`](../src/backend/aarch64/aarch64_emitter.cpp#L5) | module 顶层 section、函数、runtime、global 输出顺序 |
+| [`aarch64_function_emitter.cpp`](../src/backend/aarch64/aarch64_function_emitter.cpp#L1) | 遍历 block/instruction，物理寄存器名称和符号名 |
+| [`aarch64_emit_address.cpp`](../src/backend/aarch64/aarch64_emit_address.cpp#L10) | 常量装载、栈/全局地址、spill operand、`ldp/stp` |
+| [`aarch64_emit_scalar.cpp`](../src/backend/aarch64/aarch64_emit_scalar.cpp#L8) | 标量算术、compare/select、常数除法、load/store |
+| [`aarch64_emit_instruction.cpp`](../src/backend/aarch64/aarch64_emit_instruction.cpp#L8) | MachineOpcode dispatch 与复合 scalar idiom |
+| [`aarch64_emit_control.cpp`](../src/backend/aarch64/aarch64_emit_control.cpp#L8) | terminator、fallthrough、prologue/epilogue |
+| [`aarch64_emit_call.cpp`](../src/backend/aarch64/aarch64_emit_call.cpp#L36) | ABI 参数搬运、普通 call 和 ParallelFor 调用 |
+| `aarch64_emit_vector_*.cpp` | 各专用 NEON kernel 的主循环、guard 和 scalar tail |
+| [`aarch64_module_emitter.cpp`](../src/backend/aarch64/aarch64_module_emitter.cpp#L51) | pthread persistent workers、thunk、global/string/data |
+
+发射器读取 `MachineRegisterLocation` 决定正常 operand 是物理寄存器还是 spill。对于 spilled
+use，`readOperand` 先载入保留 scratch；对于 spilled definition，指令写 scratch 后再存回
+slot。复杂 opcode 的 scratch 约定集中在 emitter，不会占用图着色可分配颜色。
 
 ### 9.1 合法立即数和地址偏移
 
@@ -1157,12 +1702,12 @@ Apple 目标用于本机链接和功能验证；最终比赛目标仍是 Cortex-
 ```text
 const-fold             10 次
 algebraic-simplify     10 次
-const-prop              5 次
-cf-simplify             6 次
-dce                     7 次
+const-prop              6 次
+cf-simplify             7 次
+dce                     8 次
 licm-lite               3 次
 pure-call-licm          2 次
-loop-canon              4 次
+loop-canon              5 次
 ```
 
 `parallel-mark` 排在最终 `loop-canon` 之后，并紧接 `parallel-outline` 和
@@ -1308,9 +1853,13 @@ Phase A: 一次性高层复杂度和递归 idiom
   inline-modular-multiply-fastpath  # 默认关闭
   inline-tail-recursive
   recursive-base-inline
+  pure-call-cse
   nonzero-prop
+  exact-divisibility
   tail-recursion
+  collapse-even-runs
   inline-simple                     # 内部 bounded fixed point
+  wrap-affine
 
 Phase B: 标量与控制流 fixed point，最多 3 轮
   const-fold
@@ -1335,7 +1884,11 @@ Phase D: 循环规范化和先外提后复制
   cf-simplify
   dce
   loop-canon                       # 分析版本化后生成的支持循环
-  licm-lite                        # 运行到 fixed point，最多 3 轮
+  pure-call-licm                   # 连续 2 轮，处理外提后暴露的调用
+  pure-call-licm
+  licm-lite                        # 连续 3 轮，外提依赖链
+  licm-lite
+  licm-lite
   const-prop
   const-fold
   algebraic-simplify
@@ -1358,15 +1911,16 @@ Phase F: 内存提升和 SIMD
   vectorize-muladd
   row-update-interchange           # 三角行更新交换为连续 k-outer AXPY
   vectorize-axpy
-  vectorize-affine                  # 默认关闭
-  vectorize-fill
   vectorize-divadd
+  vectorize-fill
   row-recurrence-interchange
   annihilator-recurrence-skip
   vector-noalias-propagation
   axis-swap-conditional-row         # 默认关闭
   axis-swap-conditional-dot
-  partial-unroll                   # SIMD 未命中的除法循环 fallback
+  unroll-and-jam
+  ordered-recurrence-unroll
+  partial-unroll
 
 Phase G: 最终清理和分析
   const-fold
@@ -1379,6 +1933,7 @@ Phase G: 最终清理和分析
   modular-add-strength-reduce
   parallel-cyclic-schedule
   parallel-outline
+  vectorize-affine                  # 默认关闭；outline 后的显式实验位置
   parallel-worker-unroll           # 默认关闭
   parallel-row-interchange
 ```
@@ -1583,4 +2138,114 @@ scripts/analyze_mir_ablation.sh
 | Emitter | offset addressing、pair memory、constant division、fallthrough | 是 | 是 |
 | Emitter | NEON custom kernels | 仅当 IR 中已有节点 | 是，MIR Pass 可生成节点 |
 
-本文档对应源码版本：`c0ca93b` 及其后的文档补充提交。
+## 15. 评委常见追问与源码答案
+
+### 15.1 “LLVM 在你们的后端里是什么角色？”
+
+LLVM IR 是 SSA CFG 的一种打印输出。证据是 `main.cpp` 在
+[`emitLlvm` 分支](../src/main.cpp#L288-L290) 调 `writeLlvmIr` 后结束；`-S` 分支直接调用
+[`selectAArch64Instructions`](../src/main.cpp#L292)，没有调用 clang、LLVM library 或
+外部汇编生成器。最终 `.s` 的 module 入口是
+[`writeAArch64Assembly`](../src/backend/aarch64/aarch64_emitter.cpp#L5)。
+
+### 15.2 “为什么需要 MIR 和 SSA CFG 两层？”
+
+MIR 保留 `While/If/Block` 和高层 vector/parallel 节点，适合证明循环形状、private scalar、
+reduction 和 affine memory partition；SSA CFG 把 merge 和数据流显式化，适合 SCCP、CSE、
+LICM、induction 与 DCE。若只保留 CFG，高层 Pass 要反复从 backedge 恢复结构；若只保留
+MIR，跨块值等价和 liveness 又不够精确。两层不是重复，而是分别保存不同抽象信息。
+
+### 15.3 “phi 是怎么产生和消除的？”
+
+产生：sealed-block SSA 的
+[`readVariable`](../src/cfg/cfg_lowering_function.cpp#L118-L147) 在多前驱或未封闭 block
+按需创建 phi，`sealBlock` 后补 incoming。简化：
+[`eliminateTrivialPhis`](../src/cfg/cfg_opt_common.cpp#L121) 删除唯一值 phi。消除：
+[`createPhiEdgeBlocks`](../src/machine/instruction_selector_phi.cpp#L60-L87) 在 predecessor
+edge 发射 parallel copy；copy cycle 由第 40-55 行的临时虚拟寄存器打断。
+
+### 15.4 “寄存器分配真的使用 liveness 吗？”
+
+是。完整数据流方程在
+[`register_allocation.cpp:117-155`](../src/machine/register_allocation.cpp#L117-L155)，干涉图
+逆序扫描在第 161-195 行。一个 definition 与该点所有同 bank live value 建边；call 点的
+live value 另记 `liveAcrossCall`。图着色不是按虚拟寄存器编号轮转，也不是简单线性扫描。
+
+### 15.5 “spill 如何保证复杂指令仍然可编码？”
+
+着色失败只在 allocation map 标记 spill；frame layout 给它稳定 slot。Emitter 的
+[`readOperand`](../src/backend/aarch64/aarch64_emit_address.cpp#L259) 把 spilled use 载入
+保留 scratch，`definitionRegister` 为 spilled def 选择 scratch，指令结束后提交到 slot。
+scratch 不属于可着色颜色集，所以不会和普通 value 冲突。
+
+### 15.6 “自动并行为什么正确？”
+
+必须依次满足 canonical induction、无 escaping control、scalar private/reduction、跨迭代
+memory partition、call purity 和 alias 证明。指针参数默认 may-alias；只有闭世界所有调用
+点都证明 concrete objects distinct 才放宽。Outline 后仍有 runtime trip threshold 和顺序
+fallback；模加不确定范围时还保存状态并在失败后恢复原循环。关键入口是
+[`markParallelStmt`](../src/mir/mir_pass_parallel_alias.cpp#L194) 与
+[`outlineParallelLoop`](../src/mir/mir_pass_parallel_outline.cpp#L5)。
+
+### 15.7 “向量化是否改变浮点归约顺序？”
+
+普通连续 float AXPY/div-add 可以逐 lane 向量化，因为每个元素独立；涉及同一 accumulator
+的浮点 reduction 不做非法 reassociation。行 kernel 保持每个输出元素原有 k 顺序。整数
+i32 kernel 可使用语言规定的 32 位环绕语义，但仍需证明地址和 reduction 关系。
+
+### 15.8 “常数除法为什么不是错误的模逆元？”
+
+[`emitSignedConstantQuotient`](../src/backend/aarch64/aarch64_emit_scalar.cpp#L55) 使用精确
+signed magic division：高半乘法近似 quotient 后做符号和 shift 修正，结果与向零截断除法
+一致。余数再按 `x-q*d` 求得。只有在先证明 exact-divisibility 的场景才可直接移位；一般
+整数除法没有用模逆元替换。
+
+### 15.9 “哪些优化是目标相关的？”
+
+MIR 和 CFG 大部分目标无关；A53 特性主要位于 MachineIR 和 emitter：
+
+- 32 KiB L1D 友好的连续行 kernel；
+- 顺序双发射下拉开 load-use 的 block-local scheduler；
+- AArch64 shifted address、`madd/msub/csel/tbz`；
+- NEON 128-bit kernel；
+- `ldp/stp` 和 Cortex-A53 指令成本选择。
+
+Apple Silicon target 主要用于本机功能验证，不用其乱序核心的局部计时决定 A53 调度顺序。
+
+### 15.10 “如何证明不是针对测试用例？”
+
+检查每个 Pass 的 trigger：它们读取 IR opcode、类型、控制流、常量、闭世界调用图、alias
+和范围证明，不读取源文件名、用户函数名、测试输入文件或 expected output。合规脚本
+[`check_optimizer_compliance.sh`](../scripts/check_optimizer_compliance.sh) 扫描优化源码，
+执行脚本 [`run_optimizer_compliance_tests.sh`](../scripts/run_optimizer_compliance_tests.sh)
+用通用变体检查 proof metadata 和运行结果。
+
+## 16. 重要源码行快速索引
+
+| 问题 | 首选源码入口 |
+|---|---|
+| 完整编译路径 | [`src/main.cpp:249-297`](../src/main.cpp#L249-L297) |
+| AST/语义入口 | [`parser.cpp:24`](../src/frontend/parser.cpp#L24)、[`semantic.cpp:38`](../src/frontend/semantic.cpp#L38) |
+| MIR 数据结构 | [`ir.h:26-134`](../src/mir/ir.h#L26-L134) |
+| MIR 构建 | [`ir_builder.cpp:261`](../src/mir/ir_builder.cpp#L261) |
+| Pass 接口和 pipeline | [`mir_passes.h:11-38`](../src/mir/mir_passes.h#L11-L38)、[`mir_passes.cpp:26-71`](../src/mir/mir_passes.cpp#L26-L71) |
+| O1 MIR 顺序和默认集合 | [`mir_pass_registry.cpp:44-91`](../src/mir/mir_pass_registry.cpp#L44-L91)、[`248-260`](../src/mir/mir_pass_registry.cpp#L248-L260) |
+| MIR 通用副作用/read-write helper | [`mir_pass_common.cpp`](../src/mir/mir_pass_common.cpp#L85) |
+| SSA 构造 | [`cfg_lowering_function.cpp:118-168`](../src/cfg/cfg_lowering_function.cpp#L118-L168) |
+| CFG verifier | [`cfg_format.cpp`](../src/cfg/cfg_format.cpp#L1) |
+| CFG O1 driver | [`cfg_optimizations.cpp:27-108`](../src/cfg/cfg_optimizations.cpp#L27-L108) |
+| SCCP lattice | [`cfg_opt_sccp.cpp:122-239`](../src/cfg/cfg_opt_sccp.cpp#L122-L239) |
+| 循环/LICM | [`cfg_opt_loop_analysis.cpp:52`](../src/cfg/cfg_opt_loop_analysis.cpp#L52) |
+| 指令选择 | [`instruction_selection.cpp:7`](../src/machine/instruction_selection.cpp#L7) |
+| phi 消除 | [`instruction_selector_phi.cpp:9-87`](../src/machine/instruction_selector_phi.cpp#L9-L87) |
+| Machine pre/post-RA driver | [`machine_optimizations.cpp`](../src/machine/machine_optimizations.cpp#L5) |
+| liveness/graph coloring | [`register_allocation.cpp:117-297`](../src/machine/register_allocation.cpp#L117-L297) |
+| adaptive allocation/frame | [`register_allocation.cpp:320-469`](../src/machine/register_allocation.cpp#L320-L469) |
+| A53 scheduler | [`machine_opt_scheduler.cpp:172`](../src/machine/machine_opt_scheduler.cpp#L172) |
+| 汇编总入口 | [`aarch64_emitter.cpp:5`](../src/backend/aarch64/aarch64_emitter.cpp#L5) |
+| 地址/立即数/成对访存 | [`aarch64_emit_address.cpp`](../src/backend/aarch64/aarch64_emit_address.cpp#L10) |
+| 常数除法与 select | [`aarch64_emit_scalar.cpp`](../src/backend/aarch64/aarch64_emit_scalar.cpp#L55) |
+| pthread runtime | [`aarch64_module_emitter.cpp:51`](../src/backend/aarch64/aarch64_module_emitter.cpp#L51) |
+
+本文档以仓库当前 `main` 分支源码为准。评审前若修改优化代码，应重新运行文档中的
+pass 数量、默认 pipeline、行号链接和全量测试检查。
