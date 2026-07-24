@@ -72,6 +72,41 @@ add_executable(compiler
   src/main.cpp
   src/mir_clone.cpp
   src/mir_passes.cpp
+  src/mir_pass_registry.cpp
+  src/mir_pass_common.cpp
+  src/mir_pass_const_fold.cpp
+  src/mir_pass_algebra.cpp
+  src/mir_pass_const_prop.cpp
+  src/mir_pass_control.cpp
+  src/mir_pass_inline.cpp
+  src/mir_pass_integer_idioms.cpp
+  src/mir_pass_wrapping_affine.cpp
+  src/mir_pass_memoize.cpp
+  src/mir_pass_recursion.cpp
+  src/mir_pass_tail_inline.cpp
+  src/mir_pass_modular_multiply.cpp
+  src/mir_pass_reductions.cpp
+  src/mir_pass_modular_add.cpp
+  src/mir_pass_loop_canon.cpp
+  src/mir_pass_loop_unroll.cpp
+  src/mir_pass_pure_call.cpp
+  src/mir_pass_licm.cpp
+  src/mir_pass_memory.cpp
+  src/mir_pass_vector_basic.cpp
+  src/mir_pass_vector_rows.cpp
+  src/mir_pass_vector_fill.cpp
+  src/mir_pass_partial_unroll.cpp
+  src/mir_pass_unroll_jam.cpp
+  src/mir_pass_parallel_access.cpp
+  src/mir_pass_parallel_alias.cpp
+  src/mir_pass_parallel_calls.cpp
+  src/mir_pass_recurrence.cpp
+  src/mir_pass_axis_swap.cpp
+  src/mir_pass_parallel_mark.cpp
+  src/mir_pass_parallel_support.cpp
+  src/mir_pass_parallel_outline.cpp
+  src/mir_pass_parallel_worker.cpp
+  src/mir_pass_parallel_rows.cpp
   src/mir_xml.cpp
   src/parser.cpp
   src/parser_decl.cpp

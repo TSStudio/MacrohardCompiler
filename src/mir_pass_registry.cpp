@@ -1,0 +1,256 @@
+#include "mir_pass_support.h"
+
+namespace mc::mir_detail {
+
+std::vector<std::string> passRegistry() {
+  return {"memoize-pure-recursion", "repeat-reduction",    "repeat-modular-add",
+          "bitwise-loop-idiom",
+          "modular-multiply-idiom", "inline-modular-multiply-fastpath",
+          "inline-tail-recursive",  "recursive-base-inline",
+          "pure-call-cse",          "nonzero-prop",         "exact-divisibility",
+          "tail-recursion",
+          "collapse-even-runs",
+          "inline-simple",
+          "wrap-affine",
+          "const-fold",             "algebraic-simplify",   "const-prop",
+          "cf-simplify",            "dce",                  "copy-store-back",
+          "loop-canon",             "loop-guard-clamp",     "pure-call-licm",
+          "licm-lite",
+          "repeat-div-rem-pow2",    "loop-unroll",          "memory-cell-promote",
+          "row-update-interchange",
+          "vectorize-muladd",       "vectorize-axpy",       "vectorize-affine",
+          "vectorize-divadd",
+          "vectorize-fill",         "row-recurrence-interchange",
+          "annihilator-recurrence-skip",
+          "vector-noalias-propagation",
+          "axis-swap-conditional-row",
+          "axis-swap-conditional-dot",
+          "unroll-and-jam",         "ordered-recurrence-unroll",
+          "partial-unroll",
+          "parallel-mark",          "parallel-modular-versioning",
+          "modular-add-strength-reduce",
+          "parallel-cyclic-schedule",
+          "parallel-outline",       "parallel-worker-unroll",
+          "parallel-row-interchange"};
+}
+
+void appendScalarCleanup(std::vector<std::string>& schedule) {
+  schedule.insert(schedule.end(), {"const-fold", "algebraic-simplify", "const-prop",
+                                   "const-fold", "algebraic-simplify", "cf-simplify",
+                                   "dce"});
+}
+
+std::vector<std::string> optimizedPassSchedule() {
+  std::vector<std::string> schedule = {
+      "memoize-pure-recursion", "repeat-reduction",     "repeat-modular-add",
+      "bitwise-loop-idiom",
+      "modular-multiply-idiom", "inline-modular-multiply-fastpath",
+      "inline-tail-recursive",  "recursive-base-inline",
+      "pure-call-cse",          "nonzero-prop",         "exact-divisibility",
+      "tail-recursion",
+      "collapse-even-runs",
+      "inline-simple",
+      "wrap-affine"};
+
+  // Scalar propagation and simplification expose work for each other. Three bounded rounds
+  // approach a fixed point without making compile time depend on arbitrary source convergence.
+  for (int round = 0; round < 3; ++round) appendScalarCleanup(schedule);
+
+  schedule.insert(schedule.end(), {"copy-store-back", "const-fold", "algebraic-simplify",
+                                   "dce", "loop-canon", "loop-guard-clamp"});
+
+  // Hoist invariants before any transform that duplicates loop bodies. Multiple LICM rounds
+  // handle chains where one invariant local depends on another newly hoisted local.
+  schedule.insert(schedule.end(), {"pure-call-licm", "pure-call-licm", "licm-lite",
+                                   "licm-lite", "licm-lite", "const-prop", "const-fold",
+                                   "algebraic-simplify", "cf-simplify", "dce", "loop-canon"});
+
+  schedule.insert(schedule.end(), {"repeat-div-rem-pow2", "loop-unroll", "const-prop",
+                                   "const-fold", "algebraic-simplify", "cf-simplify", "dce",
+                                   "loop-canon", "memory-cell-promote", "vectorize-muladd",
+                                   "row-update-interchange",
+                                   "vectorize-axpy", "vectorize-divadd", "vectorize-fill",
+                                   "row-recurrence-interchange",
+                                   "annihilator-recurrence-skip",
+                                   "vector-noalias-propagation",
+                                   "axis-swap-conditional-row",
+                                   "axis-swap-conditional-dot", "unroll-and-jam",
+                                   "ordered-recurrence-unroll",
+                                   "partial-unroll", "const-fold",
+                                   "algebraic-simplify", "cf-simplify", "dce", "loop-canon",
+                                   "parallel-mark", "parallel-modular-versioning",
+                                   "modular-add-strength-reduce",
+                                   "parallel-cyclic-schedule",
+                                   "parallel-outline",
+                                   "vectorize-affine",
+                                   "parallel-worker-unroll",
+                                   "parallel-row-interchange"});
+  return schedule;
+}
+
+std::unique_ptr<MirPass> makePass(const std::string& name) {
+  if (name == "memoize-pure-recursion") {
+    return createMemoizePureRecursionPass();
+  }
+  if (name == "repeat-reduction") {
+    return createRepeatReductionPass();
+  }
+  if (name == "repeat-modular-add") {
+    return createRepeatModularAddPass();
+  }
+  if (name == "modular-multiply-idiom") {
+    return createModularMultiplyIdiomPass();
+  }
+  if (name == "inline-modular-multiply-fastpath") {
+    return createInlineModularMultiplyFastPathPass();
+  }
+  if (name == "bitwise-loop-idiom") {
+    return createBitwiseLoopIdiomPass();
+  }
+  if (name == "tail-recursion") {
+    return createTailRecursionPass();
+  }
+  if (name == "collapse-even-runs") {
+    return createCollapseEvenRunsPass();
+  }
+  if (name == "inline-tail-recursive") {
+    return createInlineTailRecursivePass();
+  }
+  if (name == "recursive-base-inline") {
+    return createRecursiveBaseInlinePass();
+  }
+  if (name == "pure-call-cse") {
+    return createPureCallCsePass();
+  }
+  if (name == "nonzero-prop") {
+    return createNonzeroPropPass();
+  }
+  if (name == "exact-divisibility") {
+    return createExactDivisibilityPass();
+  }
+  if (name == "wrap-affine") {
+    return createWrappingAffinePass();
+  }
+  if (name == "const-fold") {
+    return createConstFoldPass();
+  }
+  if (name == "algebraic-simplify") {
+    return createAlgebraicSimplifyPass();
+  }
+  if (name == "const-prop") {
+    return createConstPropPass();
+  }
+  if (name == "cf-simplify") {
+    return createCfSimplifyPass();
+  }
+  if (name == "dce") {
+    return createDcePass();
+  }
+  if (name == "copy-store-back") {
+    return createCopyStoreBackPass();
+  }
+  if (name == "inline-simple") {
+    return createInlineSimplePass();
+  }
+  if (name == "loop-canon") {
+    return createLoopCanonPass();
+  }
+  if (name == "loop-guard-clamp") {
+    return createLoopGuardClampPass();
+  }
+  if (name == "repeat-div-rem-pow2") {
+    return createRepeatDivRemPow2Pass();
+  }
+  if (name == "loop-unroll") {
+    return createLoopUnrollPass();
+  }
+  if (name == "licm-lite") {
+    return createLicmLitePass();
+  }
+  if (name == "pure-call-licm") {
+    return createPureCallLicmPass();
+  }
+  if (name == "memory-cell-promote") {
+    return createMemoryCellPromotionPass();
+  }
+  if (name == "vectorize-muladd") {
+    return createVectorizeMulAddPass();
+  }
+  if (name == "row-update-interchange") {
+    return createRowUpdateInterchangePass();
+  }
+  if (name == "vectorize-fill") {
+    return createVectorizeFillPass();
+  }
+  if (name == "vectorize-axpy") {
+    return createVectorizeAxpyPass();
+  }
+  if (name == "vectorize-affine") {
+    return createVectorizeAffinePass();
+  }
+  if (name == "vectorize-divadd") {
+    return createVectorizeDivAddPass();
+  }
+  if (name == "row-recurrence-interchange") {
+    return createRowRecurrenceInterchangePass();
+  }
+  if (name == "annihilator-recurrence-skip") {
+    return createAnnihilatorRecurrenceSkipPass();
+  }
+  if (name == "vector-noalias-propagation") {
+    return createVectorNoAliasPropagationPass();
+  }
+  if (name == "axis-swap-conditional-dot") {
+    return createAxisSwapConditionalDotPass();
+  }
+  if (name == "axis-swap-conditional-row") {
+    return createAxisSwapConditionalRowPass();
+  }
+  if (name == "ordered-recurrence-unroll") {
+    return createOrderedRecurrenceUnrollPass();
+  }
+  if (name == "partial-unroll") {
+    return createPartialUnrollPass();
+  }
+  if (name == "unroll-and-jam") {
+    return createUnrollAndJamPass();
+  }
+  if (name == "parallel-mark") {
+    return createParallelMarkPass();
+  }
+  if (name == "parallel-modular-versioning") {
+    return createParallelModularVersioningPass();
+  }
+  if (name == "modular-add-strength-reduce") {
+    return createModularAddStrengthReducePass();
+  }
+  if (name == "parallel-cyclic-schedule") {
+    return createParallelCyclicSchedulePass();
+  }
+  if (name == "parallel-outline") {
+    return createParallelOutlinePass();
+  }
+  if (name == "parallel-worker-unroll") {
+    return createParallelWorkerUnrollPass();
+  }
+  if (name == "parallel-row-interchange") {
+    return createParallelRowInterchangePass();
+  }
+  throw std::runtime_error("unknown MIR optimization pass: " + name);
+}
+
+std::set<std::string> presetPasses(int level) {
+  if (level <= 0) {
+    return {};
+  }
+  std::set<std::string> result;
+  for (const std::string& pass : optimizedPassSchedule()) result.insert(pass);
+  result.erase("parallel-worker-unroll");
+  result.erase("vectorize-affine");
+  result.erase("parallel-modular-versioning");
+  result.erase("inline-modular-multiply-fastpath");
+  result.erase("axis-swap-conditional-row");
+  return result;
+}
+
+}  // namespace mc::mir_detail

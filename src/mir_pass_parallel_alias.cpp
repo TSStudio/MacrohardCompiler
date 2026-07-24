@@ -1,0 +1,294 @@
+#include "mir_pass_support.h"
+
+namespace mc::mir_detail {
+
+std::string parallelAliasPair(std::string lhs, std::string rhs) {
+  if (rhs < lhs) std::swap(lhs, rhs);
+  return lhs + "\n" + rhs;
+}
+
+bool matchRowMajorIndex(const MirExpr& expr, const std::string& outer,
+                        const std::string& inner, const std::string& stride) {
+  if (expr.kind != MirExprKind::Binary || expr.op != "+" ||
+      expr.operands.size() != 2) {
+    return false;
+  }
+  auto matchesProduct = [&](const MirExpr& product) {
+    if (product.kind != MirExprKind::Binary || product.op != "*" ||
+        product.operands.size() != 2) {
+      return false;
+    }
+    const std::string* lhs = scalarLoadName(product.operands[0].get());
+    const std::string* rhs = scalarLoadName(product.operands[1].get());
+    return (lhs && *lhs == outer && exprSummary(*product.operands[1]) == stride) ||
+           (rhs && *rhs == outer && exprSummary(*product.operands[0]) == stride);
+  };
+  const std::string* lhs = scalarLoadName(expr.operands[0].get());
+  const std::string* rhs = scalarLoadName(expr.operands[1].get());
+  return (matchesProduct(*expr.operands[0]) && rhs && *rhs == inner) ||
+         (matchesProduct(*expr.operands[1]) && lhs && *lhs == inner);
+}
+
+bool exprContainsAddress(const MirExpr* expr, const MirAddress* target);
+
+bool addressContainsAddress(const MirAddress* address, const MirAddress* target) {
+  if (!address) return false;
+  if (address == target) return true;
+  return std::any_of(address->indices.begin(), address->indices.end(),
+                     [&](const MirExprPtr& index) {
+                       return exprContainsAddress(index.get(), target);
+                     });
+}
+
+bool exprContainsAddress(const MirExpr* expr, const MirAddress* target) {
+  if (!expr) return false;
+  if (addressContainsAddress(expr->address.get(), target)) return true;
+  return std::any_of(expr->operands.begin(), expr->operands.end(),
+                     [&](const MirExprPtr& operand) {
+                       return exprContainsAddress(operand.get(), target);
+                     });
+}
+
+bool initContainsAddress(const MirInit* init, const MirAddress* target) {
+  if (!init) return false;
+  if (exprContainsAddress(init->expr.get(), target)) return true;
+  return std::any_of(init->children.begin(), init->children.end(),
+                     [&](const MirInitPtr& child) {
+                       return initContainsAddress(child.get(), target);
+                     });
+}
+
+bool stmtContainsAddress(const MirStmt& stmt, const MirAddress* target) {
+  if (addressContainsAddress(stmt.address.get(), target) ||
+      addressContainsAddress(stmt.sourceAddress.get(), target) ||
+      addressContainsAddress(stmt.coefficientAddress.get(), target) ||
+      initContainsAddress(stmt.local.init.get(), target) ||
+      exprContainsAddress(stmt.expr.get(), target) ||
+      exprContainsAddress(stmt.secondaryExpr.get(), target) ||
+      exprContainsAddress(stmt.condition.get(), target)) {
+    return true;
+  }
+  for (const MirExprPtr& operand : stmt.operands) {
+    if (exprContainsAddress(operand.get(), target)) return true;
+  }
+  if (stmt.thenStmt && stmtContainsAddress(*stmt.thenStmt, target)) return true;
+  if (stmt.elseStmt && stmtContainsAddress(*stmt.elseStmt, target)) return true;
+  if (stmt.body && stmtContainsAddress(*stmt.body, target)) return true;
+  return std::any_of(stmt.statements.begin(), stmt.statements.end(),
+                     [&](const MirStmtPtr& child) {
+                       return stmtContainsAddress(*child, target);
+                     });
+}
+
+bool addressUsesRowMajorPartition(const MirAddress& address, const std::string& outer,
+                                  const MirStmt& stmt) {
+  if (stmt.kind == MirStmtKind::While && stmt.metadata.find("canonical") != stmt.metadata.end() &&
+      stmt.metadata.at("canonical") == "true" && stmt.metadata.at("lower") == "0" &&
+      stmt.metadata.at("step") == "1" && stmt.metadata.at("bound_op") == "<" &&
+      address.indices.size() == 1 && stmt.condition &&
+      stmt.condition->kind == MirExprKind::Binary &&
+      stmt.condition->operands.size() == 2) {
+    const std::string inner = stmt.metadata.at("induction");
+    const std::string stride = exprSummary(*stmt.condition->operands[1]);
+    if (!inner.empty() && stmt.body && stmtContainsAddress(*stmt.body, &address) &&
+        matchRowMajorIndex(*address.indices[0], outer, inner, stride)) {
+      return true;
+    }
+  }
+  if (stmt.thenStmt && addressUsesRowMajorPartition(address, outer, *stmt.thenStmt)) return true;
+  if (stmt.elseStmt && addressUsesRowMajorPartition(address, outer, *stmt.elseStmt)) return true;
+  if (stmt.body && addressUsesRowMajorPartition(address, outer, *stmt.body)) return true;
+  for (const MirStmtPtr& child : stmt.statements) {
+    if (addressUsesRowMajorPartition(address, outer, *child)) return true;
+  }
+  return false;
+}
+
+bool parallelMemoryIsPartitioned(const std::vector<ParallelAccess>& accesses,
+                                 const std::string& induction,
+                                 const std::set<std::string>& parameterArrays,
+                                 const std::set<std::string>& distinctParameterPairs,
+                                 const MirStmt* loopBody) {
+  std::set<std::string> writtenBases;
+  for (const ParallelAccess& access : accesses) {
+    if (access.write && access.address) writtenBases.insert(access.address->name);
+  }
+  for (const std::string& written : writtenBases) {
+    if (parameterArrays.find(written) == parameterArrays.end()) continue;
+    for (const ParallelAccess& access : accesses) {
+      if (access.address && access.address->name != written &&
+          parameterArrays.find(access.address->name) != parameterArrays.end() &&
+          distinctParameterPairs.find(parallelAliasPair(written, access.address->name)) ==
+              distinctParameterPairs.end()) {
+        return false;
+      }
+    }
+  }
+  for (const ParallelAccess& write : accesses) {
+    if (!write.write || !write.address) continue;
+    bool foundPartition = false;
+    for (std::size_t dimension = 0; dimension < write.address->indices.size(); ++dimension) {
+      std::int64_t expectedCoefficient = 0;
+      std::int64_t expectedOffset = 0;
+      if (!affineInductionIndex(*write.address->indices[dimension], induction,
+                                expectedCoefficient, expectedOffset) ||
+          expectedCoefficient == 0) {
+        continue;
+      }
+      bool commonSlice = true;
+      for (const ParallelAccess& other : accesses) {
+        if (!other.address || other.address->name != write.address->name) continue;
+        if (other.address->indices.size() != write.address->indices.size()) {
+          commonSlice = false;
+          break;
+        }
+        std::int64_t coefficient = 0;
+        std::int64_t offset = 0;
+        if (!affineInductionIndex(*other.address->indices[dimension], induction,
+                                  coefficient, offset) ||
+            coefficient != expectedCoefficient || offset != expectedOffset) {
+          commonSlice = false;
+          break;
+        }
+      }
+      if (commonSlice) {
+        foundPartition = true;
+        break;
+      }
+    }
+    if (!foundPartition && loopBody &&
+        addressUsesRowMajorPartition(*write.address, induction, *loopBody)) {
+      foundPartition = std::all_of(
+          accesses.begin(), accesses.end(), [&](const ParallelAccess& other) {
+            return !other.address || other.address->name != write.address->name ||
+                   addressUsesRowMajorPartition(*other.address, induction, *loopBody);
+          });
+    }
+    if (!foundPartition) return false;
+  }
+  return true;
+}
+
+std::string joinParallelNames(const std::set<std::string>& names) {
+  std::string result;
+  for (const std::string& name : names) {
+    if (!result.empty()) result += ',';
+    result += name;
+  }
+  return result;
+}
+
+void collectCallExpressions(const MirStmt& stmt, std::vector<const MirExpr*>& calls);
+
+bool stmtCallsOnlyPureScalarFunctions(
+    const MirStmt& stmt,
+    const std::unordered_map<std::string, bool>& pureFunctions) {
+  std::vector<const MirExpr*> calls;
+  collectCallExpressions(stmt, calls);
+  return std::all_of(calls.begin(), calls.end(), [&](const MirExpr* call) {
+    auto found = pureFunctions.find(call->callee);
+    return found != pureFunctions.end() && found->second;
+  });
+}
+
+bool markParallelStmt(MirStmt& stmt, const std::set<std::string>& parameterArrays,
+                      const std::set<std::string>& distinctParameterPairs,
+                      const std::unordered_map<std::string, bool>& pureFunctions) {
+  bool changed = false;
+  if (stmt.kind == MirStmtKind::While) {
+    auto canonicalAttr = stmt.metadata.find("canonical");
+    bool canonical = canonicalAttr != stmt.metadata.end() && canonicalAttr->second == "true";
+    std::string induction = stmt.metadata["induction"];
+    std::set<std::string> locals;
+    if (stmt.body) collectDeclaredNames(*stmt.body, locals);
+    ParallelScalarUse scalars;
+    if (stmt.body) collectParallelScalars(*stmt.body, scalars);
+    std::set<std::string> assigned;
+    std::set<std::string> exposed;
+    if (stmt.body) analyzePrivateAssignments(*stmt.body, assigned, exposed);
+    std::set<std::string> privateScalars = locals;
+    std::set<std::string> reductions;
+    bool scalarSafe = canonical && stmt.body && !induction.empty() &&
+                      !scalars.invalidReduction;
+    for (const std::string& written : scalars.writes) {
+      if (written == induction || locals.find(written) != locals.end()) continue;
+      auto reduction = scalars.reductions.find(written);
+      if (exposed.find(written) == exposed.end()) {
+        privateScalars.insert(written);
+      } else if (reduction != scalars.reductions.end() &&
+                 scalars.storeCounts[written] == scalars.reductionCounts[written]) {
+        reductions.insert(written);
+      } else {
+        scalarSafe = false;
+      }
+    }
+    std::vector<ParallelAccess> accesses;
+    scalarSafe = scalarSafe && collectParallelStmtAccesses(*stmt.body, accesses);
+    const bool callsAreSafe = stmtCallsOnlyPureScalarFunctions(*stmt.body, pureFunctions);
+    bool ok = scalarSafe && callsAreSafe &&
+              !stmtHasEscapingLoopControl(*stmt.body) &&
+              parallelMemoryIsPartitioned(accesses, induction, parameterArrays,
+                                          distinctParameterPairs, stmt.body.get());
+    stmt.metadata["parallel_candidate"] = ok ? "true" : "false";
+    stmt.metadata["parallel_private"] = joinParallelNames(privateScalars);
+    stmt.metadata["parallel_reductions"] = joinParallelNames(reductions);
+    if (!reductions.empty()) {
+      const std::string& reduction = *reductions.begin();
+      stmt.metadata["parallel_reduction_op"] = scalars.reductions[reduction];
+      auto modulus = scalars.reductionModuli.find(reduction);
+      if (modulus != scalars.reductionModuli.end()) {
+        stmt.metadata["parallel_reduction_modulus"] = std::to_string(modulus->second);
+        if (scalars.nonnegativeModularContribution[reduction]) {
+          stmt.metadata["parallel_modular_contribution_nonnegative"] = "true";
+        }
+      }
+    }
+    bool unsupportedStridedModularReduction =
+        ok && stmt.metadata["parallel_reduction_op"] == "mod+" &&
+        stmt.metadata["step"] != "1" &&
+        stmt.metadata["parallel_modular_contribution_nonnegative"] != "true";
+    if (unsupportedStridedModularReduction) {
+      ok = false;
+      stmt.metadata["parallel_candidate"] = "false";
+    }
+    if (!canonical)
+      stmt.metadata["parallel_reason"] = "not_canonical";
+    else if (!scalarSafe)
+      stmt.metadata["parallel_reason"] = "loop_carried_scalar";
+    else if (!callsAreSafe || stmtHasEscapingLoopControl(*stmt.body))
+      stmt.metadata["parallel_reason"] = "side_effect_or_control";
+    else if (unsupportedStridedModularReduction)
+      stmt.metadata["parallel_reason"] = "signed_modular_stride_not_composable";
+    else if (!parallelMemoryIsPartitioned(accesses, induction, parameterArrays,
+                                          distinctParameterPairs, stmt.body.get()))
+      stmt.metadata["parallel_reason"] = "memory_dependence";
+    else if (!reductions.empty())
+      stmt.metadata["parallel_reason"] =
+          stmt.metadata["parallel_reduction_op"] == "mod+"
+              ? "versioned_nonnegative_modular_reduction"
+              : "associative_integer_reduction";
+    else
+      stmt.metadata["parallel_reason"] = "doall_partitioned";
+    changed = true;
+  }
+  if (stmt.thenStmt) {
+    changed |= markParallelStmt(*stmt.thenStmt, parameterArrays, distinctParameterPairs,
+                                pureFunctions);
+  }
+  if (stmt.elseStmt) {
+    changed |= markParallelStmt(*stmt.elseStmt, parameterArrays, distinctParameterPairs,
+                                pureFunctions);
+  }
+  if (stmt.body) {
+    changed |= markParallelStmt(*stmt.body, parameterArrays, distinctParameterPairs,
+                                pureFunctions);
+  }
+  for (auto& child : stmt.statements) {
+    changed |= markParallelStmt(*child, parameterArrays, distinctParameterPairs,
+                                pureFunctions);
+  }
+  return changed;
+}
+
+
+}  // namespace mc::mir_detail

@@ -1,0 +1,154 @@
+#include "mir_pass_support.h"
+
+namespace mc::mir_detail {
+
+class ParallelMarkPass final : public MirPass {
+ public:
+  std::string name() const override { return "parallel-mark"; }
+
+  bool run(MirModule& module) override {
+    bool changed = false;
+    const auto distinctPairs = computeDistinctArrayParameterPairs(module);
+    const auto pureFunctions = analyzePureScalarFunctions(module);
+    for (MirFunction& fn : module.functions) {
+      if (fn.body) {
+        std::set<std::string> parameterArrays;
+        for (const ParameterInfo& parameter : fn.params) {
+          if (parameter.type.isArray()) parameterArrays.insert(parameter.name);
+        }
+        auto pairs = distinctPairs.find(fn.name);
+        static const std::set<std::string> none;
+        changed |= markParallelStmt(*fn.body, parameterArrays,
+                                    pairs == distinctPairs.end() ? none : pairs->second,
+                                    pureFunctions);
+      }
+    }
+    return changed;
+  }
+};
+
+bool markConditionalModularAdds(MirStmtPtr& stmt) {
+  if (!stmt) return false;
+  bool changed = false;
+  if (stmt->kind == MirStmtKind::While &&
+      stmt->metadata["parallel_candidate"] == "true" &&
+      stmt->metadata["parallel_reduction_op"] == "mod+") {
+    changed |= stmt->metadata["parallel_modular_conditional_subtract"] != "true";
+    stmt->metadata["parallel_modular_conditional_subtract"] = "true";
+  }
+  changed |= markConditionalModularAdds(stmt->thenStmt);
+  changed |= markConditionalModularAdds(stmt->elseStmt);
+  changed |= markConditionalModularAdds(stmt->body);
+  for (MirStmtPtr& child : stmt->statements) {
+    changed |= markConditionalModularAdds(child);
+  }
+  return changed;
+}
+
+class ModularAddStrengthReducePass final : public MirPass {
+ public:
+  std::string name() const override { return "modular-add-strength-reduce"; }
+
+  bool run(MirModule& module) override {
+    bool changed = false;
+    for (MirFunction& function : module.functions) {
+      changed |= markConditionalModularAdds(function.body);
+    }
+    return changed;
+  }
+};
+
+bool containsIrregularNestedLoop(const MirStmt& stmt) {
+  if (stmt.kind == MirStmtKind::While) {
+    auto canonical = stmt.metadata.find("canonical");
+    auto tailInline = stmt.metadata.find("tail_call_inline");
+    const bool stateMachineLoop =
+        (tailInline != stmt.metadata.end() && !tailInline->second.empty()) ||
+        isIntegerConstant(stmt.condition.get(), 1);
+    if ((canonical == stmt.metadata.end() || canonical->second != "true") &&
+        stateMachineLoop) {
+      return true;
+    }
+  }
+  if (stmt.thenStmt && containsIrregularNestedLoop(*stmt.thenStmt)) return true;
+  if (stmt.elseStmt && containsIrregularNestedLoop(*stmt.elseStmt)) return true;
+  if (stmt.body && containsIrregularNestedLoop(*stmt.body)) return true;
+  return std::any_of(stmt.statements.begin(), stmt.statements.end(),
+                     [](const MirStmtPtr& child) {
+                       return containsIrregularNestedLoop(*child);
+                     });
+}
+
+bool markCyclicParallelSchedules(MirStmtPtr& stmt) {
+  if (!stmt) return false;
+  bool changed = false;
+  changed |= markCyclicParallelSchedules(stmt->thenStmt);
+  changed |= markCyclicParallelSchedules(stmt->elseStmt);
+  changed |= markCyclicParallelSchedules(stmt->body);
+  for (MirStmtPtr& child : stmt->statements) {
+    changed |= markCyclicParallelSchedules(child);
+  }
+  if (stmt->kind == MirStmtKind::While &&
+      stmt->metadata["parallel_candidate"] == "true" &&
+      stmt->metadata["step"] == "1" && stmt->body &&
+      containsIrregularNestedLoop(*stmt->body) &&
+      stmt->metadata["parallel_schedule"] != "cyclic") {
+    stmt->metadata["parallel_schedule"] = "cyclic";
+    changed = true;
+  }
+  return changed;
+}
+
+class ParallelCyclicSchedulePass final : public MirPass {
+ public:
+  std::string name() const override { return "parallel-cyclic-schedule"; }
+
+  bool run(MirModule& module) override {
+    bool changed = false;
+    for (MirFunction& function : module.functions) {
+      changed |= markCyclicParallelSchedules(function.body);
+    }
+    return changed;
+  }
+};
+
+bool enableVersionedSignedModularLoops(MirStmtPtr& stmt) {
+  if (!stmt) return false;
+  bool changed = false;
+  if (stmt->kind == MirStmtKind::While &&
+      stmt->metadata["parallel_reason"] == "signed_modular_stride_not_composable" &&
+      stmt->metadata["parallel_reduction_op"] == "mod+") {
+    stmt->metadata["parallel_candidate"] = "true";
+    stmt->metadata["parallel_reason"] = "versioned_signed_modular_reduction";
+    stmt->metadata["parallel_modular_runtime_version"] = "true";
+    changed = true;
+  }
+  changed |= enableVersionedSignedModularLoops(stmt->thenStmt);
+  changed |= enableVersionedSignedModularLoops(stmt->elseStmt);
+  changed |= enableVersionedSignedModularLoops(stmt->body);
+  for (MirStmtPtr& child : stmt->statements) {
+    changed |= enableVersionedSignedModularLoops(child);
+  }
+  return changed;
+}
+
+class ParallelModularVersioningPass final : public MirPass {
+ public:
+  std::string name() const override { return "parallel-modular-versioning"; }
+
+  bool run(MirModule& module) override {
+    bool changed = false;
+    for (MirFunction& function : module.functions) {
+      changed |= enableVersionedSignedModularLoops(function.body);
+    }
+    return changed;
+  }
+};
+
+
+MC_DEFINE_MIR_PASS_FACTORY(ParallelMarkPass)
+MC_DEFINE_MIR_PASS_FACTORY(ModularAddStrengthReducePass)
+MC_DEFINE_MIR_PASS_FACTORY(ParallelCyclicSchedulePass)
+MC_DEFINE_MIR_PASS_FACTORY(ParallelModularVersioningPass)
+
+}  // namespace mc::mir_detail
