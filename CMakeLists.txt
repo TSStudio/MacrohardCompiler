@@ -26,6 +26,15 @@ add_executable(compiler
   src/cfg_lowering_stmt.cpp
   src/cfg_lowering_utils.cpp
   src/cfg_lowering_vector.cpp
+  src/cfg_opt_common.cpp
+  src/cfg_opt_globals.cpp
+  src/cfg_opt_graph.cpp
+  src/cfg_opt_inline.cpp
+  src/cfg_opt_loop_analysis.cpp
+  src/cfg_opt_loop_strength.cpp
+  src/cfg_opt_memory.cpp
+  src/cfg_opt_scalar.cpp
+  src/cfg_opt_sccp.cpp
   src/cfg_optimizations.cpp
   src/cfg_xml.cpp
   src/diagnostic.cpp
