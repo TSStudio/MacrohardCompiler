@@ -101,6 +101,7 @@ def-use 关系识别两个输入的 `% 2` 取位、`/ 2` 移位、位权翻倍�
 | `pure-call-cse` | 闭世界递归纯度 fixed point、完全结构等价的标量表达式、仅标量输入，以及不跨 scalar store、控制流或不纯 call 的局部可用性。 |
 | `ordered-recurrence-unroll` | 仅处理 MemorySSA 已证明可提升的固定数组单元；条件读取旧单元值、分支执行不读取旧值的 replacement store、两个以上归纳相关数组 load，且无 call、内层循环、数组 store 或整数除法。两次迭代严格按源顺序执行并保留原循环作为尾部。 |
 | `row-recurrence-interchange` | 闭世界调用点证明三个数组形参两两指向不同 concrete array；匹配 `k -> i -> vector j` 的完整单步 canonical nest、按 `i` 分区的 destination/coefficient 和按 `k` 读取的 source。变换只交换独立 row 与 recurrence 维，保留每个输出元素的 k 次序和 skip guard。 |
+| `row-update-interchange` | 匹配同一二维 i32 对象上的 `j=row..upper, k=0..row` 标量递推，证明 `k < row <= j` 后交换为 k-outer 连续行更新；系数单元、源行和目标区间互不重叠，每个元素的 k 次序及 `j/k/accumulator` 最终值保持不变。 |
 | `annihilator-recurrence-skip` | 只消费已证明的 `row = row * coefficient + source` 行递推和 `coefficient == 1` identity skip；运行时从末尾寻找最后一个 i32 零系数，从该 annihilator 处执行原递推，无零时从原始下界执行。 |
 | `vector-noalias-propagation` | 只消费 `row-recurrence-interchange` 的闭世界两两不别名证明，删除后端重复 overlap guard；不自行猜测指针关系。 |
 | `repeat-div-rem-pow2` | 精确循环摘要、2 的幂除数和保留符号语义的专用 lowering。 |

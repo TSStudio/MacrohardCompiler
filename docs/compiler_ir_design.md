@@ -535,6 +535,7 @@ terminator 和源码位置。LLVM IR 使用标准 `.ll` 文本，不包装为 XM
 - `loop-unroll`
 - `licm-lite`
 - `memory-cell-promote`
+- `row-update-interchange`
 - `vectorize-muladd`
 - `vectorize-axpy`
 - `vectorize-affine`（默认关闭）

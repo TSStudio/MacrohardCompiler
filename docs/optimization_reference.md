@@ -132,7 +132,7 @@ SSA 构造使用 sealed-block 方法：
 
 ## 3. Structured MacroIR Pass
 
-当前可枚举的 MIR Pass 共 47 个。`-O1` 启用通过正确性证明和本地消融门槛的子集；
+当前可枚举的 MIR Pass 共 48 个。`-O1` 启用通过正确性证明和本地消融门槛的子集；
 `parallel-worker-unroll`、`vectorize-affine`、
 `parallel-modular-versioning`、`inline-modular-multiply-fastpath` 和
 `axis-swap-conditional-row` 保留为显式可选实验，
@@ -527,7 +527,17 @@ if (loop_condition) {
 
 **识别示例：** `for (i=0; i<n; i++) dst[i] = dst[i] * coefficient + src[i];` 生成每次处理 4 个 i32 元素的 NEON 主循环。
 
-### 3.24 `vectorize-fill`
+### 3.24 `row-update-interchange`
+
+**目的：** 把三角矩阵行更新中的短标量归约交换成连续向量更新，改善访存局部性并为 NEON 提供足够长的内层循环。
+
+**识别条件：** 三层 canonical step-1 循环必须分别满足 `row=0..upper`、`column=row..upper`、`reduction=0..row`；递推必须为 `value = value +/- data[row][reduction] * data[reduction][column]`，初值和最终写回均为 `data[row][column]`，所有地址属于同一个二维 i32 对象。
+
+**正确性证明：** 由 `reduction < row <= column` 可知系数单元、源行和目标区间互不重叠。交换后每个目标元素仍按递增的 `reduction` 次序更新，不改变有符号 i32 的逐步环绕结果；同时恢复源程序可观察的 `column`、`reduction` 和 accumulator 最终值。
+
+**变换：** 对每个 `reduction` 生成从 `column=row` 开始的连续 `VectorAxpy`，其操作符保留为加或减，再由 AArch64 后端生成 NEON 主循环和标量尾部。
+
+### 3.25 `vectorize-fill`
 
 支持两类模式：
 
@@ -538,7 +548,7 @@ if (loop_condition) {
 
 **识别示例：** `a[i]=3; b[i]=7;` 的双数组常量填充，或 `a[i]=i; if (i%16==0) a[i]=0;` 的周期 iota 填充。
 
-### 3.24.1 `unroll-and-jam`
+### 3.25.1 `unroll-and-jam`
 
 **目的：** 将相邻两个外层迭代的同界标量归约合并进一个内层循环，形成两个独立 accumulator，
 让 A53 能交错发射 load/multiply/subtract。
@@ -1317,6 +1327,7 @@ Phase E: 高收益循环 idiom 与常量循环
 Phase F: 内存提升和 SIMD
   memory-cell-promote              # 每循环建议最多 1~2 个并做压力检查
   vectorize-muladd
+  row-update-interchange           # 三角行更新交换为连续 k-outer AXPY
   vectorize-axpy
   vectorize-affine                  # 默认关闭
   vectorize-fill
