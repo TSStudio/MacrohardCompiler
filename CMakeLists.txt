@@ -17,6 +17,19 @@ target_include_directories(pugixml
 
 add_executable(compiler
   src/aarch64_emitter.cpp
+  src/aarch64_emitter_utils.cpp
+  src/aarch64_function_emitter.cpp
+  src/aarch64_emit_address.cpp
+  src/aarch64_emit_call.cpp
+  src/aarch64_emit_scalar.cpp
+  src/aarch64_emit_vector_muladd.cpp
+  src/aarch64_emit_vector_conditional.cpp
+  src/aarch64_emit_vector_elementwise.cpp
+  src/aarch64_emit_vector_dot.cpp
+  src/aarch64_emit_vector_misc.cpp
+  src/aarch64_emit_instruction.cpp
+  src/aarch64_emit_control.cpp
+  src/aarch64_module_emitter.cpp
   src/ast.cpp
   src/cfg_format.cpp
   src/cfg_ir.cpp
