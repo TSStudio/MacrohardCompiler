@@ -1,0 +1,180 @@
+#include "instruction_selector_internal.h"
+
+#include <algorithm>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace mc::isel_detail {
+
+int FunctionSelector::targetFor(int predecessor, std::size_t successor) const {
+  auto found = edgeBlocks_.find(edgeKey(predecessor, static_cast<int>(successor)));
+  return found == edgeBlocks_.end() ? static_cast<int>(successor) : found->second;
+}
+
+std::size_t FunctionSelector::cfgUseCount(const std::string& name) const {
+  std::size_t count = 0;
+  auto countValue = [&](const CfgValue& value) {
+    if (value.name == name) ++count;
+  };
+  for (const auto& cfgBlock : cfg_.blocks) {
+    for (const CfgPhi& phi : cfgBlock->phis) {
+      for (const CfgPhiIncoming& incoming : phi.incoming) countValue(incoming.value);
+    }
+    for (const CfgInstruction& instruction : cfgBlock->instructions) {
+      for (const CfgValue& value : instruction.operands) countValue(value);
+    }
+    countValue(cfgBlock->terminator.condition);
+    countValue(cfgBlock->terminator.returnValue);
+  }
+  return count;
+}
+
+void FunctionSelector::selectBlock(const CfgBlock& cfgBlock) {
+  int blockId = static_cast<int>(cfgBlock.id);
+  if (cfgBlock.id == 0) {
+    for (const CfgInstruction& instruction : cfg_.entryPrologue) {
+      selectInstruction(instruction, blockId);
+    }
+  }
+  const CfgInstruction* fusedComparison = nullptr;
+  const CfgInstruction* fusedBitTest = nullptr;
+  if (cfgBlock.terminator.kind == CfgTerminatorKind::CondBranch &&
+      !cfgBlock.instructions.empty()) {
+    const CfgInstruction& candidate = cfgBlock.instructions.back();
+    if ((candidate.opcode == "icmp" || candidate.opcode == "fcmp") &&
+        candidate.resultValue.name == cfgBlock.terminator.condition.name) {
+      fusedComparison = &candidate;
+      if (candidate.opcode == "icmp" &&
+          (candidate.symbol == "eq" || candidate.symbol == "ne") &&
+          candidate.operands.size() == 2 && cfgBlock.instructions.size() >= 2) {
+        const CfgInstruction& mask = cfgBlock.instructions[cfgBlock.instructions.size() - 2];
+        const CfgValue* tested = nullptr;
+        if (isIntegerConstant(candidate.operands[1]) &&
+            integerConstant(candidate.operands[1]) == 0 &&
+            candidate.operands[0].name == mask.resultValue.name) {
+          tested = &candidate.operands[0];
+        } else if (isIntegerConstant(candidate.operands[0]) &&
+                   integerConstant(candidate.operands[0]) == 0 &&
+                   candidate.operands[1].name == mask.resultValue.name) {
+          tested = &candidate.operands[1];
+        }
+        (void)tested;
+        if (tested && mask.opcode == "and" && mask.operands.size() == 2 &&
+            cfgUseCount(mask.resultValue.name) == 1) {
+          int constantIndex = isIntegerConstant(mask.operands[1]) ? 1
+                              : isIntegerConstant(mask.operands[0]) ? 0
+                                                                    : -1;
+          if (constantIndex >= 0 && isPowerOfTwo(integerConstant(mask.operands[constantIndex]))) {
+            fusedBitTest = &mask;
+          }
+        }
+      }
+    }
+  }
+  std::unordered_map<const CfgInstruction*, const CfgInstruction*> fusedMultiplyAdds;
+  std::unordered_set<const CfgInstruction*> fusedMultiplySubtracts;
+  std::unordered_set<const CfgInstruction*> fusedMultiplies;
+  std::unordered_map<const CfgInstruction*, const CfgInstruction*> fusedSelectComparisons;
+  std::unordered_set<const CfgInstruction*> comparisonsUsedBySelect;
+  for (const CfgInstruction& select : cfgBlock.instructions) {
+    if (select.opcode != "select" || select.operands.size() != 3 ||
+        cfgUseCount(select.operands[0].name) != 1) {
+      continue;
+    }
+    auto comparison = std::find_if(
+        cfgBlock.instructions.begin(), cfgBlock.instructions.end(),
+        [&](const CfgInstruction& candidate) {
+          return (candidate.opcode == "icmp" || candidate.opcode == "fcmp") &&
+                 candidate.resultValue.name == select.operands[0].name;
+        });
+    if (comparison == cfgBlock.instructions.end() || comparison->opcode != "icmp") continue;
+    fusedSelectComparisons[&select] = &*comparison;
+    comparisonsUsedBySelect.insert(&*comparison);
+  }
+  for (std::size_t i = 1; i < cfgBlock.instructions.size(); ++i) {
+    const CfgInstruction& multiply = cfgBlock.instructions[i - 1];
+    const CfgInstruction& add = cfgBlock.instructions[i];
+    if (multiply.operands.size() != 2 || add.operands.size() != 2) continue;
+    bool addPattern = add.opcode == "add" &&
+                      (add.operands[0].name == multiply.resultValue.name ||
+                       add.operands[1].name == multiply.resultValue.name);
+    bool subtractPattern =
+        add.opcode == "sub" && add.operands[1].name == multiply.resultValue.name;
+    if (multiply.opcode != "mul" || multiply.resultValue.type != "i32" ||
+        (!addPattern && !subtractPattern) || add.resultValue.type != "i32" ||
+        cfgUseCount(multiply.resultValue.name) != 1) {
+      continue;
+    }
+    fusedMultiplyAdds[&add] = &multiply;
+    if (subtractPattern) fusedMultiplySubtracts.insert(&add);
+    fusedMultiplies.insert(&multiply);
+  }
+  for (const CfgInstruction& instruction : cfgBlock.instructions) {
+    if (&instruction == fusedComparison || &instruction == fusedBitTest) continue;
+    if (comparisonsUsedBySelect.find(&instruction) != comparisonsUsedBySelect.end()) continue;
+    if (fusedMultiplies.find(&instruction) != fusedMultiplies.end()) continue;
+    auto selectComparison = fusedSelectComparisons.find(&instruction);
+    if (selectComparison != fusedSelectComparisons.end()) {
+      selectSelect(instruction, selectComparison->second, blockId);
+      continue;
+    }
+    auto fused = fusedMultiplyAdds.find(&instruction);
+    if (fused != fusedMultiplyAdds.end()) {
+      selectMulAdd(*fused->second, instruction, blockId,
+                   fusedMultiplySubtracts.find(&instruction) != fusedMultiplySubtracts.end());
+      continue;
+    }
+    selectInstruction(instruction, blockId);
+  }
+
+  const CfgTerminator& cfgTerminator = cfgBlock.terminator;
+  MachineTerminator& term = block(blockId).terminator;
+  term.loc = cfgTerminator.loc;
+  switch (cfgTerminator.kind) {
+    case CfgTerminatorKind::Branch:
+      term.kind = MachineTerminatorKind::Branch;
+      term.target = targetFor(blockId, cfgTerminator.target);
+      block(blockId).successors = {term.target};
+      return;
+    case CfgTerminatorKind::CondBranch:
+      if (fusedComparison) {
+        if (fusedBitTest) {
+          term.kind = MachineTerminatorKind::TestBitBranch;
+          term.predicate = fusedComparison->symbol;
+          int constantIndex = isIntegerConstant(fusedBitTest->operands[1]) ? 1 : 0;
+          term.condition = operand(fusedBitTest->operands[1 - constantIndex], blockId, true,
+                                   fusedBitTest->loc);
+          term.bitIndex = log2Exact(integerConstant(fusedBitTest->operands[constantIndex]));
+        } else {
+          term.kind = MachineTerminatorKind::CompareBranch;
+          term.floatingCompare = fusedComparison->opcode == "fcmp";
+          term.predicate = fusedComparison->symbol;
+          for (const CfgValue& value : fusedComparison->operands) {
+            term.compareOperands.push_back(
+                operand(value, blockId, true, fusedComparison->loc));
+          }
+        }
+      } else {
+        term.kind = MachineTerminatorKind::CondBranch;
+        term.condition = operand(cfgTerminator.condition, blockId, true, cfgTerminator.loc);
+      }
+      term.trueTarget = targetFor(blockId, cfgTerminator.trueTarget);
+      term.falseTarget = targetFor(blockId, cfgTerminator.falseTarget);
+      block(blockId).successors = {term.trueTarget, term.falseTarget};
+      return;
+    case CfgTerminatorKind::Return:
+      term.kind = MachineTerminatorKind::Return;
+      if (cfgTerminator.returnValue.valid()) {
+        term.returnValue = operand(cfgTerminator.returnValue, blockId, true, cfgTerminator.loc);
+      }
+      return;
+    case CfgTerminatorKind::Unreachable:
+      term.kind = MachineTerminatorKind::Unreachable;
+      return;
+    case CfgTerminatorKind::None:
+      break;
+  }
+  throw std::runtime_error("unterminated CFG block reached instruction selection");
+}
+
+}  // namespace mc::isel_detail

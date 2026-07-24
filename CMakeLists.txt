@@ -40,6 +40,12 @@ add_executable(compiler
   src/diagnostic.cpp
   src/ir_builder.cpp
   src/instruction_selection.cpp
+  src/instruction_selector_utils.cpp
+  src/instruction_selector_core.cpp
+  src/instruction_selector_gep.cpp
+  src/instruction_selector_ops.cpp
+  src/instruction_selector_block.cpp
+  src/instruction_selector_phi.cpp
   src/lexer.cpp
   src/llvm_writer.cpp
   src/machine_optimizations.cpp

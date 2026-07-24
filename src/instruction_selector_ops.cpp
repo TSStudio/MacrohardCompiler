@@ -1,0 +1,316 @@
+#include "instruction_selector_internal.h"
+
+#include <stdexcept>
+#include <utility>
+
+namespace mc::isel_detail {
+
+int FunctionSelector::definitionFor(const CfgInstruction& instruction) {
+  return instruction.resultValue.valid() ? virtualFor(instruction.resultValue) : -1;
+}
+
+void FunctionSelector::selectSimple(const CfgInstruction& instruction, int blockId, MachineOpcode opcode) {
+  MachineInstruction& selected =
+      append(blockId, opcode, definitionFor(instruction), instruction.loc);
+  for (const CfgValue& value : instruction.operands) {
+    selected.operands.push_back(operand(value, blockId, true, instruction.loc));
+  }
+}
+
+void FunctionSelector::selectSelect(const CfgInstruction& instruction, const CfgInstruction* comparison,
+                  int blockId) {
+  MachineInstruction& selected =
+      append(blockId, MachineOpcode::Select32, definitionFor(instruction), instruction.loc);
+  if (comparison) {
+    selected.predicate = comparison->symbol;
+    for (const CfgValue& value : comparison->operands) {
+      selected.operands.push_back(operand(value, blockId, true, comparison->loc));
+    }
+  } else {
+    selected.operands.push_back(operand(instruction.operands.at(0), blockId, true,
+                                        instruction.loc));
+  }
+  selected.operands.push_back(
+      operand(instruction.operands.at(1), blockId, true, instruction.loc));
+  selected.operands.push_back(
+      operand(instruction.operands.at(2), blockId, true, instruction.loc));
+}
+
+void FunctionSelector::selectMulAdd(const CfgInstruction& multiply, const CfgInstruction& add, int blockId,
+                  bool subtract) {
+  MachineInstruction& selected =
+      append(blockId, subtract ? MachineOpcode::MulSub32 : MachineOpcode::MulAdd32,
+             definitionFor(add), add.loc);
+  selected.operands.push_back(operand(multiply.operands[0], blockId, true, multiply.loc));
+  selected.operands.push_back(operand(multiply.operands[1], blockId, true, multiply.loc));
+  const CfgValue& addend = subtract ? add.operands[0]
+                                   : (add.operands[0].name == multiply.resultValue.name
+                                          ? add.operands[1]
+                                          : add.operands[0]);
+  selected.operands.push_back(operand(addend, blockId, true, add.loc));
+}
+
+void FunctionSelector::selectMemory(const CfgInstruction& instruction, int blockId, MachineOpcode opcode,
+                  bool store) {
+  const CfgValue& pointer = instruction.operands.at(store ? 1 : 0);
+  AddressAlias address = addressOf(pointer);
+  MachineInstruction& selected =
+      append(blockId, opcode, store ? -1 : definitionFor(instruction), instruction.loc);
+  selected.address = {address.base, address.offset};
+  noteUse(address.base);
+  if (store) {
+    selected.operands.push_back(operand(instruction.operands.front(), blockId, true,
+                                        instruction.loc));
+  }
+  if (address.index.kind != MachineOperandKind::Invalid) {
+    selected.predicate = "indexed-sxtw";
+    selected.immediate = address.indexShift;
+    selected.operands.push_back(address.index);
+    noteUse(address.index);
+  }
+}
+
+void FunctionSelector::selectCall(const CfgInstruction& instruction, int blockId) {
+  std::vector<MachineOperand> arguments;
+  for (const CfgValue& argument : instruction.operands) {
+    arguments.push_back(operand(argument, blockId, true, instruction.loc));
+  }
+  MachineInstruction& call =
+      append(blockId, MachineOpcode::Call, definitionFor(instruction), instruction.loc);
+  call.symbol = instruction.symbol;
+  call.operands = std::move(arguments);
+}
+
+void FunctionSelector::selectInstruction(const CfgInstruction& instruction, int blockId) {
+  if (instruction.opcode == "alloca") return;
+  if (instruction.opcode == "getelementptr") return selectGep(instruction, blockId);
+  if (instruction.opcode == "load") {
+    MachineOpcode opcode = instruction.resultValue.type == "float" ? MachineOpcode::LoadFloat32
+                                                                    : MachineOpcode::Load32;
+    return selectMemory(instruction, blockId, opcode, false);
+  }
+  if (instruction.opcode == "store") {
+    MachineOpcode opcode = instruction.operands.front().type == "float"
+                                ? MachineOpcode::StoreFloat32
+                                : MachineOpcode::Store32;
+    return selectMemory(instruction, blockId, opcode, true);
+  }
+  if (instruction.opcode == "memset") {
+    MachineOperand pointer =
+        operand(instruction.operands.front(), blockId, true, instruction.loc);
+    MachineInstruction& call = append(blockId, MachineOpcode::Call, -1, instruction.loc);
+    call.symbol = "memset";
+    call.operands.push_back(pointer);
+    MachineOperand zero;
+    zero.kind = MachineOperandKind::IntegerImmediate;
+    zero.valueClass = MachineValueClass::Gpr32;
+    call.operands.push_back(zero);
+    MachineOperand size;
+    size.kind = MachineOperandKind::IntegerImmediate;
+    size.valueClass = MachineValueClass::Gpr64;
+    size.integer = instruction.immediate;
+    call.operands.push_back(size);
+    return;
+  }
+  if (instruction.opcode == "vector_muladd_i32") {
+    std::vector<MachineOperand> operands;
+    for (const CfgValue& value : instruction.operands) {
+      operands.push_back(operand(value, blockId, true, instruction.loc));
+    }
+    MachineInstruction& selected =
+        append(blockId, MachineOpcode::VectorMulAddI32, definitionFor(instruction),
+               instruction.loc);
+    selected.operands = std::move(operands);
+    selected.predicate = instruction.symbol;
+    return;
+  }
+  if (instruction.opcode == "vector_conditional_dot_i32") {
+    std::vector<MachineOperand> operands;
+    for (const CfgValue& value : instruction.operands) {
+      operands.push_back(operand(value, blockId, true, instruction.loc));
+    }
+    MachineInstruction& selected =
+        append(blockId, MachineOpcode::VectorConditionalDotI32,
+               definitionFor(instruction), instruction.loc);
+    selected.operands = std::move(operands);
+    return;
+  }
+  if (instruction.opcode == "vector_conditional_dot_row_i32") {
+    std::vector<MachineOperand> operands;
+    for (const CfgValue& value : instruction.operands) {
+      operands.push_back(operand(value, blockId, true, instruction.loc));
+    }
+    MachineInstruction& selected =
+        append(blockId, MachineOpcode::VectorConditionalDotRowI32,
+               definitionFor(instruction), instruction.loc);
+    selected.operands = std::move(operands);
+    return;
+  }
+  if (instruction.opcode == "vector_dot_row_i32") {
+    std::vector<MachineOperand> operands;
+    for (const CfgValue& value : instruction.operands) {
+      operands.push_back(operand(value, blockId, true, instruction.loc));
+    }
+    MachineInstruction& selected =
+        append(blockId, MachineOpcode::VectorDotRowI32, definitionFor(instruction),
+               instruction.loc);
+    selected.operands = std::move(operands);
+    return;
+  }
+  if (instruction.opcode == "vector_fill2_i32") {
+    std::vector<MachineOperand> operands;
+    for (const CfgValue& value : instruction.operands) {
+      operands.push_back(operand(value, blockId, true, instruction.loc));
+    }
+    MachineInstruction& selected =
+        append(blockId, MachineOpcode::VectorFill2I32, definitionFor(instruction),
+               instruction.loc);
+    selected.operands = std::move(operands);
+    return;
+  }
+  if (instruction.opcode == "vector_iota_fill_i32") {
+    std::vector<MachineOperand> operands;
+    for (const CfgValue& value : instruction.operands) {
+      operands.push_back(operand(value, blockId, true, instruction.loc));
+    }
+    MachineInstruction& selected =
+        append(blockId, MachineOpcode::VectorIotaFillI32, definitionFor(instruction),
+               instruction.loc);
+    selected.operands = std::move(operands);
+    return;
+  }
+  if (instruction.opcode == "vector_axpy_i32" || instruction.opcode == "vector_axpy_f32") {
+    std::vector<MachineOperand> operands;
+    for (const CfgValue& value : instruction.operands) {
+      operands.push_back(operand(value, blockId, true, instruction.loc));
+    }
+    MachineOpcode opcode = instruction.opcode == "vector_axpy_f32"
+                               ? MachineOpcode::VectorAxpyF32
+                               : MachineOpcode::VectorAxpyI32;
+    MachineInstruction& selected =
+        append(blockId, opcode, definitionFor(instruction), instruction.loc);
+    selected.operands = std::move(operands);
+    selected.predicate = instruction.symbol;
+    return;
+  }
+  if (instruction.opcode == "vector_affine_i32") {
+    std::vector<MachineOperand> operands;
+    for (const CfgValue& value : instruction.operands) {
+      operands.push_back(operand(value, blockId, true, instruction.loc));
+    }
+    MachineInstruction& selected =
+        append(blockId, MachineOpcode::VectorAffineI32, definitionFor(instruction),
+               instruction.loc);
+    selected.operands = std::move(operands);
+    return;
+  }
+  if (instruction.opcode == "vector_divadd_f32") {
+    std::vector<MachineOperand> operands;
+    for (const CfgValue& value : instruction.operands) {
+      operands.push_back(operand(value, blockId, true, instruction.loc));
+    }
+    MachineInstruction& selected =
+        append(blockId, MachineOpcode::VectorDivAddF32, definitionFor(instruction),
+               instruction.loc);
+    selected.operands = std::move(operands);
+    return;
+  }
+  if (instruction.opcode == "repeat_div_rem_pow2") {
+    std::vector<MachineOperand> operands;
+    for (const CfgValue& value : instruction.operands) {
+      operands.push_back(operand(value, blockId, true, instruction.loc));
+    }
+    MachineInstruction& selected =
+        append(blockId, MachineOpcode::RepeatDivRemPow2, definitionFor(instruction),
+               instruction.loc);
+    selected.operands = std::move(operands);
+    selected.immediate = instruction.immediate;
+    return;
+  }
+  if (instruction.opcode == "cttz32") {
+    MachineInstruction& selected =
+        append(blockId, MachineOpcode::CountTrailingZeros32,
+               definitionFor(instruction), instruction.loc);
+    selected.operands.push_back(
+        operand(instruction.operands.at(0), blockId, true, instruction.loc));
+    return;
+  }
+  if (instruction.opcode == "parallel_for") {
+    std::vector<MachineOperand> operands;
+    for (const CfgValue& value : instruction.operands) {
+      operands.push_back(operand(value, blockId, true, instruction.loc));
+    }
+    MachineInstruction& selected =
+        append(blockId, MachineOpcode::ParallelFor, definitionFor(instruction),
+               instruction.loc);
+    selected.operands = std::move(operands);
+    selected.symbol = instruction.symbol;
+    selected.immediate = instruction.immediate;
+    return;
+  }
+  if (instruction.opcode == "call") return selectCall(instruction, blockId);
+  if (instruction.opcode == "prepare_sdiv_abs" ||
+      instruction.opcode == "prepare_sdiv_reciprocal" ||
+      instruction.opcode == "fast_sdiv_invariant") {
+    MachineOpcode opcode = MachineOpcode::PrepareSignedDivAbs;
+    if (instruction.opcode == "prepare_sdiv_reciprocal") {
+      opcode = MachineOpcode::PrepareSignedDivReciprocal;
+    } else if (instruction.opcode == "fast_sdiv_invariant") {
+      opcode = MachineOpcode::FastSignedDivInvariant;
+    }
+    MachineInstruction& selected =
+        append(blockId, opcode, definitionFor(instruction), instruction.loc);
+    for (const CfgValue& value : instruction.operands) {
+      selected.operands.push_back(operand(value, blockId, true, instruction.loc));
+    }
+    return;
+  }
+  if (instruction.opcode == "select") return selectSelect(instruction, nullptr, blockId);
+  if (instruction.opcode == "add") return selectSimple(instruction, blockId, MachineOpcode::Add32);
+  if (instruction.opcode == "sub") return selectSimple(instruction, blockId, MachineOpcode::Sub32);
+  if (instruction.opcode == "mul") {
+    return selectSimple(instruction, blockId,
+                        instruction.resultValue.type == "i64" ? MachineOpcode::Mul64
+                                                              : MachineOpcode::Mul32);
+  }
+  if (instruction.opcode == "sdiv") {
+    selectSimple(instruction, blockId, MachineOpcode::SignedDiv32);
+    if (instruction.flag) {
+      block(blockId).instructions.back().predicate = "exact-power-of-two";
+    }
+    return;
+  }
+  if (instruction.opcode == "srem") {
+    return selectSimple(instruction, blockId,
+                        instruction.resultValue.type == "i64" ? MachineOpcode::SignedRem64
+                                                              : MachineOpcode::SignedRem32);
+  }
+  if (instruction.opcode == "and") return selectSimple(instruction, blockId, MachineOpcode::And32);
+  if (instruction.opcode == "or") return selectSimple(instruction, blockId, MachineOpcode::Or32);
+  if (instruction.opcode == "xor") return selectSimple(instruction, blockId, MachineOpcode::Xor32);
+  if (instruction.opcode == "shl") return selectSimple(instruction, blockId, MachineOpcode::ShiftLeft32);
+  if (instruction.opcode == "ashr") {
+    return selectSimple(instruction, blockId, MachineOpcode::ShiftRightArithmetic32);
+  }
+  if (instruction.opcode == "fadd") return selectSimple(instruction, blockId, MachineOpcode::FloatAdd32);
+  if (instruction.opcode == "fsub") return selectSimple(instruction, blockId, MachineOpcode::FloatSub32);
+  if (instruction.opcode == "fmul") return selectSimple(instruction, blockId, MachineOpcode::FloatMul32);
+  if (instruction.opcode == "fdiv") return selectSimple(instruction, blockId, MachineOpcode::FloatDiv32);
+  if (instruction.opcode == "fneg") return selectSimple(instruction, blockId, MachineOpcode::FloatNeg32);
+  if (instruction.opcode == "sitofp") return selectSimple(instruction, blockId, MachineOpcode::SignedIntToFloat32);
+  if (instruction.opcode == "fptosi") return selectSimple(instruction, blockId, MachineOpcode::Float32ToSignedInt);
+  if (instruction.opcode == "fpext") return selectSimple(instruction, blockId, MachineOpcode::Float32ToFloat64);
+  if (instruction.opcode == "sext") return selectSimple(instruction, blockId, MachineOpcode::SignExtend32To64);
+  if (instruction.opcode == "trunc") return selectSimple(instruction, blockId, MachineOpcode::Truncate64To32);
+  if (instruction.opcode == "zext") return selectSimple(instruction, blockId, MachineOpcode::Copy);
+  if (instruction.opcode == "icmp" || instruction.opcode == "fcmp") {
+    MachineOpcode opcode = instruction.opcode == "icmp" ? MachineOpcode::IntCompare32
+                                                          : MachineOpcode::FloatCompare32;
+    selectSimple(instruction, blockId, opcode);
+    block(blockId).instructions.back().predicate = instruction.symbol;
+    return;
+  }
+  throw std::runtime_error("unsupported CFG opcode in AArch64 selector: " + instruction.opcode);
+}
+
+}  // namespace mc::isel_detail
