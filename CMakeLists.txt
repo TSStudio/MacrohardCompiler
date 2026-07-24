@@ -49,6 +49,13 @@ add_executable(compiler
   src/lexer.cpp
   src/llvm_writer.cpp
   src/machine_optimizations.cpp
+  src/machine_opt_common.cpp
+  src/machine_opt_control_flow.cpp
+  src/machine_opt_sinking.cpp
+  src/machine_opt_analysis.cpp
+  src/machine_opt_postalloc.cpp
+  src/machine_opt_scheduler.cpp
+  src/machine_opt_pressure.cpp
   src/main.cpp
   src/mir_clone.cpp
   src/mir_passes.cpp
