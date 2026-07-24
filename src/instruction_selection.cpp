@@ -570,6 +570,7 @@ class FunctionSelector {
           append(blockId, MachineOpcode::VectorMulAddI32, definitionFor(instruction),
                  instruction.loc);
       selected.operands = std::move(operands);
+      selected.predicate = instruction.symbol;
       return;
     }
     if (instruction.opcode == "vector_conditional_dot_i32") {
@@ -628,6 +629,17 @@ class FunctionSelector {
           append(blockId, opcode, definitionFor(instruction), instruction.loc);
       selected.operands = std::move(operands);
       selected.predicate = instruction.symbol;
+      return;
+    }
+    if (instruction.opcode == "vector_affine_i32") {
+      std::vector<MachineOperand> operands;
+      for (const CfgValue& value : instruction.operands) {
+        operands.push_back(operand(value, blockId, true, instruction.loc));
+      }
+      MachineInstruction& selected =
+          append(blockId, MachineOpcode::VectorAffineI32, definitionFor(instruction),
+                 instruction.loc);
+      selected.operands = std::move(operands);
       return;
     }
     if (instruction.opcode == "vector_divadd_f32") {

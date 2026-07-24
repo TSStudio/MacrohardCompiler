@@ -64,6 +64,9 @@ check_proof "$root_dir/cases/optimizer_compliance/memo_invocation_scope.sy" \
 check_proof "$root_dir/cases/optimizer_compliance/general_modular_reduction.sy" \
   "$mir_dir/general_modular_reduction.mir.xml" \
   'parallel_version="nonnegative_modular_reduction"'
+check_proof "$root_dir/cases/optimizer_compliance/general_modular_reduction.sy" \
+  "$mir_dir/general_modular_reduction.mir.xml" \
+  'modular_reduction_guard="runtime_range"'
 check_proof "$root_dir/cases/optimizer_compliance/exact_divisibility.sy" \
   "$mir_dir/exact_divisibility.mir.xml" \
   'exact_power_of_two_division="true"'
@@ -76,6 +79,9 @@ check_proof "$root_dir/cases/optimizer_compliance/ordered_recurrence_unroll.sy" 
 check_proof "$root_dir/cases/optimizer_compliance/row_recurrence_interchange.sy" \
   "$mir_dir/row_recurrence_interchange.mir.xml" \
   'row_recurrence_interchange="closed_world_distinct_arrays"'
+check_proof "$root_dir/cases/optimizer_compliance/row_recurrence_interchange.sy" \
+  "$mir_dir/row_recurrence_interchange.mir.xml" \
+  'alias_guard="proven-noalias"'
 check_proof "$root_dir/cases/optimizer_compliance/transpose_conditional_dot.sy" \
   "$mir_dir/transpose_conditional_dot.mir.xml" \
   'axis_swap_relation="proven_complete_no_intervening_write"'

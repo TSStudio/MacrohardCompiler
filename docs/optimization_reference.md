@@ -132,7 +132,10 @@ SSA 构造使用 sealed-block 方法：
 
 ## 3. Structured MacroIR Pass
 
-当前可枚举的 MIR Pass 共 30 个，均在当前 `-O1` 预设中启用；命令行仍可逐项禁用。
+当前可枚举的 MIR Pass 共 45 个。`-O1` 启用通过正确性证明和本地消融门槛的子集；
+`collapse-even-runs`、`parallel-worker-unroll`、`vectorize-affine`、
+`parallel-modular-versioning` 和 `inline-modular-multiply-fastpath` 保留为显式可选实验，
+默认关闭。命令行可逐项启用、禁用或使用 `--mir-pipeline` 重排并重复执行。
 本节按理论上更理想的处理顺序介绍各项优化；当前代码中的真实顺序单独列在 10.1，
 二者不要混淆。
 
@@ -1116,8 +1119,8 @@ Apple 目标用于本机链接和功能验证；最终比赛目标仍是 Cortex-
 
 #### 10.1.1 Structured MacroIR
 
-当前 O1 按 10.4 的七阶段序列执行，共 75 次 MIR pass invocation。以下 pass 会按阶段
-重复，其余 pass 只运行一次：
+当前 O1 按 10.4 的七阶段序列执行。以下 pass 会按阶段重复，其余 pass 只运行一次；
+默认关闭的实验 pass 即使出现在候选 schedule 中也会被 preset 过滤：
 
 ```text
 const-fold             10 次
@@ -1268,6 +1271,7 @@ Phase A: 一次性高层复杂度和递归 idiom
   repeat-modular-add
   bitwise-loop-idiom
   modular-multiply-idiom
+  inline-modular-multiply-fastpath  # 默认关闭
   inline-tail-recursive
   recursive-base-inline
   nonzero-prop
@@ -1313,7 +1317,13 @@ Phase E: 高收益循环 idiom 与常量循环
 Phase F: 内存提升和 SIMD
   memory-cell-promote              # 每循环建议最多 1~2 个并做压力检查
   vectorize-muladd
+  vectorize-axpy
+  vectorize-affine                  # 默认关闭
   vectorize-fill
+  vectorize-divadd
+  row-recurrence-interchange
+  vector-noalias-propagation
+  axis-swap-conditional-dot
   partial-unroll                   # SIMD 未命中的除法循环 fallback
 
 Phase G: 最终清理和分析
@@ -1323,7 +1333,10 @@ Phase G: 最终清理和分析
   dce
   loop-canon                       # 刷新最终循环 metadata
   parallel-mark
+  parallel-modular-versioning      # 默认关闭
+  modular-add-strength-reduce
   parallel-outline
+  parallel-worker-unroll           # 默认关闭
   parallel-row-interchange
 ```
 

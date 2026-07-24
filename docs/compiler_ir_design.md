@@ -517,6 +517,7 @@ terminator 和源码位置。LLVM IR 使用标准 `.ll` 文本，不包装为 XM
 - `repeat-reduction`
 - `bitwise-loop-idiom`
 - `modular-multiply-idiom`
+- `inline-modular-multiply-fastpath`（默认关闭）
 - `const-fold`
 - `algebraic-simplify`
 - `const-prop`
@@ -535,9 +536,14 @@ terminator 和源码位置。LLVM IR 使用标准 `.ll` 文本，不包装为 XM
 - `memory-cell-promote`
 - `vectorize-muladd`
 - `vectorize-axpy`
+- `vectorize-affine`（默认关闭）
 - `vectorize-divadd`
 - `vectorize-fill`
 - `partial-unroll`
 - `parallel-mark`
+- `parallel-modular-versioning`（默认关闭）
+- `modular-add-strength-reduce`
 - `parallel-outline`
+- `parallel-worker-unroll`（默认关闭）
 - `parallel-row-interchange`
+- `vector-noalias-propagation`

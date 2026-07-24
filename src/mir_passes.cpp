@@ -230,6 +230,7 @@ void collectStmtReadsWrites(const MirStmt& stmt, std::set<std::string>& reads,
         collectAddressReads(*stmt.address, reads);
       }
       if (stmt.sourceAddress) collectAddressReads(*stmt.sourceAddress, reads);
+      if (stmt.coefficientAddress) collectAddressReads(*stmt.coefficientAddress, reads);
       if (stmt.expr) collectExprReads(*stmt.expr, reads);
       if (stmt.condition) collectExprReads(*stmt.condition, reads);
       if (stmt.secondaryExpr) collectExprReads(*stmt.secondaryExpr, reads);
@@ -3571,6 +3572,15 @@ bool versionModularMultiplyIdiom(MirFunction& function) {
   function.metadata["loop_idiom"] = "modular_multiply_versioned";
   function.metadata["modular_multiply_proof"] =
       "binary_recurrence_with_runtime_overflow_guard";
+  function.metadata["modular_multiplicand_index"] =
+      std::to_string(static_cast<std::size_t>(
+          std::find_if(function.params.begin(), function.params.end(),
+                       [&](const ParameterInfo& parameter) {
+                         return parameter.name == multiplicand;
+                       }) -
+          function.params.begin()));
+  function.metadata["modular_multiplier_index"] = std::to_string(multiplierIndex);
+  function.metadata["modular_modulus"] = modulus;
   return true;
 }
 
@@ -3580,6 +3590,161 @@ class ModularMultiplyIdiomPass final : public MirPass {
   bool run(MirModule& module) override {
     bool changed = false;
     for (MirFunction& function : module.functions) changed |= versionModularMultiplyIdiom(function);
+    return changed;
+  }
+};
+
+struct ProvenModularMultiply {
+  std::size_t multiplicand = 0;
+  std::size_t multiplier = 0;
+  std::string modulus;
+};
+
+bool inlineModularMultiplyExpr(
+    MirExprPtr& expr,
+    const std::unordered_map<std::string, ProvenModularMultiply>& proven) {
+  if (!expr) return false;
+  bool changed = false;
+  if (expr->address) {
+    for (MirExprPtr& index : expr->address->indices) {
+      changed |= inlineModularMultiplyExpr(index, proven);
+    }
+  }
+  for (MirExprPtr& operand : expr->operands) {
+    changed |= inlineModularMultiplyExpr(operand, proven);
+  }
+  if (expr->kind != MirExprKind::Call ||
+      expr->metadata["modular_fastpath_inlined"] == "true") {
+    return changed;
+  }
+  auto match = proven.find(expr->callee);
+  if (match == proven.end() ||
+      match->second.multiplicand >= expr->operands.size() ||
+      match->second.multiplier >= expr->operands.size() ||
+      std::any_of(expr->operands.begin(), expr->operands.end(),
+                  [](const MirExprPtr& operand) {
+                    return exprHasSideEffects(*operand);
+                  })) {
+    return changed;
+  }
+
+  SourceLocation loc = expr->loc;
+  MirExprPtr multiplicand =
+      cloneMirExpr(*expr->operands[match->second.multiplicand]);
+  MirExprPtr multiplier =
+      cloneMirExpr(*expr->operands[match->second.multiplier]);
+  MirExprPtr modulus =
+      makeScalarLoad(loc, match->second.modulus, Type::intType());
+  MirExprPtr modulusMinusOne =
+      makeBinaryExpr(loc, "-", cloneMirExpr(*modulus), makeIntConst(loc, 1));
+  std::vector<MirExprPtr> checks;
+  checks.push_back(makeBinaryExpr(
+      loc, ">=", cloneMirExpr(*multiplicand), makeIntConst(loc, 0)));
+  checks.push_back(makeBinaryExpr(
+      loc, ">=", cloneMirExpr(*multiplier), makeIntConst(loc, 0)));
+  checks.push_back(makeBinaryExpr(
+      loc, ">", cloneMirExpr(*modulus), makeIntConst(loc, 0)));
+  checks.push_back(makeBinaryExpr(
+      loc, "<=", cloneMirExpr(*modulus), makeIntConst(loc, 1073741824)));
+  checks.push_back(makeBinaryExpr(
+      loc, "<=", cloneMirExpr(*multiplicand),
+      makeBinaryExpr(loc, "-", makeIntConst(loc, 2147483647),
+                     std::move(modulusMinusOne))));
+  MirExprPtr guard = std::move(checks.front());
+  for (std::size_t index = 1; index < checks.size(); ++index) {
+    guard = makeBinaryExpr(loc, "&&", std::move(guard), std::move(checks[index]));
+  }
+
+  auto fast = std::make_unique<MirExpr>();
+  fast->kind = MirExprKind::WideMulMod;
+  fast->loc = loc;
+  fast->type = Type::intType();
+  fast->operands.push_back(std::move(multiplicand));
+  fast->operands.push_back(std::move(multiplier));
+  fast->operands.push_back(std::move(modulus));
+  MirExprPtr fallback = std::move(expr);
+  fallback->metadata["modular_fastpath_inlined"] = "true";
+  auto select = std::make_unique<MirExpr>();
+  select->kind = MirExprKind::Select;
+  select->loc = loc;
+  select->type = Type::intType();
+  select->metadata["modular_fastpath"] = "proven_versioned_inline";
+  select->operands.push_back(std::move(guard));
+  select->operands.push_back(std::move(fast));
+  select->operands.push_back(std::move(fallback));
+  expr = std::move(select);
+  return true;
+}
+
+bool inlineModularMultiplyStmt(
+    MirStmtPtr& stmt,
+    const std::unordered_map<std::string, ProvenModularMultiply>& proven) {
+  if (!stmt) return false;
+  bool changed = false;
+  if (stmt->local.init && stmt->local.init->expr) {
+    changed |= inlineModularMultiplyExpr(stmt->local.init->expr, proven);
+  }
+  auto rewriteAddress = [&](std::unique_ptr<MirAddress>& address) {
+    if (!address) return;
+    for (MirExprPtr& index : address->indices) {
+      changed |= inlineModularMultiplyExpr(index, proven);
+    }
+  };
+  rewriteAddress(stmt->address);
+  rewriteAddress(stmt->sourceAddress);
+  rewriteAddress(stmt->coefficientAddress);
+  changed |= inlineModularMultiplyExpr(stmt->expr, proven);
+  changed |= inlineModularMultiplyExpr(stmt->secondaryExpr, proven);
+  changed |= inlineModularMultiplyExpr(stmt->condition, proven);
+  for (MirExprPtr& operand : stmt->operands) {
+    changed |= inlineModularMultiplyExpr(operand, proven);
+  }
+  changed |= inlineModularMultiplyStmt(stmt->thenStmt, proven);
+  changed |= inlineModularMultiplyStmt(stmt->elseStmt, proven);
+  changed |= inlineModularMultiplyStmt(stmt->body, proven);
+  for (MirStmtPtr& child : stmt->statements) {
+    changed |= inlineModularMultiplyStmt(child, proven);
+  }
+  return changed;
+}
+
+class InlineModularMultiplyFastPathPass final : public MirPass {
+ public:
+  std::string name() const override { return "inline-modular-multiply-fastpath"; }
+
+  bool run(MirModule& module) override {
+    std::set<std::string> constGlobals;
+    for (const MirDecl& global : module.globals) {
+      if (global.isConst && global.type.isScalar()) constGlobals.insert(global.name);
+    }
+    std::unordered_map<std::string, ProvenModularMultiply> proven;
+    for (const MirFunction& function : module.functions) {
+      auto multiplicand = function.metadata.find("modular_multiplicand_index");
+      auto multiplier = function.metadata.find("modular_multiplier_index");
+      auto modulus = function.metadata.find("modular_modulus");
+      if (function.metadata.count("modular_multiply_proof") == 0 ||
+          multiplicand == function.metadata.end() ||
+          multiplier == function.metadata.end() ||
+          modulus == function.metadata.end() ||
+          constGlobals.find(modulus->second) == constGlobals.end()) {
+        continue;
+      }
+      proven[function.name] = {
+          static_cast<std::size_t>(parseInt(multiplicand->second)),
+          static_cast<std::size_t>(parseInt(multiplier->second)), modulus->second};
+    }
+    bool changed = false;
+    for (MirFunction& function : module.functions) {
+      auto own = proven.find(function.name);
+      if (own != proven.end()) {
+        ProvenModularMultiply saved = own->second;
+        proven.erase(own);
+        changed |= inlineModularMultiplyStmt(function.body, proven);
+        proven[function.name] = std::move(saved);
+      } else {
+        changed |= inlineModularMultiplyStmt(function.body, proven);
+      }
+    }
     return changed;
   }
 };
@@ -5830,6 +5995,87 @@ bool tryVectorizeAxpy(MirStmtPtr& loop) {
   return true;
 }
 
+bool matchInvariantVectorProduct(const MirExpr* expression, const std::string& induction,
+                                 const MirAddress*& source, const MirExpr*& coefficient) {
+  if (!expression || expression->kind != MirExprKind::Binary || expression->op != "*" ||
+      expression->operands.size() != 2) {
+    return false;
+  }
+  for (int side = 0; side < 2; ++side) {
+    const MirAddress* candidate = loadedVectorAddress(expression->operands[side].get());
+    const MirExpr* invariant = expression->operands[1 - side].get();
+    if (candidate && continuousVectorAddress(*candidate, induction) &&
+        !exprReadsName(invariant, induction) && !exprHasSideEffects(*invariant)) {
+      source = candidate;
+      coefficient = invariant;
+      return true;
+    }
+  }
+  return false;
+}
+
+bool tryVectorizeAffine(MirStmtPtr& loop) {
+  std::string induction;
+  MirStmt* store = nullptr;
+  MirExpr* upper = nullptr;
+  if (!matchCanonicalVectorLoop(loop, induction, store, upper) ||
+      store->expr->type.scalar != ScalarKind::Int || !store->expr->type.dims.empty()) {
+    return false;
+  }
+  const MirExpr* sum = store->expr.get();
+  if (sum->kind != MirExprKind::Binary || sum->op != "+" || sum->operands.size() != 2) {
+    return false;
+  }
+  const MirAddress* source0 = nullptr;
+  const MirAddress* source1 = nullptr;
+  const MirExpr* coefficient0 = nullptr;
+  const MirExpr* coefficient1 = nullptr;
+  if (!matchInvariantVectorProduct(sum->operands[0].get(), induction, source0,
+                                   coefficient0) ||
+      !matchInvariantVectorProduct(sum->operands[1].get(), induction, source1,
+                                   coefficient1)) {
+    return false;
+  }
+
+  MirStmtPtr vector = std::make_unique<MirStmt>();
+  vector->kind = MirStmtKind::VectorAxpy;
+  vector->loc = loop->loc;
+  vector->address = vectorBaseAddress(*store->address);
+  vector->sourceAddress = vectorBaseAddress(*source0);
+  vector->coefficientAddress = vectorBaseAddress(*source1);
+  vector->condition = cloneMirExpr(*coefficient0);
+  vector->secondaryExpr = cloneMirExpr(*coefficient1);
+  vector->expr = cloneMirExpr(*upper);
+  vector->metadata["induction"] = induction;
+  vector->metadata["element_type"] = "i32";
+  vector->metadata["mode"] = "affine-two-source";
+  vector->metadata["alias_guard"] = "runtime";
+  loop = std::move(vector);
+  return true;
+}
+
+bool vectorizeAffineStmt(MirStmtPtr& stmt) {
+  if (!stmt) return false;
+  bool changed = false;
+  if (stmt->thenStmt) changed |= vectorizeAffineStmt(stmt->thenStmt);
+  if (stmt->elseStmt) changed |= vectorizeAffineStmt(stmt->elseStmt);
+  if (stmt->body) changed |= vectorizeAffineStmt(stmt->body);
+  for (MirStmtPtr& child : stmt->statements) changed |= vectorizeAffineStmt(child);
+  return tryVectorizeAffine(stmt) || changed;
+}
+
+class VectorizeAffinePass final : public MirPass {
+ public:
+  std::string name() const override { return "vectorize-affine"; }
+  bool run(MirModule& module) override {
+    bool changed = false;
+    for (MirFunction& function : module.functions) {
+      changed |= vectorizeAffineStmt(function.body);
+    }
+    return changed;
+  }
+};
+
 bool vectorizeAxpyStmt(MirStmtPtr& stmt) {
   if (!stmt) return false;
   bool changed = false;
@@ -6880,7 +7126,8 @@ bool integerExpressionRange(const MirExpr& expr, std::int64_t& lower,
 
 void guardModularReductionStores(MirStmtPtr& stmt, const std::string& reduction,
                                  std::int64_t modulus, std::set<std::string>& usedNames,
-                                 std::size_t& nextTemporary) {
+                                 std::size_t& nextTemporary,
+                                 bool useConditionalSubtract) {
   if (!stmt) return;
   MirExprPtr contribution = modularReductionContribution(*stmt, reduction, modulus);
   if (contribution) {
@@ -6894,9 +7141,24 @@ void guardModularReductionStores(MirStmtPtr& stmt, const std::string& reduction,
 
     MirStmtPtr original = std::move(stmt);
     MirExprPtr value = std::move(contribution);
-    original->expr->operands[0] = makeBinaryExpr(
+    MirExprPtr sum = makeBinaryExpr(
         loc, "+", makeScalarLoad(loc, reduction, Type::intType()),
         makeScalarLoad(loc, temporary, Type::intType()));
+    if (useConditionalSubtract) {
+      auto reduced = std::make_unique<MirExpr>();
+      reduced->kind = MirExprKind::Select;
+      reduced->loc = loc;
+      reduced->type = Type::intType();
+      reduced->metadata["modular_add"] = "conditional_subtract";
+      reduced->operands.push_back(makeBinaryExpr(
+          loc, ">=", cloneMirExpr(*sum), makeIntConst(loc, modulus)));
+      reduced->operands.push_back(makeBinaryExpr(
+          loc, "-", cloneMirExpr(*sum), makeIntConst(loc, modulus)));
+      reduced->operands.push_back(std::move(sum));
+      original->expr = std::move(reduced);
+    } else {
+      original->expr->operands[0] = std::move(sum);
+    }
     MirExprPtr invalid = makeBinaryExpr(
         loc, "||",
         makeBinaryExpr(loc, "<", makeScalarLoad(loc, reduction, Type::intType()),
@@ -6924,11 +7186,15 @@ void guardModularReductionStores(MirStmtPtr& stmt, const std::string& reduction,
     stmt = std::move(block);
     return;
   }
-  guardModularReductionStores(stmt->thenStmt, reduction, modulus, usedNames, nextTemporary);
-  guardModularReductionStores(stmt->elseStmt, reduction, modulus, usedNames, nextTemporary);
-  guardModularReductionStores(stmt->body, reduction, modulus, usedNames, nextTemporary);
+  guardModularReductionStores(stmt->thenStmt, reduction, modulus, usedNames, nextTemporary,
+                              useConditionalSubtract);
+  guardModularReductionStores(stmt->elseStmt, reduction, modulus, usedNames, nextTemporary,
+                              useConditionalSubtract);
+  guardModularReductionStores(stmt->body, reduction, modulus, usedNames, nextTemporary,
+                              useConditionalSubtract);
   for (MirStmtPtr& child : stmt->statements) {
-    guardModularReductionStores(child, reduction, modulus, usedNames, nextTemporary);
+    guardModularReductionStores(child, reduction, modulus, usedNames, nextTemporary,
+                                useConditionalSubtract);
   }
 }
 
@@ -7720,6 +7986,38 @@ class RowRecurrenceInterchangePass final : public MirPass {
   }
 };
 
+bool propagateProvenVectorNoAlias(MirStmtPtr& stmt, bool proven) {
+  if (!stmt) return false;
+  proven |= stmt->metadata["row_recurrence_interchange"] ==
+            "closed_world_distinct_arrays";
+  bool changed = false;
+  if (proven && stmt->kind == MirStmtKind::VectorMulAdd &&
+      stmt->metadata["alias_guard"] != "proven-noalias") {
+    stmt->metadata["alias_guard"] = "proven-noalias";
+    changed = true;
+  }
+  changed |= propagateProvenVectorNoAlias(stmt->thenStmt, proven);
+  changed |= propagateProvenVectorNoAlias(stmt->elseStmt, proven);
+  changed |= propagateProvenVectorNoAlias(stmt->body, proven);
+  for (MirStmtPtr& child : stmt->statements) {
+    changed |= propagateProvenVectorNoAlias(child, proven);
+  }
+  return changed;
+}
+
+class VectorNoAliasPropagationPass final : public MirPass {
+ public:
+  std::string name() const override { return "vector-noalias-propagation"; }
+
+  bool run(MirModule& module) override {
+    bool changed = false;
+    for (MirFunction& function : module.functions) {
+      changed |= propagateProvenVectorNoAlias(function.body, false);
+    }
+    return changed;
+  }
+};
+
 struct MatrixAxisSwapRelation {
   std::string swapped;
   std::string original;
@@ -8057,6 +8355,72 @@ class ParallelMarkPass final : public MirPass {
   }
 };
 
+bool markConditionalModularAdds(MirStmtPtr& stmt) {
+  if (!stmt) return false;
+  bool changed = false;
+  if (stmt->kind == MirStmtKind::While &&
+      stmt->metadata["parallel_candidate"] == "true" &&
+      stmt->metadata["parallel_reduction_op"] == "mod+" &&
+      (stmt->metadata["parallel_modular_contribution_nonnegative"] == "true" ||
+       stmt->metadata["parallel_modular_runtime_version"] == "true")) {
+    changed |= stmt->metadata["parallel_modular_conditional_subtract"] != "true";
+    stmt->metadata["parallel_modular_conditional_subtract"] = "true";
+  }
+  changed |= markConditionalModularAdds(stmt->thenStmt);
+  changed |= markConditionalModularAdds(stmt->elseStmt);
+  changed |= markConditionalModularAdds(stmt->body);
+  for (MirStmtPtr& child : stmt->statements) {
+    changed |= markConditionalModularAdds(child);
+  }
+  return changed;
+}
+
+class ModularAddStrengthReducePass final : public MirPass {
+ public:
+  std::string name() const override { return "modular-add-strength-reduce"; }
+
+  bool run(MirModule& module) override {
+    bool changed = false;
+    for (MirFunction& function : module.functions) {
+      changed |= markConditionalModularAdds(function.body);
+    }
+    return changed;
+  }
+};
+
+bool enableVersionedSignedModularLoops(MirStmtPtr& stmt) {
+  if (!stmt) return false;
+  bool changed = false;
+  if (stmt->kind == MirStmtKind::While &&
+      stmt->metadata["parallel_reason"] == "signed_modular_stride_not_composable" &&
+      stmt->metadata["parallel_reduction_op"] == "mod+") {
+    stmt->metadata["parallel_candidate"] = "true";
+    stmt->metadata["parallel_reason"] = "versioned_signed_modular_reduction";
+    stmt->metadata["parallel_modular_runtime_version"] = "true";
+    changed = true;
+  }
+  changed |= enableVersionedSignedModularLoops(stmt->thenStmt);
+  changed |= enableVersionedSignedModularLoops(stmt->elseStmt);
+  changed |= enableVersionedSignedModularLoops(stmt->body);
+  for (MirStmtPtr& child : stmt->statements) {
+    changed |= enableVersionedSignedModularLoops(child);
+  }
+  return changed;
+}
+
+class ParallelModularVersioningPass final : public MirPass {
+ public:
+  std::string name() const override { return "parallel-modular-versioning"; }
+
+  bool run(MirModule& module) override {
+    bool changed = false;
+    for (MirFunction& function : module.functions) {
+      changed |= enableVersionedSignedModularLoops(function.body);
+    }
+    return changed;
+  }
+};
+
 MirExprPtr makeCapturedValue(SourceLocation loc, const ParameterInfo& capture) {
   if (!capture.type.isArray()) return makeScalarLoad(loc, capture.name, capture.type);
   auto address = std::make_unique<MirAddress>();
@@ -8199,7 +8563,8 @@ bool outlineParallelLoop(MirStmtPtr& loop, MirFunction& function,
   if (reductions.size() > 1) return false;
   const bool modularReduction = loop->metadata["parallel_reduction_op"] == "mod+";
   if (strided && modularReduction &&
-      loop->metadata["parallel_modular_contribution_nonnegative"] != "true") {
+      loop->metadata["parallel_modular_contribution_nonnegative"] != "true" &&
+      loop->metadata["parallel_modular_runtime_version"] != "true") {
     return false;
   }
   const bool inclusiveBound = loop->condition->op == "<=";
@@ -8314,7 +8679,9 @@ bool outlineParallelLoop(MirStmtPtr& loop, MirFunction& function,
     for (const ParameterInfo& capture : captures) usedNames.insert(capture.name);
     std::size_t nextTemporary = 0;
     guardModularReductionStores(workerLoop->body, reductionName, reductionModulus,
-                                usedNames, nextTemporary);
+                                usedNames, nextTemporary,
+                                loop->metadata["parallel_modular_conditional_subtract"] ==
+                                    "true");
   }
   body->statements.push_back(std::move(workerLoop));
   auto returned = std::make_unique<MirStmt>();
@@ -8847,7 +9214,8 @@ class ParallelRowInterchangePass final : public MirPass {
 std::vector<std::string> passRegistry() {
   return {"memoize-pure-recursion", "repeat-reduction",    "repeat-modular-add",
           "bitwise-loop-idiom",
-          "modular-multiply-idiom", "inline-tail-recursive", "recursive-base-inline",
+          "modular-multiply-idiom", "inline-modular-multiply-fastpath",
+          "inline-tail-recursive",  "recursive-base-inline",
           "pure-call-cse",          "nonzero-prop",         "exact-divisibility",
           "tail-recursion",
           "collapse-even-runs",
@@ -8858,12 +9226,16 @@ std::vector<std::string> passRegistry() {
           "loop-canon",             "loop-guard-clamp",     "pure-call-licm",
           "licm-lite",
           "repeat-div-rem-pow2",    "loop-unroll",          "memory-cell-promote",
-          "vectorize-muladd",       "vectorize-axpy",       "vectorize-divadd",
+          "vectorize-muladd",       "vectorize-axpy",       "vectorize-affine",
+          "vectorize-divadd",
           "vectorize-fill",         "row-recurrence-interchange",
+          "vector-noalias-propagation",
           "axis-swap-conditional-dot",
           "unroll-and-jam",         "ordered-recurrence-unroll",
           "partial-unroll",
-          "parallel-mark",          "parallel-outline", "parallel-worker-unroll",
+          "parallel-mark",          "parallel-modular-versioning",
+          "modular-add-strength-reduce",
+          "parallel-outline",       "parallel-worker-unroll",
           "parallel-row-interchange"};
 }
 
@@ -8877,7 +9249,8 @@ std::vector<std::string> optimizedPassSchedule() {
   std::vector<std::string> schedule = {
       "memoize-pure-recursion", "repeat-reduction",     "repeat-modular-add",
       "bitwise-loop-idiom",
-      "modular-multiply-idiom", "inline-tail-recursive", "recursive-base-inline",
+      "modular-multiply-idiom", "inline-modular-multiply-fastpath",
+      "inline-tail-recursive",  "recursive-base-inline",
       "pure-call-cse",          "nonzero-prop",         "exact-divisibility",
       "tail-recursion",
       "collapse-even-runs",
@@ -8902,11 +9275,15 @@ std::vector<std::string> optimizedPassSchedule() {
                                    "loop-canon", "memory-cell-promote", "vectorize-muladd",
                                    "vectorize-axpy", "vectorize-divadd", "vectorize-fill",
                                    "row-recurrence-interchange",
+                                   "vector-noalias-propagation",
                                    "axis-swap-conditional-dot", "unroll-and-jam",
                                    "ordered-recurrence-unroll",
                                    "partial-unroll", "const-fold",
                                    "algebraic-simplify", "cf-simplify", "dce", "loop-canon",
-                                   "parallel-mark", "parallel-outline",
+                                   "parallel-mark", "parallel-modular-versioning",
+                                   "modular-add-strength-reduce",
+                                   "parallel-outline",
+                                   "vectorize-affine",
                                    "parallel-worker-unroll",
                                    "parallel-row-interchange"});
   return schedule;
@@ -8924,6 +9301,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   }
   if (name == "modular-multiply-idiom") {
     return std::make_unique<ModularMultiplyIdiomPass>();
+  }
+  if (name == "inline-modular-multiply-fastpath") {
+    return std::make_unique<InlineModularMultiplyFastPathPass>();
   }
   if (name == "bitwise-loop-idiom") {
     return std::make_unique<BitwiseLoopIdiomPass>();
@@ -9003,11 +9383,17 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   if (name == "vectorize-axpy") {
     return std::make_unique<VectorizeAxpyPass>();
   }
+  if (name == "vectorize-affine") {
+    return std::make_unique<VectorizeAffinePass>();
+  }
   if (name == "vectorize-divadd") {
     return std::make_unique<VectorizeDivAddPass>();
   }
   if (name == "row-recurrence-interchange") {
     return std::make_unique<RowRecurrenceInterchangePass>();
+  }
+  if (name == "vector-noalias-propagation") {
+    return std::make_unique<VectorNoAliasPropagationPass>();
   }
   if (name == "axis-swap-conditional-dot") {
     return std::make_unique<AxisSwapConditionalDotPass>();
@@ -9023,6 +9409,12 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   }
   if (name == "parallel-mark") {
     return std::make_unique<ParallelMarkPass>();
+  }
+  if (name == "parallel-modular-versioning") {
+    return std::make_unique<ParallelModularVersioningPass>();
+  }
+  if (name == "modular-add-strength-reduce") {
+    return std::make_unique<ModularAddStrengthReducePass>();
   }
   if (name == "parallel-outline") {
     return std::make_unique<ParallelOutlinePass>();
@@ -9046,6 +9438,9 @@ std::set<std::string> presetPasses(int level) {
   // measured Apple hardware and the A53 latency model. Keep it opt-in for ablation.
   result.erase("collapse-even-runs");
   result.erase("parallel-worker-unroll");
+  result.erase("vectorize-affine");
+  result.erase("parallel-modular-versioning");
+  result.erase("inline-modular-multiply-fastpath");
   return result;
 }
 

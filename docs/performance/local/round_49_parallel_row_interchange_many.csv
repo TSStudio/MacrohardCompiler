@@ -1,0 +1,4 @@
+case,status,enabled_min_seconds,disabled_min_seconds,pass_benefit,output_match,enabled_run1_seconds,disabled_run1_seconds,enabled_run2_seconds,disabled_run2_seconds,enabled_run3_seconds,disabled_run3_seconds
+many_mat_cal-1,AC,0.083922,0.511434,6.094159,true,0.089332,0.514665,0.085144,0.511434,0.083922,0.512118
+many_mat_cal-2,AC,0.084160,0.502230,5.967562,true,0.085969,0.513373,0.084160,0.508525,0.095159,0.502230
+many_mat_cal-3,AC,0.085367,0.505125,5.917099,true,0.106860,0.511895,0.086451,0.505125,0.085367,0.509691

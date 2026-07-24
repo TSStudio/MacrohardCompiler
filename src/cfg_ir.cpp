@@ -1478,6 +1478,8 @@ void FunctionLowerer::lowerVectorMulAdd(const MirStmt& stmt) {
           ", i32 " + count.name + ")",
       stmt.loc);
   lastInstruction().operands = {destination.pointer, source.pointer, coefficient.pointer, count};
+  auto aliasGuard = stmt.metadata.find("alias_guard");
+  if (aliasGuard != stmt.metadata.end()) lastInstruction().symbol = aliasGuard->second;
 
   auto induction = stmt.metadata.find("induction");
   if (induction == stmt.metadata.end()) return;
@@ -1641,6 +1643,36 @@ void FunctionLowerer::lowerParallelFor(const MirStmt& stmt) {
 void FunctionLowerer::lowerVectorAxpy(const MirStmt& stmt) {
   if (!stmt.address || !stmt.sourceAddress || !stmt.condition || !stmt.expr) {
     throw std::runtime_error("incomplete vector AXPY MIR statement");
+  }
+  auto mode = stmt.metadata.find("mode");
+  if (mode != stmt.metadata.end() && mode->second == "affine-two-source") {
+    if (!stmt.coefficientAddress || !stmt.secondaryExpr) {
+      throw std::runtime_error("incomplete vector affine MIR statement");
+    }
+    AddressResult destination = lowerAddress(*stmt.address);
+    AddressResult source0 = lowerAddress(*stmt.sourceAddress);
+    AddressResult source1 = lowerAddress(*stmt.coefficientAddress);
+    CfgValue coefficient0 = castTo(lowerExpr(*stmt.condition), "i32", stmt.loc);
+    CfgValue coefficient1 = castTo(lowerExpr(*stmt.secondaryExpr), "i32", stmt.loc);
+    CfgValue count = castTo(lowerExpr(*stmt.expr), "i32", stmt.loc);
+    CfgValue result = emitValue(
+        "i32", "vector_affine_i32",
+        "call i32 @__macrohard.vector.affine.i32(ptr " + destination.pointer.name +
+            ", ptr " + source0.pointer.name + ", ptr " + source1.pointer.name +
+            ", i32 " + coefficient0.name + ", i32 " + coefficient1.name + ", i32 " +
+            count.name + ")",
+        stmt.loc);
+    lastInstruction().operands = {destination.pointer, source0.pointer, source1.pointer,
+                                  coefficient0, coefficient1, count};
+    auto induction = stmt.metadata.find("induction");
+    if (induction != stmt.metadata.end()) {
+      const Binding* binding = lookup(induction->second);
+      if (!binding || binding->storage != BindingStorage::ScalarSsa) {
+        throw std::runtime_error("vector affine induction is not an SSA scalar");
+      }
+      writeVariable(binding->variable, *current_, std::move(result));
+    }
+    return;
   }
   const bool floating = stmt.metadata.at("element_type") == "f32";
   const std::string scalarType = floating ? "float" : "i32";
@@ -1880,6 +1912,12 @@ std::string formatCfgInstruction(const CfgInstruction& instruction) {
         << instruction.operands.at(0).name << ", ptr " << instruction.operands.at(1).name
         << ", " << scalarType << ' ' << instruction.operands.at(2).name << ", i32 "
         << instruction.operands.at(3).name << ')';
+  } else if (instruction.opcode == "vector_affine_i32") {
+    out << "call i32 @__macrohard.vector.affine.i32(ptr "
+        << instruction.operands.at(0).name << ", ptr " << instruction.operands.at(1).name
+        << ", ptr " << instruction.operands.at(2).name << ", i32 "
+        << instruction.operands.at(3).name << ", i32 " << instruction.operands.at(4).name
+        << ", i32 " << instruction.operands.at(5).name << ')';
   } else if (instruction.opcode == "vector_divadd_f32") {
     out << "call i32 @__macrohard.vector.divadd.f32(ptr "
         << instruction.operands.at(0).name << ", float " << instruction.operands.at(1).name
@@ -2099,6 +2137,7 @@ void writeLlvmIr(std::ostream& out, const CfgModule& module) {
   bool usesVectorAxpyI32Sub = false;
   bool usesVectorAxpyF32Add = false;
   bool usesVectorAxpyF32Sub = false;
+  bool usesVectorAffineI32 = false;
   bool usesVectorDivAddF32 = false;
   bool usesRepeatDivRem = false;
   bool usesCttz = false;
@@ -2119,6 +2158,7 @@ void writeLlvmIr(std::ostream& out, const CfgModule& module) {
             instruction.opcode == "vector_axpy_f32" && instruction.symbol != "-";
         usesVectorAxpyF32Sub |=
             instruction.opcode == "vector_axpy_f32" && instruction.symbol == "-";
+        usesVectorAffineI32 |= instruction.opcode == "vector_affine_i32";
         usesVectorDivAddF32 |= instruction.opcode == "vector_divadd_f32";
         usesRepeatDivRem |= instruction.opcode == "repeat_div_rem_pow2";
         usesCttz |= instruction.opcode == "cttz32";
@@ -2285,6 +2325,25 @@ void writeLlvmIr(std::ostream& out, const CfgModule& module) {
   if (usesVectorAxpyI32Sub) writeAxpy("i32", "i32", "sub");
   if (usesVectorAxpyF32Add) writeAxpy("float", "f32", "add");
   if (usesVectorAxpyF32Sub) writeAxpy("float", "f32", "sub");
+  if (usesVectorAffineI32) {
+    out << "define internal i32 @__macrohard.vector.affine.i32("
+           "ptr %dst, ptr %src0, ptr %src1, i32 %coefficient0, i32 %coefficient1, "
+           "i32 %count) {\nentry:\n  br label %loop\nloop:\n"
+           "  %i = phi i32 [ 0, %entry ], [ %next, %body ]\n"
+           "  %cond = icmp slt i32 %i, %count\n"
+           "  br i1 %cond, label %body, label %exit\nbody:\n"
+           "  %dp = getelementptr inbounds i32, ptr %dst, i32 %i\n"
+           "  %s0p = getelementptr inbounds i32, ptr %src0, i32 %i\n"
+           "  %s1p = getelementptr inbounds i32, ptr %src1, i32 %i\n"
+           "  %s0 = load i32, ptr %s0p\n"
+           "  %s1 = load i32, ptr %s1p\n"
+           "  %p0 = mul i32 %s0, %coefficient0\n"
+           "  %p1 = mul i32 %s1, %coefficient1\n"
+           "  %value = add i32 %p0, %p1\n"
+           "  store i32 %value, ptr %dp\n"
+           "  %next = add i32 %i, 1\n  br label %loop\n"
+           "exit:\n  ret i32 %i\n}\n\n";
+  }
   if (usesVectorDivAddF32) {
     out << "define internal i32 @__macrohard.vector.divadd.f32(ptr %dst, float %divisor, "
            "float %addend, i32 %count) {\nentry:\n  br label %loop\nloop:\n"

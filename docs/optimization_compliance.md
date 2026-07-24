@@ -83,6 +83,7 @@ def-use 关系识别两个输入的 `% 2` 取位、`/ 2` 移位、位权翻倍�
 | `repeat-modular-add` | 常量正增量/模数的完整 stepping 循环；i64 摘要受首步无溢出 guard 保护，否则执行原循环。 |
 | `bitwise-loop-idiom` | 第 2.1 节的数据流证明和非负 guard。 |
 | `modular-multiply-idiom` | 第 2.2 节的递推证明和溢出 guard。 |
+| `inline-modular-multiply-fastpath` | 只消费 `modular-multiply-idiom` 已证明的参数角色和 const scalar 模数；调用实参无副作用，快速路径由完整范围 guard 保护，失败时调用原函数。当前因稳定收益不足默认关闭。 |
 | `inline-tail-recursive` / `tail-recursion` | 自递归尾位置、参数替换和通用代码增长预算。 |
 | `recursive-base-inline` | 可证明的无递归基例表达式；不匹配函数名字面量。 |
 | `inline-simple` | 纯表达式/条件返回、调用图无环和表达式成本预算。 |
@@ -99,13 +100,17 @@ def-use 关系识别两个输入的 `% 2` 取位、`/ 2` 移位、位权翻倍�
 | `pure-call-cse` | 闭世界递归纯度 fixed point、完全结构等价的标量表达式、仅标量输入，以及不跨 scalar store、控制流或不纯 call 的局部可用性。 |
 | `ordered-recurrence-unroll` | 仅处理 MemorySSA 已证明可提升的固定数组单元；条件读取旧单元值、分支执行不读取旧值的 replacement store、两个以上归纳相关数组 load，且无 call、内层循环、数组 store 或整数除法。两次迭代严格按源顺序执行并保留原循环作为尾部。 |
 | `row-recurrence-interchange` | 闭世界调用点证明三个数组形参两两指向不同 concrete array；匹配 `k -> i -> vector j` 的完整单步 canonical nest、按 `i` 分区的 destination/coefficient 和按 `k` 读取的 source。变换只交换独立 row 与 recurrence 维，保留每个输出元素的 k 次序和 skip guard。 |
+| `vector-noalias-propagation` | 只消费 `row-recurrence-interchange` 的闭世界两两不别名证明，删除后端重复 overlap guard；不自行猜测指针关系。 |
 | `repeat-div-rem-pow2` | 精确循环摘要、2 的幂除数和保留符号语义的专用 lowering。 |
 | `loop-unroll` / `partial-unroll` | trip count、循环体成本、全函数增长预算和控制流限制。 |
 | `memory-cell-promote` | 完整地址等价、range/alias 事实、无 call/冲突访存和 flush 边界。 |
 | `wrap-affine` | 仅对无副作用 i32 表达式按模 2^32 收集系数，并且只在运算成本严格下降时重建。 |
 | `vectorize-muladd` / `vectorize-fill` / `vectorize-axpy` / `vectorize-divadd` | 连续地址、归纳步长、完整循环体和运行时 alias/overlap guard；浮点保持原来的逐元素运算顺序，不生成融合乘加。 |
+| `vectorize-affine` | 匹配两个连续 i32 source 的线性组合，要求系数循环不变且无副作用，并保留完整 overlap guard；当前因本地收益不足默认关闭。 |
 | `unroll-and-jam` | 相邻外层迭代、共享内层范围、双 accumulator，以及由 `inner < upper <= outer` 证明的逐维不别名关系。 |
 | `parallel-mark` | 规范循环、affine/连续行 slice、闭世界调用点参数 alias、private scalar、整数环绕 reduction，以及带范围版本化的非负模加 reduction 证明；只读 const scalar 的闭世界纯调用可在线程间执行，动态正步长模加必须有静态非负贡献证明。 |
+| `parallel-modular-versioning` | 对仅缺少 signed contribution 范围证明的模加归约生成运行时版本；任一 worker 发现范围不满足时恢复快照并顺序重跑。当前因版本化开销默认关闭。 |
+| `modular-add-strength-reduce` | 仅在现有非负模加版本 guard 下把 `(acc + contribution) % modulus` 改写成 add、compare 和 conditional subtract；要求两项均在 `[0, modulus)` 且 `modulus <= INT_MAX/2`。 |
 | `parallel-outline` | 仅 outline 已证明的循环；四路静态分块，主线程执行第 0 块，短循环和线程创建失败时顺序执行。动态步长使用 64 位 trip count、正步长和 i32 端点 guard；模加贡献越界时恢复并行前快照并重跑原循环。 |
 | `parallel-row-interchange` | 仅匹配已 outline 的列独立 worker和完整点积归约；整数路径要求连续列地址、连续 coefficient、静态行 stride，且 coefficient 不读取目标对象。Apple 使用 8 列寄存器块，A53 使用线程私有临时行与连续 AXPY；浮点路径保留逐元素 reduction 次序。 |
 
