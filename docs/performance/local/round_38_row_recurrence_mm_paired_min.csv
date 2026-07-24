@@ -1,0 +1,4 @@
+case,status,enabled_min_seconds,disabled_min_seconds,pass_benefit,output_match,enabled_run1_seconds,disabled_run1_seconds,enabled_run2_seconds,disabled_run2_seconds,enabled_run3_seconds,disabled_run3_seconds
+01_mm1,AC,0.032920,0.127098,3.860814,true,0.033407,0.130450,0.032920,0.127822,0.032937,0.127098
+01_mm2,AC,0.033863,0.126185,3.726338,true,0.036173,0.128795,0.037329,0.127203,0.033863,0.126185
+01_mm3,AC,0.032969,0.123327,3.740696,true,0.036759,0.124368,0.033023,0.123327,0.032969,0.125386

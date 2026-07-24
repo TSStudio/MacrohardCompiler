@@ -565,6 +565,15 @@ if (loop_condition) {
 均不进入该 pass。主循环使用 `iv + 1 < upper` 证明两次迭代都存在，两个克隆体仍按源码
 次序执行，随后由原循环处理 0/1 个尾迭代，因此不重关联递推。
 
+### 3.24.4 `row-recurrence-interchange`
+
+识别 `k -> i -> vector j` 的行独立整数 recurrence：目标行和 coefficient 按 `i`
+分区，addend 行按 `k` 读取，每个输出元素只沿 `k` 形成顺序 recurrence。闭世界调用图
+必须证明 destination、coefficient、addend 三个数组形参在所有调用点都绑定到两两不同的
+全局或局部 concrete array。变换为 `parallel i -> k -> vector j`，将原来每个 k 的潜在
+同步改为每次函数调用一次静态四路分块，同时严格保留每个 `(i,j)` 的 k 更新顺序和原 skip
+条件。无法证明 alias、地址维度、完整 latch 或 guard 形态时拒绝。
+
 ### 3.25 `partial-unroll`
 
 **目的：** 对 A53 上整数除法占主导的循环做 guarded factor-4 展开。
@@ -1107,7 +1116,7 @@ Apple 目标用于本机链接和功能验证；最终比赛目标仍是 Cortex-
 
 #### 10.1.1 Structured MacroIR
 
-当前 O1 按 10.4 的七阶段序列执行，共 74 次 MIR pass invocation。以下 pass 会按阶段
+当前 O1 按 10.4 的七阶段序列执行，共 75 次 MIR pass invocation。以下 pass 会按阶段
 重复，其余 pass 只运行一次：
 
 ```text
@@ -1194,6 +1203,8 @@ instruction selection
 - `unroll-and-jam` 位于普通 partial unroll 前，只合并经二维 affine/range 证明互不依赖的相邻归约。
 - `ordered-recurrence-unroll` 位于 MemorySSA promotion 和向量识别之后、普通 partial
   unroll 之前，只展开经固定内存单元提升证明的条件 replacement recurrence。
+- `row-recurrence-interchange` 在 vector idiom 形成后交换经闭世界 no-alias 证明的
+  row/reduction 维，使后续 `parallel-mark` 能一次性分区完整输出行。
 - `parallel-mark` 位于最后，只分析最终剩余循环，不让 metadata 因后续改写失效。
 - 每次 `const-prop` 后继续运行 fold/algebraic/control-flow cleanup，及时消费新常量；大型
   循环改写后再次清理和 canonicalize。

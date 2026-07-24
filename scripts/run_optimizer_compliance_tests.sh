@@ -70,6 +70,9 @@ check_proof "$root_dir/cases/optimizer_compliance/pure_call_cse.sy" \
 check_proof "$root_dir/cases/optimizer_compliance/ordered_recurrence_unroll.sy" \
   "$mir_dir/ordered_recurrence_unroll.mir.xml" \
   'partial_unroll="2-ordered-recurrence-main-tail"'
+check_proof "$root_dir/cases/optimizer_compliance/row_recurrence_interchange.sy" \
+  "$mir_dir/row_recurrence_interchange.mir.xml" \
+  'row_recurrence_interchange="closed_world_distinct_arrays"'
 check_llvm_absent "$root_dir/cases/optimizer_compliance/constant_argument_region_inline.sy" \
   "$mir_dir/constant_argument_region_inline.ll" \
   'call i32 @advance_window'
