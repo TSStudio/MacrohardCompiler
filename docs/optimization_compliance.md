@@ -84,7 +84,8 @@ def-use 关系识别两个输入的 `% 2` 取位、`/ 2` 移位、位权翻倍�
 | `bitwise-loop-idiom` | 第 2.1 节的数据流证明和非负 guard。 |
 | `modular-multiply-idiom` | 第 2.2 节的递推证明和溢出 guard。 |
 | `inline-modular-multiply-fastpath` | 只消费 `modular-multiply-idiom` 已证明的参数角色和 const scalar 模数；调用实参无副作用，快速路径由完整范围 guard 保护，失败时调用原函数。当前因稳定收益不足默认关闭。 |
-| `inline-tail-recursive` / `tail-recursion` | 自递归尾位置、参数替换和通用代码增长预算。 |
+| `inline-tail-recursive` / `tail-recursion` | 自递归尾位置、参数替换和通用代码增长预算；内联复制保留 backedge 语义 metadata。 |
+| `collapse-even-runs` | 仅匹配已证明的偶数分支 `value /= 2; count += 1` tail backedge；非零值用 `cttz` 一次折叠连续偶数段，零值保留原始路径。 |
 | `recursive-base-inline` | 可证明的无递归基例表达式；不匹配函数名字面量。 |
 | `inline-simple` | 纯表达式/条件返回、调用图无环和表达式成本预算。 |
 | `const-fold` / `const-prop` / `nonzero-prop` | IR 常量与结构化控制流事实；call/store 处保守失效。 |

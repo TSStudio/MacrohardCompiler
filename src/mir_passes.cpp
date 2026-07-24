@@ -3020,6 +3020,7 @@ void rewriteTailInlineReturns(MirStmtPtr& stmt, const MirFunction& function,
       nextIteration->kind = MirStmtKind::Continue;
       nextIteration->loc = loc;
       block->statements.push_back(std::move(nextIteration));
+      block->metadata["tail_recursion"] = "backedge";
     } else {
       block->statements.push_back(
           makeScalarStore(loc, result, function.returnType, std::move(stmt->expr)));
@@ -8462,7 +8463,10 @@ bool tryVectorizeAxisSwapConditionalDot(
       vector->metadata["vector_width"] = "8";
       vector->metadata["axis_swap_relation"] =
           "proven_complete_no_intervening_write";
-      outer.body->statements[1] = std::move(vector);
+      MirStmtPtr preservedRowUpdate = std::move(outer.body->statements[2]);
+      outer.body->statements.clear();
+      outer.body->statements.push_back(std::move(vector));
+      outer.body->statements.push_back(std::move(preservedRowUpdate));
       outer.metadata["axis_swap_conditional_dot"] = "row-kernel";
       return true;
     }
@@ -8761,6 +8765,35 @@ MirStmtPtr makeUninitializedLocal(SourceLocation loc, const std::string& name,
 
 std::int64_t parallelTripThreshold(const MirStmt& loop) {
   if (loop.body && stmtContainsLoop(*loop.body)) return 2;
+  std::function<std::size_t(const MirStmt&)> bulkWork =
+      [&](const MirStmt& stmt) -> std::size_t {
+    std::size_t work = 0;
+    if (stmt.kind == MirStmtKind::VectorMulAdd ||
+        stmt.kind == MirStmtKind::VectorFill ||
+        stmt.kind == MirStmtKind::VectorAxpy ||
+        stmt.kind == MirStmtKind::VectorDivAdd) {
+      std::int64_t count =
+          stmt.expr && isScalarConst(*stmt.expr) ? intValue(*stmt.expr) : 64;
+      count = std::max<std::int64_t>(count, 1);
+      std::int64_t lanes = 1;
+      auto mode = stmt.metadata.find("mode");
+      if (mode != stmt.metadata.end() &&
+          mode->second == "conditional-dot-row-i32" &&
+          !stmt.operands.empty() && isScalarConst(*stmt.operands.front())) {
+        lanes = std::max<std::int64_t>(intValue(*stmt.operands.front()), 1);
+      }
+      count = std::min<std::int64_t>(count, 1000);
+      lanes = std::min<std::int64_t>(lanes, 1000);
+      work = static_cast<std::size_t>(
+          std::min<std::int64_t>(count * lanes, 1000));
+    }
+    if (stmt.thenStmt) work += bulkWork(*stmt.thenStmt);
+    if (stmt.elseStmt) work += bulkWork(*stmt.elseStmt);
+    if (stmt.body) work += bulkWork(*stmt.body);
+    for (const MirStmtPtr& child : stmt.statements) work += bulkWork(*child);
+    return std::min<std::size_t>(work, 1000);
+  };
+  if (loop.body && bulkWork(*loop.body) >= 200) return 2;
   std::size_t cost = loop.body ? statementCost(*loop.body) : 0;
   if (cost >= 1000) return 2;
   if (cost >= 200) return 8;
@@ -9697,9 +9730,6 @@ std::set<std::string> presetPasses(int level) {
   }
   std::set<std::string> result;
   for (const std::string& pass : optimizedPassSchedule()) result.insert(pass);
-  // Generic and correct, but short even runs lose to the scalar backedge on both
-  // measured Apple hardware and the A53 latency model. Keep it opt-in for ablation.
-  result.erase("collapse-even-runs");
   result.erase("parallel-worker-unroll");
   result.erase("vectorize-affine");
   result.erase("parallel-modular-versioning");
