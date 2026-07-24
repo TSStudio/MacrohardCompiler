@@ -1,0 +1,10 @@
+int main() {
+  int value = getint();
+  int result = value;
+  if (value % 8 == 0) {
+    result = value / 8;
+  }
+  putint(result);
+  putch(10);
+  return 0;
+}

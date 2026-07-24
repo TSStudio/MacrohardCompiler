@@ -1944,8 +1944,20 @@ class FunctionEmitter {
         }
         std::string dividend = readOperand(instruction.operands.at(0), 0);
         std::string destination = definitionRegister(instruction.definition);
-        emitSignedConstantQuotient(
-            dividend, static_cast<std::int32_t>(instruction.operands.at(1).integer));
+        std::int32_t divisor =
+            static_cast<std::int32_t>(instruction.operands.at(1).integer);
+        std::uint32_t absolute =
+            divisor < 0 ? static_cast<std::uint32_t>(-static_cast<std::int64_t>(divisor))
+                        : static_cast<std::uint32_t>(divisor);
+        if (instruction.predicate == "exact-power-of-two" &&
+            absolute != 0 && (absolute & (absolute - 1U)) == 0) {
+          out_ << "  asr w14, " << dividend << ", #" << exactLog2(absolute) << '\n';
+          if (divisor < 0) out_ << "  neg w14, w14\n";
+          moveRegister(destination, "w14", MachineValueClass::Gpr32);
+          commitDefinition(instruction.definition, destination);
+          return;
+        }
+        emitSignedConstantQuotient(dividend, divisor);
         moveRegister(destination, "w14", MachineValueClass::Gpr32);
         commitDefinition(instruction.definition, destination);
         return;

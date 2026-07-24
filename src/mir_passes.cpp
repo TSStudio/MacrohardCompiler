@@ -1582,6 +1582,140 @@ bool matchCommutativeLoadConstBinary(const MirExpr* expr, const std::string& op,
          (rhs && *rhs == name && isIntegerConstant(expr->operands[0].get(), constant));
 }
 
+bool positivePowerOfTwo(std::int64_t value) {
+  const std::uint64_t bits = static_cast<std::uint64_t>(value);
+  return value > 0 && (bits & (bits - 1U)) == 0;
+}
+
+bool matchExactDivisibilityCondition(const MirExpr* condition,
+                                     std::string& dividend,
+                                     std::int64_t& divisor) {
+  if (!condition || condition->kind != MirExprKind::Binary ||
+      condition->op != "==" || condition->operands.size() != 2) {
+    return false;
+  }
+  const MirExpr* remainder = nullptr;
+  if (isIntegerConstant(condition->operands[0].get(), 0)) {
+    remainder = condition->operands[1].get();
+  } else if (isIntegerConstant(condition->operands[1].get(), 0)) {
+    remainder = condition->operands[0].get();
+  }
+  if (!remainder || remainder->kind != MirExprKind::Binary ||
+      remainder->op != "%" || remainder->operands.size() != 2 ||
+      !isScalarConst(*remainder->operands[1])) {
+    return false;
+  }
+  const std::string* name = scalarLoadName(remainder->operands[0].get());
+  const std::int64_t candidate = intValue(*remainder->operands[1]);
+  if (!name || !positivePowerOfTwo(candidate)) return false;
+  dividend = *name;
+  divisor = candidate;
+  return true;
+}
+
+bool markExactDivisionExpr(MirExprPtr& expr, const std::string& dividend,
+                           std::int64_t divisor) {
+  if (!expr) return false;
+  bool changed = false;
+  const std::string* loaded =
+      expr->kind == MirExprKind::Binary && expr->operands.size() == 2
+          ? scalarLoadName(expr->operands[0].get())
+          : nullptr;
+  if (expr->kind == MirExprKind::Binary && expr->op == "/" && loaded &&
+      *loaded == dividend &&
+      isIntegerConstant(expr->operands[1].get(), divisor)) {
+    expr->metadata["exact_power_of_two_division"] = "true";
+    changed = true;
+  }
+  if (expr->address) {
+    for (MirExprPtr& index : expr->address->indices) {
+      changed |= markExactDivisionExpr(index, dividend, divisor);
+    }
+  }
+  for (MirExprPtr& operand : expr->operands) {
+    changed |= markExactDivisionExpr(operand, dividend, divisor);
+  }
+  return changed;
+}
+
+bool markExactDivisionsUnderFact(MirStmt& stmt, const std::string& dividend,
+                                 std::int64_t divisor, bool& available) {
+  if (!available) return false;
+  bool changed = false;
+  if (stmt.local.init && stmt.local.init->expr) {
+    changed |= markExactDivisionExpr(stmt.local.init->expr, dividend, divisor);
+  }
+  changed |= markExactDivisionExpr(stmt.expr, dividend, divisor);
+  changed |= markExactDivisionExpr(stmt.secondaryExpr, dividend, divisor);
+  changed |= markExactDivisionExpr(stmt.condition, dividend, divisor);
+  for (MirExprPtr& operand : stmt.operands) {
+    changed |= markExactDivisionExpr(operand, dividend, divisor);
+  }
+
+  if (stmt.kind == MirStmtKind::Block) {
+    for (MirStmtPtr& child : stmt.statements) {
+      changed |= markExactDivisionsUnderFact(*child, dividend, divisor, available);
+      if (!available) break;
+    }
+  } else {
+    if (stmt.thenStmt) {
+      bool branchAvailable = available;
+      changed |= markExactDivisionsUnderFact(*stmt.thenStmt, dividend, divisor,
+                                             branchAvailable);
+    }
+    if (stmt.elseStmt) {
+      bool branchAvailable = available;
+      changed |= markExactDivisionsUnderFact(*stmt.elseStmt, dividend, divisor,
+                                             branchAvailable);
+    }
+    if (stmt.body) {
+      bool bodyAvailable = available;
+      changed |= markExactDivisionsUnderFact(*stmt.body, dividend, divisor,
+                                             bodyAvailable);
+    }
+  }
+
+  if ((stmt.kind == MirStmtKind::Store && stmt.address &&
+       stmt.address->indices.empty() && stmt.address->name == dividend) ||
+      (stmt.kind == MirStmtKind::Local && stmt.local.name == dividend)) {
+    available = false;
+  }
+  return changed;
+}
+
+bool propagateExactDivisibility(MirStmt& stmt) {
+  bool changed = false;
+  if (stmt.kind == MirStmtKind::If && stmt.condition && stmt.thenStmt) {
+    std::string dividend;
+    std::int64_t divisor = 0;
+    if (matchExactDivisibilityCondition(stmt.condition.get(), dividend, divisor)) {
+      bool available = true;
+      changed |= markExactDivisionsUnderFact(*stmt.thenStmt, dividend, divisor,
+                                             available);
+    }
+  }
+  if (stmt.thenStmt) changed |= propagateExactDivisibility(*stmt.thenStmt);
+  if (stmt.elseStmt) changed |= propagateExactDivisibility(*stmt.elseStmt);
+  if (stmt.body) changed |= propagateExactDivisibility(*stmt.body);
+  for (MirStmtPtr& child : stmt.statements) {
+    changed |= propagateExactDivisibility(*child);
+  }
+  return changed;
+}
+
+class ExactDivisibilityPass final : public MirPass {
+ public:
+  std::string name() const override { return "exact-divisibility"; }
+
+  bool run(MirModule& module) override {
+    bool changed = false;
+    for (MirFunction& function : module.functions) {
+      if (function.body) changed |= propagateExactDivisibility(*function.body);
+    }
+    return changed;
+  }
+};
+
 bool matchScalarStore(const MirStmt* stmt, const std::string& name,
                       const std::string& op, const std::string& input,
                       std::int64_t constant) {
@@ -8383,6 +8517,62 @@ class ParallelOutlinePass final : public MirPass {
   }
 };
 
+bool unrollParallelWorker(MirFunction& function) {
+  if (function.metadata["parallel_worker"] != "true" || !function.body ||
+      function.body->kind != MirStmtKind::Block ||
+      function.body->statements.size() != 2) {
+    return false;
+  }
+  MirStmt& loop = *function.body->statements.front();
+  if (loop.kind != MirStmtKind::While || !loop.body ||
+      loop.body->kind != MirStmtKind::Block ||
+      loop.metadata["parallel_worker_loop"] != "true" ||
+      loop.metadata["canonical"] != "true" || loop.metadata["step"] != "1" ||
+      !loop.metadata["partial_unroll"].empty() || !loop.condition ||
+      loop.condition->kind != MirExprKind::Binary ||
+      loop.condition->op != "<" || loop.condition->operands.size() != 2 ||
+      stmtHasCall(*loop.body) || !stmtContainsLoop(*loop.body) ||
+      statementCost(*loop.body) > 192) {
+    return false;
+  }
+
+  MirStmtPtr first = std::move(loop.body);
+  MirStmtPtr second = cloneMirStmt(*first);
+  MirStmtPtr third = cloneMirStmt(*first);
+  MirStmtPtr fourth = cloneMirStmt(*first);
+  first->metadata["parallel_worker_unroll_iteration"] = "0";
+  second->metadata["parallel_worker_unroll_iteration"] = "1";
+  third->metadata["parallel_worker_unroll_iteration"] = "2";
+  fourth->metadata["parallel_worker_unroll_iteration"] = "3";
+
+  loop.body = std::make_unique<MirStmt>();
+  loop.body->kind = MirStmtKind::Block;
+  loop.body->loc = loop.loc;
+  loop.body->statements.push_back(std::move(first));
+  loop.body->statements.push_back(makePartialUnrollGuard(loop));
+  loop.body->statements.push_back(std::move(second));
+  loop.body->statements.push_back(makePartialUnrollGuard(loop));
+  loop.body->statements.push_back(std::move(third));
+  loop.body->statements.push_back(makePartialUnrollGuard(loop));
+  loop.body->statements.push_back(std::move(fourth));
+  loop.metadata["partial_unroll"] = "4-parallel-worker";
+  function.metadata["parallel_worker_unroll"] = "4-guarded-sequential";
+  return true;
+}
+
+class ParallelWorkerUnrollPass final : public MirPass {
+ public:
+  std::string name() const override { return "parallel-worker-unroll"; }
+
+  bool run(MirModule& module) override {
+    bool changed = false;
+    for (MirFunction& function : module.functions) {
+      changed |= unrollParallelWorker(function);
+    }
+    return changed;
+  }
+};
+
 bool addressReadsName(const MirAddress& address, const std::string& name) {
   for (const MirExprPtr& index : address.indices) {
     if (exprReadsName(index.get(), name)) return true;
@@ -8658,7 +8848,8 @@ std::vector<std::string> passRegistry() {
   return {"memoize-pure-recursion", "repeat-reduction",    "repeat-modular-add",
           "bitwise-loop-idiom",
           "modular-multiply-idiom", "inline-tail-recursive", "recursive-base-inline",
-          "pure-call-cse",          "nonzero-prop",         "tail-recursion",
+          "pure-call-cse",          "nonzero-prop",         "exact-divisibility",
+          "tail-recursion",
           "collapse-even-runs",
           "inline-simple",
           "wrap-affine",
@@ -8672,7 +8863,8 @@ std::vector<std::string> passRegistry() {
           "axis-swap-conditional-dot",
           "unroll-and-jam",         "ordered-recurrence-unroll",
           "partial-unroll",
-          "parallel-mark",          "parallel-outline", "parallel-row-interchange"};
+          "parallel-mark",          "parallel-outline", "parallel-worker-unroll",
+          "parallel-row-interchange"};
 }
 
 void appendScalarCleanup(std::vector<std::string>& schedule) {
@@ -8686,7 +8878,8 @@ std::vector<std::string> optimizedPassSchedule() {
       "memoize-pure-recursion", "repeat-reduction",     "repeat-modular-add",
       "bitwise-loop-idiom",
       "modular-multiply-idiom", "inline-tail-recursive", "recursive-base-inline",
-      "pure-call-cse",          "nonzero-prop",         "tail-recursion",
+      "pure-call-cse",          "nonzero-prop",         "exact-divisibility",
+      "tail-recursion",
       "collapse-even-runs",
       "inline-simple",
       "wrap-affine"};
@@ -8714,6 +8907,7 @@ std::vector<std::string> optimizedPassSchedule() {
                                    "partial-unroll", "const-fold",
                                    "algebraic-simplify", "cf-simplify", "dce", "loop-canon",
                                    "parallel-mark", "parallel-outline",
+                                   "parallel-worker-unroll",
                                    "parallel-row-interchange"});
   return schedule;
 }
@@ -8751,6 +8945,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   }
   if (name == "nonzero-prop") {
     return std::make_unique<NonzeroPropPass>();
+  }
+  if (name == "exact-divisibility") {
+    return std::make_unique<ExactDivisibilityPass>();
   }
   if (name == "wrap-affine") {
     return std::make_unique<WrappingAffinePass>();
@@ -8830,6 +9027,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   if (name == "parallel-outline") {
     return std::make_unique<ParallelOutlinePass>();
   }
+  if (name == "parallel-worker-unroll") {
+    return std::make_unique<ParallelWorkerUnrollPass>();
+  }
   if (name == "parallel-row-interchange") {
     return std::make_unique<ParallelRowInterchangePass>();
   }
@@ -8845,6 +9045,7 @@ std::set<std::string> presetPasses(int level) {
   // Generic and correct, but short even runs lose to the scalar backedge on both
   // measured Apple hardware and the A53 latency model. Keep it opt-in for ablation.
   result.erase("collapse-even-runs");
+  result.erase("parallel-worker-unroll");
   return result;
 }
 

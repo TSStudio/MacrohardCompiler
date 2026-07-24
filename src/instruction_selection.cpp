@@ -699,7 +699,13 @@ class FunctionSelector {
                           instruction.resultValue.type == "i64" ? MachineOpcode::Mul64
                                                                 : MachineOpcode::Mul32);
     }
-    if (instruction.opcode == "sdiv") return selectSimple(instruction, blockId, MachineOpcode::SignedDiv32);
+    if (instruction.opcode == "sdiv") {
+      selectSimple(instruction, blockId, MachineOpcode::SignedDiv32);
+      if (instruction.flag) {
+        block(blockId).instructions.back().predicate = "exact-power-of-two";
+      }
+      return;
+    }
     if (instruction.opcode == "srem") {
       return selectSimple(instruction, blockId,
                           instruction.resultValue.type == "i64" ? MachineOpcode::SignedRem64

@@ -87,6 +87,7 @@ def-use 关系识别两个输入的 `% 2` 取位、`/ 2` 移位、位权翻倍�
 | `recursive-base-inline` | 可证明的无递归基例表达式；不匹配函数名字面量。 |
 | `inline-simple` | 纯表达式/条件返回、调用图无环和表达式成本预算。 |
 | `const-fold` / `const-prop` / `nonzero-prop` | IR 常量与结构化控制流事实；call/store 处保守失效。 |
+| `exact-divisibility` | 仅在支配路径已证明 `x % 2^k == 0` 且 `x` 尚未改写时，将对应有符号除法标为精确算术右移；正负数均保持向零取整语义。 |
 | `algebraic-simplify` | 整数/浮点运算恒等式；删除操作数前检查副作用。 |
 | `cf-simplify` / `dce` | 常量控制流、可达性、use 和副作用。 |
 | `copy-store-back` | 同一标量/地址的数据流与中间无 clobber 证明。 |

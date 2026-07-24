@@ -6,6 +6,7 @@ root_dir=$(cd "$(dirname "$0")/.." && pwd)
 compiler=${COMPILER:-"$root_dir/build/compiler"}
 runtime=${RUNTIME:-"$root_dir/build/libsysy_runtime.a"}
 pass=${MIR_PASS:-}
+pass_mode=${MIR_PASS_MODE:-preset}
 case_filter=${CASE_FILTER:-}
 common_disable=${COMMON_MIR_DISABLE:-}
 repetitions=${RUN_REPETITIONS:-3}
@@ -18,6 +19,10 @@ work_root="$root_dir/build/mir-pass-paired/$label"
 
 if [[ -z "$pass" ]]; then
   echo "error: MIR_PASS is required" >&2
+  exit 2
+fi
+if [[ "$pass_mode" != preset && "$pass_mode" != opt-in ]]; then
+  echo "error: MIR_PASS_MODE must be preset or opt-in" >&2
   exit 2
 fi
 if [[ ! -x "$compiler" || ! -f "$runtime" ]]; then
@@ -58,7 +63,9 @@ compile_variant() {
   local stderr_file=$5
   local -a args=(-S "$source" -O1 --target=apple-silicon)
   local disabled=$common_disable
-  if [[ "$variant" == disabled ]]; then
+  if [[ "$pass_mode" == opt-in && "$variant" == enabled ]]; then
+    args+=("--mir-opt=$pass")
+  elif [[ "$pass_mode" == preset && "$variant" == disabled ]]; then
     if [[ -n "$disabled" ]]; then disabled+=","; fi
     disabled+="$pass"
   fi

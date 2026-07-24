@@ -64,6 +64,9 @@ check_proof "$root_dir/cases/optimizer_compliance/memo_invocation_scope.sy" \
 check_proof "$root_dir/cases/optimizer_compliance/general_modular_reduction.sy" \
   "$mir_dir/general_modular_reduction.mir.xml" \
   'parallel_version="nonnegative_modular_reduction"'
+check_proof "$root_dir/cases/optimizer_compliance/exact_divisibility.sy" \
+  "$mir_dir/exact_divisibility.mir.xml" \
+  'exact_power_of_two_division="true"'
 check_proof "$root_dir/cases/optimizer_compliance/pure_call_cse.sy" \
   "$mir_dir/pure_call_cse.mir.xml" \
   'pure_call_cse="closed_world_scalar_inputs"'

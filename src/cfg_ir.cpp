@@ -1045,6 +1045,10 @@ CfgValue FunctionLowerer::lowerBinary(const MirExpr& expr, CfgValue lhs) {
                               opcode + " " + operandType + " " + lhs.name + ", " + rhs.name,
                               expr.loc);
   lastInstruction().operands = {lhs, rhs};
+  if (opcode == "sdiv" &&
+      expr.metadata.find("exact_power_of_two_division") != expr.metadata.end()) {
+    lastInstruction().flag = true;
+  }
   return result;
 }
 
