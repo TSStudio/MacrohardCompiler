@@ -59,6 +59,23 @@ def-use 关系识别两个输入的 `% 2` 取位、`/ 2` 移位、位权翻倍�
 
 ## 3. Structured MacroIR 审计
 
+### 3.1 转置关系驱动的条件点积
+
+`axis-swap-conditional-dot` 是结构化循环优化，不识别测试名称。它只在 MIR 同时证明以下
+条件时触发：
+
+- 两个从零开始、单位步长的完整循环，将一个全局矩阵逐元素赋值为另一个不同全局矩阵
+  的转置，且静态维度相容；
+- 完整转置与候选归约之间不存在 call，也不存在对任一矩阵的写入；
+- 归约循环具有相同静态范围，四个输入地址均可直接或经已证明转置关系变成连续行；
+- guard 精确为 `(x * y) % 2 == 0`，更新为写入从零初始化的私有整数标量的乘加；
+- 乘法与加法继续采用语言的 32 位回绕语义。回绕乘积的最低位等于两个操作数最低位
+  的与，因此 NEON 奇偶 mask 与原有符号余数判断等价。
+
+转换后的 MIR 带有
+`axis_swap_relation="proven_complete_no_intervening_write"`。动态输入且与函数名无关的
+回归用例位于 `cases/optimizer_compliance/transpose_conditional_dot.sy`。
+
 | Pass | 通用触发依据与保守边界 |
 | --- | --- |
 | `memoize-pure-recursion` | 纯度、调用图、状态单调性和统一缓存预算；缓存按调用隔离。 |
@@ -73,6 +90,7 @@ def-use 关系识别两个输入的 `% 2` 取位、`/ 2` 移位、位权翻倍�
 | `algebraic-simplify` | 整数/浮点运算恒等式；删除操作数前检查副作用。 |
 | `cf-simplify` / `dce` | 常量控制流、可达性、use 和副作用。 |
 | `copy-store-back` | 同一标量/地址的数据流与中间无 clobber 证明。 |
+| `axis-swap-conditional-dot` | 第 3.1 节的完整转置、无 clobber、连续地址和整数奇偶归约证明。 |
 | `loop-canon` | 初始化、条件和 latch update 的归纳变量关系，仅写分析 metadata。 |
 | `loop-guard-clamp` | 单调边界、continue 结构和循环不变性证明。 |
 | `licm-lite` | 循环定义集、纯表达式和无未知内存读取。 |

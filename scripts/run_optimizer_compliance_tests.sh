@@ -73,6 +73,9 @@ check_proof "$root_dir/cases/optimizer_compliance/ordered_recurrence_unroll.sy" 
 check_proof "$root_dir/cases/optimizer_compliance/row_recurrence_interchange.sy" \
   "$mir_dir/row_recurrence_interchange.mir.xml" \
   'row_recurrence_interchange="closed_world_distinct_arrays"'
+check_proof "$root_dir/cases/optimizer_compliance/transpose_conditional_dot.sy" \
+  "$mir_dir/transpose_conditional_dot.mir.xml" \
+  'axis_swap_relation="proven_complete_no_intervening_write"'
 check_llvm_absent "$root_dir/cases/optimizer_compliance/constant_argument_region_inline.sy" \
   "$mir_dir/constant_argument_region_inline.ll" \
   'call i32 @advance_window'

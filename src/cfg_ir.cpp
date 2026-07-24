@@ -1414,6 +1414,35 @@ void FunctionLowerer::lowerVectorMulAdd(const MirStmt& stmt) {
     throw std::runtime_error("incomplete vector mul-add MIR statement");
   }
   auto mode = stmt.metadata.find("mode");
+  if (mode != stmt.metadata.end() && mode->second == "conditional-dot-i32") {
+    if (!stmt.condition || stmt.operands.size() != 0) {
+      throw std::runtime_error("incomplete vector conditional-dot MIR statement");
+    }
+    AddressResult maskLhs = lowerAddress(*stmt.address);
+    AddressResult maskRhs = lowerAddress(*stmt.sourceAddress);
+    AddressResult productLhs = lowerAddress(*stmt.coefficientAddress);
+    CfgValue productRhs = lowerExpr(*stmt.condition);
+    CfgValue count = castTo(lowerExpr(*stmt.expr), "i32", stmt.loc);
+    CfgValue result = emitValue(
+        "i32", "vector_conditional_dot_i32",
+        "call i32 @__macrohard.vector.conditional.dot.i32(ptr " +
+            maskLhs.pointer.name + ", ptr " + maskRhs.pointer.name + ", ptr " +
+            productLhs.pointer.name + ", ptr " + productRhs.name + ", i32 " +
+            count.name + ")",
+        stmt.loc);
+    lastInstruction().operands = {maskLhs.pointer, maskRhs.pointer,
+                                  productLhs.pointer, productRhs, count};
+    auto reduction = stmt.metadata.find("reduction");
+    if (reduction == stmt.metadata.end()) {
+      throw std::runtime_error("vector conditional-dot has no reduction");
+    }
+    const Binding* binding = lookup(reduction->second);
+    if (!binding || binding->storage != BindingStorage::ScalarSsa) {
+      throw std::runtime_error("vector conditional-dot reduction is not an SSA scalar");
+    }
+    writeVariable(binding->variable, *current_, std::move(result));
+    return;
+  }
   if (mode != stmt.metadata.end() && mode->second == "dot-row-i32") {
     if (!stmt.secondaryExpr || stmt.operands.size() != 1) {
       throw std::runtime_error("incomplete vector dot-row MIR statement");
@@ -1814,6 +1843,13 @@ std::string formatCfgInstruction(const CfgInstruction& instruction) {
         << instruction.operands.at(0).name << ", ptr " << instruction.operands.at(1).name
         << ", ptr " << instruction.operands.at(2).name << ", i32 "
         << instruction.operands.at(3).name << ')';
+  } else if (instruction.opcode == "vector_conditional_dot_i32") {
+    out << "call i32 @__macrohard.vector.conditional.dot.i32(ptr "
+        << instruction.operands.at(0).name << ", ptr "
+        << instruction.operands.at(1).name << ", ptr "
+        << instruction.operands.at(2).name << ", ptr "
+        << instruction.operands.at(3).name << ", i32 "
+        << instruction.operands.at(4).name << ')';
   } else if (instruction.opcode == "vector_dot_row_i32") {
     out << "call i32 @__macrohard.vector.dot.row.i32(ptr "
         << instruction.operands.at(0).name << ", ptr " << instruction.operands.at(1).name
@@ -2051,6 +2087,7 @@ void writeLlvmIr(std::ostream& out, const CfgModule& module) {
   if (!module.declarations.empty()) out << '\n';
 
   bool usesVectorMulAdd = false;
+  bool usesVectorConditionalDot = false;
   bool usesVectorDotRow = false;
   bool usesVectorFill = false;
   bool usesVectorIotaFill = false;
@@ -2065,6 +2102,8 @@ void writeLlvmIr(std::ostream& out, const CfgModule& module) {
     for (const auto& block : function.blocks) {
       for (const CfgInstruction& instruction : block->instructions) {
         usesVectorMulAdd |= instruction.opcode == "vector_muladd_i32";
+        usesVectorConditionalDot |=
+            instruction.opcode == "vector_conditional_dot_i32";
         usesVectorDotRow |= instruction.opcode == "vector_dot_row_i32";
         usesVectorFill |= instruction.opcode == "vector_fill2_i32";
         usesVectorIotaFill |= instruction.opcode == "vector_iota_fill_i32";
@@ -2107,6 +2146,38 @@ void writeLlvmIr(std::ostream& out, const CfgModule& module) {
            "  br label %loop\n"
            "exit:\n"
            "  ret i32 %i\n"
+           "}\n\n";
+  }
+  if (usesVectorConditionalDot) {
+    out << "define internal i32 @__macrohard.vector.conditional.dot.i32("
+           "ptr %mask.lhs, ptr %mask.rhs, ptr %product.lhs, ptr %product.rhs, "
+           "i32 %count) {\n"
+           "entry:\n"
+           "  br label %loop\n"
+           "loop:\n"
+           "  %i = phi i32 [ 0, %entry ], [ %next, %body ]\n"
+           "  %sum = phi i32 [ 0, %entry ], [ %sum.next, %body ]\n"
+           "  %cond = icmp slt i32 %i, %count\n"
+           "  br i1 %cond, label %body, label %exit\n"
+           "body:\n"
+           "  %mlp = getelementptr inbounds i32, ptr %mask.lhs, i32 %i\n"
+           "  %mrp = getelementptr inbounds i32, ptr %mask.rhs, i32 %i\n"
+           "  %plp = getelementptr inbounds i32, ptr %product.lhs, i32 %i\n"
+           "  %prp = getelementptr inbounds i32, ptr %product.rhs, i32 %i\n"
+           "  %ml = load i32, ptr %mlp\n"
+           "  %mr = load i32, ptr %mrp\n"
+           "  %pl = load i32, ptr %plp\n"
+           "  %pr = load i32, ptr %prp\n"
+           "  %mask.product = mul i32 %ml, %mr\n"
+           "  %remainder = srem i32 %mask.product, 2\n"
+           "  %include = icmp eq i32 %remainder, 0\n"
+           "  %product = mul i32 %pl, %pr\n"
+           "  %selected = select i1 %include, i32 %product, i32 0\n"
+           "  %sum.next = add i32 %sum, %selected\n"
+           "  %next = add i32 %i, 1\n"
+           "  br label %loop\n"
+           "exit:\n"
+           "  ret i32 %sum\n"
            "}\n\n";
   }
   if (usesVectorDotRow) {

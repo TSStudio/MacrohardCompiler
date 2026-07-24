@@ -1109,6 +1109,82 @@ class FunctionEmitter {
     commitDefinition(instruction.definition, destination);
   }
 
+  void emitVectorConditionalDot(const MachineInstruction& instruction) {
+    const char* working[] = {"x9", "x10", "x11", "x12", "w13"};
+    for (std::size_t i = 0; i < instruction.operands.size(); ++i) {
+      std::string source = readOperand(instruction.operands[i], static_cast<int>(i));
+      if (source != working[i]) out_ << "  mov " << working[i] << ", " << source << '\n';
+    }
+
+    std::string vector8 = localLabel("conditional_dot_vector8");
+    std::string vector4 = localLabel("conditional_dot_vector4");
+    std::string reduce = localLabel("conditional_dot_reduce");
+    std::string scalar = localLabel("conditional_dot_scalar");
+    std::string done = localLabel("conditional_dot_done");
+
+    out_ << "  movi v16.4s, #0\n";
+    out_ << "  movi v17.4s, #1\n";
+    out_ << "  cmp w13, #8\n";
+    out_ << "  b.lt " << vector4 << '\n';
+    out_ << vector8 << ":\n";
+    out_ << "  ldp q18, q19, [x9], #32\n";
+    out_ << "  ldp q20, q21, [x10], #32\n";
+    out_ << "  and v18.16b, v18.16b, v20.16b\n";
+    out_ << "  and v19.16b, v19.16b, v21.16b\n";
+    out_ << "  and v18.16b, v18.16b, v17.16b\n";
+    out_ << "  and v19.16b, v19.16b, v17.16b\n";
+    out_ << "  cmeq v18.4s, v18.4s, #0\n";
+    out_ << "  cmeq v19.4s, v19.4s, #0\n";
+    out_ << "  ldp q20, q21, [x11], #32\n";
+    out_ << "  ldp q22, q23, [x12], #32\n";
+    out_ << "  mul v20.4s, v20.4s, v22.4s\n";
+    out_ << "  mul v21.4s, v21.4s, v23.4s\n";
+    out_ << "  and v20.16b, v20.16b, v18.16b\n";
+    out_ << "  and v21.16b, v21.16b, v19.16b\n";
+    out_ << "  add v16.4s, v16.4s, v20.4s\n";
+    out_ << "  add v16.4s, v16.4s, v21.4s\n";
+    out_ << "  sub w13, w13, #8\n";
+    out_ << "  cmp w13, #8\n";
+    out_ << "  b.ge " << vector8 << '\n';
+    out_ << vector4 << ":\n";
+    out_ << "  cmp w13, #4\n";
+    out_ << "  b.lt " << reduce << '\n';
+    out_ << "  ldr q18, [x9], #16\n";
+    out_ << "  ldr q20, [x10], #16\n";
+    out_ << "  and v18.16b, v18.16b, v20.16b\n";
+    out_ << "  and v18.16b, v18.16b, v17.16b\n";
+    out_ << "  cmeq v18.4s, v18.4s, #0\n";
+    out_ << "  ldr q20, [x11], #16\n";
+    out_ << "  ldr q22, [x12], #16\n";
+    out_ << "  mul v20.4s, v20.4s, v22.4s\n";
+    out_ << "  and v20.16b, v20.16b, v18.16b\n";
+    out_ << "  add v16.4s, v16.4s, v20.4s\n";
+    out_ << "  sub w13, w13, #4\n";
+    out_ << reduce << ":\n";
+    out_ << "  addv s16, v16.4s\n";
+    out_ << "  mov w17, v16.s[0]\n";
+    out_ << "  cbz w13, " << done << '\n';
+    out_ << scalar << ":\n";
+    out_ << "  ldr w14, [x9], #4\n";
+    out_ << "  ldr w15, [x10], #4\n";
+    out_ << "  and w14, w14, w15\n";
+    out_ << "  tbnz w14, #0, 1f\n";
+    out_ << "  ldr w14, [x11], #4\n";
+    out_ << "  ldr w15, [x12], #4\n";
+    out_ << "  madd w17, w14, w15, w17\n";
+    out_ << "  b 2f\n";
+    out_ << "1:\n";
+    out_ << "  add x11, x11, #4\n";
+    out_ << "  add x12, x12, #4\n";
+    out_ << "2:\n";
+    out_ << "  subs w13, w13, #1\n";
+    out_ << "  b.ne " << scalar << '\n';
+    out_ << done << ":\n";
+    std::string destination = definitionRegister(instruction.definition);
+    moveRegister(destination, "w17", MachineValueClass::Gpr32);
+    commitDefinition(instruction.definition, destination);
+  }
+
   void emitVectorFill(const MachineInstruction& instruction) {
     const char* working[] = {"x9", "x10", "w11", "w12", "w14"};
     const int scratchIndices[] = {0, 1, 2, 3, 5};
@@ -1762,6 +1838,9 @@ class FunctionEmitter {
       }
       case MachineOpcode::VectorMulAddI32:
         emitVectorMulAdd(instruction);
+        return;
+      case MachineOpcode::VectorConditionalDotI32:
+        emitVectorConditionalDot(instruction);
         return;
       case MachineOpcode::VectorDotRowI32:
         emitVectorDotRow(instruction);
