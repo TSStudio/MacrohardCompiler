@@ -45,11 +45,11 @@ bool isLoad(const MachineInstruction& instruction);
 bool isStore(const MachineInstruction& instruction);
 bool isMemoryBarrier(const MachineInstruction& instruction);
 bool sameOperand(const MachineOperand& lhs, const MachineOperand& rhs);
-bool areAdjacentMemoryOperations(const MachineInstruction& lhs,
-                                 const MachineInstruction& rhs);
+bool mayFormLoadStorePair(const MachineInstruction& lhs,
+                          const MachineInstruction& rhs);
 A53IssueClass issueClass(const MachineInstruction& instruction);
 int instructionLatency(const MachineInstruction& instruction);
-int requiredSeparation(const MachineInstruction& instruction);
+int estimatedRequiredInstructionGap(const MachineInstruction& instruction);
 bool complementaryIssueClasses(A53IssueClass lhs, A53IssueClass rhs);
 
 void sinkPureComputations(MachineFunction& function);

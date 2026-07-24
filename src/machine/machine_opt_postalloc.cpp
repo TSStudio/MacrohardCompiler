@@ -10,12 +10,12 @@ bool sameAllocatedRegister(const MachineFunction& function, int lhs, int rhs) {
   if (lhs < 0 || rhs < 0) return false;
   if (lhs == rhs) return true;
   const MachineRegisterLocation& lhsLocation =
-      function.allocation[static_cast<std::size_t>(lhs)];
+      function.allocation.at(static_cast<std::size_t>(lhs));
   const MachineRegisterLocation& rhsLocation =
-      function.allocation[static_cast<std::size_t>(rhs)];
+      function.allocation.at(static_cast<std::size_t>(rhs));
   return !lhsLocation.spilled && !rhsLocation.spilled &&
-         isGpr(function.virtualRegisters[static_cast<std::size_t>(lhs)]) ==
-             isGpr(function.virtualRegisters[static_cast<std::size_t>(rhs)]) &&
+         isGpr(function.virtualRegisters.at(static_cast<std::size_t>(lhs))) ==
+             isGpr(function.virtualRegisters.at(static_cast<std::size_t>(rhs))) &&
          lhsLocation.physicalRegister == rhsLocation.physicalRegister;
 }
 

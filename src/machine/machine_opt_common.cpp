@@ -109,6 +109,7 @@ bool isMemoryBarrier(const MachineInstruction& instruction) {
          instruction.opcode == MachineOpcode::VectorMulAddI32 ||
          instruction.opcode == MachineOpcode::VectorConditionalDotI32 ||
          instruction.opcode == MachineOpcode::VectorConditionalDotRowI32 ||
+         instruction.opcode == MachineOpcode::VectorDotRowI32 ||
          instruction.opcode == MachineOpcode::VectorFill2I32 ||
          instruction.opcode == MachineOpcode::VectorIotaFillI32 ||
          instruction.opcode == MachineOpcode::VectorAxpyI32 ||
@@ -128,8 +129,8 @@ bool sameOperand(const MachineOperand& lhs, const MachineOperand& rhs) {
   return false;
 }
 
-bool areAdjacentMemoryOperations(const MachineInstruction& lhs,
-                                 const MachineInstruction& rhs) {
+bool mayFormLoadStorePair(const MachineInstruction& lhs,
+                          const MachineInstruction& rhs) {
   if (lhs.opcode != rhs.opcode || (!isLoad(lhs) && !isStore(lhs)) ||
       lhs.predicate == "indexed-sxtw" || rhs.predicate == "indexed-sxtw" ||
       !sameOperand(lhs.address.base, rhs.address.base)) {
@@ -212,7 +213,7 @@ int instructionLatency(const MachineInstruction& instruction) {
   }
 }
 
-int requiredSeparation(const MachineInstruction& instruction) {
+int estimatedRequiredInstructionGap(const MachineInstruction& instruction) {
   return std::min(6, instructionLatency(instruction) - 1);
 }
 

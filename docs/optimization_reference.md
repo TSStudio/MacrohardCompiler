@@ -1573,32 +1573,79 @@ post-RA 版本不改变寄存器分配、spill 或 frame。调度前后各运行
 
 Cortex-A53 是双发射、顺序执行核心。调度器仅在 O1、仅对循环块、仅在单基本块内工作，窗口最多 16 条指令。
 
-它建立以下依赖：
+[`scheduleA53Region`](../src/machine/machine_opt_scheduler.cpp) 只从原序列中较早的
+指令向较晚的指令建边，因此依赖图天然是 DAG，可以按原序列的逆序计算 critical
+path。窗口固定为 16 后，两两构边的 `O(n^2)` 成本有严格小上界。它建立以下依赖：
 
 - RAW：读依赖；
 - WAR：反依赖；
 - WAW：输出依赖；
-- 保守内存顺序依赖；
-- 已分配物理寄存器依赖。
+- 已分配物理寄存器依赖，同色但不同 virtual register 也视为冲突；
+- 保守内存顺序依赖：两个访存中只要至少一个是 store，就保持源码顺序。
 
-barrier 包括 call、参数 setup、自定义向量操作、计时边界和任何涉及 spilled virtual register 的指令。调度不跨块，不改变 instruction、move、spill 或 frame 数量。
+`definition == -1` 在 scheduler 本层先返回“不冲突”，use 也检查非负，再调用
+[`sameAllocatedRegister`](../src/machine/machine_opt_postalloc.cpp)；后者再次防御负值并用
+`vector::at` 检查正索引。这样无结果的 store/call 不可能变成 `allocation[-1]`。
+
+barrier 包括 call、参数 setup、所有会在 emitter 内展开成循环/分支/动态栈调整的复合
+向量操作，以及任何涉及 spilled virtual register 的指令。特别是
+`VectorDotRowI32` 会在 A53 emitter 内修改 `sp` 并运行多层循环，必须作为完整 barrier。
+调度不跨 block，不改变 virtual register、寄存器分配、spill slot 或 frame。
+
+当前 MachineIR 的 control-flow terminator 不存放在 instruction 列表中，branch/return
+天然位于调度区域之外。`IntCompare32`、`FloatCompare32` 和 `Select32` 分别由 emitter
+原子地发射为 `cmp/fcmp + cset/csel`，不存在跨 MachineInstruction 活跃的 NZCV。
+普通 MachineInstruction 最多有一个显式 definition；`ldp/stp`、写回寻址和自定义
+NEON 循环只在 emitter 中形成，或保持为 barrier 伪指令。因此当前模型不需要
+multi-def/implicit-flags 集合。若以后加入 volatile、atomic、system register、inline
+assembly、异常边或把 flags 拆成独立机器指令，必须先把它们加入 barrier 或显式
+definition/use，不能直接复用现有调度器。
 
 **识别示例：** `ldr w0,[x1]; add w2,w0,w3` 之间若有 ready 的独立 `add w4,w5,w6`，调度后把独立 add 放到 load-use 间隙；不会跨越 call 或块边界。
 
 ### 8.4 双发射启发式
 
-指令被分类为 load/store、普通整数、乘除、浮点等 issue class。选择 ready 指令时倾向：
+指令被分类为 load/store、普通整数、乘除、浮点等 issue class。旧实现把 critical
+path、相邻访存、连续 load 和“未来可能存在 filler”塞进一个加权分数，`+80` 的访存
+奖励可以压过 40 cycle 的 critical-path 差距，优先级并不稳定。当前实现改为
+`SchedulePriority` 的词典式比较：
 
-- 与上一条无直接数据依赖；
-- issue class 互补；
-- 拉开 load 与第一次 use；
-- 避免连续堆积普通 load；
-- 保留可合并为 `ldp/stp` 的相邻内存访问；
-- 不增加寄存器压力和代码条数。
+1. 最小化最近真实 RAW producer 到 candidate 的估算停顿；
+2. 优先 critical path 较长的 ready instruction；
+3. load 后直接选择独立非 load filler，并偏好互补 issue class；
+4. 尽量保持原始指令位置，降低无收益扰动；
+5. 最后才保留 emitter 可能合并成 `ldp/stp` 的相邻访存机会。
+
+WAR、WAW 和保守内存边只约束顺序，不再误算成 producer latency。load 的 filler
+奖励发生在“选择 load 之后的下一轮”，不再因为 ready set 中可能有某条 filler 就提前
+奖励 load。连续两个普通 load 只有低级 issue-class 劣势，不会压过 critical path；
+连续且同类型、同 base、连续 offset 的访问称为 `mayFormLoadStorePair`，它仅表示后续
+emitter 可能融合为 `ldp/stp`，不声称两条普通 load 会被 A53 自动双发射。
+
+`estimatedRequiredInstructionGap` 使用中间机器指令条数近似 latency 间隔。A53 可能
+双发射，某些操作也占多个周期，因此这是保守的静态代理，不是精确周期模拟。实现和
+注释都不再把它称为“已满足/违反 cycle separation”。
 
 Apple Silicon 本地时间不用于决定该调度器是否启用，因为 Apple 核心是强乱序执行，不能代表 A53 的 load-use 和双发射行为。
 
 **识别示例：** ready 集合中同时有普通整数 `add` 和独立 load 时优先交错发射；两个存在 RAW 的 `add` 不会仅为双发射外观而交换。
+
+### 8.5 2026-07-24 调度审查验证
+
+本轮按外部代码审查意见重核了负 definition、barrier、NZCV、multi-def、访存融合和
+启发式权重。验证结果：
+
+- O1 optimizer compliance：20/20；
+- O0 functional + h_functional：140/140，4 线程；
+- O1 performance：60/60，无超时；
+- 60 份 Cortex-A53 汇编全部通过
+  `clang -target aarch64-linux-gnu -c`；
+- 同一源码的旧/新编译器 A53 汇编统计见
+  [`scheduler_review_a53_static_2026-07-24.csv`](performance/local/scheduler_review_a53_static_2026-07-24.csv)。
+
+静态统计中寄存器分配和 spill 布局不变，`ldp/stp` 数量不变；总指令增加 9 条
+（31,398 -> 31,407，约 0.029%），来自 post-RA producer/copy 相邻机会变化。这个结果
+不宣称“指令数严格不增”，但确认没有代码膨胀或重新分配导致的 spill 增长。
 
 ## 9. AArch64 emitter 中的性能实现
 

@@ -1,27 +1,69 @@
 #include "machine_optimization_internal.h"
 
 #include <algorithm>
-#include <cmath>
-#include <limits>
+#include <cstdlib>
 #include <unordered_set>
 
 namespace mc::machine_opt_detail {
 
+namespace {
+
+struct SchedulePriority {
+  int estimatedStallPenalty = 0;
+  int criticalPath = 0;
+  int issueCompatibility = 0;
+  std::size_t originalDisplacement = 0;
+  int pairFormationOpportunity = 0;
+  std::size_t originalIndex = 0;
+};
+
+bool isBetterPriority(const SchedulePriority& candidate,
+                      const SchedulePriority& current) {
+  if (candidate.estimatedStallPenalty != current.estimatedStallPenalty) {
+    return candidate.estimatedStallPenalty < current.estimatedStallPenalty;
+  }
+  if (candidate.criticalPath != current.criticalPath) {
+    return candidate.criticalPath > current.criticalPath;
+  }
+  if (candidate.issueCompatibility != current.issueCompatibility) {
+    return candidate.issueCompatibility > current.issueCompatibility;
+  }
+  if (candidate.originalDisplacement != current.originalDisplacement) {
+    return candidate.originalDisplacement < current.originalDisplacement;
+  }
+  if (candidate.pairFormationOpportunity != current.pairFormationOpportunity) {
+    return candidate.pairFormationOpportunity > current.pairFormationOpportunity;
+  }
+  return candidate.originalIndex < current.originalIndex;
+}
+
+bool directlyIndependent(const std::vector<std::vector<bool>>& dependency,
+                         std::size_t lhs, std::size_t rhs) {
+  return !dependency[lhs][rhs] && !dependency[rhs][lhs];
+}
+
+}  // namespace
+
 bool definitionConflictsWithUses(const MachineFunction& function, int definition,
                                  const std::vector<int>& uses) {
+  if (definition < 0) return false;
   return std::any_of(uses.begin(), uses.end(), [&](int use) {
-    return sameAllocatedRegister(function, definition, use);
+    return use >= 0 && sameAllocatedRegister(function, definition, use);
   });
 }
 
 bool hasSpilledOperand(const MachineFunction& function,
                        const MachineInstruction& instruction) {
   if (instruction.definition >= 0 &&
-      function.allocation[static_cast<std::size_t>(instruction.definition)].spilled) {
+      function.allocation.at(
+          static_cast<std::size_t>(instruction.definition)).spilled) {
     return true;
   }
   for (int use : instructionUses(instruction)) {
-    if (function.allocation[static_cast<std::size_t>(use)].spilled) return true;
+    if (use < 0 ||
+        function.allocation.at(static_cast<std::size_t>(use)).spilled) {
+      return true;
+    }
   }
   return false;
 }
@@ -47,7 +89,11 @@ void scheduleA53Region(const MachineFunction& function,
   for (std::size_t index = 0; index < count; ++index) {
     uses[index] = instructionUses(original[index]);
   }
-  std::vector<std::vector<bool>> dependency(count, std::vector<bool>(count, false));
+  // Edges always follow original order, so this graph is a DAG.
+  std::vector<std::vector<bool>> dependency(count,
+                                            std::vector<bool>(count, false));
+  std::vector<std::vector<bool>> latencyDependency(
+      count, std::vector<bool>(count, false));
   std::vector<std::vector<std::size_t>> successors(count);
   std::vector<int> indegree(count, 0);
   auto addDependency = [&](std::size_t from, std::size_t to) {
@@ -59,11 +105,18 @@ void scheduleA53Region(const MachineFunction& function,
 
   for (std::size_t earlier = 0; earlier < count; ++earlier) {
     for (std::size_t later = earlier + 1; later < count; ++later) {
-      bool registerDependency =
-          definitionConflictsWithUses(function, original[earlier].definition, uses[later]) ||
-          definitionConflictsWithUses(function, original[later].definition, uses[earlier]) ||
-          sameAllocatedRegister(function, original[earlier].definition,
-                                original[later].definition);
+      // Post-RA dependencies use physical locations, covering RAW, WAR and WAW.
+      const bool rawDependency = definitionConflictsWithUses(
+          function, original[earlier].definition, uses[later]);
+      const bool registerDependency =
+          rawDependency ||
+          definitionConflictsWithUses(function, original[later].definition,
+                                      uses[earlier]) ||
+          (original[earlier].definition >= 0 &&
+           original[later].definition >= 0 &&
+           sameAllocatedRegister(function, original[earlier].definition,
+                                 original[later].definition));
+      // Without alias analysis, every store remains ordered with every memory access.
       bool orderedMemory =
           ((isLoad(original[earlier]) || isStore(original[earlier])) &&
            (isLoad(original[later]) || isStore(original[later])) &&
@@ -72,9 +125,11 @@ void scheduleA53Region(const MachineFunction& function,
           isMemoryBarrier(original[later])) {
         addDependency(earlier, later);
       }
+      latencyDependency[earlier][later] = rawDependency;
     }
   }
 
+  // Reverse order is topological because all edges point forward.
   std::vector<int> criticalPath(count, 1);
   for (std::size_t reverse = count; reverse-- > 0;) {
     int successorPath = 0;
@@ -89,65 +144,58 @@ void scheduleA53Region(const MachineFunction& function,
   order.reserve(count);
   while (order.size() != count) {
     std::size_t best = count;
-    double bestScore = -std::numeric_limits<double>::infinity();
+    SchedulePriority bestPriority;
     for (std::size_t candidate = 0; candidate < count; ++candidate) {
       if (scheduled[candidate] || indegree[candidate] != 0) continue;
 
-      double score = static_cast<double>(criticalPath[candidate]) * 2.0;
-      score -= std::abs(static_cast<double>(candidate) -
-                        static_cast<double>(order.size())) *
-               0.35;
-      if (!order.empty()) {
-        std::size_t previous = order.back();
-        if (!dependency[previous][candidate]) {
-          score += static_cast<double>(
-              std::min(36, instructionLatency(original[previous]) * 12));
-        }
-        if (complementaryIssueClasses(issueClass(original[previous]),
-                                      issueClass(original[candidate]))) {
-          score += 18.0;
-        }
-        bool pairableMemory =
-            areAdjacentMemoryOperations(original[previous], original[candidate]);
-        if (pairableMemory) {
-          score += 80.0;
-        } else if (isLoad(original[previous]) && isLoad(original[candidate])) {
-          score -= 42.0;
-        }
-      }
+      SchedulePriority priority;
+      priority.criticalPath = criticalPath[candidate];
+      priority.originalDisplacement = static_cast<std::size_t>(
+          std::llabs(static_cast<long long>(candidate) -
+                     static_cast<long long>(order.size())));
+      priority.originalIndex = candidate;
 
-      if (isLoad(original[candidate])) {
-        bool hasIndependentFiller = false;
-        for (std::size_t filler = 0; filler < count; ++filler) {
-          if (filler == candidate || scheduled[filler] || indegree[filler] != 0 ||
-              isLoad(original[filler])) {
-            continue;
-          }
-          if (!dependency[candidate][filler] && !dependency[filler][candidate]) {
-            hasIndependentFiller = true;
-            break;
-          }
+      if (!order.empty()) {
+        const std::size_t previous = order.back();
+        const bool independent = directlyIndependent(dependency, previous, candidate);
+        const bool pairCandidate =
+            mayFormLoadStorePair(original[previous], original[candidate]);
+        priority.pairFormationOpportunity = pairCandidate ? 1 : 0;
+
+        // A non-load immediately after an independent load is an actual filler;
+        // merely scheduling a load because a filler exists later is not enough.
+        if (independent && isLoad(original[previous]) &&
+            !isLoad(original[candidate])) {
+          priority.issueCompatibility += 2;
         }
-        if (hasIndependentFiller) score += 64.0;
-        const std::size_t recentLoads = std::min<std::size_t>(order.size(), 3);
-        for (std::size_t distance = 2; distance <= recentLoads; ++distance) {
-          if (isLoad(original[order[order.size() - distance]])) score -= 8.0;
+        if (independent &&
+            complementaryIssueClasses(issueClass(original[previous]),
+                                      issueClass(original[candidate]))) {
+          ++priority.issueCompatibility;
+        }
+        if (isLoad(original[previous]) && isLoad(original[candidate]) &&
+            !pairCandidate) {
+          --priority.issueCompatibility;
         }
       }
 
       const std::size_t recentCount = std::min<std::size_t>(order.size(), 6);
       for (std::size_t distance = 1; distance <= recentCount; ++distance) {
-        std::size_t producer = order[order.size() - distance];
-        if (!dependency[producer][candidate]) continue;
-        int separation = requiredSeparation(original[producer]);
-        if (static_cast<int>(distance) <= separation) {
-          score -= static_cast<double>(separation + 1 - distance) * 28.0;
+        const std::size_t producer = order[order.size() - distance];
+        if (!latencyDependency[producer][candidate]) continue;
+        const int requiredGap =
+            estimatedRequiredInstructionGap(original[producer]);
+        const int actualGap = static_cast<int>(distance) - 1;
+        if (actualGap < requiredGap) {
+          // Instruction distance is only a conservative cycle proxy on a
+          // dual-issue core; it is not claimed to be an exact latency model.
+          priority.estimatedStallPenalty += requiredGap - actualGap;
         }
       }
 
-      if (score > bestScore || (score == bestScore && candidate < best)) {
+      if (best == count || isBetterPriority(priority, bestPriority)) {
         best = candidate;
-        bestScore = score;
+        bestPriority = priority;
       }
     }
     if (best == count) {

@@ -113,6 +113,8 @@ enum class MachineOpcode {
 struct MachineInstruction {
   SourceLocation loc;
   MachineOpcode opcode = MachineOpcode::Copy;
+  // Ordinary MachineIR operations have at most one explicit definition.
+  // Multi-register and writeback sequences remain atomic emitter pseudo-ops.
   int definition = -1;
   std::vector<MachineOperand> operands;
   MachineAddress address;
