@@ -400,7 +400,9 @@ SSA 构造使用 sealed-block 方法：
 
 ## 3. Structured MacroIR Pass
 
-当前可枚举的 MIR Pass 共 50 个。`-O1` 启用通过正确性证明和本地消融门槛的 45 个；
+当前可枚举的 MIR Pass 名称共 51 个，其中
+`modular-multiply-idiom` 是 `arithmetic-recurrence` 的兼容别名。`-O1` 启用通过
+正确性证明和本地消融门槛的 canonical pass；
 `parallel-worker-unroll`、`vectorize-affine`、
 `parallel-modular-versioning`、`inline-modular-multiply-fastpath` 和
 `axis-swap-conditional-row` 保留为显式可选实验，
@@ -421,7 +423,7 @@ SSA 构造使用 sealed-block 方法：
 | `repeat-reduction` | [`mir_pass_reductions.cpp:272`](../src/mir/mir_pass_reductions.cpp#L272) | 前半文件匹配相同状态转移、闭式重复次数和副作用边界；只替换已证明的完整循环 |
 | `repeat-modular-add` | [`mir_pass_modular_add.cpp:109`](../src/mir/mir_pass_modular_add.cpp#L109) | [`tryFoldRepeatedModularAdd`](../src/mir/mir_pass_modular_add.cpp#L5) 同时验证 induction、正增量、正模数和归约形状 |
 | `bitwise-loop-idiom` | [`mir_pass_integer_idioms.cpp:409`](../src/mir/mir_pass_integer_idioms.cpp#L409) | [`versionBitwiseLoopIdiom`](../src/mir/mir_pass_integer_idioms.cpp#L235) 匹配逐 bit 运算并生成有范围保护的等价快路径 |
-| `modular-multiply-idiom` | [`mir_pass_modular_multiply.cpp:105`](../src/mir/mir_pass_modular_multiply.cpp#L105) | 入口只组合证明与版本化；递归证明见 [`mir_pass_modular_multiply_recursive.cpp`](../src/mir/mir_pass_modular_multiply_recursive.cpp)，循环证明见 [`mir_pass_modular_multiply_loop.cpp`](../src/mir/mir_pass_modular_multiply_loop.cpp)，共同语义扫描见 [`mir_pass_modular_multiply_support.cpp`](../src/mir/mir_pass_modular_multiply_support.cpp) |
+| `arithmetic-recurrence` | [`mir_pass_modular_multiply.cpp`](../src/mir/mir_pass_modular_multiply.cpp) | 通用证书及 metadata 在 [`mir_pass_arithmetic_recurrence.cpp`](../src/mir/mir_pass_arithmetic_recurrence.cpp)，GCD/powmod/checksum/polynomial hash 证明见 [`mir_pass_arithmetic_recurrence_loops.cpp`](../src/mir/mir_pass_arithmetic_recurrence_loops.cpp)；模乘递归/循环证明及唯一 guarded 改写仍位于 modular-multiply 文件组。`modular-multiply-idiom` 仅为 CLI 兼容别名 |
 | `inline-modular-multiply-fastpath` | [`mir_pass_modular_multiply_inline.cpp:121`](../src/mir/mir_pass_modular_multiply_inline.cpp#L121) | 实验 pass；只消费前一 pass 写下的参数角色和证明 metadata |
 | `inline-tail-recursive` | [`mir_pass_tail_inline.cpp:92`](../src/mir/mir_pass_tail_inline.cpp#L92) | 验证小型尾递归函数、无逃逸控制流、参数替换安全后在调用点展开 |
 | `recursive-base-inline` | [`mir_pass_inline.cpp:326`](../src/mir/mir_pass_inline.cpp#L326) | [`extractGuardedReturn`](../src/mir/mir_pass_inline.cpp#L220) 提取 base-case guard，递归分支仍保留原调用 |
@@ -618,9 +620,35 @@ while (remaining) {
 // 对已证明非负的输入生成 (a ^ b) & low_bits_mask
 ```
 
-### 3.4 `modular-multiply-idiom`
+### 3.4 `arithmetic-recurrence`
 
-**目的：** 识别递归或循环 double-and-add 实现的 `(a*b)%m`。
+**目的：** 将算术算法识别统一表达为可审计的状态转移证明，而不是每个 benchmark
+idiom 各写一套孤立 matcher。框架目前证明 GCD reduction、binary powmod、checksum、
+polynomial rolling hash 和递归/循环 double-and-add modular multiply。
+
+**证书：** `ArithmeticRecurrenceProof` 在
+`mir_pass_arithmetic_recurrence_internal.h` 中定义。`kind` 标识算法族；
+`stateRoles`/`parameterRoles` 记录语义角色而非固定参数位置；`transition`、`measure`、
+`invariant`、`effectBoundary`、`guardPolicy` 逐项记录证明义务；`facts` 提供后续
+loop/vector/parallel pass 可消费的运算、base、modulus 和 contribution 摘要。
+
+`recordArithmeticRecurrenceProof` 把证书写到被证明的 loop/function body，同时在函数上
+汇总 `arithmetic_recurrence_kinds` 和 proof count。一个函数可以包含多个不同 recurrence，
+不存在“按函数名只选一个算法”的分派。
+
+**通用循环证明：**
+
+- GCD 接受两种常见临时量顺序，但必须精确恢复 simultaneous
+  `(a,b)->(b,a%b)`；loop guard 证明除数非零，临时量必须局部，额外状态更新拒绝。
+- powmod 要求 result identity 为 1，odd-update 先于 square/halve，三条状态转移唯一。
+  它先产出证书，不改写；未来消费者还必须补齐非负 domain 和 overflow 证明。
+- checksum 要求一个 `+`/`^` accumulator 和一个 canonical induction update，贡献无
+  call 且不读取 accumulator。证书保持源顺序，不将浮点 reduction 重新结合。
+- polynomial hash 接受有模或 word-wrap 的 `h*base+contribution`，证明 base、modulus
+  和 contribution 不依赖 hash state，且循环中没有第二个状态写。
+
+**模乘消费者目的：** 对已证明的递归或循环 double-and-add `(a*b)%m`，在运行时范围
+guard 成立时使用 `WideMulMod`，否则执行原程序。
 
 **实现分层：**
 
@@ -653,7 +681,10 @@ while (remaining) {
 **变换：** 插入 guarded `WideMulMod`，lowering 为 i64 乘法和 i64 取模，再截断回 i32；
 不满足 guard 时保留原递归或循环。
 
-**审计信息：** metadata 分别写为
+**审计信息：** 通用 metadata 包括 `arithmetic_recurrence_kind`、
+`arithmetic_recurrence_proof`、`recurrence_transition`、`recurrence_measure`、
+`recurrence_invariant`、`recurrence_effect_boundary` 和 `recurrence_guard_policy`。
+模乘兼容 metadata 分别写为
 `binary_recursive_state_transition_with_runtime_overflow_guard` 和
 `binary_iterative_state_transition_with_runtime_overflow_guard`。正向测试覆盖拆分临时量、
 无 `b==1` 基例和循环形式；拒绝测试覆盖错误状态更新顺序。
@@ -1916,7 +1947,7 @@ instruction selection
 
 当前顺序采用有界重复而非无条件重复所有 pass。主要约束如下：
 
-- `memoize-pure-recursion`、bitwise 和 modular-multiply 等结构 idiom 在最前面。它们依赖清晰的源程序形状，过早内联、尾递归消除或 CFG 化会让模式更难识别。
+- `memoize-pure-recursion`、bitwise 和 arithmetic-recurrence 等结构证明在最前面。它们依赖清晰的源程序状态转移，过早内联、尾递归消除或 CFG 化会让角色更难恢复。
 - `inline-tail-recursive`、`recursive-base-inline` 位于 `tail-recursion` 前，使 base fast path 和 caller 展开有机会先发生，再把剩余 self tail-call 变成 backedge。
 - `inline-simple` 位于常量和代数清理之前，内联暴露出的表达式能立即被简化。
 - `loop-canon` 位于所有依赖 canonical metadata 的循环变换之前。
@@ -1975,7 +2006,7 @@ instruction selection
 - `fixed-point-loop-collapse`：静态折叠后模式消失；动态 fallback 带有
   `fixed_point_versioned` metadata，禁止再次套版本。
 - `repeat-reduction`：属于一次性的复杂度改写。
-- `bitwise-loop-idiom`、`modular-multiply-idiom`、`repeat-div-rem-pow2`：命中后源模式已消失。
+- `bitwise-loop-idiom`、`arithmetic-recurrence`、`repeat-div-rem-pow2`：复杂证明只运行一次；其中只有 modular-multiply 子类会立刻消除源模式，其余证书供后续 pass 消费。
 - `tail-recursion`：命中后函数已经变成循环。
 - `vectorize-muladd`、`vectorize-fill`：命中后变成专用节点，再运行没有意义。
 - `partial-unroll`：metadata 已防止重复展开；理论上也不应再次扩大。
@@ -1993,7 +2024,7 @@ Phase A: 一次性高层复杂度和递归 idiom
   repeat-reduction
   repeat-modular-add
   bitwise-loop-idiom
-  modular-multiply-idiom
+  arithmetic-recurrence            # 旧 CLI 名 modular-multiply-idiom 为别名
   inline-modular-multiply-fastpath  # 默认关闭
   inline-tail-recursive
   recursive-base-inline

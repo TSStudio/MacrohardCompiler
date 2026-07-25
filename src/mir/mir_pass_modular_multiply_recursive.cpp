@@ -1,6 +1,6 @@
-#include "mir_pass_modular_multiply_internal.h"
+#include "mir_pass_arithmetic_recurrence_internal.h"
 
-namespace mc::mir_detail::modmul_detail {
+namespace mc::mir_detail::recurrence_detail {
 
 namespace {
 
@@ -125,7 +125,7 @@ bool matchSelfRecursiveCall(
 bool proveForMultiplier(
     const MirFunction& function, const std::vector<StatementRef>& statements,
     const std::unordered_map<std::string, std::size_t>& declarations,
-    const std::string& multiplier, ModularMultiplyProof& proof) {
+    const std::string& multiplier, ArithmeticRecurrenceProof& proof) {
   const MirStmt* zeroCase = nullptr;
   std::size_t zeroOrder = 0;
   for (const StatementRef& item : statements) {
@@ -230,15 +230,29 @@ bool proveForMultiplier(
     return false;
   }
 
-  proof = {multiplicand, multiplier, modulus, multiplicandIndex,
-           multiplierIndex, false, "binary_recursive_state_transition"};
+  proof.kind = ArithmeticRecurrenceKind::ModularMultiplyRecursive;
+  proof.anchor = function.body.get();
+  proof.stateRoles = {{"multiplicand", multiplicand},
+                      {"multiplier", multiplier},
+                      {"modulus", modulus},
+                      {"partial_result", current}};
+  proof.parameterRoles = {{"multiplicand", multiplicandIndex},
+                          {"multiplier", multiplierIndex}};
+  proof.facts["doubles_multiplicand"] = "false";
+  proof.transition = "q=floor(multiplier/2); partial=2*recur(q); "
+                     "odd adds multiplicand; every result reduced by modulus";
+  proof.measure = "nonnegative multiplier strictly decreases by halving";
+  proof.invariant = "return equals repeated modular addition of multiplicand";
+  proof.effectBoundary = "closed scalar recursion; no unrecognized statements";
+  proof.guardPolicy = "runtime nonnegative and signed-overflow guard";
+  proof.proofKind = "binary_recursive_state_transition";
   return true;
 }
 
 }  // namespace
 
 bool proveRecursiveModularMultiply(const MirFunction& function,
-                                   ModularMultiplyProof& proof) {
+                                   ArithmeticRecurrenceProof& proof) {
   std::vector<StatementRef> statements =
       semanticStatements(*function.body);
   std::set<std::string> parameters;
@@ -255,7 +269,7 @@ bool proveRecursiveModularMultiply(const MirFunction& function,
         parameter.type.scalar != ScalarKind::Int) {
       continue;
     }
-    ModularMultiplyProof candidate;
+    ArithmeticRecurrenceProof candidate;
     if (!proveForMultiplier(function, statements, declarations,
                             parameter.name, candidate)) {
       continue;
@@ -267,4 +281,4 @@ bool proveRecursiveModularMultiply(const MirFunction& function,
   return found;
 }
 
-}  // namespace mc::mir_detail::modmul_detail
+}  // namespace mc::mir_detail::recurrence_detail

@@ -38,11 +38,31 @@
 `bitwise_truth_table.sy` 验证不同等价语法仍可证明，
 `bitwise_reject.sy` 验证非目标真值表和错误位权顺序不会获得 proof metadata。
 
-### 2.2 二进制模乘
+### 2.2 通用算术递推证明
 
-`modular-multiply-idiom` 不检查 statement 总数、固定下标或声明时初始化的语法形状。
-共享的语义扫描器忽略 Nop 和透明 block，以 opcode、scalar def-use、控制流和唯一写入
-建立 `ModularMultiplyProof`。目前证明以下两类等价实现：
+`arithmetic-recurrence` 先建立与具体变换解耦的 `ArithmeticRecurrenceProof`。证书包含
+递推种类、状态角色、状态转移、递减量、不变量、副作用闭包、运行时 guard 策略和额外
+事实。证明器不检查 statement 总数、固定下标、标识符名字或声明时初始化的语法形状；
+共享语义扫描器忽略 Nop 和透明 block，以 opcode、scalar def-use、控制流、顺序和唯一
+写入建立证明。
+
+当前框架支持五类递推：
+
+- **Euclidean GCD reduction：** 证明 `(a,b) -> (b,a%b)`，除数由 loop guard 保证非零，
+  余数临时量必须是 loop 内 private scalar，其他可执行语句均拒绝。
+- **binary modular exponentiation：** 证明 identity accumulator、奇数位乘入、base
+  平方和 exponent 除二的完整状态转移与顺序。当前只写证明 metadata；任何变换消费者
+  还必须证明 exponent 非负并保持源语言溢出语义。
+- **checksum reduction：** 证明单一 accumulator 以 `+` 或 `^` 合并无副作用贡献，
+  induction 独立推进，贡献内存在循环中只读。它保持有序 reduction，不擅自使用浮点
+  结合律。
+- **polynomial rolling hash：** 证明 `h = h*base + contribution` 的有序 affine
+  recurrence，可选 source-level modulus；base、modulus 和 contribution 均不读取或
+  写入 accumulator。
+- **binary modular multiply：** 证明下列递归和循环 double-and-add 形式，并且是目前
+  唯一消费证书执行语义改写的子类。
+
+模乘证明包括以下两类等价实现：
 
 - **递归 double-and-add：** `b == 0` 的零基例、唯一的 `b / 2` 自递归、递归结果
   double-and-mod，以及由 `b % 2` 控制的可选加数。`b == 1` 基例是可选的；`b / 2`
@@ -64,6 +84,10 @@ MacroIR 层将 `%2`/`&1`、`/2`/算术 `>>1`、`x+x`/`x*2` 视为候选规范形
 `被乘数 + 模数 - 1 <= INT32_MAX`，因为递归只 double 已归约的 partial；循环形式直接
 double 初始被乘数，因此使用更严格的 `被乘数 <= INT32_MAX/2`。guard 分开表达真实
 中间值范围，不利用有符号溢出。
+
+`modular-multiply-idiom` 仍可作为旧命令行名称使用，但只是
+`arithmetic-recurrence` 的兼容别名；O1 默认 pipeline 使用通用名称，禁用旧名称也会
+禁用整个通用证明 pass。
 
 ### 2.3 纯递归记忆化
 
@@ -101,8 +125,8 @@ double 初始被乘数，因此使用更严格的 `被乘数 <= INT32_MAX/2`。g
 | `repeat-reduction` | 与迭代变量无关的重复块和唯一加法 reduction；拒绝 call、外部写入和控制转移。 |
 | `repeat-modular-add` | 常量正增量/模数的完整 stepping 循环；i64 摘要受首步无溢出 guard 保护，否则执行原循环。 |
 | `bitwise-loop-idiom` | 第 2.1 节的数据流证明和非负 guard。 |
-| `modular-multiply-idiom` | 第 2.2 节的递归/循环状态转移证明和各自的溢出 guard；不读取 statement 数量。 |
-| `inline-modular-multiply-fastpath` | 只消费 `modular-multiply-idiom` 已证明的参数角色和 const scalar 模数；调用实参无副作用，快速路径由完整范围 guard 保护，失败时调用原函数。当前因稳定收益不足默认关闭。 |
+| `arithmetic-recurrence` | 第 2.2 节的通用 state、transition、measure、invariant、effect-boundary 证书；覆盖 GCD、powmod、checksum、polynomial hash 和两种 modular multiply，不读取 statement 数量。旧名称 `modular-multiply-idiom` 仅为 CLI 别名。 |
+| `inline-modular-multiply-fastpath` | 只消费 `arithmetic-recurrence` 中 modular-multiply 证书已证明的参数角色和 const scalar 模数；调用实参无副作用，快速路径由完整范围 guard 保护，失败时调用原函数。当前因稳定收益不足默认关闭。 |
 | `inline-tail-recursive` / `tail-recursion` | 自递归尾位置、参数替换和通用代码增长预算；内联复制保留 backedge 语义 metadata。 |
 | `collapse-even-runs` | 扫描带 tail-backedge 证明的临时量/参数赋值图，不读取块长度、固定下标、参数数量或分支方向。要求唯一 `value /= 2`、唯一 `count += 1`，其余状态恒等回传；奇偶条件只接受对正负整数都完整的 `% 2 == 0` / `!= 0`。 |
 | `recursive-base-inline` | 可证明的无递归基例表达式；不匹配函数名字面量。 |

@@ -516,7 +516,8 @@ terminator 和源码位置。LLVM IR 使用标准 `.ll` 文本，不包装为 XM
 - `memoize-pure-recursion`
 - `repeat-reduction`
 - `bitwise-loop-idiom`
-- `modular-multiply-idiom`
+- `arithmetic-recurrence`（GCD、powmod、checksum、polynomial hash、modular multiply
+  的通用状态转移证明；旧名 `modular-multiply-idiom` 为兼容别名）
 - `inline-modular-multiply-fastpath`（默认关闭）
 - `const-fold`
 - `algebraic-simplify`

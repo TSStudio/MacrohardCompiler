@@ -192,7 +192,8 @@ Parser 当前覆盖 SysY2022 初赛公开用例中的主要语法：
 
 MacroIR 已经是独立的内存类模型，并支持结构化 MIR pass pipeline。当前 pass 包括
 `memoize-pure-recursion`、`repeat-reduction`、`bitwise-loop-idiom`、
-`modular-multiply-idiom`、`inline-tail-recursive`、
+`arithmetic-recurrence`（兼容别名 `modular-multiply-idiom`）、
+`inline-tail-recursive`、
 `recursive-base-inline`、`nonzero-prop`、`tail-recursion`、`inline-simple`、`const-fold`、
 `algebraic-simplify`、`const-prop`、`cf-simplify`、`dce`、`copy-store-back`、
 `loop-canon`、`loop-guard-clamp`、`fixed-point-loop-collapse`、

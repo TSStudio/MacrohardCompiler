@@ -1,6 +1,6 @@
-#include "mir_pass_modular_multiply_internal.h"
+#include "mir_pass_arithmetic_recurrence_internal.h"
 
-namespace mc::mir_detail::modmul_detail {
+namespace mc::mir_detail::recurrence_detail {
 
 namespace {
 
@@ -41,7 +41,7 @@ bool extractModularAccumulation(const MirStmt* stmt,
 }  // namespace
 
 bool proveIterativeModularMultiply(const MirFunction& function,
-                                   ModularMultiplyProof& proof) {
+                                   ArithmeticRecurrenceProof& proof) {
   std::vector<StatementRef> statements =
       semanticStatements(*function.body);
   std::set<std::string> parameters;
@@ -179,9 +179,24 @@ bool proveIterativeModularMultiply(const MirFunction& function,
     return false;
   }
 
-  proof = {multiplicand, multiplier, modulus, multiplicandIndex,
-           multiplierIndex, true, "binary_iterative_state_transition"};
+  proof.kind = ArithmeticRecurrenceKind::ModularMultiplyIterative;
+  proof.anchor = loop;
+  proof.stateRoles = {{"accumulator", result},
+                      {"multiplicand", multiplicand},
+                      {"multiplier", multiplier},
+                      {"modulus", modulus}};
+  proof.parameterRoles = {{"multiplicand", multiplicandIndex},
+                          {"multiplier", multiplierIndex}};
+  proof.facts["doubles_multiplicand"] = "true";
+  proof.transition = "odd adds multiplicand to accumulator; multiplicand "
+                     "doubles; multiplier halves";
+  proof.measure = "nonnegative multiplier strictly decreases by halving";
+  proof.invariant = "accumulator plus remaining binary product is preserved "
+                    "modulo modulus";
+  proof.effectBoundary = "closed scalar loop; no unrecognized statements";
+  proof.guardPolicy = "runtime nonnegative and signed-overflow guard";
+  proof.proofKind = "binary_iterative_state_transition";
   return true;
 }
 
-}  // namespace mc::mir_detail::modmul_detail
+}  // namespace mc::mir_detail::recurrence_detail

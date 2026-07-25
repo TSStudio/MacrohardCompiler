@@ -1,0 +1,54 @@
+int values[5] = {3, 1, 4, 1, 5};
+
+int euclidean_reduce(int left, int right) {
+  while (right != 0) {
+    int remainder = left % right;
+    left = right;
+    right = remainder;
+  }
+  return left;
+}
+
+int binary_modular_power(int base, int exponent, int modulus) {
+  int result = 1;
+  while (exponent != 0) {
+    if (exponent % 2) {
+      result = (result * base) % modulus;
+    }
+    base = (base * base) % modulus;
+    exponent = exponent / 2;
+  }
+  return result;
+}
+
+int additive_checksum(int input[], int count) {
+  int result = 0;
+  int index = 0;
+  while (index < count) {
+    result = result + input[index];
+    index = index + 1;
+  }
+  return result;
+}
+
+int rolling_polynomial(int input[], int count, int base, int modulus) {
+  int result = 7;
+  int index = 0;
+  while (index < count) {
+    result = (result * base + input[index]) % modulus;
+    index = index + 1;
+  }
+  return result;
+}
+
+int main() {
+  putint(euclidean_reduce(1071, 462));
+  putch(10);
+  putint(binary_modular_power(5, 13, 97));
+  putch(10);
+  putint(additive_checksum(values, 5));
+  putch(10);
+  putint(rolling_polynomial(values, 5, 31, 1009));
+  putch(10);
+  return 0;
+}

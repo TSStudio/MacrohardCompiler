@@ -1,6 +1,6 @@
-#include "mir_pass_modular_multiply_internal.h"
+#include "mir_pass_arithmetic_recurrence_internal.h"
 
-namespace mc::mir_detail::modmul_detail {
+namespace mc::mir_detail::recurrence_detail {
 
 namespace {
 
@@ -145,4 +145,4 @@ std::size_t parameterIndex(const MirFunction& function,
   return function.params.size();
 }
 
-}  // namespace mc::mir_detail::modmul_detail
+}  // namespace mc::mir_detail::recurrence_detail

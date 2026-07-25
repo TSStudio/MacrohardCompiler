@@ -80,6 +80,21 @@ check_proof "$root_dir/cases/optimizer_compliance/modular_multiply_generalized.s
   'modular_multiply_proof="binary_recursive_state_transition'
 check_proof_absent "$root_dir/cases/optimizer_compliance/modular_multiply_reject.sy" \
   "$mir_dir/modular_multiply_reject.mir.xml" 'modular_multiply_proof='
+check_proof "$root_dir/cases/optimizer_compliance/arithmetic_recurrence_generalized.sy" \
+  "$mir_dir/arithmetic_recurrence_generalized.mir.xml" \
+  'arithmetic_recurrence_kind="gcd-reduction"'
+check_proof "$root_dir/cases/optimizer_compliance/arithmetic_recurrence_generalized.sy" \
+  "$mir_dir/arithmetic_recurrence_generalized.mir.xml" \
+  'arithmetic_recurrence_kind="modular-exponentiation"'
+check_proof "$root_dir/cases/optimizer_compliance/arithmetic_recurrence_generalized.sy" \
+  "$mir_dir/arithmetic_recurrence_generalized.mir.xml" \
+  'arithmetic_recurrence_kind="checksum-reduction"'
+check_proof "$root_dir/cases/optimizer_compliance/arithmetic_recurrence_generalized.sy" \
+  "$mir_dir/arithmetic_recurrence_generalized.mir.xml" \
+  'arithmetic_recurrence_kind="polynomial-rolling-hash"'
+check_proof_absent "$root_dir/cases/optimizer_compliance/arithmetic_recurrence_reject.sy" \
+  "$mir_dir/arithmetic_recurrence_reject.mir.xml" \
+  'arithmetic_recurrence_kind='
 check_proof "$root_dir/cases/optimizer_compliance/constant_global_modular_product.sy" \
   "$mir_dir/constant_global_modular_product.mir.xml" 'modular_multiply_proof='
 check_asm_absent "$root_dir/cases/optimizer_compliance/constant_global_modular_product.sy" \

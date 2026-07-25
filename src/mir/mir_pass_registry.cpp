@@ -5,7 +5,8 @@ namespace mc::mir_detail {
 std::vector<std::string> passRegistry() {
   return {"memoize-pure-recursion", "repeat-reduction",    "repeat-modular-add",
           "bitwise-loop-idiom",
-          "modular-multiply-idiom", "inline-modular-multiply-fastpath",
+          "arithmetic-recurrence", "modular-multiply-idiom",
+          "inline-modular-multiply-fastpath",
           "inline-tail-recursive",  "recursive-base-inline",
           "pure-call-cse",          "nonzero-prop",         "exact-divisibility",
           "tail-recursion",
@@ -45,7 +46,7 @@ std::vector<std::string> optimizedPassSchedule() {
   std::vector<std::string> schedule = {
       "memoize-pure-recursion", "repeat-reduction",     "repeat-modular-add",
       "bitwise-loop-idiom",
-      "modular-multiply-idiom", "inline-modular-multiply-fastpath",
+      "arithmetic-recurrence", "inline-modular-multiply-fastpath",
       "inline-tail-recursive",  "recursive-base-inline",
       "pure-call-cse",          "nonzero-prop",         "exact-divisibility",
       "tail-recursion",
@@ -101,8 +102,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   if (name == "repeat-modular-add") {
     return createRepeatModularAddPass();
   }
-  if (name == "modular-multiply-idiom") {
-    return createModularMultiplyIdiomPass();
+  if (name == "arithmetic-recurrence" ||
+      name == "modular-multiply-idiom") {
+    return createArithmeticRecurrencePass();
   }
   if (name == "inline-modular-multiply-fastpath") {
     return createInlineModularMultiplyFastPathPass();

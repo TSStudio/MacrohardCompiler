@@ -35,6 +35,9 @@ MirPassPipeline::MirPassPipeline(MirPassConfig config) : config_(std::move(confi
   }
 
   std::set<std::string> disabled(config_.disable.begin(), config_.disable.end());
+  if (disabled.find("modular-multiply-idiom") != disabled.end()) {
+    disabled.insert("arithmetic-recurrence");
+  }
   std::vector<std::string> schedule;
   if (!config_.pipeline.empty()) {
     schedule = config_.pipeline;

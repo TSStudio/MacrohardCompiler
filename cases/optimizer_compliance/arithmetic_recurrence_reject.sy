@@ -1,0 +1,29 @@
+int values[3] = {2, 7, 1};
+
+int lossy_remainder_update(int left, int right) {
+  while (right != 0) {
+    right = left % right;
+    left = right;
+  }
+  return left;
+}
+
+int stateful_sum(int input[], int count) {
+  int result = 0;
+  int extra = 0;
+  int index = 0;
+  while (index < count) {
+    result = result + input[index];
+    extra = extra + result;
+    index = index + 1;
+  }
+  return result + extra;
+}
+
+int main() {
+  putint(lossy_remainder_update(10, 6));
+  putch(10);
+  putint(stateful_sum(values, 3));
+  putch(10);
+  return 0;
+}

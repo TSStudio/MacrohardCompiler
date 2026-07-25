@@ -1,13 +1,13 @@
-#include "mir_pass_modular_multiply_internal.h"
+#include "mir_pass_arithmetic_recurrence_internal.h"
 
 namespace mc::mir_detail {
 
 namespace {
 
-using modmul_detail::ModularMultiplyProof;
+using recurrence_detail::ArithmeticRecurrenceProof;
 
 bool proveModularMultiply(const MirFunction& function,
-                          ModularMultiplyProof& proof) {
+                          ArithmeticRecurrenceProof& proof) {
   if (!function.body || function.body->kind != MirStmtKind::Block ||
       function.returnType.scalar != ScalarKind::Int ||
       !function.returnType.isScalar() || function.params.size() < 2 ||
@@ -18,23 +18,27 @@ bool proveModularMultiply(const MirFunction& function,
                   })) {
     return false;
   }
-  return modmul_detail::proveRecursiveModularMultiply(function, proof) ||
-         modmul_detail::proveIterativeModularMultiply(function, proof);
+  return recurrence_detail::proveRecursiveModularMultiply(function, proof) ||
+         recurrence_detail::proveIterativeModularMultiply(function, proof);
 }
 
 MirStmtPtr buildGuardedFastPath(const MirFunction& function,
-                                const ModularMultiplyProof& proof) {
+                                const ArithmeticRecurrenceProof& proof) {
+  const std::string* multiplicand = proof.state("multiplicand");
+  const std::string* multiplier = proof.state("multiplier");
+  const std::string* modulus = proof.state("modulus");
+  if (!multiplicand || !multiplier || !modulus) return nullptr;
   SourceLocation loc = function.loc;
   auto fast = std::make_unique<MirExpr>();
   fast->kind = MirExprKind::WideMulMod;
   fast->loc = loc;
   fast->type = Type::intType();
   fast->operands.push_back(
-      makeScalarLoad(loc, proof.multiplicand, Type::intType()));
+      makeScalarLoad(loc, *multiplicand, Type::intType()));
   fast->operands.push_back(
-      makeScalarLoad(loc, proof.multiplier, Type::intType()));
+      makeScalarLoad(loc, *multiplier, Type::intType()));
   fast->operands.push_back(
-      makeScalarLoad(loc, proof.modulus, Type::intType()));
+      makeScalarLoad(loc, *modulus, Type::intType()));
   auto fastReturn = std::make_unique<MirStmt>();
   fastReturn->kind = MirStmtKind::Return;
   fastReturn->loc = loc;
@@ -42,28 +46,28 @@ MirStmtPtr buildGuardedFastPath(const MirFunction& function,
 
   std::vector<MirExprPtr> checks;
   checks.push_back(makeBinaryExpr(
-      loc, ">=", makeScalarLoad(loc, proof.multiplicand, Type::intType()),
+      loc, ">=", makeScalarLoad(loc, *multiplicand, Type::intType()),
       makeIntConst(loc, 0)));
   checks.push_back(makeBinaryExpr(
-      loc, ">=", makeScalarLoad(loc, proof.multiplier, Type::intType()),
+      loc, ">=", makeScalarLoad(loc, *multiplier, Type::intType()),
       makeIntConst(loc, 0)));
   checks.push_back(makeBinaryExpr(
-      loc, ">", makeScalarLoad(loc, proof.modulus, Type::intType()),
+      loc, ">", makeScalarLoad(loc, *modulus, Type::intType()),
       makeIntConst(loc, 0)));
   checks.push_back(makeBinaryExpr(
-      loc, "<=", makeScalarLoad(loc, proof.modulus, Type::intType()),
+      loc, "<=", makeScalarLoad(loc, *modulus, Type::intType()),
       makeIntConst(loc, 1073741824)));
-  if (proof.doublesMultiplicand) {
+  if (proof.fact("doubles_multiplicand")) {
     checks.push_back(makeBinaryExpr(
-        loc, "<=", makeScalarLoad(loc, proof.multiplicand, Type::intType()),
+        loc, "<=", makeScalarLoad(loc, *multiplicand, Type::intType()),
         makeIntConst(loc, 1073741823)));
   } else {
     MirExprPtr modulusMinusOne =
         makeBinaryExpr(loc, "-",
-                       makeScalarLoad(loc, proof.modulus, Type::intType()),
+                       makeScalarLoad(loc, *modulus, Type::intType()),
                        makeIntConst(loc, 1));
     checks.push_back(makeBinaryExpr(
-        loc, "<=", makeScalarLoad(loc, proof.multiplicand, Type::intType()),
+        loc, "<=", makeScalarLoad(loc, *multiplicand, Type::intType()),
         makeBinaryExpr(loc, "-", makeIntConst(loc, 2147483647),
                        std::move(modulusMinusOne))));
   }
@@ -83,29 +87,37 @@ MirStmtPtr buildGuardedFastPath(const MirFunction& function,
 }
 
 bool versionModularMultiplyIdiom(MirFunction& function) {
-  ModularMultiplyProof proof;
+  ArithmeticRecurrenceProof proof;
   if (!proveModularMultiply(function, proof)) return false;
 
+  MirStmtPtr fastPath = buildGuardedFastPath(function, proof);
+  if (!fastPath) return false;
+  recurrence_detail::recordArithmeticRecurrenceProof(function, proof);
   function.body->statements.insert(function.body->statements.begin(),
-                                   buildGuardedFastPath(function, proof));
+                                   std::move(fastPath));
   function.metadata["loop_idiom"] = "modular_multiply_versioned";
   function.metadata["modular_multiply_proof"] =
       proof.proofKind + "_with_runtime_overflow_guard";
   function.metadata["modular_multiplicand_index"] =
-      std::to_string(proof.multiplicandIndex);
+      std::to_string(proof.parameter("multiplicand", function.params.size()));
   function.metadata["modular_multiplier_index"] =
-      std::to_string(proof.multiplierIndex);
-  function.metadata["modular_modulus"] = proof.modulus;
+      std::to_string(proof.parameter("multiplier", function.params.size()));
+  function.metadata["modular_modulus"] = *proof.state("modulus");
   return true;
 }
 
-class ModularMultiplyIdiomPass final : public MirPass {
+class ArithmeticRecurrencePass final : public MirPass {
  public:
-  std::string name() const override { return "modular-multiply-idiom"; }
+  std::string name() const override { return "arithmetic-recurrence"; }
 
   bool run(MirModule& module) override {
     bool changed = false;
     for (MirFunction& function : module.functions) {
+      for (const ArithmeticRecurrenceProof& proof :
+           recurrence_detail::proveLoopArithmeticRecurrences(function)) {
+        changed |=
+            recurrence_detail::recordArithmeticRecurrenceProof(function, proof);
+      }
       changed |= versionModularMultiplyIdiom(function);
     }
     return changed;
@@ -114,6 +126,6 @@ class ModularMultiplyIdiomPass final : public MirPass {
 
 }  // namespace
 
-MC_DEFINE_MIR_PASS_FACTORY(ModularMultiplyIdiomPass)
+MC_DEFINE_MIR_PASS_FACTORY(ArithmeticRecurrencePass)
 
 }  // namespace mc::mir_detail
