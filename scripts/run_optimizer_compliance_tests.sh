@@ -95,6 +95,18 @@ check_proof "$root_dir/cases/optimizer_compliance/arithmetic_recurrence_generali
 check_proof_absent "$root_dir/cases/optimizer_compliance/arithmetic_recurrence_reject.sy" \
   "$mir_dir/arithmetic_recurrence_reject.mir.xml" \
   'arithmetic_recurrence_kind='
+check_proof "$root_dir/cases/optimizer_compliance/loop_guard_clamp_bidirectional.sy" \
+  "$mir_dir/loop_guard_clamp_bidirectional.mir.xml" \
+  'guard_clamp_direction="lower"'
+check_proof "$root_dir/cases/optimizer_compliance/loop_guard_clamp_bidirectional.sy" \
+  "$mir_dir/loop_guard_clamp_bidirectional.mir.xml" \
+  'guard_clamp_direction="upper"'
+check_proof "$root_dir/cases/optimizer_compliance/loop_guard_clamp_bidirectional.sy" \
+  "$mir_dir/loop_guard_clamp_bidirectional.mir.xml" \
+  'loop_guard_clamp_restore='
+check_proof_absent "$root_dir/cases/optimizer_compliance/loop_guard_clamp_reject.sy" \
+  "$mir_dir/loop_guard_clamp_reject.mir.xml" \
+  'guard_clamped="true"'
 check_proof "$root_dir/cases/optimizer_compliance/constant_global_modular_product.sy" \
   "$mir_dir/constant_global_modular_product.mir.xml" 'modular_multiply_proof='
 check_asm_absent "$root_dir/cases/optimizer_compliance/constant_global_modular_product.sy" \

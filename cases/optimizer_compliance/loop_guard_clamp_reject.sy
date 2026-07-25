@@ -1,0 +1,40 @@
+int moving_boundary(int n) {
+  int sum = 0;
+  int boundary = 0;
+  int index = 0;
+  while (index < n) {
+    if (index < boundary) {
+      index = index + 1;
+      continue;
+    }
+    sum = sum + index;
+    boundary = boundary + 1;
+    index = index + 1;
+  }
+  return sum;
+}
+
+int early_exit(int n) {
+  int sum = 0;
+  int index = 0;
+  while (index < n) {
+    if (index < 2) {
+      index = index + 1;
+      continue;
+    }
+    if (index == 3) {
+      break;
+    }
+    sum = sum + index;
+    index = index + 1;
+  }
+  return sum * 10 + index;
+}
+
+int main() {
+  putint(moving_boundary(4));
+  putch(10);
+  putint(early_exit(8));
+  putch(10);
+  return 0;
+}

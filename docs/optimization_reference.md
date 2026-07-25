@@ -446,7 +446,7 @@ SSA 构造使用 sealed-block 方法：
 | `dce` | [`mir_pass_control.cpp:139`](../src/mir/mir_pass_control.cpp#L139) | [`dceStmt`](../src/mir/mir_pass_control.cpp#L87) 删除无读取 local、纯 Eval 和 terminator 后不可达语句；副作用表达式保留 |
 | `copy-store-back` | [`mir_pass_memory.cpp:76`](../src/mir/mir_pass_memory.cpp#L76) | [`eliminateCopyStoreBackInBlock`](../src/mir/mir_pass_memory.cpp#L33) 验证中间无别名 store/call 后消除回写并 forward load |
 | `loop-canon` | [`mir_pass_loop_canon.cpp:106`](../src/mir/mir_pass_loop_canon.cpp#L106) | [`tryMarkLoopCanon`](../src/mir/mir_pass_loop_canon.cpp#L34) 识别 init/header/latch，写入 induction、lower、upper、step、bound-op metadata |
-| `loop-guard-clamp` | [`mir_pass_loop_canon.cpp:231`](../src/mir/mir_pass_loop_canon.cpp#L231) | [`matchMonotonicUpperGuard`](../src/mir/mir_pass_loop_canon.cpp#L122) 证明内部 guard 与单调 induction 的关系后收紧循环界 |
+| `loop-guard-clamp` | [`mir_pass_loop_canon.cpp`](../src/mir/mir_pass_loop_canon.cpp) | `matchMonotonicGuard` 将前置 continue guard 规范成 exclusive lower/upper；证明边界循环不变、无 call/escaping control 后，对称地抬高 lower 或压低 upper |
 | `fixed-point-loop-collapse` | [`mir_pass_fixed_point.cpp:493`](../src/mir/mir_pass_fixed_point.cpp#L493) | 详细实现见 3.17.1 和 3.17.2；入口只在 O1 默认 pipeline 中运行一次 |
 | `pure-call-licm` | [`mir_pass_licm.cpp:103`](../src/mir/mir_pass_licm.cpp#L103) | [`guardPureCallsInStmt`](../src/mir/mir_pass_licm.cpp#L25) 只外提闭世界纯函数，并为可能零次执行的 loop 生成 guard |
 | `licm-lite` | [`mir_pass_licm.cpp:123`](../src/mir/mir_pass_licm.cpp#L123) | 依赖 loop write set、无 call、无未知 memory read；默认重复三次以外提依赖链 |
@@ -890,11 +890,20 @@ A[idx] = tmp;
 
 ### 3.17 `loop-guard-clamp`
 
-**目的：** 删除循环开头因单调上界导致的空迭代。
+**目的：** 删除循环体开头的单调 guard 所产生的空迭代。对于递增单位步循环，
+`i < lower` 形成空前缀，`i > upper` 形成空后缀；两种三角遍历都统一为有效迭代区间。
 
 **识别示例：**
 
 ```c
+// 空前缀
+while (i < bound) {
+  if (i < lower) { i = i + 1; continue; }
+  body;
+  i = i + 1;
+}
+
+// 空后缀
 while (i < bound) {
   if (i > inclusive_upper) { i = i + 1; continue; }
   body;
@@ -902,9 +911,22 @@ while (i < bound) {
 }
 ```
 
-**变换：** 在循环前计算 `min(bound, inclusive_upper+1)`，替换循环上界并删除循环内 guard。上界表达式必须无副作用，循环必须是规范的从小到大步长 1 形式。
+**变换：**
 
-**收益：** 避免大量只执行比较、递增和 continue 的迭代，特别适合三角区域遍历。
+- lower guard 使用
+  `effective_lower = min(max(original_lower, lower), bound)`，但当原循环本来零次执行时保留
+  原 induction 值；随后在循环前一次性更新 induction。
+- upper guard 使用 `effective_upper = min(bound, exclusive_upper)`；循环后恢复原循环在
+  无 break 情况下应得到的 induction exit value，因此循环后的 IV 读取保持等价。
+- `<`、`<=`、`>`、`>=` 及 induction 位于比较两侧的写法都先规范成 exclusive
+  boundary。需要 `boundary+1` 时使用 `INT_MAX` 饱和，避免极值回绕误判。
+
+边界和原 loop bound 必须无副作用且不被循环体写入；循环体不得含 call 或其他 escaping
+break/continue/return。循环必须是 strict increasing、单位步长的 canonical loop。
+转换生成的临时量经过函数作用域名称去重。
+
+**收益：** 避免大量只执行比较、递增和 continue 的迭代，同时覆盖上三角、下三角以及
+包含/不包含对角线的四种遍历形式。
 
 ### 3.17.1 `fixed-point-loop-collapse`
 

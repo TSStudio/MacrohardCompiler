@@ -1,0 +1,134 @@
+int lower_triangle(int n) {
+  int sum = 0;
+  int row = 0;
+  while (row < n) {
+    int column = 0;
+    while (column < n) {
+      if (column < row) {
+        column = column + 1;
+        continue;
+      }
+      sum = sum + row * 10 + column;
+      column = column + 1;
+    }
+    sum = sum + column * 100;
+    row = row + 1;
+  }
+  return sum;
+}
+
+int strict_lower_triangle(int n) {
+  int sum = 0;
+  int row = 0;
+  while (row < n) {
+    int column = 0;
+    while (n > column) {
+      if (row >= column) {
+        column = column + 1;
+        continue;
+      }
+      sum = sum + row * 10 + column;
+      column = column + 1;
+    }
+    sum = sum + column * 100;
+    row = row + 1;
+  }
+  return sum;
+}
+
+int upper_triangle(int n) {
+  int sum = 0;
+  int row = 0;
+  while (row < n) {
+    int column = 0;
+    while (column < n) {
+      if (row < column) {
+        column = column + 1;
+        continue;
+      }
+      sum = sum + row * 10 + column;
+      column = column + 1;
+    }
+    sum = sum + column * 100;
+    row = row + 1;
+  }
+  return sum;
+}
+
+int strict_upper_triangle(int n) {
+  int sum = 0;
+  int row = 0;
+  while (row < n) {
+    int column = 0;
+    while (n > column) {
+      if (column >= row) {
+        column = column + 1;
+        continue;
+      }
+      sum = sum + row * 10 + column;
+      column = column + 1;
+    }
+    sum = sum + column * 100;
+    row = row + 1;
+  }
+  return sum;
+}
+
+int preserve_no_entry_value(int n) {
+  int index = n + 2;
+  while (index < n) {
+    if (index < n + 5) {
+      index = index + 1;
+      continue;
+    }
+    index = index + 1;
+  }
+  return index;
+}
+
+int inclusive_maximum_lower(int n) {
+  int count = 0;
+  int index = 0;
+  while (index < n) {
+    if (index <= 2147483647) {
+      index = index + 1;
+      continue;
+    }
+    count = count + 1;
+    index = index + 1;
+  }
+  return count * 10 + index;
+}
+
+int inclusive_maximum_upper(int n) {
+  int count = 0;
+  int index = 0;
+  while (index < n) {
+    if (index > 2147483647) {
+      index = index + 1;
+      continue;
+    }
+    count = count + 1;
+    index = index + 1;
+  }
+  return count * 10 + index;
+}
+
+int main() {
+  int n = getint();
+  putint(lower_triangle(n));
+  putch(10);
+  putint(strict_lower_triangle(n));
+  putch(10);
+  putint(upper_triangle(n));
+  putch(10);
+  putint(strict_upper_triangle(n));
+  putch(10);
+  putint(preserve_no_entry_value(n));
+  putch(10);
+  putint(inclusive_maximum_lower(n));
+  putch(10);
+  putint(inclusive_maximum_upper(n));
+  putch(10);
+  return 0;
+}

@@ -119,8 +119,46 @@ class LoopCanonPass final : public MirPass {
   }
 };
 
-bool matchMonotonicUpperGuard(const MirStmt& guard, const std::string& induction,
-                              MirExprPtr& inclusiveUpper) {
+enum class GuardClampDirection {
+  Lower,
+  Upper,
+};
+
+struct MonotonicGuardClamp {
+  GuardClampDirection direction = GuardClampDirection::Lower;
+  MirExprPtr exclusiveBoundary;
+};
+
+MirExprPtr makeSelectExpr(SourceLocation loc, MirExprPtr condition,
+                          MirExprPtr ifTrue, MirExprPtr ifFalse) {
+  auto selected = std::make_unique<MirExpr>();
+  selected->kind = MirExprKind::Select;
+  selected->loc = loc;
+  selected->type = Type::intType();
+  selected->operands.push_back(std::move(condition));
+  selected->operands.push_back(std::move(ifTrue));
+  selected->operands.push_back(std::move(ifFalse));
+  return selected;
+}
+
+MirExprPtr makeExclusiveBoundary(SourceLocation loc, const MirExpr& boundary,
+                                 bool increment) {
+  MirExprPtr result = cloneMirExpr(boundary);
+  if (increment) {
+    MirExprPtr atMaximum =
+        makeBinaryExpr(loc, "==", cloneMirExpr(boundary),
+                       makeIntConst(loc, 2147483647));
+    MirExprPtr incremented =
+        makeBinaryExpr(loc, "+", std::move(result), makeIntConst(loc, 1));
+    result = makeSelectExpr(loc, std::move(atMaximum),
+                            makeIntConst(loc, 2147483647),
+                            std::move(incremented));
+  }
+  return result;
+}
+
+bool matchMonotonicGuard(const MirStmt& guard, const std::string& induction,
+                         MonotonicGuardClamp& clamp) {
   if (guard.kind != MirStmtKind::If || guard.elseStmt || !guard.condition ||
       guard.condition->kind != MirExprKind::Binary ||
       guard.condition->operands.size() != 2 || !guard.thenStmt) {
@@ -130,11 +168,38 @@ bool matchMonotonicUpperGuard(const MirStmt& guard, const std::string& induction
   const MirExpr& rhs = *guard.condition->operands[1];
   const std::string* lhsName = scalarLoadName(&lhs);
   const std::string* rhsName = scalarLoadName(&rhs);
-  const MirExpr* upper = nullptr;
-  if (guard.condition->op == "<" && rhsName && *rhsName == induction) {
-    upper = &lhs;
-  } else if (guard.condition->op == ">" && lhsName && *lhsName == induction) {
-    upper = &rhs;
+  const MirExpr* boundary = nullptr;
+  bool increment = false;
+  if (lhsName && *lhsName == induction) {
+    boundary = &rhs;
+    if (guard.condition->op == "<") {
+      clamp.direction = GuardClampDirection::Lower;
+    } else if (guard.condition->op == "<=") {
+      clamp.direction = GuardClampDirection::Lower;
+      increment = true;
+    } else if (guard.condition->op == ">") {
+      clamp.direction = GuardClampDirection::Upper;
+      increment = true;
+    } else if (guard.condition->op == ">=") {
+      clamp.direction = GuardClampDirection::Upper;
+    } else {
+      return false;
+    }
+  } else if (rhsName && *rhsName == induction) {
+    boundary = &lhs;
+    if (guard.condition->op == "<") {
+      clamp.direction = GuardClampDirection::Upper;
+      increment = true;
+    } else if (guard.condition->op == "<=") {
+      clamp.direction = GuardClampDirection::Upper;
+    } else if (guard.condition->op == ">") {
+      clamp.direction = GuardClampDirection::Lower;
+    } else if (guard.condition->op == ">=") {
+      clamp.direction = GuardClampDirection::Lower;
+      increment = true;
+    } else {
+      return false;
+    }
   } else {
     return false;
   }
@@ -142,88 +207,229 @@ bool matchMonotonicUpperGuard(const MirStmt& guard, const std::string& induction
   const MirStmt* thenStmt = guard.thenStmt.get();
   if (thenStmt->kind != MirStmtKind::Block || thenStmt->statements.size() != 2 ||
       !matchScalarStore(thenStmt->statements[0].get(), induction, "+", induction, 1) ||
-      thenStmt->statements[1]->kind != MirStmtKind::Continue || exprHasSideEffects(*upper)) {
+      thenStmt->statements[1]->kind != MirStmtKind::Continue ||
+      !boundary->type.isScalar() ||
+      boundary->type.scalar != ScalarKind::Int ||
+      exprHasSideEffects(*boundary)) {
     return false;
   }
-  inclusiveUpper = cloneMirExpr(*upper);
+  clamp.exclusiveBoundary =
+      makeExclusiveBoundary(guard.loc, *boundary, increment);
   return true;
 }
 
-bool clampMonotonicGuardsInBlock(MirStmt& block, std::size_t& nextTemporary);
+MirExprPtr* strictIncreasingLoopBound(MirStmt& loop,
+                                      const std::string& induction) {
+  if (!loop.condition || loop.condition->kind != MirExprKind::Binary ||
+      loop.condition->operands.size() != 2) {
+    return nullptr;
+  }
+  if (loop.condition->op == "<" &&
+      isLoadOf(loop.condition->operands[0].get(), induction)) {
+    return &loop.condition->operands[1];
+  }
+  if (loop.condition->op == ">" &&
+      isLoadOf(loop.condition->operands[1].get(), induction)) {
+    return &loop.condition->operands[0];
+  }
+  return nullptr;
+}
 
-bool clampMonotonicGuardsInStmt(MirStmt& stmt, std::size_t& nextTemporary) {
+bool loopBodyHasOtherEscapingControl(const MirStmt& body) {
+  if (body.kind != MirStmtKind::Block || body.statements.size() < 2) {
+    return true;
+  }
+  for (std::size_t i = 1; i + 1 < body.statements.size(); ++i) {
+    if (stmtHasEscapingLoopControl(*body.statements[i])) return true;
+  }
+  return false;
+}
+
+std::string freshLoopGuardName(std::set<std::string>& usedNames,
+                               std::size_t& nextTemporary,
+                               const std::string& role) {
+  std::string name;
+  do {
+    name = "__loop_guard_" + role + "_" +
+           std::to_string(nextTemporary++);
+  } while (usedNames.count(name) != 0);
+  usedNames.insert(name);
+  return name;
+}
+
+bool clampMonotonicGuardsInBlock(MirStmt& block,
+                                 std::set<std::string>& usedNames,
+                                 std::size_t& nextTemporary);
+
+bool clampMonotonicGuardsInStmt(MirStmt& stmt,
+                                std::set<std::string>& usedNames,
+                                std::size_t& nextTemporary) {
   bool changed = false;
   if (stmt.kind == MirStmtKind::Block) {
-    changed |= clampMonotonicGuardsInBlock(stmt, nextTemporary);
+    changed |= clampMonotonicGuardsInBlock(stmt, usedNames, nextTemporary);
   }
-  if (stmt.thenStmt) changed |= clampMonotonicGuardsInStmt(*stmt.thenStmt, nextTemporary);
-  if (stmt.elseStmt) changed |= clampMonotonicGuardsInStmt(*stmt.elseStmt, nextTemporary);
-  if (stmt.body) changed |= clampMonotonicGuardsInStmt(*stmt.body, nextTemporary);
+  if (stmt.thenStmt) {
+    changed |=
+        clampMonotonicGuardsInStmt(*stmt.thenStmt, usedNames, nextTemporary);
+  }
+  if (stmt.elseStmt) {
+    changed |=
+        clampMonotonicGuardsInStmt(*stmt.elseStmt, usedNames, nextTemporary);
+  }
+  if (stmt.body) {
+    changed |=
+        clampMonotonicGuardsInStmt(*stmt.body, usedNames, nextTemporary);
+  }
   return changed;
 }
 
-bool clampMonotonicGuardsInBlock(MirStmt& block, std::size_t& nextTemporary) {
+bool clampMonotonicGuardsInBlock(MirStmt& block,
+                                 std::set<std::string>& usedNames,
+                                 std::size_t& nextTemporary) {
   bool changed = false;
   for (std::size_t i = 0; i < block.statements.size(); ++i) {
     MirStmt& loop = *block.statements[i];
     if (loop.kind == MirStmtKind::While && loop.metadata["canonical"] == "true" &&
-        loop.metadata["lower"] == "0" && loop.metadata["step"] == "1" &&
+        loop.metadata["step"] == "1" &&
         loop.metadata["bound_op"] == "<" && loop.condition &&
-        loop.condition->kind == MirExprKind::Binary && loop.condition->operands.size() == 2 &&
         loop.body && loop.body->kind == MirStmtKind::Block &&
         loop.body->statements.size() >= 2) {
       const std::string induction = loop.metadata["induction"];
-      MirExprPtr inclusiveUpper;
+      MonotonicGuardClamp clamp;
       MirStmt& guard = *loop.body->statements.front();
       MirStmt& update = *loop.body->statements.back();
+      MirExprPtr* originalBound =
+          strictIncreasingLoopBound(loop, induction);
       if (!induction.empty() &&
-          matchMonotonicUpperGuard(guard, induction, inclusiveUpper) &&
+          originalBound &&
+          matchMonotonicGuard(guard, induction, clamp) &&
           matchScalarStore(&update, induction, "+", induction, 1) &&
-          !exprHasSideEffects(*loop.condition->operands[1])) {
-        std::set<std::string> upperReads;
+          !exprHasSideEffects(**originalBound) &&
+          !stmtHasCall(*loop.body) &&
+          !loopBodyHasOtherEscapingControl(*loop.body)) {
+        std::set<std::string> boundaryReads;
         std::set<std::string> boundReads;
         std::set<std::string> bodyReads;
         std::set<std::string> bodyWrites;
-        collectExprReads(*inclusiveUpper, upperReads);
-        collectExprReads(*loop.condition->operands[1], boundReads);
+        collectExprReads(*clamp.exclusiveBoundary, boundaryReads);
+        collectExprReads(**originalBound, boundReads);
         collectStmtReadsWrites(*loop.body, bodyReads, bodyWrites);
         bool invariant = true;
-        for (const std::string& read : upperReads) invariant &= bodyWrites.count(read) == 0;
-        for (const std::string& read : boundReads) invariant &= bodyWrites.count(read) == 0;
+        for (const std::string& read : boundaryReads) {
+          invariant &= bodyWrites.count(read) == 0;
+        }
+        for (const std::string& read : boundReads) {
+          invariant &= bodyWrites.count(read) == 0;
+        }
         if (invariant) {
           SourceLocation loc = guard.loc;
-          MirExprPtr originalBound = cloneMirExpr(*loop.condition->operands[1]);
-          MirExprPtr boundCondition =
-              makeBinaryExpr(loc, "<", cloneMirExpr(*inclusiveUpper),
-                             cloneMirExpr(*originalBound));
-          MirExprPtr incremented = makeBinaryExpr(
-              loc, "+", cloneMirExpr(*inclusiveUpper), makeIntConst(loc, 1));
-          auto selectedBound = std::make_unique<MirExpr>();
-          selectedBound->kind = MirExprKind::Select;
-          selectedBound->loc = loc;
-          selectedBound->type = Type::intType();
-          selectedBound->operands.push_back(std::move(boundCondition));
-          selectedBound->operands.push_back(std::move(incremented));
-          selectedBound->operands.push_back(std::move(originalBound));
+          MirExprPtr inductionValue =
+              makeScalarLoad(loc, induction, Type::intType());
+          MirExprPtr boundValue = cloneMirExpr(**originalBound);
 
-          std::string boundName = "__loop_clamped_bound_" +
-                                  std::to_string(nextTemporary++);
-          MirStmtPtr local = makeInitializedScalarLocal(
-              loc, boundName, Type::intType(), std::move(selectedBound));
-          local->metadata["loop_guard_clamp"] = induction;
-          block.statements.insert(block.statements.begin() + static_cast<std::ptrdiff_t>(i),
-                                  std::move(local));
-          ++i;
-          loop.condition->operands[1] =
-              makeScalarLoad(loc, boundName, Type::intType());
-          loop.metadata["upper"] = boundName;
+          std::size_t insertedBefore = 0;
+          if (clamp.direction == GuardClampDirection::Lower) {
+            MirExprPtr raisedCondition =
+                makeBinaryExpr(loc, "<", cloneMirExpr(*inductionValue),
+                               cloneMirExpr(*clamp.exclusiveBoundary));
+            MirExprPtr raised = makeSelectExpr(
+                loc, std::move(raisedCondition),
+                cloneMirExpr(*clamp.exclusiveBoundary),
+                cloneMirExpr(*inductionValue));
+            MirExprPtr cappedCondition =
+                makeBinaryExpr(loc, "<", cloneMirExpr(*raised),
+                               cloneMirExpr(*boundValue));
+            MirExprPtr capped = makeSelectExpr(
+                loc, std::move(cappedCondition), cloneMirExpr(*raised),
+                cloneMirExpr(*boundValue));
+            MirExprPtr enteredCondition =
+                makeBinaryExpr(loc, "<", cloneMirExpr(*inductionValue),
+                               cloneMirExpr(*boundValue));
+            MirExprPtr effectiveLower = makeSelectExpr(
+                loc, std::move(enteredCondition), std::move(capped),
+                std::move(inductionValue));
+
+            std::string lowerName = freshLoopGuardName(
+                usedNames, nextTemporary, "lower");
+            MirStmtPtr lower = makeInitializedScalarLocal(
+                loc, lowerName, Type::intType(), std::move(effectiveLower));
+            lower->metadata["loop_guard_clamp"] = induction;
+            lower->metadata["guard_clamp_direction"] = "lower";
+            MirStmtPtr initialize = makeScalarStore(
+                loc, induction, Type::intType(),
+                makeScalarLoad(loc, lowerName, Type::intType()));
+            initialize->metadata["loop_guard_clamp"] = induction;
+
+            auto position = block.statements.begin() +
+                            static_cast<std::ptrdiff_t>(i);
+            block.statements.insert(position, std::move(lower));
+            block.statements.insert(
+                block.statements.begin() +
+                    static_cast<std::ptrdiff_t>(i + 1),
+                std::move(initialize));
+            insertedBefore = 2;
+            loop.metadata["lower"] = lowerName;
+            loop.metadata["guard_clamp_direction"] = "lower";
+          } else {
+            MirExprPtr boundCondition =
+                makeBinaryExpr(loc, "<",
+                               cloneMirExpr(*clamp.exclusiveBoundary),
+                               cloneMirExpr(*boundValue));
+            MirExprPtr selectedBound = makeSelectExpr(
+                loc, std::move(boundCondition),
+                cloneMirExpr(*clamp.exclusiveBoundary),
+                cloneMirExpr(*boundValue));
+            MirExprPtr exitCondition =
+                makeBinaryExpr(loc, "<", cloneMirExpr(*inductionValue),
+                               cloneMirExpr(*boundValue));
+            MirExprPtr originalExit = makeSelectExpr(
+                loc, std::move(exitCondition), cloneMirExpr(*boundValue),
+                cloneMirExpr(*inductionValue));
+
+            std::string boundName = freshLoopGuardName(
+                usedNames, nextTemporary, "upper");
+            std::string exitName = freshLoopGuardName(
+                usedNames, nextTemporary, "exit");
+            MirStmtPtr bound = makeInitializedScalarLocal(
+                loc, boundName, Type::intType(), std::move(selectedBound));
+            bound->metadata["loop_guard_clamp"] = induction;
+            bound->metadata["guard_clamp_direction"] = "upper";
+            MirStmtPtr exit = makeInitializedScalarLocal(
+                loc, exitName, Type::intType(), std::move(originalExit));
+            exit->metadata["loop_guard_clamp"] = induction;
+            MirStmtPtr restore = makeScalarStore(
+                loc, induction, Type::intType(),
+                makeScalarLoad(loc, exitName, Type::intType()));
+            restore->metadata["loop_guard_clamp_restore"] = induction;
+
+            block.statements.insert(
+                block.statements.begin() +
+                    static_cast<std::ptrdiff_t>(i),
+                std::move(bound));
+            block.statements.insert(
+                block.statements.begin() +
+                    static_cast<std::ptrdiff_t>(i + 1),
+                std::move(exit));
+            insertedBefore = 2;
+            *originalBound =
+                makeScalarLoad(loc, boundName, Type::intType());
+            loop.metadata["upper"] = boundName;
+            loop.metadata["guard_clamp_direction"] = "upper";
+            block.statements.insert(
+                block.statements.begin() +
+                    static_cast<std::ptrdiff_t>(i + insertedBefore + 1),
+                std::move(restore));
+          }
+
           loop.metadata["guard_clamped"] = "true";
           loop.body->statements.erase(loop.body->statements.begin());
+          i += insertedBefore;
           changed = true;
         }
       }
     }
-    changed |= clampMonotonicGuardsInStmt(*block.statements[i], nextTemporary);
+    changed |= clampMonotonicGuardsInStmt(
+        *block.statements[i], usedNames, nextTemporary);
   }
   return changed;
 }
@@ -235,9 +441,15 @@ class LoopGuardClampPass final : public MirPass {
   bool run(MirModule& module) override {
     bool changed = false;
     for (MirFunction& function : module.functions) {
+      std::set<std::string> usedNames;
       std::size_t nextTemporary = 0;
       if (function.body) {
-        changed |= clampMonotonicGuardsInStmt(*function.body, nextTemporary);
+        collectDeclaredNames(*function.body, usedNames);
+        for (const ParameterInfo& parameter : function.params) {
+          usedNames.insert(parameter.name);
+        }
+        changed |= clampMonotonicGuardsInStmt(
+            *function.body, usedNames, nextTemporary);
       }
     }
     return changed;
