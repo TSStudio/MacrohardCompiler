@@ -245,6 +245,41 @@ bool loopBodyHasOtherEscapingControl(const MirStmt& body) {
   return false;
 }
 
+void collectReadsOutsideStmt(const MirStmt& stmt, const MirStmt* excluded,
+                             std::set<std::string>& reads) {
+  if (&stmt == excluded) return;
+  if (stmt.kind == MirStmtKind::Block) {
+    for (const MirStmtPtr& child : stmt.statements) {
+      collectReadsOutsideStmt(*child, excluded, reads);
+    }
+    return;
+  }
+  if (stmt.kind == MirStmtKind::If) {
+    if (stmt.condition) collectExprReads(*stmt.condition, reads);
+    if (stmt.thenStmt) {
+      collectReadsOutsideStmt(*stmt.thenStmt, excluded, reads);
+    }
+    if (stmt.elseStmt) {
+      collectReadsOutsideStmt(*stmt.elseStmt, excluded, reads);
+    }
+    return;
+  }
+  if (stmt.kind == MirStmtKind::While) {
+    if (stmt.condition) collectExprReads(*stmt.condition, reads);
+    if (stmt.body) collectReadsOutsideStmt(*stmt.body, excluded, reads);
+    return;
+  }
+  std::set<std::string> writes;
+  collectStmtReadsWrites(stmt, reads, writes);
+}
+
+bool scalarReadOutsideLoop(const MirStmt& functionBody, const MirStmt& loop,
+                           const std::string& name) {
+  std::set<std::string> reads;
+  collectReadsOutsideStmt(functionBody, &loop, reads);
+  return reads.count(name) != 0;
+}
+
 std::string freshLoopGuardName(std::set<std::string>& usedNames,
                                std::size_t& nextTemporary,
                                const std::string& role) {
@@ -258,32 +293,36 @@ std::string freshLoopGuardName(std::set<std::string>& usedNames,
 }
 
 bool clampMonotonicGuardsInBlock(MirStmt& block,
+                                 const MirStmt& functionBody,
                                  std::set<std::string>& usedNames,
                                  std::size_t& nextTemporary);
 
 bool clampMonotonicGuardsInStmt(MirStmt& stmt,
+                                const MirStmt& functionBody,
                                 std::set<std::string>& usedNames,
                                 std::size_t& nextTemporary) {
   bool changed = false;
   if (stmt.kind == MirStmtKind::Block) {
-    changed |= clampMonotonicGuardsInBlock(stmt, usedNames, nextTemporary);
+    changed |= clampMonotonicGuardsInBlock(
+        stmt, functionBody, usedNames, nextTemporary);
   }
   if (stmt.thenStmt) {
-    changed |=
-        clampMonotonicGuardsInStmt(*stmt.thenStmt, usedNames, nextTemporary);
+    changed |= clampMonotonicGuardsInStmt(
+        *stmt.thenStmt, functionBody, usedNames, nextTemporary);
   }
   if (stmt.elseStmt) {
-    changed |=
-        clampMonotonicGuardsInStmt(*stmt.elseStmt, usedNames, nextTemporary);
+    changed |= clampMonotonicGuardsInStmt(
+        *stmt.elseStmt, functionBody, usedNames, nextTemporary);
   }
   if (stmt.body) {
-    changed |=
-        clampMonotonicGuardsInStmt(*stmt.body, usedNames, nextTemporary);
+    changed |= clampMonotonicGuardsInStmt(
+        *stmt.body, functionBody, usedNames, nextTemporary);
   }
   return changed;
 }
 
 bool clampMonotonicGuardsInBlock(MirStmt& block,
+                                 const MirStmt& functionBody,
                                  std::set<std::string>& usedNames,
                                  std::size_t& nextTemporary) {
   bool changed = false;
@@ -371,6 +410,8 @@ bool clampMonotonicGuardsInBlock(MirStmt& block,
             loop.metadata["lower"] = lowerName;
             loop.metadata["guard_clamp_direction"] = "lower";
           } else {
+            const bool restoreExit =
+                scalarReadOutsideLoop(functionBody, loop, induction);
             MirExprPtr boundCondition =
                 makeBinaryExpr(loc, "<",
                                cloneMirExpr(*clamp.exclusiveBoundary),
@@ -379,46 +420,52 @@ bool clampMonotonicGuardsInBlock(MirStmt& block,
                 loc, std::move(boundCondition),
                 cloneMirExpr(*clamp.exclusiveBoundary),
                 cloneMirExpr(*boundValue));
-            MirExprPtr exitCondition =
-                makeBinaryExpr(loc, "<", cloneMirExpr(*inductionValue),
-                               cloneMirExpr(*boundValue));
-            MirExprPtr originalExit = makeSelectExpr(
-                loc, std::move(exitCondition), cloneMirExpr(*boundValue),
-                cloneMirExpr(*inductionValue));
 
             std::string boundName = freshLoopGuardName(
                 usedNames, nextTemporary, "upper");
-            std::string exitName = freshLoopGuardName(
-                usedNames, nextTemporary, "exit");
             MirStmtPtr bound = makeInitializedScalarLocal(
                 loc, boundName, Type::intType(), std::move(selectedBound));
             bound->metadata["loop_guard_clamp"] = induction;
             bound->metadata["guard_clamp_direction"] = "upper";
-            MirStmtPtr exit = makeInitializedScalarLocal(
-                loc, exitName, Type::intType(), std::move(originalExit));
-            exit->metadata["loop_guard_clamp"] = induction;
-            MirStmtPtr restore = makeScalarStore(
-                loc, induction, Type::intType(),
-                makeScalarLoad(loc, exitName, Type::intType()));
-            restore->metadata["loop_guard_clamp_restore"] = induction;
 
             block.statements.insert(
                 block.statements.begin() +
                     static_cast<std::ptrdiff_t>(i),
                 std::move(bound));
-            block.statements.insert(
-                block.statements.begin() +
-                    static_cast<std::ptrdiff_t>(i + 1),
-                std::move(exit));
-            insertedBefore = 2;
+            insertedBefore = 1;
+            if (restoreExit) {
+              MirExprPtr exitCondition =
+                  makeBinaryExpr(loc, "<", cloneMirExpr(*inductionValue),
+                                 cloneMirExpr(*boundValue));
+              MirExprPtr originalExit = makeSelectExpr(
+                  loc, std::move(exitCondition), cloneMirExpr(*boundValue),
+                  cloneMirExpr(*inductionValue));
+              std::string exitName = freshLoopGuardName(
+                  usedNames, nextTemporary, "exit");
+              MirStmtPtr exit = makeInitializedScalarLocal(
+                  loc, exitName, Type::intType(), std::move(originalExit));
+              exit->metadata["loop_guard_clamp"] = induction;
+              MirStmtPtr restore = makeScalarStore(
+                  loc, induction, Type::intType(),
+                  makeScalarLoad(loc, exitName, Type::intType()));
+              restore->metadata["loop_guard_clamp_restore"] = induction;
+              block.statements.insert(
+                  block.statements.begin() +
+                      static_cast<std::ptrdiff_t>(i + 1),
+                  std::move(exit));
+              insertedBefore = 2;
+              block.statements.insert(
+                  block.statements.begin() +
+                      static_cast<std::ptrdiff_t>(i + insertedBefore + 1),
+                  std::move(restore));
+              loop.metadata["guard_clamp_exit"] = "restored";
+            } else {
+              loop.metadata["guard_clamp_exit"] = "dead";
+            }
             *originalBound =
                 makeScalarLoad(loc, boundName, Type::intType());
             loop.metadata["upper"] = boundName;
             loop.metadata["guard_clamp_direction"] = "upper";
-            block.statements.insert(
-                block.statements.begin() +
-                    static_cast<std::ptrdiff_t>(i + insertedBefore + 1),
-                std::move(restore));
           }
 
           loop.metadata["guard_clamped"] = "true";
@@ -429,7 +476,7 @@ bool clampMonotonicGuardsInBlock(MirStmt& block,
       }
     }
     changed |= clampMonotonicGuardsInStmt(
-        *block.statements[i], usedNames, nextTemporary);
+        *block.statements[i], functionBody, usedNames, nextTemporary);
   }
   return changed;
 }
@@ -449,7 +496,7 @@ class LoopGuardClampPass final : public MirPass {
           usedNames.insert(parameter.name);
         }
         changed |= clampMonotonicGuardsInStmt(
-            *function.body, usedNames, nextTemporary);
+            *function.body, *function.body, usedNames, nextTemporary);
       }
     }
     return changed;

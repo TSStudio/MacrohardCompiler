@@ -917,7 +917,8 @@ while (i < bound) {
   `effective_lower = min(max(original_lower, lower), bound)`，但当原循环本来零次执行时保留
   原 induction 值；随后在循环前一次性更新 induction。
 - upper guard 使用 `effective_upper = min(bound, exclusive_upper)`；循环后恢复原循环在
-  无 break 情况下应得到的 induction exit value，因此循环后的 IV 读取保持等价。
+  无 break 情况下应得到的 induction exit value，因此循环后的 IV 读取保持等价。若对
+  整个函数扫描证明该 induction 在目标循环外从未读取，则退出值死亡，省略保存与恢复。
 - `<`、`<=`、`>`、`>=` 及 induction 位于比较两侧的写法都先规范成 exclusive
   boundary。需要 `boundary+1` 时使用 `INT_MAX` 饱和，避免极值回绕误判。
 
