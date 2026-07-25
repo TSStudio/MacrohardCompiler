@@ -38,20 +38,32 @@
 `bitwise_truth_table.sy` 验证不同等价语法仍可证明，
 `bitwise_reject.sy` 验证非目标真值表和错误位权顺序不会获得 proof metadata。
 
-### 2.2 二进制递归模乘
+### 2.2 二进制模乘
 
-`modular-multiply-idiom` 识别的是通用递推：零/一基例、乘数除二的自递归、余数翻倍和
-奇数补加。参数顺序和数量、两个基例的顺序、加法操作数顺序、奇偶分支方向均不固定；
-其他递归参数必须逐项原样传递。识别完全基于调用图与表达式关系，不读取函数名。
+`modular-multiply-idiom` 不检查 statement 总数、固定下标或声明时初始化的语法形状。
+共享的语义扫描器忽略 Nop 和透明 block，以 opcode、scalar def-use、控制流和唯一写入
+建立 `ModularMultiplyProof`。目前证明以下两类等价实现：
 
-快速路径使用 64 位乘积后取模，并保留原函数作为 fallback。运行时 guard 要求：
+- **递归 double-and-add：** `b == 0` 的零基例、唯一的 `b / 2` 自递归、递归结果
+  double-and-mod，以及由 `b % 2` 控制的可选加数。`b == 1` 基例是可选的；`b / 2`
+  可以直接作为实参，也可以先写入唯一临时量；self-call 可以出现在 local initializer
+  或后续 scalar store。其他递归参数必须逐项原样传递。
+- **循环 double-and-add：** result 从零开始，`while (b != 0)` 每轮按奇偶可选执行
+  `result = (result + a) % m`，随后唯一执行 `a = (a + a) % m` 和 `b = b / 2`，
+  最后返回 result。累加必须发生在翻倍和除二之前；交换成“先翻倍再累加”会被拒绝。
 
-- 被乘数和乘数非负；
-- 模数在 `(0, 2^30]`；
-- `被乘数 + 模数 - 1 <= INT32_MAX`。
+MacroIR 层将 `%2`/`&1`、`/2`/算术 `>>1`、`x+x`/`x*2` 视为候选规范形；它们只有在
+非负 guard 和无溢出范围证明同时成立时才参与等价改写。
 
-这些界限用于证明原递推中的 `current + current` 和 `current + value` 均不会发生 32 位
-有符号溢出；`2^30` 不是某个测试数据常量。
+两种形式都要求所有可执行 statement 被某个语义角色消费；call、数组写入、额外状态
+更新、重复定义和错误顺序均拒绝。参数顺序和数量、声明顺序、加法操作数顺序、奇偶
+分支方向均不固定，识别不读取函数名、变量名、文件路径或测试输入。
+
+快速路径使用 64 位乘积后取模，并保留原函数/循环作为 fallback。共同 guard 要求被乘数
+和乘数非负、模数在 `(0, 2^30]`。递归形式另要求
+`被乘数 + 模数 - 1 <= INT32_MAX`，因为递归只 double 已归约的 partial；循环形式直接
+double 初始被乘数，因此使用更严格的 `被乘数 <= INT32_MAX/2`。guard 分开表达真实
+中间值范围，不利用有符号溢出。
 
 ### 2.3 纯递归记忆化
 
@@ -89,7 +101,7 @@
 | `repeat-reduction` | 与迭代变量无关的重复块和唯一加法 reduction；拒绝 call、外部写入和控制转移。 |
 | `repeat-modular-add` | 常量正增量/模数的完整 stepping 循环；i64 摘要受首步无溢出 guard 保护，否则执行原循环。 |
 | `bitwise-loop-idiom` | 第 2.1 节的数据流证明和非负 guard。 |
-| `modular-multiply-idiom` | 第 2.2 节的递推证明和溢出 guard。 |
+| `modular-multiply-idiom` | 第 2.2 节的递归/循环状态转移证明和各自的溢出 guard；不读取 statement 数量。 |
 | `inline-modular-multiply-fastpath` | 只消费 `modular-multiply-idiom` 已证明的参数角色和 const scalar 模数；调用实参无副作用，快速路径由完整范围 guard 保护，失败时调用原函数。当前因稳定收益不足默认关闭。 |
 | `inline-tail-recursive` / `tail-recursion` | 自递归尾位置、参数替换和通用代码增长预算；内联复制保留 backedge 语义 metadata。 |
 | `collapse-even-runs` | 扫描带 tail-backedge 证明的临时量/参数赋值图，不读取块长度、固定下标、参数数量或分支方向。要求唯一 `value /= 2`、唯一 `count += 1`，其余状态恒等回传；奇偶条件只接受对正负整数都完整的 `% 2 == 0` / `!= 0`。 |

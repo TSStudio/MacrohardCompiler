@@ -421,8 +421,8 @@ SSA 构造使用 sealed-block 方法：
 | `repeat-reduction` | [`mir_pass_reductions.cpp:272`](../src/mir/mir_pass_reductions.cpp#L272) | 前半文件匹配相同状态转移、闭式重复次数和副作用边界；只替换已证明的完整循环 |
 | `repeat-modular-add` | [`mir_pass_modular_add.cpp:109`](../src/mir/mir_pass_modular_add.cpp#L109) | [`tryFoldRepeatedModularAdd`](../src/mir/mir_pass_modular_add.cpp#L5) 同时验证 induction、正增量、正模数和归约形状 |
 | `bitwise-loop-idiom` | [`mir_pass_integer_idioms.cpp:409`](../src/mir/mir_pass_integer_idioms.cpp#L409) | [`versionBitwiseLoopIdiom`](../src/mir/mir_pass_integer_idioms.cpp#L235) 匹配逐 bit 运算并生成有范围保护的等价快路径 |
-| `modular-multiply-idiom` | [`mir_pass_modular_multiply.cpp:284`](../src/mir/mir_pass_modular_multiply.cpp#L284) | [`versionModularMultiplyIdiom`](../src/mir/mir_pass_modular_multiply.cpp#L69) 从语义结构辨认 double-and-add 模乘，不读取函数名或样例输入 |
-| `inline-modular-multiply-fastpath` | [`mir_pass_modular_multiply.cpp:408`](../src/mir/mir_pass_modular_multiply.cpp#L408) | 实验 pass；[`inlineModularMultiplyExpr`](../src/mir/mir_pass_modular_multiply.cpp#L300) 只消费前一 pass 写下的角色和证明 metadata |
+| `modular-multiply-idiom` | [`mir_pass_modular_multiply.cpp:105`](../src/mir/mir_pass_modular_multiply.cpp#L105) | 入口只组合证明与版本化；递归证明见 [`mir_pass_modular_multiply_recursive.cpp`](../src/mir/mir_pass_modular_multiply_recursive.cpp)，循环证明见 [`mir_pass_modular_multiply_loop.cpp`](../src/mir/mir_pass_modular_multiply_loop.cpp)，共同语义扫描见 [`mir_pass_modular_multiply_support.cpp`](../src/mir/mir_pass_modular_multiply_support.cpp) |
+| `inline-modular-multiply-fastpath` | [`mir_pass_modular_multiply_inline.cpp:121`](../src/mir/mir_pass_modular_multiply_inline.cpp#L121) | 实验 pass；只消费前一 pass 写下的参数角色和证明 metadata |
 | `inline-tail-recursive` | [`mir_pass_tail_inline.cpp:92`](../src/mir/mir_pass_tail_inline.cpp#L92) | 验证小型尾递归函数、无逃逸控制流、参数替换安全后在调用点展开 |
 | `recursive-base-inline` | [`mir_pass_inline.cpp:326`](../src/mir/mir_pass_inline.cpp#L326) | [`extractGuardedReturn`](../src/mir/mir_pass_inline.cpp#L220) 提取 base-case guard，递归分支仍保留原调用 |
 | `pure-call-cse` | [`mir_pass_pure_call.cpp:351`](../src/mir/mir_pass_pure_call.cpp#L351) | 闭世界纯度 fixed point、表达式结构等价、scalar 参数和 clobber 边界在该文件前半部共同决定可用性 |
@@ -620,23 +620,72 @@ while (remaining) {
 
 ### 3.4 `modular-multiply-idiom`
 
-**目的：** 识别通过递归 doubling 实现的 `(a*b)%m`。
+**目的：** 识别递归或循环 double-and-add 实现的 `(a*b)%m`。
 
-**识别条件：** 基例、`b/2` 递归、double-and-mod、奇偶分支都必须匹配；快速路径要求参数非负、模数为安全正值并满足中间加法范围约束。
+**实现分层：**
 
-**变换：** 插入 guarded `WideMulMod`，lowering 为 i64 乘法和 i64 取模，再截断回 i32；不满足 guard 时保留原递归。
+- `mir_pass_modular_multiply_support.cpp` 提供透明 block/Nop 展平、scalar assignment
+  提取、奇偶条件分类、局部声明唯一性和参数角色查询。
+- `mir_pass_modular_multiply_recursive.cpp` 证明递归状态转移，不要求 statement 数量。
+  零基例是终止证明；一基例可有可无。`b/2` 可直接传入 self-call，也可先经唯一临时量，
+  self-call 可初始化 local 或写入已声明 local。
+- `mir_pass_modular_multiply_loop.cpp` 证明循环不变量和唯一 latch 更新。它要求奇数累加
+  在 `a` 翻倍与 `b` 除二之前，并拒绝额外写入、call、break/continue 和未知控制流。
+- 共享匹配器接受 `%2`/`&1`、`/2`/算术 `>>1`、`x+x`/`x*2` 这些在非负范围内等价的
+  MacroIR 规范形，不绑定前端生成的某一种表达式树。
+- `mir_pass_modular_multiply.cpp` 只有证明成功后才插入版本化快速路径。
 
-**收益：** 将 `O(log b)` 的递归、分支和多次模运算替换为短直线序列。
+**递归正确性：** 对 `b = 0` 返回 0；递归调用计算
+`a * floor(b/2) (mod m)`，随后 double，在奇数分支再加一次 `a`，所以结果为
+`a*b (mod m)`。其余参数必须原样传递，整个函数中除未初始化 local 声明外的每条语句
+都必须属于这一证明。
+
+**循环正确性：** 每轮保持
+`result + a*b` 在模 `m` 意义下不变。若 `b` 为奇数，先把当前 `a` 加入 result；
+随后令 `a = 2*a`、`b = floor(b/2)`。非负 `b` 最终变为零，此时 result 就是原乘积。
+因此“先翻倍再累加”的近似模式不满足不变量，也不会被改写。
+
+**范围证明：** 两种形式共同要求 `a >= 0`、`b >= 0`、
+`0 < m <= 2^30`。递归形式只 double 已经 `%m` 的 partial，并要求
+`a + m - 1 <= INT32_MAX`；循环形式首轮直接 double 原始 `a`，所以额外要求
+`a <= INT32_MAX/2`。guard 不成立时执行原实现，负数和其他未证明范围不投机。
+
+**变换：** 插入 guarded `WideMulMod`，lowering 为 i64 乘法和 i64 取模，再截断回 i32；
+不满足 guard 时保留原递归或循环。
+
+**审计信息：** metadata 分别写为
+`binary_recursive_state_transition_with_runtime_overflow_guard` 和
+`binary_iterative_state_transition_with_runtime_overflow_guard`。正向测试覆盖拆分临时量、
+无 `b==1` 基例和循环形式；拒绝测试覆盖错误状态更新顺序。
+
+**收益：** 将 `O(log b)` 的循环/递归、分支和多次模运算替换为短直线序列。
 
 **识别示例：**
 
 ```c
 int mulmod(int a, int b, int m) {
   if (b == 0) return 0;
-  int half = mulmod(a, b / 2, m);
-  return b % 2 ? (half + half + a) % m : (half + half) % m;
+  int next;
+  next = b / 2;
+  int half;
+  half = mulmod(a, next, m);
+  half = (half + half) % m;
+  if (b % 2) return (half + a) % m;
+  else return half;
 }
 // => 在 guard 成立时使用 ((long)a * b) % m
+```
+
+循环形式：
+
+```c
+int result = 0;
+while (b) {
+  if (b % 2) result = (result + a) % m;
+  a = (a + a) % m;
+  b = b / 2;
+}
+return result;
 ```
 
 ### 3.5 `inline-tail-recursive`

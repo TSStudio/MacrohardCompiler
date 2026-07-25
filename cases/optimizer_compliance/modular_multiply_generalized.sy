@@ -1,0 +1,43 @@
+int recursive_product_with_temp(int value, int marker, int multiplier,
+                                int modulus) {
+  if (multiplier == 0) {
+    return 0;
+  }
+  int quotient;
+  quotient = multiplier / 2;
+  int half;
+  half = recursive_product_with_temp(value, marker, quotient, modulus);
+  half = (half + half) % modulus;
+  if (multiplier % 2) {
+    return (half + value) % modulus;
+  } else {
+    return half;
+  }
+}
+
+int iterative_product(int multiplier, int modulus, int value) {
+  int result;
+  result = 0;
+  while (multiplier != 0) {
+    if (multiplier % 2 == 1) {
+      result = (value + result) % modulus;
+    }
+    value = (value + value) % modulus;
+    multiplier = multiplier / 2;
+  }
+  return result;
+}
+
+int main() {
+  putint(recursive_product_with_temp(17, 11, 13, 97));
+  putch(10);
+  putint(recursive_product_with_temp(-5, 12, 3, 97));
+  putch(10);
+  putint(iterative_product(13, 97, 17));
+  putch(10);
+  putint(iterative_product(3, 97, -5));
+  putch(10);
+  putint(iterative_product(1, 97, 1073741824));
+  putch(10);
+  return 0;
+}

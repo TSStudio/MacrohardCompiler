@@ -72,6 +72,14 @@ check_proof_absent "$root_dir/cases/optimizer_compliance/bitwise_reject.sy" \
   "$mir_dir/bitwise_reject.mir.xml" 'bitwise_idiom_proof='
 check_proof "$root_dir/cases/optimizer_compliance/general_modmul.sy" \
   "$mir_dir/general_modmul.mir.xml" 'modular_multiply_proof='
+check_proof "$root_dir/cases/optimizer_compliance/modular_multiply_generalized.sy" \
+  "$mir_dir/modular_multiply_generalized.mir.xml" \
+  'modular_multiply_proof="binary_iterative_state_transition'
+check_proof "$root_dir/cases/optimizer_compliance/modular_multiply_generalized.sy" \
+  "$mir_dir/modular_multiply_generalized.mir.xml" \
+  'modular_multiply_proof="binary_recursive_state_transition'
+check_proof_absent "$root_dir/cases/optimizer_compliance/modular_multiply_reject.sy" \
+  "$mir_dir/modular_multiply_reject.mir.xml" 'modular_multiply_proof='
 check_proof "$root_dir/cases/optimizer_compliance/constant_global_modular_product.sy" \
   "$mir_dir/constant_global_modular_product.mir.xml" 'modular_multiply_proof='
 check_asm_absent "$root_dir/cases/optimizer_compliance/constant_global_modular_product.sy" \

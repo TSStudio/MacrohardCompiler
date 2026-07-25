@@ -1,0 +1,17 @@
+int doubled_before_accumulation(int value, int multiplier, int modulus) {
+  int result = 0;
+  while (multiplier) {
+    value = (value + value) % modulus;
+    if (multiplier % 2 == 1) {
+      result = (result + value) % modulus;
+    }
+    multiplier = multiplier / 2;
+  }
+  return result;
+}
+
+int main() {
+  putint(doubled_before_accumulation(17, 13, 97));
+  putch(10);
+  return 0;
+}
