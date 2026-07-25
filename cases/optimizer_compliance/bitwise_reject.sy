@@ -1,0 +1,47 @@
+int reconstruct_a_and_not_b(int lhs, int rhs) {
+  int result = 0;
+  int lhs_bit;
+  int rhs_bit;
+  int remaining = 4;
+  int place = 1;
+  while (remaining) {
+    lhs_bit = lhs % 2;
+    rhs_bit = rhs % 2;
+    lhs = lhs / 2;
+    rhs = rhs / 2;
+    if (lhs_bit != 0 && rhs_bit == 0) {
+      result = result + place;
+    }
+    place = place * 2;
+    remaining = remaining - 1;
+  }
+  return result;
+}
+
+int reconstruct_wrong_weight_order(int lhs, int rhs) {
+  int result = 0;
+  int lhs_bit;
+  int rhs_bit;
+  int remaining = 4;
+  int place = 1;
+  while (remaining) {
+    lhs_bit = lhs % 2;
+    rhs_bit = rhs % 2;
+    lhs = lhs / 2;
+    rhs = rhs / 2;
+    place = place * 2;
+    if (lhs_bit != rhs_bit) {
+      result = result + place;
+    }
+    remaining = remaining - 1;
+  }
+  return result;
+}
+
+int main() {
+  putint(reconstruct_a_and_not_b(13, 10));
+  putch(10);
+  putint(reconstruct_wrong_weight_order(5, 3));
+  putch(10);
+  return 0;
+}

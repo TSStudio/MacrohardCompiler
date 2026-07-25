@@ -176,10 +176,32 @@ bool matchScalarStore(const MirStmt* stmt, const std::string& name,
          matchLoadConstBinary(stmt->expr.get(), op, input, constant);
 }
 
-const MirStmt* singleStatement(const MirStmt* stmt) {
+bool appendSemanticStatements(const MirStmt& stmt,
+                              std::vector<const MirStmt*>& statements) {
+  if (stmt.kind == MirStmtKind::Nop) return true;
+  if (stmt.kind != MirStmtKind::Block) {
+    statements.push_back(&stmt);
+    return true;
+  }
+  for (const MirStmtPtr& child : stmt.statements) {
+    if (!child || !appendSemanticStatements(*child, statements)) return false;
+  }
+  return true;
+}
+
+const MirStmt* singleSemanticStatement(const MirStmt* stmt) {
   if (!stmt) return nullptr;
-  if (stmt->kind != MirStmtKind::Block) return stmt;
-  return stmt->statements.size() == 1 ? stmt->statements.front().get() : nullptr;
+  std::vector<const MirStmt*> statements;
+  if (!appendSemanticStatements(*stmt, statements) || statements.size() != 1) {
+    return nullptr;
+  }
+  return statements.front();
+}
+
+bool isSemanticallyEmpty(const MirStmt* stmt) {
+  if (!stmt) return true;
+  std::vector<const MirStmt*> statements;
+  return appendSemanticStatements(*stmt, statements) && statements.empty();
 }
 
 bool matchResultAccumulation(const MirStmt* stmt, const std::string& result,
@@ -196,26 +218,86 @@ bool matchResultAccumulation(const MirStmt* stmt, const std::string& result,
                         (*lhs == power && *rhs == result));
 }
 
-bool matchBitEqualsOne(const MirExpr* expr, const std::string& bit) {
-  return matchLoadConstBinary(expr, "==", bit, 1);
+bool evaluateBitPredicate(const MirExpr* expr, const std::string& bitA,
+                          const std::string& bitB, std::int64_t valueA,
+                          std::int64_t valueB, std::int64_t& result) {
+  if (!expr || expr->type.scalar != ScalarKind::Int || !expr->type.isScalar()) {
+    return false;
+  }
+  if (isScalarConst(*expr)) {
+    result = intValue(*expr);
+    return true;
+  }
+  if (const std::string* loaded = scalarLoadName(expr)) {
+    if (*loaded == bitA) {
+      result = valueA;
+      return true;
+    }
+    if (*loaded == bitB) {
+      result = valueB;
+      return true;
+    }
+    return false;
+  }
+  if (expr->kind == MirExprKind::Unary && expr->op == "!" &&
+      expr->operands.size() == 1) {
+    std::int64_t operand = 0;
+    if (!evaluateBitPredicate(expr->operands[0].get(), bitA, bitB, valueA,
+                              valueB, operand)) {
+      return false;
+    }
+    result = operand == 0 ? 1 : 0;
+    return true;
+  }
+  if (expr->kind != MirExprKind::Binary || expr->operands.size() != 2) {
+    return false;
+  }
+  std::int64_t lhs = 0;
+  std::int64_t rhs = 0;
+  if (!evaluateBitPredicate(expr->operands[0].get(), bitA, bitB, valueA, valueB,
+                            lhs) ||
+      !evaluateBitPredicate(expr->operands[1].get(), bitA, bitB, valueA, valueB,
+                            rhs)) {
+    return false;
+  }
+  if (expr->op == "==") {
+    result = lhs == rhs ? 1 : 0;
+  } else if (expr->op == "!=") {
+    result = lhs != rhs ? 1 : 0;
+  } else if (expr->op == "&&") {
+    result = lhs != 0 && rhs != 0 ? 1 : 0;
+  } else if (expr->op == "||") {
+    result = lhs != 0 || rhs != 0 ? 1 : 0;
+  } else if (expr->op == "&") {
+    result = lhs & rhs;
+  } else if (expr->op == "|") {
+    result = lhs | rhs;
+  } else if (expr->op == "^") {
+    result = lhs ^ rhs;
+  } else {
+    return false;
+  }
+  return true;
 }
 
 std::string classifyBitwiseCondition(const MirExpr* expr, const std::string& bitA,
                                      const std::string& bitB) {
-  if (!expr || expr->kind != MirExprKind::Binary || expr->operands.size() != 2) return {};
-  const std::string* lhs = scalarLoadName(expr->operands[0].get());
-  const std::string* rhs = scalarLoadName(expr->operands[1].get());
-  if (expr->op == "!=" && lhs && rhs &&
-      ((*lhs == bitA && *rhs == bitB) || (*lhs == bitB && *rhs == bitA))) {
-    return "^";
+  unsigned truthTable = 0;
+  for (int valueA = 0; valueA <= 1; ++valueA) {
+    for (int valueB = 0; valueB <= 1; ++valueB) {
+      std::int64_t result = 0;
+      if (!evaluateBitPredicate(expr, bitA, bitB, valueA, valueB, result)) {
+        return {};
+      }
+      if (result != 0) {
+        truthTable |= 1U << static_cast<unsigned>(valueA * 2 + valueB);
+      }
+    }
   }
-  if (expr->op != "&&" && expr->op != "||") return {};
-  bool direct = matchBitEqualsOne(expr->operands[0].get(), bitA) &&
-                matchBitEqualsOne(expr->operands[1].get(), bitB);
-  bool reverse = matchBitEqualsOne(expr->operands[0].get(), bitB) &&
-                 matchBitEqualsOne(expr->operands[1].get(), bitA);
-  if (!direct && !reverse) return {};
-  return expr->op == "&&" ? "&" : "|";
+  if (truthTable == 0b1000U) return "&";
+  if (truthTable == 0b1110U) return "|";
+  if (truthTable == 0b0110U) return "^";
+  return {};
 }
 
 MirExprPtr makeScalarLoad(SourceLocation loc, const std::string& name, const Type& type);
@@ -232,7 +314,45 @@ MirExprPtr makeBinaryExpr(SourceLocation loc, const std::string& op, MirExprPtr 
   return expr;
 }
 
-bool versionBitwiseLoopIdiom(MirFunction& function) {
+struct BitwiseLoopProof {
+  std::string inputA;
+  std::string inputB;
+  std::string bitA;
+  std::string bitB;
+  std::string result;
+  std::string power;
+  std::string counter;
+  std::string nativeOp;
+  std::int64_t bitCount = 0;
+};
+
+bool matchLoopCounterCondition(const MirExpr* condition,
+                               std::string& counter) {
+  if (const std::string* loaded = scalarLoadName(condition)) {
+    counter = *loaded;
+    return true;
+  }
+  if (!condition || condition->kind != MirExprKind::Binary ||
+      condition->op != "!=" || condition->operands.size() != 2) {
+    return false;
+  }
+  if (isIntegerConstant(condition->operands[0].get(), 0)) {
+    if (const std::string* loaded = scalarLoadName(condition->operands[1].get())) {
+      counter = *loaded;
+      return true;
+    }
+  }
+  if (isIntegerConstant(condition->operands[1].get(), 0)) {
+    if (const std::string* loaded = scalarLoadName(condition->operands[0].get())) {
+      counter = *loaded;
+      return true;
+    }
+  }
+  return false;
+}
+
+bool proveBitwiseLoopIdiom(const MirFunction& function,
+                           BitwiseLoopProof& proof) {
   if (!function.body || function.body->kind != MirStmtKind::Block ||
       function.returnType.scalar != ScalarKind::Int || !function.returnType.isScalar() ||
       function.metadata.count("bitwise_idiom_proof") != 0) {
@@ -274,6 +394,10 @@ bool versionBitwiseLoopIdiom(MirFunction& function) {
         !stmt.local.type.isScalar()) {
       return false;
     }
+    if (integerParameters.count(stmt.local.name) != 0 ||
+        localDeclarations.count(stmt.local.name) != 0) {
+      return false;
+    }
     if (!stmt.local.init) {
       uninitialized.insert(stmt.local.name);
     } else if (stmt.local.init->kind == MirInitKind::Expr && stmt.local.init->expr &&
@@ -287,18 +411,19 @@ bool versionBitwiseLoopIdiom(MirFunction& function) {
   if (!loop || !returnStmt || !loop->body || loop->body->kind != MirStmtKind::Block) {
     return false;
   }
-  const std::string* lengthName = scalarLoadName(loop->condition.get());
+  std::string lengthName;
   const std::string* resultName = scalarLoadName(returnStmt->expr.get());
-  if (!lengthName || !resultName || returnStmt->kind != MirStmtKind::Return ||
-      initialConstants.count(*lengthName) == 0 ||
+  if (!matchLoopCounterCondition(loop->condition.get(), lengthName) || !resultName ||
+      returnStmt->kind != MirStmtKind::Return ||
+      initialConstants.count(lengthName) == 0 ||
       initialConstants.count(*resultName) == 0 || initialConstants[*resultName] != 0) {
     return false;
   }
-  if (loopIndex >= returnIndex || localDeclarations[*lengthName] >= loopIndex ||
+  if (loopIndex >= returnIndex || localDeclarations[lengthName] >= loopIndex ||
       localDeclarations[*resultName] >= loopIndex) {
     return false;
   }
-  std::int64_t bitCount = initialConstants[*lengthName];
+  std::int64_t bitCount = initialConstants[lengthName];
   if (bitCount < 1 || bitCount > 32) return false;
 
   struct BitExtract {
@@ -312,9 +437,10 @@ bool versionBitwiseLoopIdiom(MirFunction& function) {
   std::string powerName;
   std::size_t powerStatement = 0;
   bool countDecrement = false;
-  for (std::size_t i = 0; i < loop->body->statements.size(); ++i) {
-    const MirStmt& stmt = *loop->body->statements[i];
-    if (stmt.kind == MirStmtKind::Nop) continue;
+  std::vector<const MirStmt*> loopStatements;
+  if (!appendSemanticStatements(*loop->body, loopStatements)) return false;
+  for (std::size_t i = 0; i < loopStatements.size(); ++i) {
+    const MirStmt& stmt = *loopStatements[i];
     if (stmt.kind == MirStmtKind::If) {
       conditions.emplace_back(&stmt, i);
       continue;
@@ -340,7 +466,7 @@ bool versionBitwiseLoopIdiom(MirFunction& function) {
       if (!powerName.empty()) return false;
       powerName = target;
       powerStatement = i;
-    } else if (target == *lengthName &&
+    } else if (target == lengthName &&
                matchScalarStore(&stmt, target, "-", target, 1)) {
       if (countDecrement) return false;
       countDecrement = true;
@@ -350,7 +476,7 @@ bool versionBitwiseLoopIdiom(MirFunction& function) {
   }
   if (extracts.size() != 2 || extracts[0].bit == extracts[1].bit ||
       extracts[0].input == extracts[1].input || conditions.size() != 1 ||
-      powerName.empty() || !countDecrement) {
+      shifts.size() != 2 || powerName.empty() || !countDecrement) {
     return false;
   }
   for (const BitExtract& extract : extracts) {
@@ -359,13 +485,17 @@ bool versionBitwiseLoopIdiom(MirFunction& function) {
   }
   const MirStmt& condition = *conditions.front().first;
   std::size_t conditionStatement = conditions.front().second;
-  if (condition.elseStmt || extracts[0].statement >= conditionStatement ||
+  if (!isSemanticallyEmpty(condition.elseStmt.get()) ||
+      extracts[0].statement >= conditionStatement ||
       extracts[1].statement >= conditionStatement || conditionStatement >= powerStatement ||
-      !matchResultAccumulation(singleStatement(condition.thenStmt.get()), *resultName,
+      !matchResultAccumulation(singleSemanticStatement(condition.thenStmt.get()), *resultName,
                                powerName)) {
     return false;
   }
-  if (powerName == *lengthName || powerName == *resultName ||
+  std::set<std::string> roles = {
+      extracts[0].input, extracts[1].input, extracts[0].bit, extracts[1].bit,
+      *resultName, powerName, lengthName};
+  if (roles.size() != 7 || powerName == lengthName || powerName == *resultName ||
       localDeclarations[powerName] >= loopIndex ||
       localDeclarations[extracts[0].bit] >= loopIndex ||
       localDeclarations[extracts[1].bit] >= loopIndex) {
@@ -375,12 +505,28 @@ bool versionBitwiseLoopIdiom(MirFunction& function) {
       classifyBitwiseCondition(condition.condition.get(), extracts[0].bit, extracts[1].bit);
   if (nativeOp.empty()) return false;
 
+  proof.inputA = extracts[0].input;
+  proof.inputB = extracts[1].input;
+  proof.bitA = extracts[0].bit;
+  proof.bitB = extracts[1].bit;
+  proof.result = *resultName;
+  proof.power = powerName;
+  proof.counter = lengthName;
+  proof.nativeOp = nativeOp;
+  proof.bitCount = bitCount;
+  return true;
+}
+
+bool versionBitwiseLoopIdiom(MirFunction& function) {
+  BitwiseLoopProof proof;
+  if (!proveBitwiseLoopIdiom(function, proof)) return false;
+
   SourceLocation loc = function.loc;
   MirExprPtr native = makeBinaryExpr(
-      loc, nativeOp, makeScalarLoad(loc, extracts[0].input, Type::intType()),
-      makeScalarLoad(loc, extracts[1].input, Type::intType()));
-  if (bitCount < 32) {
-    std::int64_t mask = (static_cast<std::int64_t>(1) << bitCount) - 1;
+      loc, proof.nativeOp, makeScalarLoad(loc, proof.inputA, Type::intType()),
+      makeScalarLoad(loc, proof.inputB, Type::intType()));
+  if (proof.bitCount < 32) {
+    std::int64_t mask = (static_cast<std::int64_t>(1) << proof.bitCount) - 1;
     native = makeBinaryExpr(loc, "&", std::move(native), makeIntConst(loc, mask));
   }
   auto fastReturn = std::make_unique<MirStmt>();
@@ -393,16 +539,18 @@ bool versionBitwiseLoopIdiom(MirFunction& function) {
   guard->loc = loc;
   guard->condition = makeBinaryExpr(
       loc, "&&",
-      makeBinaryExpr(loc, ">=", makeScalarLoad(loc, extracts[0].input, Type::intType()),
+      makeBinaryExpr(loc, ">=", makeScalarLoad(loc, proof.inputA, Type::intType()),
                      makeIntConst(loc, 0)),
-      makeBinaryExpr(loc, ">=", makeScalarLoad(loc, extracts[1].input, Type::intType()),
+      makeBinaryExpr(loc, ">=", makeScalarLoad(loc, proof.inputB, Type::intType()),
                      makeIntConst(loc, 0)));
   guard->thenStmt = std::move(fastReturn);
-  guard->metadata["loop_idiom"] = "nonnegative_bitwise_" + nativeOp;
+  guard->metadata["loop_idiom"] = "nonnegative_bitwise_" + proof.nativeOp;
+  guard->metadata["predicate_proof"] = "complete_two_bit_truth_table";
   function.body->statements.insert(function.body->statements.begin(), std::move(guard));
   function.metadata["loop_idiom"] = "bitwise_versioned";
   function.metadata["bitwise_idiom_proof"] =
-      "radix2_reconstruction_" + std::to_string(bitCount) + "_bits";
+      "exact_countdown_radix2_truth_table_" + proof.nativeOp + "_" +
+      std::to_string(proof.bitCount) + "_bits_nonnegative_guard";
   return true;
 }
 

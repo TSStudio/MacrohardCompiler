@@ -24,6 +24,19 @@ check_proof() {
   fi
 }
 
+check_proof_absent() {
+  local source=$1
+  local output=$2
+  local proof=$3
+  if ! "$compiler" --emit-mir -O1 "$source" -o "$output"; then
+    echo "FAIL MIR generation: $source" >&2
+    status=1
+  elif rg -q "$proof" "$output"; then
+    echo "FAIL unexpected proof metadata '$proof': $source" >&2
+    status=1
+  fi
+}
+
 check_llvm_absent() {
   local source=$1
   local output=$2
@@ -52,6 +65,11 @@ check_asm_absent() {
 
 check_proof "$root_dir/cases/optimizer_compliance/general_bitwise.sy" \
   "$mir_dir/general_bitwise.mir.xml" 'bitwise_idiom_proof='
+check_proof "$root_dir/cases/optimizer_compliance/bitwise_truth_table.sy" \
+  "$mir_dir/bitwise_truth_table.mir.xml" \
+  'predicate_proof="complete_two_bit_truth_table"'
+check_proof_absent "$root_dir/cases/optimizer_compliance/bitwise_reject.sy" \
+  "$mir_dir/bitwise_reject.mir.xml" 'bitwise_idiom_proof='
 check_proof "$root_dir/cases/optimizer_compliance/general_modmul.sy" \
   "$mir_dir/general_modmul.mir.xml" 'modular_multiply_proof='
 check_proof "$root_dir/cases/optimizer_compliance/constant_global_modular_product.sy" \

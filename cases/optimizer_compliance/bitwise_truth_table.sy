@@ -1,0 +1,52 @@
+int reconstruct_low_or(int lhs, int unused, int rhs) {
+  int place = 1;
+  int rhs_bit;
+  int result = 0;
+  int lhs_bit;
+  int remaining = 7;
+  while (0 != remaining) {
+    {
+      lhs_bit = lhs % 2;
+    }
+    rhs_bit = rhs % 2;
+    lhs = lhs / 2;
+    rhs = rhs / 2;
+    if (lhs_bit != 0 || 0 != rhs_bit) {
+      ;
+      result = place + result;
+    }
+    place = place * 2;
+    remaining = remaining - 1;
+  }
+  return result;
+}
+
+int reconstruct_low_and(int lhs, int rhs) {
+  int remaining = 4;
+  int lhs_bit;
+  int result = 0;
+  int place = 1;
+  int rhs_bit;
+  while (remaining != 0) {
+    rhs_bit = rhs % 2;
+    lhs_bit = lhs % 2;
+    rhs = rhs / 2;
+    lhs = lhs / 2;
+    if (lhs_bit == 1 && 1 == rhs_bit) {
+      result = result + place;
+    }
+    remaining = remaining - 1;
+    place = place * 2;
+  }
+  return result;
+}
+
+int main() {
+  putint(reconstruct_low_or(100, 9, 42));
+  putch(10);
+  putint(reconstruct_low_and(13, 11));
+  putch(10);
+  putint(reconstruct_low_or(-2, 10, 1));
+  putch(10);
+  return 0;
+}

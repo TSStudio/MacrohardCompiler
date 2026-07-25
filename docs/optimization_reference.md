@@ -569,20 +569,53 @@ i = i + 1;
 
 **目的：** 识别通过逐位 `%2`、`/2` 和权值累加实现的 AND/OR/XOR。
 
-**识别条件：** 函数结构、32 次循环、两个输入位、结果和 power 的更新必须完整匹配；只为两个输入均非负的情况启用快速路径。
+**实现入口：** `src/mir/mir_pass_integer_idioms.cpp` 中的
+`proveBitwiseLoopIdiom()` 只负责构造 `BitwiseLoopProof`，证明成功后
+`versionBitwiseLoopIdiom()` 才生成快速路径。分析与改写分离，避免“匹配了一部分就开始
+修改 IR”。
+
+**证明条件：**
+
+1. 函数可见行为由整数局部变量、唯一循环和返回值组成；局部初始化只能是整数常量，
+   角色名称必须互不相同，重复声明或参数/局部冲突直接拒绝。
+2. 循环计数器从 `[1, 32]` 内的常量开始，条件等价于 `counter != 0`，循环体恰好一次
+   `counter = counter - 1`，并且没有 break、continue、call、数组写入或其他状态更新。
+   因而循环精确执行 `bitCount` 次。
+3. 两个不同整数参数各自先以 `% 2` 写入不同临时位，再以 `/ 2` 更新自身；每个取位都
+   支配对应的除法和条件判断。位权从 1 开始，每轮条件累加之后恰好乘 2。
+4. then 分支除透明 block/Nop 外只有 `result = result + power`；结果从 0 开始并且是唯一
+   返回值。额外 else、额外 store 或不同依赖顺序均拒绝。
+5. 条件表达式只能由两个位临时量、整数常量、`!`、比较、逻辑和按位布尔运算构成。
+   证明器枚举 `(0,0)、(0,1)、(1,0)、(1,1)`，只有完整真值表精确等于 AND、OR 或 XOR
+   时才选取对应原生运算；它不依赖固定 AST 写法。
+
+**范围证明：** 快速路径带有两个输入均非负的运行时 guard。guard 成立时，有符号
+`% 2` 的结果必在 `{0,1}`，有符号 `/ 2` 等于逐位右移，因此上述递推逐位重建原生逻辑
+运算的低 `bitCount` 位。少于 32 位时显式加 mask；32 位路径按语言 i32 回绕语义保留
+完整位模式。guard 不成立时执行原循环，所以负数的向零除法与负余数行为不会被猜测。
 
 **变换：** 在原函数前插入 guarded fast path，直接返回原生 `&`、`|` 或 `^`；负数等未证明范围继续执行原循环。
 
-**收益：** 将固定 32 次、含整数除法的循环缩成单条逻辑运算，对 Huffman 类程序收益显著。
+**审计信息：** 成功后函数携带
+`bitwise_idiom_proof="exact_countdown_radix2_truth_table_..."`，快速分支携带
+`predicate_proof="complete_two_bit_truth_table"`。合规测试同时包含等价语法的正向用例
+和非目标真值表、错误位权顺序的拒绝用例。
+
+**收益：** 将 1 到 32 次、含整数除法的逐位循环缩成单条逻辑运算。
 
 **识别示例：**
 
 ```c
-while (i < 32) {
-  result = result + ((a % 2) * (b % 2)) * power;
-  a = a / 2; b = b / 2; power = power * 2; i = i + 1;
+while (remaining) {
+  bit_a = a % 2;
+  bit_b = b % 2;
+  if (bit_a != bit_b) result = result + power;
+  a = a / 2;
+  b = b / 2;
+  power = power * 2;
+  remaining = remaining - 1;
 }
-// 对已证明非负的输入生成 a & b
+// 对已证明非负的输入生成 (a ^ b) & low_bits_mask
 ```
 
 ### 3.4 `modular-multiply-idiom`
