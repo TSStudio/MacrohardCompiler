@@ -19,17 +19,24 @@ class MemoizePureRecursionPass final : public MirPass {
                         return parameter.type.scalar != ScalarKind::Int ||
                                !parameter.type.isScalar();
                       })) {
+                        // if (1) no function body, or
+                        // if (2) return type is not int, or
+                        // if (3) return type is not scalar, or
+                        // if (4) no parameters, or
+                        // if (5) function is already memoized, or
+                        // if (6) any parameter is not int or not scalar
+                        // then skip this function, no further analysis is needed
         continue;
       }
 
       std::set<std::string> writableNames;
       for (const ParameterInfo& parameter : function.params) writableNames.insert(parameter.name);
       collectDeclaredNames(*function.body, writableNames);
-      if (!memoPureStmt(*function.body, function.name, writableNames)) continue;
+      if (!memoPureStmt(*function.body, function.name, writableNames)) continue; // check if is pure function, if not, skip this function
 
       std::vector<const MirExpr*> recursiveCalls;
       bool onlySelf = true;
-      collectMemoCallsStmt(*function.body, function.name, recursiveCalls, onlySelf);
+      collectMemoCallsStmt(*function.body, function.name, recursiveCalls, onlySelf); // find all recursive calls to this function in the body, and check if they are only self calls
       if (!onlySelf || recursiveCalls.size() < 2) continue;
       bool argumentsAreStates = std::all_of(
           recursiveCalls.begin(), recursiveCalls.end(), [&](const MirExpr* call) {
@@ -53,7 +60,7 @@ class MemoizePureRecursionPass final : public MirPass {
         hasCommonStrictDecrease |= allDecrease;
       }
       if (!hasCommonStrictDecrease) continue;
-      std::int64_t tableSize = memoTableSizeForArity(function.params.size());
+      std::int64_t tableSize = memoTableSizeForArity(function.params.size()); // compute the size of the memoization table based on the number of parameters
       if (tableSize == 0) continue;
       candidates.emplace_back(functionIndex, tableSize);
     }
@@ -78,6 +85,11 @@ bool rewriteTailReturns(MirStmtPtr& stmt, const MirFunction& function, int loopD
   if (stmt->kind == MirStmtKind::Return && loopDepth == 0 && stmt->expr &&
       stmt->expr->kind == MirExprKind::Call && stmt->expr->callee == function.name &&
       stmt->expr->operands.size() == function.params.size()) {
+        // if (1) the statement is a return statement, and
+        // if (2) we are not inside a loop, and
+        // if (3) the return statement has an expression, and
+        // if (4) the expression is a call to the same function, and
+        // if (5) the number of operands in the call matches the number of parameters in the function
     SourceLocation loc = stmt->loc;
     auto replacement = std::make_unique<MirStmt>();
     replacement->kind = MirStmtKind::Block;
@@ -85,6 +97,7 @@ bool rewriteTailReturns(MirStmtPtr& stmt, const MirFunction& function, int loopD
     std::vector<std::string> temporaries;
     temporaries.reserve(function.params.size());
     for (std::size_t i = 0; i < function.params.size(); ++i) {
+      // prepare temporary variables to hold the new parameter values for the next iteration of the loop
       const ParameterInfo& parameter = function.params[i];
       std::string temporary = "__mc_tail_" + function.name + "_" +
                               std::to_string(nextTemporary) + "_" + std::to_string(i);
@@ -99,12 +112,13 @@ bool rewriteTailReturns(MirStmtPtr& stmt, const MirFunction& function, int loopD
       local->local.init->kind = MirInitKind::Expr;
       local->local.init->loc = loc;
       local->local.init->expr = std::move(stmt->expr->operands[i]);
-      replacement->statements.push_back(std::move(local));
+      replacement->statements.push_back(std::move(local)); // add the local variable declaration to the replacement block
     }
     for (std::size_t i = 0; i < function.params.size(); ++i) {
       replacement->statements.push_back(
           makeScalarStore(loc, function.params[i].name, function.params[i].type,
                           makeScalarLoad(loc, temporaries[i], function.params[i].type)));
+      // add a store statement to update the function parameter with the new value from the temporary variable
     }
     auto nextIteration = std::make_unique<MirStmt>();
     nextIteration->kind = MirStmtKind::Continue;
@@ -142,6 +156,11 @@ class TailRecursionPass final : public MirPass {
       std::size_t nextTemporary = 0;
       if (!rewriteTailReturns(function.body, function, 0, nextTemporary)) continue;
 
+      /**
+       * Loop = while (true) { body }
+       * body = rewritten body with tail calls replaced by parameter updates and continue statements
+       */
+
       auto loop = std::make_unique<MirStmt>();
       loop->kind = MirStmtKind::While;
       loop->loc = function.loc;
@@ -159,9 +178,6 @@ class TailRecursionPass final : public MirPass {
     return changed;
   }
 };
-
-bool classifyOddTest(const MirExpr* expr, const std::string& value,
-                     bool& trueMeansOdd);
 
 bool isScalarLoadNamed(const MirExpr* expr, const std::string& name) {
   const std::string* loaded = scalarLoadName(expr);
@@ -181,58 +197,199 @@ const MirExpr* binaryOtherOperand(const MirExpr* expr, const std::string& op,
   return nullptr;
 }
 
-bool collapseEvenTailBackedge(MirStmt& stmt) {
-  if (stmt.kind != MirStmtKind::If || !stmt.condition || !stmt.thenStmt ||
-      stmt.thenStmt->kind != MirStmtKind::Block ||
-      stmt.thenStmt->metadata["tail_recursion"] != "backedge" ||
-      stmt.thenStmt->metadata["even_run_fallback"] == "true") {
+bool classifyZeroParityTest(const MirExpr* expr, const std::string& value,
+                            bool& trueMeansOdd) {
+  if (!expr || expr->kind != MirExprKind::Binary ||
+      (expr->op != "==" && expr->op != "!=") ||
+      expr->operands.size() != 2) {
     return false;
   }
-  MirStmt& block = *stmt.thenStmt;
-  if (block.statements.size() != 5 ||
-      block.statements[0]->kind != MirStmtKind::Local ||
-      block.statements[1]->kind != MirStmtKind::Local ||
-      block.statements[2]->kind != MirStmtKind::Store ||
-      block.statements[3]->kind != MirStmtKind::Store ||
-      block.statements[4]->kind != MirStmtKind::Continue) {
+  const MirExpr* remainder = nullptr;
+  const MirExpr* zero = nullptr;
+  if (expr->operands[0]->kind == MirExprKind::Binary) {
+    remainder = expr->operands[0].get();
+    zero = expr->operands[1].get();
+  } else if (expr->operands[1]->kind == MirExprKind::Binary) {
+    remainder = expr->operands[1].get();
+    zero = expr->operands[0].get();
+  }
+  if (!remainder || !isIntegerConstant(zero, 0) ||
+      !matchLoadConstBinary(remainder, "%", value, 2)) {
+    return false;
+  }
+  trueMeansOdd = expr->op == "!=";
+  return true;
+}
+
+struct TailBackedgeAssignment {
+  MirStmt* local = nullptr;
+  MirStmt* store = nullptr;
+  std::size_t localIndex = 0;
+  std::string target;
+};
+
+bool collectTailBackedgeAssignments(
+    MirStmt& block, std::vector<TailBackedgeAssignment>& assignments) {
+  std::unordered_map<std::string, std::pair<MirStmt*, std::size_t>> locals;
+  std::set<std::string> consumedLocals;
+  std::set<std::string> storedTargets;
+  bool reachedStores = false;
+  bool reachedContinue = false;
+
+  for (std::size_t index = 0; index < block.statements.size(); ++index) {
+    MirStmt& statement = *block.statements[index];
+    if (statement.kind == MirStmtKind::Nop) continue;
+    if (reachedContinue) return false;
+
+    if (statement.kind == MirStmtKind::Local) {
+      if (reachedStores || !statement.local.type.isScalar() ||
+          statement.local.type.scalar != ScalarKind::Int ||
+          !statement.local.init ||
+          statement.local.init->kind != MirInitKind::Expr ||
+          !statement.local.init->expr ||
+          !locals.emplace(statement.local.name,
+                          std::make_pair(&statement, index)).second) {
+        return false;
+      }
+      continue;
+    }
+
+    if (statement.kind == MirStmtKind::Store) {
+      reachedStores = true;
+      if (!statement.address || !statement.address->indices.empty() ||
+          !statement.address->type.isScalar() ||
+          statement.address->type.scalar != ScalarKind::Int ||
+          !statement.expr) {
+        return false;
+      }
+      const std::string* temporary = scalarLoadName(statement.expr.get());
+      auto local = temporary ? locals.find(*temporary) : locals.end();
+      if (!temporary || local == locals.end() ||
+          !consumedLocals.insert(*temporary).second ||
+          !storedTargets.insert(statement.address->name).second) {
+        return false;
+      }
+      assignments.push_back(
+          {local->second.first, &statement, local->second.second,
+           statement.address->name});
+      continue;
+    }
+
+    if (statement.kind == MirStmtKind::Continue) {
+      reachedContinue = true;
+      continue;
+    }
     return false;
   }
 
-  MirStmt& valueLocal = *block.statements[0];
-  MirStmt& countLocal = *block.statements[1];
-  MirStmt& valueStore = *block.statements[2];
-  MirStmt& countStore = *block.statements[3];
-  if (!valueLocal.local.init || !valueLocal.local.init->expr ||
-      !countLocal.local.init || !countLocal.local.init->expr ||
-      !valueStore.address || !valueStore.expr || !countStore.address ||
-      !countStore.expr || !valueStore.address->indices.empty() ||
-      !countStore.address->indices.empty() ||
-      !isScalarLoadNamed(valueStore.expr.get(), valueLocal.local.name) ||
-      !isScalarLoadNamed(countStore.expr.get(), countLocal.local.name)) {
-    return false;
-  }
+  return reachedContinue && assignments.size() == locals.size();
+}
 
-  const MirExpr& division = *valueLocal.local.init->expr;
-  if (division.kind != MirExprKind::Binary || division.op != "/" ||
-      division.operands.size() != 2 || !isIntegerConstant(division.operands[1].get(), 2)) {
-    return false;
-  }
-  const std::string* loadedValueName = scalarLoadName(division.operands[0].get());
-  if (!loadedValueName || *loadedValueName != valueStore.address->name) return false;
-  const std::string valueName = *loadedValueName;
+bool matchHalvingAssignment(const TailBackedgeAssignment& assignment) {
+  const MirExpr* expression = assignment.local->local.init->expr.get();
+  return expression->kind == MirExprKind::Binary && expression->op == "/" &&
+         expression->operands.size() == 2 &&
+         isScalarLoadNamed(expression->operands[0].get(), assignment.target) &&
+         isIntegerConstant(expression->operands[1].get(), 2);
+}
 
+bool matchIncrementAssignment(const TailBackedgeAssignment& assignment) {
   const MirExpr* increment = binaryOtherOperand(
-      countLocal.local.init->expr.get(), "+", countStore.address->name);
-  if (!increment || !isIntegerConstant(increment, 1)) return false;
+      assignment.local->local.init->expr.get(), "+", assignment.target);
+  return increment && isIntegerConstant(increment, 1);
+}
+
+bool matchIdentityAssignment(const TailBackedgeAssignment& assignment) {
+  return isScalarLoadNamed(assignment.local->local.init->expr.get(),
+                           assignment.target);
+}
+
+MirStmtPtr* findTransparentTailBackedge(MirStmtPtr& branch) {
+  MirStmtPtr* current = &branch;
+  while (*current) {
+    const auto proof = (*current)->metadata.find("tail_recursion");
+    if ((*current)->kind == MirStmtKind::Block &&
+        proof != (*current)->metadata.end() && proof->second == "backedge") {
+      return current;
+    }
+    if ((*current)->kind != MirStmtKind::Block) return nullptr;
+
+    MirStmtPtr* onlyChild = nullptr;
+    for (MirStmtPtr& child : (*current)->statements) {
+      if (child->kind == MirStmtKind::Nop) continue;
+      if (onlyChild) return nullptr;
+      onlyChild = &child;
+    }
+    if (!onlyChild) return nullptr;
+    current = onlyChild;
+  }
+  return nullptr;
+}
+
+bool collapseEvenTailBackedge(MirStmt& stmt) {
+  if (stmt.kind != MirStmtKind::If || !stmt.condition) {
+    return false;
+  }
+  MirStmtPtr* thenBackedge = findTransparentTailBackedge(stmt.thenStmt);
+  MirStmtPtr* elseBackedge = findTransparentTailBackedge(stmt.elseStmt);
+  if ((thenBackedge == nullptr) == (elseBackedge == nullptr)) {
+    return false;
+  }
+  const bool backedgeOnTrue = thenBackedge != nullptr;
+  MirStmtPtr* backedge = backedgeOnTrue ? thenBackedge : elseBackedge;
+  const auto fallback = (*backedge)->metadata.find("even_run_fallback");
+  if (fallback != (*backedge)->metadata.end() && fallback->second == "true") {
+    return false;
+  }
+  MirStmt& block = **backedge;
+  std::vector<TailBackedgeAssignment> assignments;
+  if (!collectTailBackedgeAssignments(block, assignments)) return false;
+
+  TailBackedgeAssignment* valueAssignment = nullptr;
+  TailBackedgeAssignment* countAssignment = nullptr;
+  for (TailBackedgeAssignment& assignment : assignments) {
+    if (matchHalvingAssignment(assignment)) {
+      if (valueAssignment) return false;
+      valueAssignment = &assignment;
+    } else if (matchIncrementAssignment(assignment)) {
+      if (countAssignment) return false;
+      countAssignment = &assignment;
+    } else if (!matchIdentityAssignment(assignment)) {
+      // Any additional evolving state would need its own closed-form proof.
+      return false;
+    }
+  }
+  if (!valueAssignment || !countAssignment ||
+      valueAssignment->target == countAssignment->target) {
+    return false;
+  }
+  const std::string valueName = valueAssignment->target;
 
   bool trueMeansOdd = false;
-  if (!classifyOddTest(stmt.condition.get(), valueName, trueMeansOdd) || trueMeansOdd) {
+  if (!classifyZeroParityTest(stmt.condition.get(), valueName, trueMeansOdd) ||
+      backedgeOnTrue == trueMeansOdd) {
     return false;
   }
 
-  SourceLocation loc = valueLocal.loc;
+  MirStmt& valueLocal = *valueAssignment->local;
+  MirStmt& countLocal = *countAssignment->local;
+  MirStmt& valueStore = *valueAssignment->store;
+  const SourceLocation loc = valueLocal.loc;
   MirStmtPtr zeroFallback = cloneMirStmt(block);
   zeroFallback->metadata["even_run_fallback"] = "true";
+
+  // The summarized count update reads the trailing-zero temporary. Generated
+  // backedge locals are parallel-assignment temporaries, so moving this pure
+  // local before the others preserves all original argument evaluations.
+  if (valueAssignment->localIndex != 0) {
+    MirStmtPtr valueTemporary =
+        std::move(block.statements[valueAssignment->localIndex]);
+    block.statements.erase(
+        block.statements.begin() +
+        static_cast<std::ptrdiff_t>(valueAssignment->localIndex));
+    block.statements.insert(block.statements.begin(), std::move(valueTemporary));
+  }
+
   auto trailingZeros = std::make_unique<MirExpr>();
   trailingZeros->kind = MirExprKind::CountTrailingZeros;
   trailingZeros->loc = loc;
@@ -243,7 +400,8 @@ bool collapseEvenTailBackedge(MirStmt& stmt) {
   valueLocal.local.init->expr = std::move(trailingZeros);
 
   countLocal.local.init->expr = makeBinaryExpr(
-      loc, "+", makeScalarLoad(loc, countStore.address->name, Type::intType()),
+      loc, "+",
+      makeScalarLoad(loc, countAssignment->target, Type::intType()),
       makeScalarLoad(loc, valueLocal.local.name, Type::intType()));
   valueStore.expr = makeBinaryExpr(
       loc, ">>", makeScalarLoad(loc, valueName, Type::intType()),
@@ -255,10 +413,10 @@ bool collapseEvenTailBackedge(MirStmt& stmt) {
   nonzeroGuard->loc = loc;
   nonzeroGuard->condition = makeBinaryExpr(
       loc, "!=", makeScalarLoad(loc, valueName, Type::intType()), makeIntConst(loc, 0));
-  nonzeroGuard->thenStmt = std::move(stmt.thenStmt);
+  nonzeroGuard->thenStmt = std::move(*backedge);
   nonzeroGuard->elseStmt = std::move(zeroFallback);
   nonzeroGuard->metadata["collapsed_even_run_guard"] = "nonzero";
-  stmt.thenStmt = std::move(nonzeroGuard);
+  *backedge = std::move(nonzeroGuard);
   return true;
 }
 

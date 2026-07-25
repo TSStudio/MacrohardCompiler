@@ -1027,9 +1027,24 @@ if (loop_condition) {
 
 ### 3.25.1 `collapse-even-runs`（O1 默认启用）
 
-该 pass 在尾递归消除后识别 `value % 2 == 0` 分支中的
+该 pass 在尾递归消除后识别偶数分支中的
 `value = value / 2; count = count + 1; continue`，用 `cttz(value)`、一次算术右移和一次
 计数更新折叠连续偶数段。零值走原始 backedge，AArch64 将 `cttz` 降为 `rbit + clz`。
+
+匹配不依赖 `block.statements.size()`、语句下标、参数个数、参数顺序、大括号产生的透明
+Block 层数或 then/else 方向。实现从带 `tail_recursion="backedge"` 证明 metadata 的块
+中收集全部纯整数临时量和标量 store，建立临时量到目标参数的一一映射，并要求：
+
+- 恰好一个参数做精确 `value / 2`；
+- 恰好另一个参数做 `count + 1`；
+- 其他任意数量参数全部恒等回传；
+- 所有临时量先求值，之后完成无重复目标的 parallel assignment，最后只有一个
+  `continue`；
+- 条件必须是 `value % 2` 与零的 `==` 或 `!=` 比较，且 backedge 所在分支精确代表偶数。
+
+最后一条刻意不接受 `value % 2 == 1` 作为全域奇数证明：SysY/C 的负奇数余数为 `-1`，
+该条件只覆盖正奇数。存在额外演化状态、非恒等额外参数、call、数组 store、其他控制流
+或不完整有符号奇偶条件时均拒绝变换。
 
 变换完全基于递推结构，不读取函数名、输入值或数组规模。tail-call 内联会把 self-call
 backedge 的语义 metadata 复制到调用点，使该 pass 同时覆盖保留的函数和真正执行的

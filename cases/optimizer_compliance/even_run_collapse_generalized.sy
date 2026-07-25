@@ -1,0 +1,42 @@
+int strip_twos_with_state(int count, int marker, int value) {
+  if (value == 0) return count + marker;
+  if (value % 2 != 0) {
+    return value + count * 1000 + marker;
+  } else {
+    return strip_twos_with_state(count + 1, marker, value / 2);
+  }
+}
+
+int strip_twos_evolving_state(int count, int marker, int value) {
+  if (value == 0) return count + marker * 100;
+  if (value % 2 == 0) {
+    return strip_twos_evolving_state(count + 1, marker + 3, value / 2);
+  }
+  return value + count * 1000 + marker * 100;
+}
+
+int signed_remainder_branch(int count, int value) {
+  if (value == 0) return count;
+  if (value % 2 == 1) {
+    return value + count * 1000;
+  } else {
+    return signed_remainder_branch(count + 1, value / 2);
+  }
+}
+
+int main() {
+  int cases[6] = {48, 96, 7, -40, 1024, -1024};
+  int i = 0;
+  while (i < 6) {
+    putint(strip_twos_with_state(3, 17, cases[i]));
+    putch(10);
+    i = i + 1;
+  }
+  putint(strip_twos_evolving_state(3, 17, 48));
+  putch(10);
+  putint(strip_twos_evolving_state(3, 17, -40));
+  putch(10);
+  putint(signed_remainder_branch(3, -5));
+  putch(10);
+  return 0;
+}
