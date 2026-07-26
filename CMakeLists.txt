@@ -86,6 +86,7 @@ add_executable(compiler
   src/mir/mir_clone.cpp
   src/mir/mir_pass_algebra.cpp
   src/mir/mir_pass_arithmetic_recurrence.cpp
+  src/mir/mir_pass_arithmetic_recurrence_collapse.cpp
   src/mir/mir_pass_arithmetic_recurrence_loops.cpp
   src/mir/mir_pass_axis_swap.cpp
   src/mir/mir_pass_common.cpp

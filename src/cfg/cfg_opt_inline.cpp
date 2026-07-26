@@ -30,8 +30,7 @@ bool isInlineableLeaf(const CfgFunction& function) {
     instructionCount += block->instructions.size() + block->phis.size();
     for (const CfgInstruction& instruction : block->instructions) {
       if (instruction.opcode == "call" || instruction.opcode == "alloca" ||
-          instructionClobbersMemory(instruction) ||
-          instruction.opcode == "repeat_div_rem_pow2") {
+          instructionClobbersMemory(instruction)) {
         return false;
       }
     }
@@ -232,7 +231,6 @@ bool isConstantArgumentInlineCandidate(const CfgFunction& function,
     instructionCount += block->instructions.size() + block->phis.size();
     for (const CfgInstruction& instruction : block->instructions) {
       if (instruction.opcode == "alloca" || instruction.opcode == "parallel_for" ||
-          instruction.opcode == "repeat_div_rem_pow2" ||
           instruction.opcode.rfind("vector_", 0) == 0) {
         return false;
       }
@@ -250,7 +248,6 @@ bool isTinyClosedRegion(const CfgFunction& function, std::size_t instructionCoun
     for (const CfgInstruction& instruction : block->instructions) {
       if (instruction.opcode == "call" || instruction.opcode == "alloca" ||
           instruction.opcode == "parallel_for" ||
-          instruction.opcode == "repeat_div_rem_pow2" ||
           instruction.opcode.rfind("vector_", 0) == 0) {
         return false;
       }

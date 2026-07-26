@@ -82,9 +82,6 @@ void FunctionEmitter::emitInstruction(const MachineInstruction& instruction) {
     case MachineOpcode::VectorDivAddF32:
       emitVectorDivAdd(instruction);
       return;
-    case MachineOpcode::RepeatDivRemPow2:
-      emitRepeatDivRemPow2(instruction);
-      return;
     case MachineOpcode::CountTrailingZeros32:
       emitCountTrailingZeros(instruction);
       return;

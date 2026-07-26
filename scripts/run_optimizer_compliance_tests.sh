@@ -95,6 +95,21 @@ check_proof "$root_dir/cases/optimizer_compliance/arithmetic_recurrence_generali
 check_proof_absent "$root_dir/cases/optimizer_compliance/arithmetic_recurrence_reject.sy" \
   "$mir_dir/arithmetic_recurrence_reject.mir.xml" \
   'arithmetic_recurrence_kind='
+check_proof "$root_dir/cases/optimizer_compliance/arithmetic_recurrence_division.sy" \
+  "$mir_dir/arithmetic_recurrence_division.mir.xml" \
+  'arithmetic_recurrence_kind="power-of-two-division"'
+check_proof "$root_dir/cases/optimizer_compliance/arithmetic_recurrence_division.sy" \
+  "$mir_dir/arithmetic_recurrence_division.mir.xml" \
+  '<ArithmeticRecurrence'
+check_proof_absent "$root_dir/cases/optimizer_compliance/arithmetic_recurrence_division.sy" \
+  "$mir_dir/arithmetic_recurrence_division.mir.xml" \
+  'RepeatedDivRemPow2'
+check_proof_absent "$root_dir/cases/optimizer_compliance/arithmetic_recurrence_division_reject.sy" \
+  "$mir_dir/arithmetic_recurrence_division_reject.mir.xml" \
+  'recurrence_closed_form="signed-divide-power-of-two"'
+check_llvm_absent "$root_dir/cases/optimizer_compliance/arithmetic_recurrence_division.sy" \
+  "$mir_dir/arithmetic_recurrence_division.ll" \
+  '__macrohard.repeat.divrem.pow2'
 check_proof "$root_dir/cases/optimizer_compliance/loop_guard_clamp_bidirectional.sy" \
   "$mir_dir/loop_guard_clamp_bidirectional.mir.xml" \
   'guard_clamp_direction="lower"'

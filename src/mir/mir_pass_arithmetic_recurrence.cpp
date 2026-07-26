@@ -14,6 +14,12 @@ std::size_t ArithmeticRecurrenceProof::parameter(
   return found == parameterRoles.end() ? missing : found->second;
 }
 
+const MirExpr* ArithmeticRecurrenceProof::expression(
+    const std::string& role) const {
+  auto found = expressionRoles.find(role);
+  return found == expressionRoles.end() ? nullptr : found->second;
+}
+
 bool ArithmeticRecurrenceProof::fact(const std::string& name) const {
   auto found = facts.find(name);
   return found != facts.end() && found->second == "true";
@@ -33,6 +39,8 @@ std::string recurrenceKindName(ArithmeticRecurrenceKind kind) {
       return "checksum-reduction";
     case ArithmeticRecurrenceKind::PolynomialRollingHash:
       return "polynomial-rolling-hash";
+    case ArithmeticRecurrenceKind::PowerOfTwoDivision:
+      return "power-of-two-division";
   }
   return "unknown";
 }

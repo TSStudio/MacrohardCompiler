@@ -116,10 +116,6 @@ std::string formatCfgInstruction(const CfgInstruction& instruction) {
         << instruction.operands.at(0).name << ", float " << instruction.operands.at(1).name
         << ", float " << instruction.operands.at(2).name << ", i32 "
         << instruction.operands.at(3).name << ')';
-  } else if (instruction.opcode == "repeat_div_rem_pow2") {
-    out << "call i32 @__macrohard.repeat.divrem.pow2(i32 "
-        << instruction.operands.at(0).name << ", i32 " << instruction.operands.at(1).name
-        << ", i32 " << (1U << instruction.immediate) << ')';
   } else if (instruction.opcode == "cttz32") {
     out << "call i32 @llvm.cttz.i32(i32 " << instruction.operands.at(0).name
         << ", i1 false)";

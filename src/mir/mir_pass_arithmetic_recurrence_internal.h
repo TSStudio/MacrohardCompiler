@@ -11,6 +11,7 @@ enum class ArithmeticRecurrenceKind {
   ModularExponentiation,
   ChecksumReduction,
   PolynomialRollingHash,
+  PowerOfTwoDivision,
 };
 
 struct StatementRef {
@@ -24,6 +25,7 @@ struct ArithmeticRecurrenceProof {
   const MirStmt* anchor = nullptr;
   std::map<std::string, std::string> stateRoles;
   std::map<std::string, std::size_t> parameterRoles;
+  std::map<std::string, const MirExpr*> expressionRoles;
   std::map<std::string, std::string> facts;
   std::string transition;
   std::string measure;
@@ -35,6 +37,7 @@ struct ArithmeticRecurrenceProof {
   const std::string* state(const std::string& role) const;
   std::size_t parameter(const std::string& role,
                         std::size_t missing) const;
+  const MirExpr* expression(const std::string& role) const;
   bool fact(const std::string& name) const;
 };
 
@@ -67,6 +70,9 @@ bool proveRecursiveModularMultiply(
     const MirFunction& function, ArithmeticRecurrenceProof& proof);
 bool proveIterativeModularMultiply(
     const MirFunction& function, ArithmeticRecurrenceProof& proof);
+bool provePowerOfTwoDivision(
+    const MirStmt& loop, const std::vector<const MirStmt*>& prefix,
+    ArithmeticRecurrenceProof& proof);
 std::vector<ArithmeticRecurrenceProof> proveLoopArithmeticRecurrences(
     const MirFunction& function);
 

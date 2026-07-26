@@ -49,7 +49,6 @@ void writeLlvmIr(std::ostream& out, const CfgModule& module) {
   bool usesVectorAxpyF32Sub = false;
   bool usesVectorAffineI32 = false;
   bool usesVectorDivAddF32 = false;
-  bool usesRepeatDivRem = false;
   bool usesCttz = false;
   for (const CfgFunction& function : module.functions) {
     for (const auto& block : function.blocks) {
@@ -72,7 +71,6 @@ void writeLlvmIr(std::ostream& out, const CfgModule& module) {
             instruction.opcode == "vector_axpy_f32" && instruction.symbol == "-";
         usesVectorAffineI32 |= instruction.opcode == "vector_affine_i32";
         usesVectorDivAddF32 |= instruction.opcode == "vector_divadd_f32";
-        usesRepeatDivRem |= instruction.opcode == "repeat_div_rem_pow2";
         usesCttz |= instruction.opcode == "cttz32";
       }
     }
@@ -313,26 +311,6 @@ void writeLlvmIr(std::ostream& out, const CfgModule& module) {
            "  %next = add i32 %i, 1\n  br label %loop\n"
            "exit:\n  ret i32 %i\n}\n\n";
   }
-  if (usesRepeatDivRem) {
-    out << "define internal i32 @__macrohard.repeat.divrem.pow2(i32 %value, i32 %count, "
-           "i32 %divisor) {\n"
-           "entry:\n"
-           "  br label %loop\n"
-           "loop:\n"
-           "  %i = phi i32 [ 0, %entry ], [ %next, %body ]\n"
-           "  %current = phi i32 [ %value, %entry ], [ %quotient, %body ]\n"
-           "  %cond = icmp slt i32 %i, %count\n"
-           "  br i1 %cond, label %body, label %exit\n"
-           "body:\n"
-           "  %quotient = sdiv i32 %current, %divisor\n"
-           "  %next = add i32 %i, 1\n"
-           "  br label %loop\n"
-           "exit:\n"
-           "  %result = srem i32 %current, %divisor\n"
-           "  ret i32 %result\n"
-           "}\n\n";
-  }
-
   for (const CfgFunction& function : module.functions) {
     out << "define " << function.returnType << " @" << function.name << '(';
     for (std::size_t i = 0; i < function.params.size(); ++i) {

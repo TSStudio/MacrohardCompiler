@@ -100,10 +100,12 @@ void appendExprXml(pugi::xml_node parent, const MirExpr& expr) {
     for (const auto& operand : expr.operands) appendExprXml(node, *operand);
     return;
   }
-  if (expr.kind == MirExprKind::RepeatedDivRemPow2) {
-    pugi::xml_node node = appendNode(parent, "RepeatedDivRemPow2", expr.loc, expr.metadata);
+  if (expr.kind == MirExprKind::ArithmeticRecurrence) {
+    pugi::xml_node node =
+        appendNode(parent, "ArithmeticRecurrence", expr.loc, expr.metadata);
     node.append_attribute("type").set_value(expr.type.str().c_str());
-    node.append_attribute("shift").set_value(expr.op.c_str());
+    node.append_attribute("operation").set_value(expr.op.c_str());
+    node.append_attribute("parameter").set_value(expr.value.c_str());
     for (const auto& operand : expr.operands) appendExprXml(node, *operand);
     return;
   }

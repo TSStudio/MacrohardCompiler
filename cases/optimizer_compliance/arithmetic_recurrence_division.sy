@@ -1,0 +1,53 @@
+int source_value;
+int source_count;
+int debug_value;
+
+int digit_after_scaling() {
+  int value = source_value;
+  int count = source_count + 0;
+  int i = 0;
+  while (count > i) {
+    int private_scratch;
+    value = value / 8;
+    i = i + 1;
+  }
+  int result = value % 8;
+  debug_value = 0;
+  return result * 100 + i + debug_value;
+}
+
+int quotient_after_scaling() {
+  int value = source_value;
+  int i = 0;
+  while (i < source_count) {
+    value = value / 4;
+    i = i + 1;
+  }
+  int copied = value;
+  debug_value = debug_value + 0;
+  return copied + i;
+}
+
+int main() {
+  source_value = getint();
+  source_count = getint();
+  putint(digit_after_scaling());
+  putch(10);
+  putint(quotient_after_scaling());
+  putch(10);
+
+  source_value = getint();
+  source_count = getint();
+  putint(digit_after_scaling());
+  putch(10);
+  putint(quotient_after_scaling());
+  putch(10);
+
+  source_value = getint();
+  source_count = getint();
+  putint(digit_after_scaling());
+  putch(10);
+  putint(quotient_after_scaling());
+  putch(10);
+  return 0;
+}

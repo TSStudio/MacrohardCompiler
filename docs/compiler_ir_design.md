@@ -533,7 +533,7 @@ terminator 和源码位置。LLVM IR 使用标准 `.ll` 文本，不包装为 XM
 - `loop-canon`
 - `loop-guard-clamp`
 - `fixed-point-loop-collapse`
-- `repeat-div-rem-pow2`
+- `arithmetic-recurrence-collapse`
 - `loop-unroll`
 - `licm-lite`
 - `memory-cell-promote`

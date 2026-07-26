@@ -378,21 +378,104 @@ CfgValue FunctionLowerer::lowerExpr(const MirExpr& expr) {
       lastInstruction().operands = {remainder};
       return result;
     }
-    case MirExprKind::RepeatedDivRemPow2: {
+    case MirExprKind::ArithmeticRecurrence: {
       if (expr.operands.size() != 2) {
-        throw std::runtime_error("RepeatedDivRemPow2 expects value and count");
+        throw std::runtime_error(
+            "ArithmeticRecurrence expects state and iteration count");
+      }
+      if (expr.op != "signed-divide-power-of-two") {
+        throw std::runtime_error("unsupported arithmetic recurrence `" +
+                                 expr.op + "`");
       }
       CfgValue value = castTo(lowerExpr(*expr.operands[0]), "i32", expr.loc);
       CfgValue count = castTo(lowerExpr(*expr.operands[1]), "i32", expr.loc);
-      int shift = static_cast<int>(parseInteger(expr.op));
-      CfgValue result = emitValue(
-          "i32", "repeat_div_rem_pow2",
-          "call i32 @__macrohard.repeat.divrem.pow2(i32 " + value.name + ", i32 " +
-              count.name + ", i32 " + std::to_string(1U << shift) + ")",
+      int shift = static_cast<int>(parseInteger(expr.value));
+      if (shift < 1 || shift > 30) {
+        throw std::runtime_error(
+            "signed power-of-two division recurrence has invalid shift");
+      }
+
+      CfgValue nonPositive = emitValue(
+          "i1", "icmp",
+          "icmp sle i32 " + count.name + ", 0", expr.loc);
+      lastInstruction().operands = {count, {"i32", "0"}};
+      lastInstruction().symbol = "sle";
+      std::size_t unchangedBlock = createBlock("recurrence.unchanged");
+      std::size_t positiveBlock = createBlock("recurrence.positive");
+      std::size_t zeroBlock = createBlock("recurrence.zero");
+      std::size_t computeBlock = createBlock("recurrence.compute");
+      std::size_t mergeBlock = createBlock("recurrence.end");
+      emitCondBranch(nonPositive, unchangedBlock, positiveBlock, expr.loc);
+
+      sealBlock(unchangedBlock);
+      current_ = unchangedBlock;
+      std::size_t unchangedExit = *current_;
+      emitBranch(mergeBlock, expr.loc);
+
+      sealBlock(positiveBlock);
+      current_ = positiveBlock;
+      int zeroThreshold = (32 + shift - 1) / shift;
+      CfgValue saturated = emitValue(
+          "i1", "icmp",
+          "icmp sge i32 " + count.name + ", " +
+              std::to_string(zeroThreshold),
           expr.loc);
-      lastInstruction().operands = {value, count};
-      lastInstruction().immediate = shift;
-      return result;
+      lastInstruction().operands = {
+          count, {"i32", std::to_string(zeroThreshold)}};
+      lastInstruction().symbol = "sge";
+      emitCondBranch(saturated, zeroBlock, computeBlock, expr.loc);
+
+      sealBlock(zeroBlock);
+      current_ = zeroBlock;
+      std::size_t zeroExit = *current_;
+      emitBranch(mergeBlock, expr.loc);
+
+      sealBlock(computeBlock);
+      current_ = computeBlock;
+      CfgValue totalShift = emitValue(
+          "i32", "mul",
+          "mul i32 " + count.name + ", " + std::to_string(shift),
+          expr.loc);
+      lastInstruction().operands = {
+          count, {"i32", std::to_string(shift)}};
+      CfgValue sign = emitValue(
+          "i32", "ashr",
+          "ashr i32 " + value.name + ", 31", expr.loc);
+      lastInstruction().operands = {value, {"i32", "31"}};
+      CfgValue highBits = emitValue(
+          "i32", "shl",
+          "shl i32 -1, " + totalShift.name, expr.loc);
+      lastInstruction().operands = {{"i32", "-1"}, totalShift};
+      CfgValue lowMask = emitValue(
+          "i32", "xor",
+          "xor i32 " + highBits.name + ", -1", expr.loc);
+      lastInstruction().operands = {highBits, {"i32", "-1"}};
+      CfgValue bias = emitValue(
+          "i32", "and",
+          "and i32 " + sign.name + ", " + lowMask.name, expr.loc);
+      lastInstruction().operands = {sign, lowMask};
+      CfgValue adjusted = emitValue(
+          "i32", "add",
+          "add i32 " + value.name + ", " + bias.name, expr.loc);
+      lastInstruction().operands = {value, bias};
+      CfgValue quotient = emitValue(
+          "i32", "ashr",
+          "ashr i32 " + adjusted.name + ", " + totalShift.name,
+          expr.loc);
+      lastInstruction().operands = {adjusted, totalShift};
+      std::size_t computeExit = *current_;
+      emitBranch(mergeBlock, expr.loc);
+
+      sealBlock(mergeBlock);
+      current_ = mergeBlock;
+      CfgPhi phi;
+      phi.loc = expr.loc;
+      phi.result = {"i32", freshValue()};
+      phi.incoming = {{value, unchangedExit},
+                      {{"i32", "0"}, zeroExit},
+                      {quotient, computeExit}};
+      block(mergeBlock).phis.push_back(std::move(phi));
+      return block(mergeBlock).phis.back().result;
     }
     case MirExprKind::CountTrailingZeros: {
       if (expr.operands.size() != 1) {

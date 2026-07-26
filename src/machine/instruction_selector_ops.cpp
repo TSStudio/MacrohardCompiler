@@ -215,18 +215,6 @@ void FunctionSelector::selectInstruction(const CfgInstruction& instruction, int 
     selected.operands = std::move(operands);
     return;
   }
-  if (instruction.opcode == "repeat_div_rem_pow2") {
-    std::vector<MachineOperand> operands;
-    for (const CfgValue& value : instruction.operands) {
-      operands.push_back(operand(value, blockId, true, instruction.loc));
-    }
-    MachineInstruction& selected =
-        append(blockId, MachineOpcode::RepeatDivRemPow2, definitionFor(instruction),
-               instruction.loc);
-    selected.operands = std::move(operands);
-    selected.immediate = instruction.immediate;
-    return;
-  }
   if (instruction.opcode == "cttz32") {
     MachineInstruction& selected =
         append(blockId, MachineOpcode::CountTrailingZeros32,

@@ -6,6 +6,10 @@ namespace {
 
 using Prefix = std::vector<const MirStmt*>;
 
+bool findInductionUpdate(const std::vector<StatementRef>& body,
+                         const MirExpr* condition, const MirStmt*& update,
+                         std::string& induction, std::string& step);
+
 bool isClosedLoop(const MirStmt& loop) {
   if (loop.kind != MirStmtKind::While || !loop.body ||
       stmtHasCall(*loop.body) || stmtHasBreakOrContinue(*loop.body)) {
@@ -34,11 +38,32 @@ const MirExpr* latestScalarDefinition(const Prefix& prefix,
                                       const std::string& name) {
   const MirExpr* result = nullptr;
   for (const MirStmt* stmt : prefix) {
-    std::string target;
-    const MirExpr* assigned = assignedScalarExpr(*stmt, target);
-    if (assigned && target == name) result = assigned;
+    for (const StatementRef& item : semanticStatements(*stmt)) {
+      std::string target;
+      const MirExpr* assigned = assignedScalarExpr(*item.stmt, target);
+      if (assigned && target == name) result = assigned;
+    }
   }
   return result;
+}
+
+bool scalarKnownZeroAtEnd(const Prefix& prefix, const std::string& name) {
+  bool knownZero = false;
+  for (const MirStmt* stmt : prefix) {
+    for (const StatementRef& item : semanticStatements(*stmt)) {
+      std::string target;
+      const MirExpr* assigned = assignedScalarExpr(*item.stmt, target);
+      if (assigned && target == name) {
+        knownZero = isIntegerConstant(assigned, 0);
+        continue;
+      }
+      std::set<std::string> reads;
+      std::set<std::string> writes;
+      collectStmtReadsWrites(*item.stmt, reads, writes);
+      if (writes.count(name) != 0) knownZero = false;
+    }
+  }
+  return knownZero;
 }
 
 bool matchScalarCopy(const MirExpr* expr, const std::string& source) {
@@ -66,6 +91,118 @@ bool extractModuloProduct(const MirExpr* expr, const std::string& lhs,
     return false;
   }
   modulus = *mod;
+  return true;
+}
+
+int positivePowerOfTwoShift(const MirExpr* expr) {
+  if (!expr || !isScalarConst(*expr)) return -1;
+  std::int64_t value = intValue(*expr);
+  if (value <= 1 || (value & (value - 1)) != 0) return -1;
+  int shift = 0;
+  while (value > 1) {
+    value >>= 1;
+    ++shift;
+  }
+  return shift;
+}
+
+const MirExpr* strictIncreasingBound(const MirExpr* condition,
+                                     const std::string& induction) {
+  if (!condition || condition->kind != MirExprKind::Binary ||
+      condition->operands.size() != 2) {
+    return nullptr;
+  }
+  if (condition->op == "<" &&
+      scalarLoadName(condition->operands[0].get()) &&
+      *scalarLoadName(condition->operands[0].get()) == induction) {
+    return condition->operands[1].get();
+  }
+  if (condition->op == ">" &&
+      scalarLoadName(condition->operands[1].get()) &&
+      *scalarLoadName(condition->operands[1].get()) == induction) {
+    return condition->operands[0].get();
+  }
+  return nullptr;
+}
+
+bool provePowerOfTwoDivisionImpl(const MirStmt& loop, const Prefix& prefix,
+                                 ArithmeticRecurrenceProof& proof) {
+  if (!isClosedLoop(loop) || !loop.condition) return false;
+  std::vector<StatementRef> body = semanticStatements(*loop.body);
+  const MirStmt* inductionUpdate = nullptr;
+  std::string induction;
+  std::string step;
+  if (!findInductionUpdate(body, loop.condition.get(), inductionUpdate,
+                           induction, step) ||
+      step != "1" || !scalarKnownZeroAtEnd(prefix, induction)) {
+    return false;
+  }
+
+  const MirExpr* bound =
+      strictIncreasingBound(loop.condition.get(), induction);
+  if (!bound || bound->type.scalar != ScalarKind::Int ||
+      !bound->type.isScalar() || exprHasSideEffects(*bound) ||
+      exprReadsName(bound, induction)) {
+    return false;
+  }
+
+  const MirStmt* divisionUpdate = nullptr;
+  std::string state;
+  int shift = -1;
+  for (const StatementRef& item : body) {
+    if (item.stmt == inductionUpdate) continue;
+    std::string target;
+    const MirExpr* assigned = assignedScalarExpr(*item.stmt, target);
+    if (!assigned || assigned->kind != MirExprKind::Binary ||
+        assigned->op != "/" || assigned->operands.size() != 2 ||
+        !scalarLoadName(assigned->operands[0].get()) ||
+        *scalarLoadName(assigned->operands[0].get()) != target) {
+      continue;
+    }
+    const MirExpr* divisor = assigned->operands[1].get();
+    int candidateShift = positivePowerOfTwoShift(divisor);
+    if (target.empty() || target == induction || candidateShift < 1 ||
+        divisionUpdate || assigned->type.scalar != ScalarKind::Int ||
+        !assigned->type.isScalar() || divisor->type.scalar != ScalarKind::Int ||
+        !divisor->type.isScalar()) {
+      return false;
+    }
+    divisionUpdate = item.stmt;
+    state = target;
+    shift = candidateShift;
+  }
+  if (!divisionUpdate ||
+      !allRecognized(body, {divisionUpdate, inductionUpdate})) {
+    return false;
+  }
+
+  std::set<std::string> boundReads;
+  std::set<std::string> loopReads;
+  std::set<std::string> loopWrites;
+  collectExprReads(*bound, boundReads);
+  collectStmtReadsWrites(*loop.body, loopReads, loopWrites);
+  for (const std::string& read : boundReads) {
+    if (loopWrites.count(read) != 0) return false;
+  }
+  if (boundReads.count(state) != 0) return false;
+
+  proof.kind = ArithmeticRecurrenceKind::PowerOfTwoDivision;
+  proof.anchor = &loop;
+  proof.stateRoles = {{"value", state}, {"induction", induction}};
+  proof.expressionRoles = {{"iteration_bound", bound}};
+  proof.facts["divisor"] = std::to_string(1U << shift);
+  proof.facts["shift"] = std::to_string(shift);
+  proof.facts["initial_induction"] = "0";
+  proof.transition =
+      "value becomes trunc(value/2^shift) and induction advances by one";
+  proof.measure = "strict unit induction from zero to an invariant bound";
+  proof.invariant =
+      "k transitions equal trunc(initial_value/2^(shift*k))";
+  proof.effectBoundary =
+      "one scalar state, one induction, and a readonly iteration bound";
+  proof.guardPolicy =
+      "positive divisor, exact transition, no calls or escaping control";
+  proof.proofKind = "closed_signed_power_of_two_division_recurrence";
   return true;
 }
 
@@ -444,7 +581,8 @@ void proveBlock(const MirStmt& block,
     if (!child) continue;
     if (child->kind == MirStmtKind::While) {
       ArithmeticRecurrenceProof proof;
-      if (proveGcd(*child, proof) || provePowmod(*child, prefix, proof) ||
+      if (provePowerOfTwoDivisionImpl(*child, prefix, proof) ||
+          proveGcd(*child, proof) || provePowmod(*child, prefix, proof) ||
           proveLinearReduction(*child, prefix, proof)) {
         proofs.push_back(std::move(proof));
       }
@@ -455,6 +593,12 @@ void proveBlock(const MirStmt& block,
 }
 
 }  // namespace
+
+bool provePowerOfTwoDivision(
+    const MirStmt& loop, const std::vector<const MirStmt*>& prefix,
+    ArithmeticRecurrenceProof& proof) {
+  return provePowerOfTwoDivisionImpl(loop, prefix, proof);
+}
 
 std::vector<ArithmeticRecurrenceProof> proveLoopArithmeticRecurrences(
     const MirFunction& function) {

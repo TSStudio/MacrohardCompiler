@@ -105,7 +105,6 @@ enum class MachineOpcode {
   VectorAxpyF32,
   VectorAffineI32,
   VectorDivAddF32,
-  RepeatDivRemPow2,
   ParallelFor,
   Call,
 };

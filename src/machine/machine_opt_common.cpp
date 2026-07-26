@@ -115,8 +115,7 @@ bool isMemoryBarrier(const MachineInstruction& instruction) {
          instruction.opcode == MachineOpcode::VectorAxpyI32 ||
          instruction.opcode == MachineOpcode::VectorAxpyF32 ||
          instruction.opcode == MachineOpcode::VectorAffineI32 ||
-         instruction.opcode == MachineOpcode::VectorDivAddF32 ||
-         instruction.opcode == MachineOpcode::RepeatDivRemPow2;
+         instruction.opcode == MachineOpcode::VectorDivAddF32;
 }
 
 bool sameOperand(const MachineOperand& lhs, const MachineOperand& rhs) {

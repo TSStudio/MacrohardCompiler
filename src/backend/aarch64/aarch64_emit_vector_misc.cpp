@@ -117,47 +117,6 @@ void FunctionEmitter::emitVectorIotaFill(const MachineInstruction& instruction) 
   commitDefinition(instruction.definition, destination);
 }
 
-void FunctionEmitter::emitRepeatDivRemPow2(const MachineInstruction& instruction) {
-  std::string value = readOperand(instruction.operands.at(0), 0);
-  if (value != "w9") out_ << "  mov w9, " << value << '\n';
-  std::string count = readOperand(instruction.operands.at(1), 1);
-  if (count != "w10") out_ << "  mov w10, " << count << '\n';
-  int shift = static_cast<int>(instruction.immediate);
-  int zeroThreshold = (32 + shift - 1) / shift;
-  std::uint32_t remainderMask = (1U << shift) - 1U;
-  std::string quotientReady = localLabel("repeat_div_quotient");
-  std::string zero = localLabel("repeat_div_zero");
-  std::string done = localLabel("repeat_div_done");
-
-  out_ << "  cmp w10, #0\n";
-  out_ << "  b.le " << quotientReady << '\n';
-  out_ << "  cmp w10, #" << zeroThreshold << '\n';
-  out_ << "  b.ge " << zero << '\n';
-  emitLoadInteger("w11", static_cast<std::uint32_t>(shift), false);
-  out_ << "  mul w10, w10, w11\n";
-  out_ << "  asr w11, w9, #31\n";
-  emitLoadInteger("w12", 0xffffffffU, false);
-  out_ << "  lsl w12, w12, w10\n";
-  out_ << "  mvn w12, w12\n";
-  out_ << "  and w11, w11, w12\n";
-  out_ << "  add w9, w9, w11\n";
-  out_ << "  asr w9, w9, w10\n";
-  out_ << quotientReady << ":\n";
-  emitLoadInteger("w12", remainderMask, false);
-  out_ << "  asr w11, w9, #31\n";
-  out_ << "  and w11, w11, w12\n";
-  out_ << "  add w9, w9, w11\n";
-  out_ << "  and w9, w9, w12\n";
-  out_ << "  sub w9, w9, w11\n";
-  out_ << "  b " << done << '\n';
-  out_ << zero << ":\n";
-  out_ << "  mov w9, wzr\n";
-  out_ << done << ":\n";
-  std::string destination = definitionRegister(instruction.definition);
-  moveRegister(destination, "w9", MachineValueClass::Gpr32);
-  commitDefinition(instruction.definition, destination);
-}
-
 void FunctionEmitter::emitCountTrailingZeros(const MachineInstruction& instruction) {
   std::string source = readOperand(instruction.operands.at(0), 0);
   std::string destination = definitionRegister(instruction.definition);

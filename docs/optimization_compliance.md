@@ -148,7 +148,7 @@ double 初始被乘数，因此使用更严格的 `被乘数 <= INT32_MAX/2`。g
 | `row-update-interchange` | 匹配同一二维 i32 对象上的 `j=row..upper, k=0..row` 标量递推，证明 `k < row <= j` 后交换为 k-outer 连续行更新；系数单元、源行和目标区间互不重叠，每个元素的 k 次序及 `j/k/accumulator` 最终值保持不变。 |
 | `annihilator-recurrence-skip` | 只消费已证明的 `row = row * coefficient + source` 行递推和 `coefficient == 1` identity skip；运行时从末尾寻找最后一个 i32 零系数，从该 annihilator 处执行原递推，无零时从原始下界执行。 |
 | `vector-noalias-propagation` | 只消费 `row-recurrence-interchange` 的闭世界两两不别名证明，删除后端重复 overlap guard；不自行猜测指针关系。 |
-| `repeat-div-rem-pow2` | 精确循环摘要、2 的幂除数和保留符号语义的专用 lowering。 |
+| `arithmetic-recurrence-collapse` | 消费 `ArithmeticRecurrenceProof`，不匹配函数名、参数位置、return 形状或 statement 总数。重复有符号 2 次幂除法要求零起点 unit induction、纯且循环不变的 bound、唯一 scalar transition 和无其他可观察 effect；仅局部替换循环。CFG 用普通 compare/phi/shift 保留向零取整语义，不存在专用 helper/MachineOpcode。 |
 | `loop-unroll` / `partial-unroll` | trip count、循环体成本、全函数增长预算和控制流限制。 |
 | `memory-cell-promote` | 完整地址等价、range/alias 事实、无 call/冲突访存和 flush 边界。 |
 | `wrap-affine` | 仅对无副作用 i32 表达式按模 2^32 收集系数，并且只在运算成本严格下降时重建。 |

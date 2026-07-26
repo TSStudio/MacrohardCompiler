@@ -5,7 +5,8 @@ namespace mc::mir_detail {
 std::vector<std::string> passRegistry() {
   return {"memoize-pure-recursion", "repeat-reduction",    "repeat-modular-add",
           "bitwise-loop-idiom",
-          "arithmetic-recurrence", "modular-multiply-idiom",
+          "arithmetic-recurrence", "arithmetic-recurrence-collapse",
+          "modular-multiply-idiom",
           "inline-modular-multiply-fastpath",
           "inline-tail-recursive",  "recursive-base-inline",
           "pure-call-cse",          "nonzero-prop",         "exact-divisibility",
@@ -18,7 +19,7 @@ std::vector<std::string> passRegistry() {
           "loop-canon",             "loop-guard-clamp",
           "fixed-point-loop-collapse", "pure-call-licm",
           "licm-lite",
-          "repeat-div-rem-pow2",    "loop-unroll",          "memory-cell-promote",
+          "loop-unroll",            "memory-cell-promote",
           "row-update-interchange",
           "vectorize-muladd",       "vectorize-axpy",       "vectorize-affine",
           "vectorize-divadd",
@@ -69,7 +70,8 @@ std::vector<std::string> optimizedPassSchedule() {
                                    "licm-lite", "licm-lite", "const-prop", "const-fold",
                                    "algebraic-simplify", "cf-simplify", "dce", "loop-canon"});
 
-  schedule.insert(schedule.end(), {"repeat-div-rem-pow2", "loop-unroll", "const-prop",
+  schedule.insert(schedule.end(), {"arithmetic-recurrence-collapse",
+                                   "loop-unroll", "const-prop",
                                    "const-fold", "algebraic-simplify", "cf-simplify", "dce",
                                    "loop-canon", "memory-cell-promote", "vectorize-muladd",
                                    "row-update-interchange",
@@ -105,6 +107,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   if (name == "arithmetic-recurrence" ||
       name == "modular-multiply-idiom") {
     return createArithmeticRecurrencePass();
+  }
+  if (name == "arithmetic-recurrence-collapse") {
+    return createArithmeticRecurrenceCollapsePass();
   }
   if (name == "inline-modular-multiply-fastpath") {
     return createInlineModularMultiplyFastPathPass();
@@ -165,9 +170,6 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   }
   if (name == "fixed-point-loop-collapse") {
     return createFixedPointLoopCollapsePass();
-  }
-  if (name == "repeat-div-rem-pow2") {
-    return createRepeatDivRemPow2Pass();
   }
   if (name == "loop-unroll") {
     return createLoopUnrollPass();

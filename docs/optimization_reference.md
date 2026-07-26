@@ -450,7 +450,7 @@ SSA 构造使用 sealed-block 方法：
 | `fixed-point-loop-collapse` | [`mir_pass_fixed_point.cpp:493`](../src/mir/mir_pass_fixed_point.cpp#L493) | 详细实现见 3.17.1 和 3.17.2；入口只在 O1 默认 pipeline 中运行一次 |
 | `pure-call-licm` | [`mir_pass_licm.cpp:103`](../src/mir/mir_pass_licm.cpp#L103) | [`guardPureCallsInStmt`](../src/mir/mir_pass_licm.cpp#L25) 只外提闭世界纯函数，并为可能零次执行的 loop 生成 guard |
 | `licm-lite` | [`mir_pass_licm.cpp:123`](../src/mir/mir_pass_licm.cpp#L123) | 依赖 loop write set、无 call、无未知 memory read；默认重复三次以外提依赖链 |
-| `repeat-div-rem-pow2` | [`mir_pass_loop_canon.cpp:336`](../src/mir/mir_pass_loop_canon.cpp#L336) | [`collapseRepeatedDivRemFunction`](../src/mir/mir_pass_loop_canon.cpp#L259) 把固定次数的有符号 2 次幂除/余闭合为专用语义节点 |
+| `arithmetic-recurrence-collapse` | [`mir_pass_arithmetic_recurrence_collapse.cpp`](../src/mir/mir_pass_arithmetic_recurrence_collapse.cpp) | 消费 `ArithmeticRecurrenceProof`，在原循环位置局部改写已证明的递推；首个 consumer 将重复有符号 2 次幂除法闭合，不约束函数尾部或值来源 |
 | `loop-unroll` | [`mir_pass_loop_unroll.cpp:134`](../src/mir/mir_pass_loop_unroll.cpp#L134) | [`constantTripCount`](../src/mir/mir_pass_loop_unroll.cpp#L24) 精确求 trip；[`unrollLoopsInBlock`](../src/mir/mir_pass_loop_unroll.cpp#L103) 受全函数代码量预算约束 |
 | `memory-cell-promote` | [`mir_pass_memory.cpp:419`](../src/mir/mir_pass_memory.cpp#L419) | [`memoryAddressesCannotAlias`](../src/mir/mir_pass_memory.cpp#L170) 与 [`validateCellPromotionStmt`](../src/mir/mir_pass_memory.cpp#L246) 证明固定 cell 可标量化，退出前写回 |
 
@@ -624,13 +624,15 @@ while (remaining) {
 
 **目的：** 将算术算法识别统一表达为可审计的状态转移证明，而不是每个 benchmark
 idiom 各写一套孤立 matcher。框架目前证明 GCD reduction、binary powmod、checksum、
-polynomial rolling hash 和递归/循环 double-and-add modular multiply。
+polynomial rolling hash、重复有符号 2 次幂除法和递归/循环 double-and-add modular
+multiply。
 
 **证书：** `ArithmeticRecurrenceProof` 在
 `mir_pass_arithmetic_recurrence_internal.h` 中定义。`kind` 标识算法族；
-`stateRoles`/`parameterRoles` 记录语义角色而非固定参数位置；`transition`、`measure`、
-`invariant`、`effectBoundary`、`guardPolicy` 逐项记录证明义务；`facts` 提供后续
-loop/vector/parallel pass 可消费的运算、base、modulus 和 contribution 摘要。
+`stateRoles`/`parameterRoles` 记录语义角色而非固定参数位置，`expressionRoles` 保存
+循环不变 bound 等可供 consumer 克隆的表达式；`transition`、`measure`、`invariant`、
+`effectBoundary`、`guardPolicy` 逐项记录证明义务；`facts` 提供后续
+loop/vector/parallel pass 可消费的运算、shift、base、modulus 和 contribution 摘要。
 
 `recordArithmeticRecurrenceProof` 把证书写到被证明的 loop/function body，同时在函数上
 汇总 `arithmetic_recurrence_kinds` 和 proof count。一个函数可以包含多个不同 recurrence，
@@ -646,6 +648,11 @@ loop/vector/parallel pass 可消费的运算、base、modulus 和 contribution �
   call 且不读取 accumulator。证书保持源顺序，不将浮点 reduction 重新结合。
 - polynomial hash 接受有模或 word-wrap 的 `h*base+contribution`，证明 base、modulus
   和 contribution 不依赖 hash state，且循环中没有第二个状态写。
+- power-of-two division 接受 `i=0; while(i<bound){value/=2^s;i++;}` 以及比较操作数
+  对调的等价形式。`value` 和 `bound` 可来自参数、local、const 或只读 global；
+  必须证明 bound 无副作用、循环内不变且不读取被更新状态，循环体除两个精确状态更新
+  外只能含无初始化 local/Nop。非零 induction、额外 call/store/control 和非 2 次幂
+  除数均拒绝。
 
 **模乘消费者目的：** 对已证明的递归或循环 double-and-add `(a*b)%m`，在运行时范围
 guard 成立时使用 `WideMulMod`，否则执行原程序。
@@ -1010,20 +1017,37 @@ while (i < n) {
 
 `stride` 的计算被移到循环前。这是一版结构化、局部而保守的 LICM；SSA 层还会运行更一般的自然循环 LICM。
 
-### 3.19 `repeat-div-rem-pow2`
+### 3.19 `arithmetic-recurrence-collapse`
 
-**目的：** 折叠“连续除以同一个 2 的幂，最后再取模”的完整 helper 函数。
+**目的：** 消费通用算术递推证书，在递推循环所在位置生成闭式，而不是识别整个函数
+模板。首个 consumer 处理重复有符号 2 次幂除法；循环后的余数、赋值、debug store、
+类型转换和其他用途均不参与 matcher，也不会被删除。
 
-**识别条件：** 规范循环从 0 到运行期 count、步长 1；每轮仅执行 `value /= 2^k`，最终返回 `value % 2^k`；value 是参数，count 只读取参数。
+**证明与改写：**
 
-**变换：** 生成 `RepeatedDivRemPow2(value,count)` 专用 MIR 节点。后端用符号正确的移位/掩码直线代码替代循环和反复除法。
+1. `provePowerOfTwoDivisionImpl` 从语义 statement 序列中寻找唯一的
+   `value = value / 2^s` 和 `i = i + 1`，不检查 statement 总数或函数参数个数。
+2. 前缀数据流证明 `i` 的最近无条件定义为 0；condition 必须是 `i < bound` 或
+   `bound > i`。bound 为纯 i32 表达式，其 read set 与循环 write set 不相交。
+3. `allRecognized` 拒绝任何其他可观察 statement；`isClosedLoop` 拒绝 call、嵌套
+   return、break 和 continue。由此建立
+   \(x_k=\operatorname{trunc}(x_0/2^{s k})\)。
+4. consumer 仅把该 `While` 替换成一个 block：首先以
+   `ArithmeticRecurrence(operation=signed-divide-power-of-two)` 更新 value，再令
+   `i = bound > 0 ? bound : 0`，保持循环退出后的归纳变量语义。
+5. CFG lowering 将通用 recurrence operation 展开为普通 compare、branch、phi、
+   multiply 和 shift。负 count 保持原值；累计 shift 达到 32 时结果为 0；其余情况
+   在算术右移前加入符号 bias，以严格保持 C/SysY 有符号除法向零取整。不存在专用
+   runtime helper、MachineOpcode 或 emitter 模板。
 
 **识别示例：**
 
 ```c
 i = 0;
 while (i < count) { value = value / 8; i = i + 1; }
-return value % 8;
+int result = value % 8;
+debug_value = 0;
+return result + i;
 ```
 
 ### 3.20 `pure-call-licm`
@@ -1537,9 +1561,12 @@ phi 在 predecessor-successor edge 上 lowering 为 copy。必要时创建专用
 
 **识别示例：** merge 块的 `%x = phi [%a,left], [%b,right]` 在两条入边分别放 `%x=%a` 和 `%x=%b`，两份 copy 可由 coalescing 消掉。
 
-### 5.7 专用向量和循环 idiom MachineOpcode
+### 5.7 专用向量 MachineOpcode
 
-`VectorMulAddI32`、`VectorFill2I32`、`VectorIotaFillI32` 和 `RepeatDivRemPow2` 保持为高层 MachineOpcode，直到 emitter 才展开。这样避免通用 RA/调度错误拆散专门设计的 NEON 循环，并把它们当作调度 barrier。
+`VectorMulAddI32`、`VectorFill2I32` 和 `VectorIotaFillI32` 保持为高层
+MachineOpcode，直到 emitter 才展开。这样避免通用 RA/调度错误拆散专门设计的
+NEON 循环，并把它们当作调度 barrier。算术递推闭式不走这条路径，而是在 CFG 层
+展开成普通整数指令，使 SSA 优化、寄存器分配和调度都能看到其真实依赖。
 
 **识别示例：** MIR 的 `VectorMulAdd` 不展开成几十条普通 MachineIR，而是选择成一个 `VectorMulAddI32`，最终由 emitter 一次生成完整 guarded NEON loop。
 
@@ -1974,7 +2001,8 @@ instruction selection
 - `inline-tail-recursive`、`recursive-base-inline` 位于 `tail-recursion` 前，使 base fast path 和 caller 展开有机会先发生，再把剩余 self tail-call 变成 backedge。
 - `inline-simple` 位于常量和代数清理之前，内联暴露出的表达式能立即被简化。
 - `loop-canon` 位于所有依赖 canonical metadata 的循环变换之前。
-- `repeat-div-rem-pow2` 位于 full unroll 之前，否则它要识别的完整循环会被拆散；
+- `arithmetic-recurrence-collapse` 位于 full unroll 之前，否则它消费的完整递推循环
+  会被拆散；
   `licm-lite` 也位于 unroll 之前，避免复制本可外提的计算。
 - `pure-call-cse` 紧随递归基例内联，消费内联后暴露出的重复纯表达式，再交给标量清理。
 - 精确 SIMD idiom 位于通用 `partial-unroll` 前，优先选择数量级更高的 NEON 变换；未向量化的除法循环才走展开 fallback。
@@ -2029,7 +2057,9 @@ instruction selection
 - `fixed-point-loop-collapse`：静态折叠后模式消失；动态 fallback 带有
   `fixed_point_versioned` metadata，禁止再次套版本。
 - `repeat-reduction`：属于一次性的复杂度改写。
-- `bitwise-loop-idiom`、`arithmetic-recurrence`、`repeat-div-rem-pow2`：复杂证明只运行一次；其中只有 modular-multiply 子类会立刻消除源模式，其余证书供后续 pass 消费。
+- `bitwise-loop-idiom`、`arithmetic-recurrence`、`arithmetic-recurrence-collapse`：
+  复杂证明和闭式消费只运行一次；modular-multiply 与 power-of-two-division consumer
+  消除各自已证明的源模式，其余证书供后续 pass 消费。
 - `tail-recursion`：命中后函数已经变成循环。
 - `vectorize-muladd`、`vectorize-fill`：命中后变成专用节点，再运行没有意义。
 - `partial-unroll`：metadata 已防止重复展开；理论上也不应再次扩大。
@@ -2095,7 +2125,7 @@ Phase D: 循环规范化和先外提后复制
   loop-canon                       # 重新分析剩余循环
 
 Phase E: 高收益循环 idiom 与常量循环
-  repeat-div-rem-pow2
+  arithmetic-recurrence-collapse
   loop-unroll                      # 共享每函数 growth budget
   const-prop
   const-fold

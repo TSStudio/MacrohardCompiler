@@ -138,7 +138,6 @@ class FunctionEmitter {
   void emitVectorDotRow(const MachineInstruction& instruction);
   void emitVectorDivAdd(const MachineInstruction& instruction);
   void emitVectorIotaFill(const MachineInstruction& instruction);
-  void emitRepeatDivRemPow2(const MachineInstruction& instruction);
   void emitCountTrailingZeros(const MachineInstruction& instruction);
 
   void emitInstruction(const MachineInstruction& instruction);
