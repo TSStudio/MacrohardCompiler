@@ -1,0 +1,59 @@
+int dependent_affine_delta(int value, int left, int right) {
+  if (value == 0) return left + right;
+  if (value % 4 == 0) {
+    return dependent_affine_delta(value / 4, left + right, right + 1);
+  }
+  return value * 10000 + left * 100 + right;
+}
+
+int mismatched_guard(int value, int state) {
+  if (value == 0) return state;
+  if (value % 8 == 0) {
+    return mismatched_guard(value / 4, state + 1);
+  }
+  return value * 100 + state;
+}
+
+int non_power_divisor(int value, int state) {
+  if (value == 0) return state;
+  if (value % 6 == 0) {
+    return non_power_divisor(value / 6, state + 1);
+  }
+  return value * 100 + state;
+}
+
+int visits;
+
+int effectful_prefix(int value, int state) {
+  visits = visits + 1;
+  if (value == 0) return state;
+  if (value % 2 == 0) {
+    return effectful_prefix(value / 2, state + 1);
+  }
+  return state * 100 + visits;
+}
+
+int divisible_early_exit(int value, int state) {
+  if (value == 8) return state + 1000;
+  if (value % 2 == 0) {
+    return divisible_early_exit(value / 2, state + 1);
+  }
+  return value * 100 + state;
+}
+
+int main() {
+  putint(dependent_affine_delta(64, 2, 3));
+  putch(10);
+  putint(mismatched_guard(64, 5));
+  putch(10);
+  putint(non_power_divisor(216, 7));
+  putch(10);
+  visits = 0;
+  putint(effectful_prefix(16, 0));
+  putch(10);
+  putint(visits);
+  putch(10);
+  putint(divisible_early_exit(64, 0));
+  putch(10);
+  return 0;
+}

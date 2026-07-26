@@ -18,5 +18,6 @@ needed to attribute to a compiler change.
 - `many_mat_cal` is already below two seconds, but remains about `1.72x` behind the best report;
   the next A53 version uses four-row cache tiling to reduce private temporary-row traffic.
 
-The experimental `collapse-even-runs` pass was measured separately and is not enabled in O1;
-therefore its local regression does not affect this official baseline or subsequent default builds.
+The then-experimental guarded exact-shift recurrence batching was measured separately and was not
+enabled in O1; therefore its local regression does not affect this official baseline. The original
+narrow matcher was later retired and replaced by the general `ArithmeticRecurrenceProof` consumer.

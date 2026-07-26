@@ -128,7 +128,7 @@ double 初始被乘数，因此使用更严格的 `被乘数 <= INT32_MAX/2`。g
 | `arithmetic-recurrence` | 第 2.2 节的通用 state、transition、measure、invariant、effect-boundary 证书；覆盖 GCD、powmod、checksum、polynomial hash 和两种 modular multiply，不读取 statement 数量。旧名称 `modular-multiply-idiom` 仅为 CLI 别名。 |
 | `inline-modular-multiply-fastpath` | 只消费 `arithmetic-recurrence` 中 modular-multiply 证书已证明的参数角色和 const scalar 模数；调用实参无副作用，快速路径由完整范围 guard 保护，失败时调用原函数。当前因稳定收益不足默认关闭。 |
 | `inline-tail-recursive` / `tail-recursion` | 自递归尾位置、参数替换和通用代码增长预算；内联复制保留 backedge 语义 metadata。 |
-| `collapse-even-runs` | 扫描带 tail-backedge 证明的临时量/参数赋值图，不读取块长度、固定下标、参数数量或分支方向。要求唯一 `value /= 2`、唯一 `count += 1`，其余状态恒等回传；奇偶条件只接受对正负整数都完整的 `% 2 == 0` / `!= 0`。 |
+| `guarded-recurrence-batching` | `ArithmeticRecurrenceProof` 的通用 guarded exact-shift consumer。扫描已证明 tail backedge 的并行状态转移，不读取函数名、参数数量或固定位置；接受任意 `2^s` 精确除法/算术右移、`% 2^s` 或等价 low-bit mask guard、零个或多个互相独立的 `state += invariant_delta` / `state -= invariant_delta`，其余状态必须恒等。批次数为 `floor(ctz(value)/s)`；另从 `function_loop`/`tail_call_inline` 入口证明每轮被跳过的路径只含由非零可整除事实决定的 base guard。零值执行原 backedge；guard/divisor 不一致、非二次幂、delta 读取演化状态、入口副作用、未知路径条件或可能在 run 中间成立的退出均拒绝。旧的单一 `/2 + count+1` matcher 与名称已删除，并由静态审计禁止恢复。 |
 | `recursive-base-inline` | 可证明的无递归基例表达式；不匹配函数名字面量。 |
 | `inline-simple` | 纯表达式/条件返回、调用图无环和表达式成本预算。 |
 | `const-fold` / `const-prop` / `nonzero-prop` | IR 常量与结构化控制流事实；call/store 处保守失效。 |

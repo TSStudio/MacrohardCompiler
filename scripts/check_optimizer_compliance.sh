@@ -32,6 +32,8 @@ reject 'optimizer references source/test paths or test data files' \
   'cases/|performance/|functional/|[.]sy([^a-zA-Z_]|$)|[.](in|out)([^a-zA-Z_]|$)'
 reject 'optimizer contains a public benchmark identifier' \
   'knapsack|huffman|many_mat_cal|matmul|conv2d|transpose|shuffle|(^|[^a-z])fft([^a-z]|$)|(^|[^a-z])crc[0-9]*([^a-z]|$)|(^|[^a-z])crypto([^a-z]|$)|01_mm|03_sort|h-[0-9]'
+reject 'optimizer reintroduces the retired narrow even-run matcher' \
+  'collapse-even-runs|collapseEvenTailBackedge|matchHalvingAssignment|collapsed_even_run'
 
 source_path_references=$(rg -n -i 'source_?path' "${optimizer_files[@]}" || true)
 unexpected_source_path_references=$(printf '%s\n' "$source_path_references" | \

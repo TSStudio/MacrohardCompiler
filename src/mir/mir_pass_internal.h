@@ -197,6 +197,10 @@ void collectParallelNamesStmt(const MirStmt& stmt,
                               std::set<std::string>& names);
 std::set<std::string> splitParallelNames(const std::string& text);
 std::int64_t parallelTripThreshold(const MirStmt& loop);
+bool proveGuardedRecurrencePath(const MirStmt& stateLoopBody,
+                                const MirStmt& targetGuard,
+                                const std::string& shiftedValue,
+                                std::int64_t divisor);
 std::vector<std::string> passRegistry();
 std::vector<std::string> optimizedPassSchedule();
 std::unique_ptr<MirPass> makePass(const std::string& name);
@@ -216,7 +220,7 @@ MC_DECLARE_MIR_PASS_FACTORY(BitwiseLoopIdiomPass);
 MC_DECLARE_MIR_PASS_FACTORY(WrappingAffinePass);
 MC_DECLARE_MIR_PASS_FACTORY(MemoizePureRecursionPass);
 MC_DECLARE_MIR_PASS_FACTORY(TailRecursionPass);
-MC_DECLARE_MIR_PASS_FACTORY(CollapseEvenRunsPass);
+MC_DECLARE_MIR_PASS_FACTORY(GuardedRecurrenceBatchingPass);
 MC_DECLARE_MIR_PASS_FACTORY(InlineTailRecursivePass);
 MC_DECLARE_MIR_PASS_FACTORY(NonzeroPropPass);
 MC_DECLARE_MIR_PASS_FACTORY(ArithmeticRecurrencePass);

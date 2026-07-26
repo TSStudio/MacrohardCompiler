@@ -138,9 +138,19 @@ check_proof "$root_dir/cases/optimizer_compliance/general_modular_reduction.sy" 
 check_proof "$root_dir/cases/optimizer_compliance/exact_divisibility.sy" \
   "$mir_dir/exact_divisibility.mir.xml" \
   'exact_power_of_two_division="true"'
-check_proof "$root_dir/cases/optimizer_compliance/even_run_collapse_generalized.sy" \
-  "$mir_dir/even_run_collapse_generalized.mir.xml" \
-  'collapsed_even_run="cttz"'
+check_proof "$root_dir/cases/optimizer_compliance/guarded_recurrence_batching_basic.sy" \
+  "$mir_dir/guarded_recurrence_batching_basic.mir.xml" \
+  'recurrence_batch="guarded-exact-shift-affine-v1"'
+check_proof "$root_dir/cases/optimizer_compliance/guarded_recurrence_batching.sy" \
+  "$mir_dir/guarded_recurrence_batching.mir.xml" \
+  'recurrence_fact_divisor="8"'
+check_proof "$root_dir/cases/optimizer_compliance/guarded_recurrence_batching.sy" \
+  "$mir_dir/guarded_recurrence_batching.mir.xml" \
+  'recurrence_fact_affine_state_count="2"'
+check_proof_absent \
+  "$root_dir/cases/optimizer_compliance/guarded_recurrence_batching_reject.sy" \
+  "$mir_dir/guarded_recurrence_batching_reject.mir.xml" \
+  'recurrence_batch="guarded-exact-shift-affine-v1"'
 check_proof "$root_dir/cases/optimizer_compliance/pure_call_cse.sy" \
   "$mir_dir/pure_call_cse.mir.xml" \
   'pure_call_cse="closed_world_scalar_inputs"'

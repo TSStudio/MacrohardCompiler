@@ -41,6 +41,8 @@ std::string recurrenceKindName(ArithmeticRecurrenceKind kind) {
       return "polynomial-rolling-hash";
     case ArithmeticRecurrenceKind::PowerOfTwoDivision:
       return "power-of-two-division";
+    case ArithmeticRecurrenceKind::GuardedExactShift:
+      return "guarded-exact-shift";
   }
   return "unknown";
 }

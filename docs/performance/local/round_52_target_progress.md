@@ -14,8 +14,9 @@ cases passed in round 52.
 
 ## Round 56 checkpoint
 
-Propagating tail-backedge metadata through tail-call inlining made
-`collapse-even-runs` effective in the hot parallel worker:
+Propagating tail-backedge metadata through tail-call inlining made the then-experimental exact-shift
+recurrence batching effective in the hot parallel worker. The narrow implementation measured here
+was later retired; the current pass uses the generalized `ArithmeticRecurrenceProof`:
 
 | case | enabled min (s) | disabled min (s) | speedup |
 |---|---:|---:|---:|

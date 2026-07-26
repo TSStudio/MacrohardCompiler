@@ -431,7 +431,7 @@ SSA 构造使用 sealed-block 方法：
 | `nonzero-prop` | [`mir_pass_tail_inline.cpp:251`](../src/mir/mir_pass_tail_inline.cpp#L251) | 只在支配条件建立非零事实的区域改写除法/条件；store、未知 call 和 merge 使事实失效 |
 | `exact-divisibility` | [`mir_pass_integer_idioms.cpp:158`](../src/mir/mir_pass_integer_idioms.cpp#L158) | [`matchExactDivisibilityCondition`](../src/mir/mir_pass_integer_idioms.cpp#L42) 证明 `% 2^k == 0`，再由 [`markExactDivisionExpr`](../src/mir/mir_pass_integer_idioms.cpp#L68) 标记对应除法 |
 | `tail-recursion` | [`mir_pass_recursion.cpp:130`](../src/mir/mir_pass_recursion.cpp#L130) | 把严格 tail call 改成参数更新加循环；非尾位置、自递归实参副作用和复杂 alias 均拒绝 |
-| `collapse-even-runs` | [`mir_pass_recursion.cpp:275`](../src/mir/mir_pass_recursion.cpp#L275) | 证明连续若干递归步骤只改变可闭式更新的偶数状态后合并，仍保留通用剩余路径 |
+| `guarded-recurrence-batching` | [`mir_pass_guarded_recurrence.cpp`](../src/mir/mir_pass_guarded_recurrence.cpp) | 将 low-bit guard 下的任意 `2^s` 精确商递推及独立仿射状态更新归入 `ArithmeticRecurrenceProof`，按 `floor(ctz(value)/s)` 批量执行 |
 | `inline-simple` | [`mir_pass_inline.cpp:424`](../src/mir/mir_pass_inline.cpp#L424) | [`inlineExprAtDepth`](../src/mir/mir_pass_inline.cpp#L339) 使用表达式成本和深度预算，拒绝数组、递归和危险副作用实参 |
 | `wrap-affine` | [`mir_pass_wrapping_affine.cpp:176`](../src/mir/mir_pass_wrapping_affine.cpp#L176) | 将 i32 modulo \(2^{32}\) 下的 affine 链规范化；证明依赖语言的 32 位环绕语义而非某个常量输入 |
 
@@ -625,7 +625,7 @@ while (remaining) {
 **目的：** 将算术算法识别统一表达为可审计的状态转移证明，而不是每个 benchmark
 idiom 各写一套孤立 matcher。框架目前证明 GCD reduction、binary powmod、checksum、
 polynomial rolling hash、重复有符号 2 次幂除法和递归/循环 double-and-add modular
-multiply。
+multiply，以及 low-bit guard 下的精确移位与独立仿射伴随状态。
 
 **证书：** `ArithmeticRecurrenceProof` 在
 `mir_pass_arithmetic_recurrence_internal.h` 中定义。`kind` 标识算法族；
@@ -653,6 +653,10 @@ loop/vector/parallel pass 可消费的运算、shift、base、modulus 和 contri
   必须证明 bound 无副作用、循环内不变且不读取被更新状态，循环体除两个精确状态更新
   外只能含无初始化 local/Nop。非零 induction、额外 call/store/control 和非 2 次幂
   除数均拒绝。
+- guarded exact-shift 接受 tail backedge 中唯一的 `value/=2^s`/精确 `>>s` 和任意
+  数量独立 `state+=delta`/`state-=delta`。低位 guard 证明连续 transition 数为
+  `floor(ctz(value)/s)`；delta 必须无副作用且不读取任何演化状态。该 kind 的 consumer
+  是 `guarded-recurrence-batching`。
 
 **模乘消费者目的：** 对已证明的递归或循环 double-and-add `(a*b)%m`，在运行时范围
 guard 成立时使用 `WideMulMod`，否则执行原程序。
@@ -1266,31 +1270,58 @@ metadata，不自行猜测 alias。
 
 **识别示例：** `for (i=0; i<n; i++) sum += a[i] / divisor;` 被 guarded 地展开四份，尾部不足四次时逐份检查条件。
 
-### 3.25.1 `collapse-even-runs`（O1 默认启用）
+### 3.25.1 `guarded-recurrence-batching`（O1 默认启用）
 
-该 pass 在尾递归消除后识别偶数分支中的
-`value = value / 2; count = count + 1; continue`，用 `cttz(value)`、一次算术右移和一次
-计数更新折叠连续偶数段。零值走原始 backedge，AArch64 将 `cttz` 降为 `rbit + clz`。
+旧实现只识别 `/2`、单一 `count+1` 和奇偶分支的组合，即使没有读取 benchmark 名称，
+算法类别仍然过窄，已完整删除。当前实现位于
+[`mir_pass_guarded_recurrence.cpp`](../src/mir/mir_pass_guarded_recurrence.cpp)，并作为
+`ArithmeticRecurrenceProof::GuardedExactShift` 的 analyzer/consumer 工作；入口路径证明
+独立位于
+[`mir_pass_guarded_recurrence_path.cpp`](../src/mir/mir_pass_guarded_recurrence_path.cpp)。
 
-匹配不依赖 `block.statements.size()`、语句下标、参数个数、参数顺序、大括号产生的透明
-Block 层数或 then/else 方向。实现从带 `tail_recursion="backedge"` 证明 metadata 的块
-中收集全部纯整数临时量和标量 store，建立临时量到目标参数的一一映射，并要求：
+**状态转移模型：**
 
-- 恰好一个参数做精确 `value / 2`；
-- 恰好另一个参数做 `count + 1`；
-- 其他任意数量参数全部恒等回传；
-- 所有临时量先求值，之后完成无重复目标的 parallel assignment，最后只有一个
-  `continue`；
-- 条件必须是 `value % 2` 与零的 `==` 或 `!=` 比较，且 backedge 所在分支精确代表偶数。
+```text
+guard: value 可被 2^s 整除
+value' = value / 2^s             或已证明精确的 value >> s
+state_i' = state_i +/- delta_i   任意多个
+identity_j' = identity_j         任意多个
+```
 
-最后一条刻意不接受 `value % 2 == 1` 作为全域奇数证明：SysY/C 的负奇数余数为 `-1`，
-该条件只覆盖正奇数。存在额外演化状态、非恒等额外参数、call、数组 store、其他控制流
-或不完整有符号奇偶条件时均拒绝变换。
+`s` 可以是 1 到 30，而不是固定减半。`delta_i` 可以是任意无副作用 i32 表达式，但不得
+读取 `value` 或任何发生演化的 `state_i`；因此它在被合并的 run 内不变。所有更新必须
+来自带 `tail_recursion="backedge"` 证明的完整 parallel assignment，临时量与目标一一
+对应，最后只有 backedge `continue`。参数个数、参数顺序、透明 Block 层数和 true/else
+方向均不参与匹配。
 
-变换完全基于递推结构，不读取函数名、输入值或数组规模。tail-call 内联会把 self-call
-backedge 的语义 metadata 复制到调用点，使该 pass 同时覆盖保留的函数和真正执行的
-内联 worker。修复 metadata 传播后，三组五轮冷热交替配对的几何平均收益为 `2.125813x`，
-因此恢复为 O1 默认。
+批处理还必须证明从状态机循环入口到目标 guard 的整条路径。状态机只接受
+`tail_recursion="function_loop"` 或 `tail_call_inline` 产生的无限循环；路径上的分支条件
+必须能由“value 非零且可被 `2^s` 整除”决定。典型的 `value == 0`，以及与不可被
+`2^s` 整除常量比较的 base-case guard 可以安全跨越；每轮 global/local store、call、
+未知条件、可能在 run 中间成立的退出值或嵌套循环都会使证明失败。这样不会因为合并
+backedge 而漏掉下一轮入口处的可观察行为。
+
+**guard 与闭式证明：** analyzer 接受 `% 2^s == 0`、操作数对调/分支取反的等价形式，
+并在 MIR 已有 low-bit mask 时接受 `(value & (2^s-1)) == 0`。对非零 i32，
+`floor(ctz(value)/s)` 正好是 guard 连续成立的次数；合并后执行
+`value >> (runs*s)` 和 `state_i +/- runs*delta_i`。语言定义的 i32 环绕语义保证重复
+加减与乘以 runs 等价。零值的 trailing-zero run 无穷，因而不会求值 `ctz(0)`，而是回退
+到原 backedge，保持原程序的终止或不终止行为。
+
+**拒绝边界：** guard 与除数不一致、非二次幂除数、第二个精确商状态、delta 读取任一
+演化状态、call、数组 store、重复目标、缺失 parallel temporary 或额外控制流全部拒绝。
+证明写入 `guarded_exact_shift_affine_state_v1` metadata，并记录 divisor、shift、guard
+形式和仿射状态数量。合规正例覆盖 radix-2 无伴随状态、radix-4/8、多状态 `+delta` 与
+`-delta`；拒绝例覆盖演化 delta、guard/divisor 不一致、非二次幂、入口副作用和可能在
+run 中间成立的提前退出。
+
+`CountTrailingZeros` 是独立的标准 MIR/Machine IR 位操作：LLVM 调试输出使用
+`llvm.cttz.i32`，手写 AArch64 后端使用 `rbit` 后接 `clz`。它没有携带算法或样例身份。
+原有窄 pass 名称、matcher 名称和 metadata 已移除，静态合规脚本禁止重新引入。
+
+全量 performance 扫描中当前只有三组 `h-1` 触发，但这是扫描结果而非触发条件；radix-2、
+radix-4 和 radix-8 的独立合规程序均通过同一证明。路径证明补齐后的三组五轮冷热交替
+配对几何平均收益为 `2.182486x`，enabled/disabled 输出全部一致。
 
 ### 3.26 `parallel-mark`
 
@@ -2166,7 +2197,7 @@ Phase A: 一次性高层复杂度和递归 idiom
   nonzero-prop
   exact-divisibility
   tail-recursion
-  collapse-even-runs
+  guarded-recurrence-batching
   inline-simple                     # 内部 bounded fixed point
   wrap-affine
 

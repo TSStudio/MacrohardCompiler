@@ -12,6 +12,7 @@ enum class ArithmeticRecurrenceKind {
   ChecksumReduction,
   PolynomialRollingHash,
   PowerOfTwoDivision,
+  GuardedExactShift,
 };
 
 struct StatementRef {

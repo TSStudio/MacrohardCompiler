@@ -94,6 +94,8 @@ add_executable(compiler
   src/mir/mir_pass_const_prop.cpp
   src/mir/mir_pass_control.cpp
   src/mir/mir_pass_fixed_point.cpp
+  src/mir/mir_pass_guarded_recurrence.cpp
+  src/mir/mir_pass_guarded_recurrence_path.cpp
   src/mir/mir_pass_inline.cpp
   src/mir/mir_pass_integer_idioms.cpp
   src/mir/mir_pass_licm.cpp

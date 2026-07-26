@@ -11,7 +11,7 @@ std::vector<std::string> passRegistry() {
           "inline-tail-recursive",  "recursive-base-inline",
           "pure-call-cse",          "nonzero-prop",         "exact-divisibility",
           "tail-recursion",
-          "collapse-even-runs",
+          "guarded-recurrence-batching",
           "inline-simple",
           "wrap-affine",
           "const-fold",             "algebraic-simplify",   "const-prop",
@@ -51,7 +51,7 @@ std::vector<std::string> optimizedPassSchedule() {
       "inline-tail-recursive",  "recursive-base-inline",
       "pure-call-cse",          "nonzero-prop",         "exact-divisibility",
       "tail-recursion",
-      "collapse-even-runs",
+      "guarded-recurrence-batching",
       "inline-simple",
       "wrap-affine"};
 
@@ -120,8 +120,8 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   if (name == "tail-recursion") {
     return createTailRecursionPass();
   }
-  if (name == "collapse-even-runs") {
-    return createCollapseEvenRunsPass();
+  if (name == "guarded-recurrence-batching") {
+    return createGuardedRecurrenceBatchingPass();
   }
   if (name == "inline-tail-recursive") {
     return createInlineTailRecursivePass();
