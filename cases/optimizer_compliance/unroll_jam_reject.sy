@@ -1,0 +1,62 @@
+int output[4][6];
+int input_data[4][6];
+
+int moving_inner_start(int row, int upper) {
+  int column = row;
+  while (column < upper) {
+    int accumulator = output[row][column];
+    int reduction = column - row;
+    while (reduction < row) {
+      accumulator = accumulator + input_data[reduction][column];
+      reduction = reduction + 1;
+    }
+    output[row][column] = accumulator;
+    column = column + 1;
+  }
+  return column;
+}
+
+int observable_inner_effect(int row, int upper) {
+  int column = row;
+  while (column < upper) {
+    int accumulator = output[row][column];
+    int reduction = 0;
+    while (reduction < row) {
+      accumulator = accumulator + input_data[reduction][column];
+      putint(0);
+      reduction = reduction + 1;
+    }
+    output[row][column] = accumulator;
+    column = column + 1;
+  }
+  return column;
+}
+
+int aliased_parameter_roots(int destination[][6], int source[][6], int row,
+                            int upper) {
+  int column = row;
+  while (column < upper) {
+    int accumulator = destination[row][column];
+    int reduction = 0;
+    while (reduction < row) {
+      accumulator = accumulator + source[row][column - 1];
+      reduction = reduction + 1;
+    }
+    destination[row][column] = accumulator;
+    column = column + 1;
+  }
+  return destination[row][upper - 1];
+}
+
+int main() {
+  putint(moving_inner_start(2, 4));
+  putch(10);
+  putint(observable_inner_effect(2, 4));
+  putch(10);
+  output[1][0] = 5;
+  output[1][1] = 2;
+  output[1][2] = 3;
+  putint(aliased_parameter_roots(output, output, 1, 3));
+  putch(10);
+  return 0;
+}

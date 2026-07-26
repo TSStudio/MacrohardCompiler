@@ -155,7 +155,7 @@ double 初始被乘数，因此使用更严格的 `被乘数 <= INT32_MAX/2`。g
 | `vectorize-muladd` / `vectorize-fill` / `vectorize-axpy` / `vectorize-divadd` | 连续地址、归纳步长、完整循环体和运行时 alias/overlap guard；浮点保持原来的逐元素运算顺序，不生成融合乘加。 |
 | `vectorize-affine` | 匹配两个连续 i32 source 的线性组合，要求系数循环不变且无副作用，并保留完整 overlap guard；当前因本地收益不足默认关闭。 |
 | `axis-swap-conditional-row` | 在完整 axis-swap 证明上把逐输出点积改成 32 列行 kernel；语义通用且保留每 lane 的 reduction 次序，但因目标 cache 行为不佳默认关闭。 |
-| `unroll-and-jam` | 相邻外层迭代、共享内层范围、双 accumulator，以及由 `inner < upper <= outer` 证明的逐维不别名关系。 |
+| `unroll-and-jam` | 不读取 statement 数量、位置、函数名或标识符拼写；按 def-use 寻找 canonical unit-step 外/内 induction、唯一 scalar recurrence、初始化、写回和 latch。支持 `iv < bound`/`bound > iv`、`Local`/`Store` 初始化、任意纯 i32 recurrence 和带常量偏移的 affine 输出维。逐维用 `inner+c < inner_bound+d <= outer+d` 等范围事实证明同对象访问分离；不同普通对象根可判 no-alias，但涉及数组形参时保守拒绝。禁止 call、额外写、escaping control 和循环变动 bound，并保留 accumulator、inner、outer 的退出值及 0/1 次 tail。 |
 | `parallel-mark` | 规范循环、affine/连续行 slice、闭世界调用点参数 alias、private scalar、整数环绕 reduction，以及带范围版本化的非负模加 reduction 证明；只读 const scalar 的闭世界纯调用可在线程间执行，动态正步长模加必须有静态非负贡献证明。 |
 | `parallel-modular-versioning` | 对仅缺少 signed contribution 范围证明的模加归约生成运行时版本；任一 worker 发现范围不满足时恢复快照并顺序重跑。当前因版本化开销默认关闭。 |
 | `modular-add-strength-reduce` | 仅在现有非负模加版本 guard 下把 `(acc + contribution) % modulus` 改写成 add、compare 和 conditional subtract；要求两项均在 `[0, modulus)` 且 `modulus <= INT_MAX/2`。 |

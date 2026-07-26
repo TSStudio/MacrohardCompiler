@@ -469,7 +469,7 @@ SSA 构造使用 sealed-block 方法：
 | `vector-noalias-propagation` | [`mir_pass_recurrence.cpp:183`](../src/mir/mir_pass_recurrence.cpp#L183) | 把已证明 distinct 的 array roots 传播给后续向量/行 kernel，不凭类型默认 `restrict` |
 | `axis-swap-conditional-dot` | [`mir_pass_axis_swap.cpp:391`](../src/mir/mir_pass_axis_swap.cpp#L391) | [`matchCompleteMatrixAxisSwap`](../src/mir/mir_pass_axis_swap.cpp#L26) 建立完整转置关系，再证明中间无 clobber 与条件点积地址对应 |
 | `axis-swap-conditional-row` | [`mir_pass_axis_swap.cpp:411`](../src/mir/mir_pass_axis_swap.cpp#L411) | 实验 row kernel；只在相同完整关系上工作，因 cache 收益不稳定默认关闭 |
-| `unroll-and-jam` | [`mir_pass_unroll_jam.cpp:188`](../src/mir/mir_pass_unroll_jam.cpp#L188) | 同时验证外层 trip、内层同构和内存独立，复制外层并融合内循环 |
+| `unroll-and-jam` | [`mir_pass_unroll_jam.cpp:172`](../src/mir/mir_pass_unroll_jam.cpp#L172) | 按 def-use 语义角色发现外层/内层/归约/写回，证明仿射地址独立后复制相邻外层迭代并融合内循环 |
 | `ordered-recurrence-unroll` | [`mir_pass_partial_unroll.cpp:391`](../src/mir/mir_pass_partial_unroll.cpp#L391) | 对必须保序的 recurrence 每次复制两轮，严格维持源迭代顺序并保留尾循环 |
 | `partial-unroll` | [`mir_pass_partial_unroll.cpp:428`](../src/mir/mir_pass_partial_unroll.cpp#L428) | [`makePartialUnrollGuard`](../src/mir/mir_pass_partial_unroll.cpp#L153) 周边逻辑建立 main/tail，受 statement cost 和控制流限制 |
 
@@ -1133,13 +1133,44 @@ if (loop_condition) {
 ### 3.25.1 `unroll-and-jam`
 
 **目的：** 将相邻两个外层迭代的同界标量归约合并进一个内层循环，形成两个独立 accumulator，
-让 A53 能交错发射 load/multiply/subtract。
+让 A53 能交错执行两条独立递推链。归约表达式不限于某种乘加形状，只要是无调用的纯 i32
+标量 recurrence 即可。
 
-**证明：** 内外层必须都是 `<`、step-1 canonical loop；外层体严格由 accumulator 初始化、
-内层初始化、唯一内层归约、唯一数组写和 latch update 构成。内层上界等于外层下界；对写入
-同一数组对象的每个 load，必须能由 `inner < inner_upper <= outer` 在某一数组维度证明不别名。
-相邻 accumulator 的初值还必须读取与最终写回完全相同的地址形式，且写地址有一个维度直接
-等于外层 induction。变换保留两个迭代内部及两次最终 store 的源程序顺序。
+**语义角色发现：** [`proveJamReduction`](../src/mir/mir_pass_unroll_jam.cpp#L172) 不读取
+statement 总数或固定下标。它遍历两个结构化循环的 def-use，分别寻找唯一的外层 latch、
+内层初始化、内层 latch、accumulator 初始化、唯一 accumulator recurrence 和最终数组写回。
+标量初始化既可来自带 initializer 的 `Local`，也可来自普通 `Store`；条件同时接受
+`iv < upper` 和等价的 `upper > iv`。角色之外只容许 `Nop`，这是完整副作用证明，而不是
+源码轮廓指纹。
+
+**标量与控制流证明：**
+
+1. 内外循环均须为 canonical unit-step increasing loop，且内层界纯、外层不变，也不读取
+   内层写入的 accumulator/induction。
+2. 内层只能写 accumulator 和自己的 induction，不得含 call、break、continue、额外 store
+   或其他可观察 effect；accumulator 的新值必须读取旧 accumulator。
+3. accumulator 初值必须恰好读取最终写回地址一次，但可在该 load 周围包含任意纯标量计算；
+   最终写回值可为任意读取 accumulator 的纯标量表达式。
+4. accumulator 初始化与内层 induction 初始化互不依赖，因此即使两者源码顺序互换，构造
+   两条 lane 时的重排仍然合法。
+
+**内存依赖证明：** 写地址至少一个维度须为外层 induction 的非零仿射式，而不是只接受
+直接 `a[outer]`。对 recurrence 内所有同对象 load，逐维寻找以下任一可判定分离关系：
+不同常量下标；`inner+c` 与 `outer+d` 且由 canonical metadata 证明
+`inner < inner_bound <= outer`、`c <= d`；或 `inner+c` 与 `inner_bound+d` 的对应关系。
+不同全局/局部数组根对象天然分离；若任一根是数组形参，则不凭名字猜测 no-alias，当前保守
+拒绝变换。
+
+**改写与退出状态：** [`applyJamReduction`](../src/mir/mir_pass_unroll_jam.cpp#L368)
+创建第二 accumulator，把第二个外层迭代的递推紧跟第一条递推插入同一个内层循环，再按源码
+次序执行两个写回。主循环每次将 outer 增加 2，原循环克隆负责 0/1 次尾迭代。主循环 guard
+使用短路的 `outer < upper && outer + 1 < upper`，避免零次循环在 `outer == INT_MAX` 时
+先求值溢出的 `outer+1`。两轮结束后显式恢复 accumulator 为第二轮值；共享 inner 已等于原
+第二轮退出值，outer latch 也保持原值，因此循环后的标量观察与源程序一致。
+
+**合规测试：** `unroll_jam_generalized.sy` 覆盖反向比较、仿射 `outer+1` 地址、非乘加
+recurrence、`Local`/`Store` 两种定义和循环后 accumulator 读取；拒绝用例覆盖动态内层起点、
+可观察调用以及实际可别名的数组形参。
 
 ### 3.24.2 `pure-call-cse`
 

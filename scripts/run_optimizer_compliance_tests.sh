@@ -147,6 +147,12 @@ check_proof "$root_dir/cases/optimizer_compliance/pure_call_cse.sy" \
 check_proof "$root_dir/cases/optimizer_compliance/ordered_recurrence_unroll.sy" \
   "$mir_dir/ordered_recurrence_unroll.mir.xml" \
   'partial_unroll="2-ordered-recurrence-main-tail"'
+check_proof "$root_dir/cases/optimizer_compliance/unroll_jam_generalized.sy" \
+  "$mir_dir/unroll_jam_generalized.mir.xml" \
+  'unroll_jam_proof="semantic-roles-affine-disjoint-v2"'
+check_proof_absent "$root_dir/cases/optimizer_compliance/unroll_jam_reject.sy" \
+  "$mir_dir/unroll_jam_reject.mir.xml" \
+  'unroll_jam_proof='
 check_proof "$root_dir/cases/optimizer_compliance/row_recurrence_interchange.sy" \
   "$mir_dir/row_recurrence_interchange.mir.xml" \
   'row_recurrence_interchange="closed_world_distinct_arrays"'
