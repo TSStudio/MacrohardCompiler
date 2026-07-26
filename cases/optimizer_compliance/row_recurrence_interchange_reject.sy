@@ -1,0 +1,61 @@
+int triangle_coefficients[4][4];
+int triangle_addends[4][4];
+int triangle_outputs[4][4];
+int shared_rows[4][4];
+int alias_coefficients[4][4];
+
+void triangular_domain(int reductions) {
+  int reduction = 0;
+  while (reduction < reductions) {
+    int row = 0;
+    while (row < reduction + 1) {
+      int column = 0;
+      while (column < 2) {
+        triangle_outputs[row][column] =
+            triangle_outputs[row][column] *
+                triangle_coefficients[row][reduction] +
+            triangle_addends[reduction][column];
+        column = column + 1;
+      }
+      row = row + 1;
+    }
+    reduction = reduction + 1;
+  }
+}
+
+void possibly_aliased(int reductions, int rows, int coefficients[][4],
+                      int addend[][4], int destination[][4]) {
+  int reduction = 0;
+  while (reduction < reductions) {
+    int row = 0;
+    while (row < rows) {
+      int column = 0;
+      while (column < 2) {
+        destination[row][column] =
+            destination[row][column] * coefficients[row][reduction] +
+            addend[reduction][column];
+        column = column + 1;
+      }
+      row = row + 1;
+    }
+    reduction = reduction + 1;
+  }
+}
+
+int main() {
+  triangle_coefficients[0][0] = 2;
+  triangle_coefficients[0][1] = 3;
+  triangle_coefficients[1][1] = 4;
+  triangle_addends[0][0] = 1;
+  triangle_addends[1][0] = 2;
+  triangular_domain(2);
+  putint(triangle_outputs[0][0] + triangle_outputs[1][0]);
+  putch(10);
+
+  alias_coefficients[0][0] = 2;
+  shared_rows[0][0] = 3;
+  possibly_aliased(1, 1, alias_coefficients, shared_rows, shared_rows);
+  putint(shared_rows[0][0]);
+  putch(10);
+  return 0;
+}

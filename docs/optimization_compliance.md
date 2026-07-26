@@ -144,7 +144,7 @@ double 初始被乘数，因此使用更严格的 `被乘数 <= INT32_MAX/2`。g
 | `pure-call-licm` | 闭世界递归纯度 fixed point、循环定义集和首个必执行表达式；生成零次循环 guard，CFG 层禁止投机移动 call。 |
 | `pure-call-cse` | 闭世界递归纯度 fixed point、完全结构等价的标量表达式、仅标量输入，以及不跨 scalar store、控制流或不纯 call 的局部可用性。 |
 | `ordered-recurrence-unroll` | 仅处理 MemorySSA 已证明可提升的固定数组单元；条件读取旧单元值、分支执行不读取旧值的 replacement store、两个以上归纳相关数组 load，且无 call、内层循环、数组 store 或整数除法。两次迭代严格按源顺序执行并保留原循环作为尾部。 |
-| `row-recurrence-interchange` | 闭世界调用点证明三个数组形参两两指向不同 concrete array；匹配 `k -> i -> vector j` 的完整单步 canonical nest、按 `i` 分区的 destination/coefficient 和按 `k` 读取的 source。变换只交换独立 row 与 recurrence 维，保留每个输出元素的 k 次序和 skip guard。 |
+| `row-recurrence-interchange` | 不读取 statement 数量/固定位置、函数名、参数数量或标识符拼写。按 def-use 发现两个 constant-lower unit-step canonical loop、初始化/latch、`VectorMulAdd` payload 和可选正向/continue guard；允许 row/reduction 上界不同。要求矩形域、vector count 不随两层 induction 变化、destination 具有非零 affine row partition 且不读 reduction、source 不读 row。destination 与只读根由全局/局部对象身份或所有调用点的 concrete-array noalias fact 分离；source/coefficient 之间允许只读 alias。guard 只能读取只读根或 destination 同一 row slice。变换保留每个元素的 reduction 顺序及 row/reduction/vector induction 退出状态。 |
 | `row-update-interchange` | 匹配同一二维 i32 对象上的 `j=row..upper, k=0..row` 标量递推，证明 `k < row <= j` 后交换为 k-outer 连续行更新；系数单元、源行和目标区间互不重叠，每个元素的 k 次序及 `j/k/accumulator` 最终值保持不变。 |
 | `annihilator-recurrence-skip` | 只消费已证明的 `row = row * coefficient + source` 行递推和 `coefficient == 1` identity skip；运行时从末尾寻找最后一个 i32 零系数，从该 annihilator 处执行原递推，无零时从原始下界执行。 |
 | `vector-noalias-propagation` | 只消费 `row-recurrence-interchange` 的闭世界两两不别名证明，删除后端重复 overlap guard；不自行猜测指针关系。 |

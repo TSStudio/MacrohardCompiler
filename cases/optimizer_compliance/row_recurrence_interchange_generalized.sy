@@ -1,0 +1,83 @@
+int coefficients[5][4];
+int addends[4][8];
+int outputs[5][8];
+
+void affine_guarded_rows(int reductions, int rows, int columns) {
+  int reduction = 0;
+  while (reduction < reductions) {
+    int row = 0;
+    while (row < rows) {
+      if (coefficients[row + 1][reduction + 1] != 0) {
+        int column = 0;
+        while (column < columns) {
+          outputs[row + 1][column] =
+              outputs[row + 1][column] *
+                  coefficients[row + 1][reduction + 1] +
+              addends[reduction + 1][column];
+          column = column + 1;
+        }
+      }
+      row = row + 1;
+    }
+    reduction = reduction + 1;
+  }
+}
+
+int observable_exit_state(int reductions, int rows, int columns) {
+  int reduction = 0;
+  int row = 7;
+  int column = 9;
+  while (reduction < reductions) {
+    row = 0;
+    while (row < rows) {
+      column = 0;
+      while (column < columns) {
+        outputs[row][column] =
+            outputs[row][column] * coefficients[row][reduction] +
+            addends[reduction][column];
+        column = column + 1;
+      }
+      row = row + 1;
+    }
+    reduction = reduction + 1;
+  }
+  return reduction * 100 + row * 10 + column;
+}
+
+int main() {
+  outputs[1][0] = 1;
+  outputs[1][1] = 2;
+  outputs[1][2] = 3;
+  outputs[2][0] = 4;
+  outputs[2][1] = 5;
+  outputs[2][2] = 6;
+  coefficients[1][1] = 2;
+  coefficients[1][2] = 0;
+  coefficients[2][1] = 3;
+  coefficients[2][2] = 4;
+  addends[1][0] = 1;
+  addends[1][1] = 1;
+  addends[1][2] = 1;
+  addends[2][0] = 2;
+  addends[2][1] = 2;
+  addends[2][2] = 2;
+
+  affine_guarded_rows(2, 2, 3);
+  int sum = 0;
+  int row = 1;
+  while (row < 3) {
+    int column = 0;
+    while (column < 3) {
+      sum = sum + outputs[row][column];
+      column = column + 1;
+    }
+    row = row + 1;
+  }
+  putint(sum);
+  putch(10);
+  putint(observable_exit_state(0, 2, 1));
+  putch(10);
+  putint(observable_exit_state(2, 0, 1));
+  putch(10);
+  return 0;
+}

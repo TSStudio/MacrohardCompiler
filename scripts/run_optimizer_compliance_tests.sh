@@ -155,10 +155,16 @@ check_proof_absent "$root_dir/cases/optimizer_compliance/unroll_jam_reject.sy" \
   'unroll_jam_proof='
 check_proof "$root_dir/cases/optimizer_compliance/row_recurrence_interchange.sy" \
   "$mir_dir/row_recurrence_interchange.mir.xml" \
-  'row_recurrence_interchange="closed_world_distinct_arrays"'
+  'row_recurrence_interchange="affine-row-partition-closed-world-v2"'
 check_proof "$root_dir/cases/optimizer_compliance/row_recurrence_interchange.sy" \
   "$mir_dir/row_recurrence_interchange.mir.xml" \
   'alias_guard="proven-noalias"'
+check_proof "$root_dir/cases/optimizer_compliance/row_recurrence_interchange_generalized.sy" \
+  "$mir_dir/row_recurrence_interchange_generalized.mir.xml" \
+  'row_recurrence_interchange="affine-row-partition-closed-world-v2"'
+check_proof_absent "$root_dir/cases/optimizer_compliance/row_recurrence_interchange_reject.sy" \
+  "$mir_dir/row_recurrence_interchange_reject.mir.xml" \
+  'row_recurrence_interchange="affine-row-partition-closed-world-v2"'
 check_proof "$root_dir/cases/optimizer_compliance/row_update_interchange.sy" \
   "$mir_dir/row_update_interchange.mir.xml" \
   'row_update_interchange="k_outer"'

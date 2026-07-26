@@ -151,6 +151,8 @@ bool affineInductionIndex(const MirExpr& expr, const std::string& induction,
 std::string parallelAliasPair(std::string lhs, std::string rhs);
 std::unordered_map<std::string, std::set<std::string>>
 computeDistinctArrayParameterPairs(const MirModule& module);
+void collectLocalArrayObjects(const MirStmt& stmt,
+                              std::set<std::string>& objects);
 bool canonicalZeroBasedUnitLoop(const MirStmt& loop, std::string& induction);
 bool scalarZeroDefinition(const MirStmt& stmt, const std::string& name);
 bool markParallelStmt(
@@ -158,7 +160,8 @@ bool markParallelStmt(
     const std::set<std::string>& distinctParameterPairs,
     const std::unordered_map<std::string, bool>& pureFunctions);
 bool interchangeRowRecurrences(MirStmt& stmt,
-                               const std::set<std::string>& distinctPairs);
+                               const std::set<std::string>& distinctPairs,
+                               const std::set<std::string>& concreteArrays);
 bool stmtContainsLoop(const MirStmt& stmt);
 MirStmtPtr makePartialUnrollGuard(const MirStmt& loop);
 std::unique_ptr<MirAddress> substituteAddress(

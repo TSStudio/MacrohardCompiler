@@ -112,6 +112,7 @@ add_executable(compiler
   src/mir/mir_pass_parallel_calls.cpp
   src/mir/mir_pass_parallel_mark.cpp
   src/mir/mir_pass_parallel_outline.cpp
+  src/mir/mir_pass_row_recurrence_interchange.cpp
   src/mir/mir_pass_parallel_rows.cpp
   src/mir/mir_pass_parallel_support.cpp
   src/mir/mir_pass_parallel_worker.cpp

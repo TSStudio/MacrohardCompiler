@@ -464,7 +464,7 @@ SSA 构造使用 sealed-block 方法：
 | `vectorize-affine` | [`mir_pass_vector_basic.cpp:282`](../src/mir/mir_pass_vector_basic.cpp#L282) | 实验 pass；两个连续 source 的线性组合，需要完整 no-overlap guard |
 | `vectorize-divadd` | [`mir_pass_vector_rows.cpp:287`](../src/mir/mir_pass_vector_rows.cpp#L287) | 匹配连续 float 除加，divisor/addend 必须循环不变且求值无副作用 |
 | `vectorize-fill` | [`mir_pass_vector_fill.cpp:136`](../src/mir/mir_pass_vector_fill.cpp#L136) | 识别常量 fill、周期 2 fill 和 iota fill；尾部由 emitter 标量处理 |
-| `row-recurrence-interchange` | [`mir_pass_recurrence.cpp:5`](../src/mir/mir_pass_recurrence.cpp#L5) | 依赖闭世界 call-site noalias pairs，交换独立 row 与 recurrence 维但不改变 recurrence 次序 |
+| `row-recurrence-interchange` | [`mir_pass_row_recurrence_interchange.cpp:387`](../src/mir/mir_pass_row_recurrence_interchange.cpp#L387) | 按循环、latch、guard 和向量递推语义角色建模，以 affine row partition 和闭世界 alias facts 证明矩形循环交换 |
 | `annihilator-recurrence-skip` | [`mir_pass_recurrence.cpp:151`](../src/mir/mir_pass_recurrence.cpp#L151) | 证明某 recurrence 状态进入吸收元后后续迭代不再改变可观察状态 |
 | `vector-noalias-propagation` | [`mir_pass_recurrence.cpp:183`](../src/mir/mir_pass_recurrence.cpp#L183) | 把已证明 distinct 的 array roots 传播给后续向量/行 kernel，不凭类型默认 `restrict` |
 | `axis-swap-conditional-dot` | [`mir_pass_axis_swap.cpp:391`](../src/mir/mir_pass_axis_swap.cpp#L391) | [`matchCompleteMatrixAxisSwap`](../src/mir/mir_pass_axis_swap.cpp#L26) 建立完整转置关系，再证明中间无 clobber 与条件点积地址对应 |
@@ -1194,12 +1194,54 @@ recurrence、`Local`/`Store` 两种定义和循环后 accumulator 读取；拒�
 
 ### 3.24.4 `row-recurrence-interchange`
 
-识别 `k -> i -> vector j` 的行独立整数 recurrence：目标行和 coefficient 按 `i`
-分区，addend 行按 `k` 读取，每个输出元素只沿 `k` 形成顺序 recurrence。闭世界调用图
-必须证明 destination、coefficient、addend 三个数组形参在所有调用点都绑定到两两不同的
-全局或局部 concrete array。变换为 `parallel i -> k -> vector j`，将原来每个 k 的潜在
-同步改为每次函数调用一次静态四路分块，同时严格保留每个 `(i,j)` 的 k 更新顺序和原 skip
-条件。无法证明 alias、地址维度、完整 latch 或 guard 形态时拒绝。
+**目的：** 对矩形迭代域中的逐行向量 recurrence，把
+`reduction -> row -> vector-column` 交换为
+`row -> reduction -> vector-column`。每个 destination row 仍严格按原 reduction 次序
+更新，但独立 row 成为最外层并行维。
+
+**不再使用源码轮廓：** 旧实现要求外层 body 恰好 3 条、内层 body 恰好 4 条，并按固定
+下标读取 row init、skip、column init、vector 和 latch；这类条件已全部删除。现在
+[`proveRowRecurrence`](../src/mir/mir_pass_row_recurrence_interchange.cpp#L387) 遍历直接
+子语句，以 def-use 和 opcode 寻找唯一的两个 canonical unit-step loop、各自初始化/latch、
+`VectorMulAdd` payload 和可选 guard。角色之外只允许 `Nop`，不读取函数名、参数个数、
+statement 总数或语句固定位置。
+
+**迭代域证明：**
+
+1. 两层 loop 均为常量 lower、纯 scalar upper 的 `<` unit-step canonical loop；两者 upper
+   可以不同，因此适用于非方形的 `reductions x rows` 域。
+2. row upper 不读取 reduction，reduction upper 不读取 row；upper 不得读取数组或 vector
+   induction，故迭代域是可交换的矩形。
+3. payload 可以无 guard、位于正向 `if (condition)` 中，或位于
+   `if (skip) { row++; continue; }` 之后。guard 必须纯，skip 必须在 payload 之前，且
+   duplicate row latch 与正常 latch 结构等价。
+4. vector column 上界必须与 row/reduction 无关且不读数组；这样交换后即使 guard 过滤部分
+   点，column 的最终可观察值仍与原程序一致。
+
+**内存依赖证明：**
+
+- destination 地址不能读取 reduction，且至少一个维度是 row 的非零 affine 表达式，例如
+  `row`、`row+1` 或 `2*row+c`，由此证明不同 row 写入互不重叠；
+- source 地址不得读取 row；coefficient 可读取 row 和 reduction；
+- destination 与两个只读根对象必须不同。全局/局部数组按对象身份证明，数组形参则由
+  [`computeDistinctArrayParameterPairs`](../src/mir/mir_pass_parallel_calls.cpp#L53)
+  扫描全模块所有调用点，只有每次都传入不同 concrete object 才建立 no-alias fact；
+- source 与 coefficient 均为只读，允许二者指向同一对象；
+- guard 只能读取 source、coefficient，或 destination 的同一 affine row slice，避免隐藏
+  的跨 row flow dependence。
+
+**改写和退出状态：**
+[`applyRowRecurrenceInterchange`](../src/mir/mir_pass_row_recurrence_interchange.cpp#L481)
+在原 reduction 初始条件外生成 guard。原循环零次时不执行 row init，从而保留旧 row 值；
+进入循环后，每个 row 重置 reduction lower，结束时显式把 reduction 恢复为原 upper，即使
+row 域为空也保持原退出值。原 guard 被规范成包围 payload 的正向 `if`，每个 row 内的
+reduction 顺序不变。proof metadata 为
+`affine-row-partition-closed-world-v2`，后续 `vector-noalias-propagation` 只消费该
+metadata，不自行猜测 alias。
+
+**合规测试：** 原有用例保留 `continue` guard；新增泛化正例使用不同 row/reduction 上界、
+正向 guard、`row+1` affine 地址、全局数组和无 guard 的退出状态函数。拒绝用例覆盖
+依赖 reduction 的三角 row bound，以及调用点将 source/destination 绑定到同一数组的情形。
 
 ### 3.25 `partial-unroll`
 

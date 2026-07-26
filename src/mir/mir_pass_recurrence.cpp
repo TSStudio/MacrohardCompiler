@@ -8,12 +8,24 @@ class RowRecurrenceInterchangePass final : public MirPass {
 
   bool run(MirModule& module) override {
     const auto distinctPairs = computeDistinctArrayParameterPairs(module);
+    std::set<std::string> globalArrays;
+    for (const MirDecl& global : module.globals) {
+      if (global.type.isArray()) globalArrays.insert(global.name);
+    }
     bool changed = false;
     for (MirFunction& function : module.functions) {
       if (!function.body) continue;
+      std::set<std::string> concreteArrays = globalArrays;
+      collectLocalArrayObjects(*function.body, concreteArrays);
+      for (const ParameterInfo& parameter : function.params) {
+        if (parameter.type.isArray()) concreteArrays.erase(parameter.name);
+      }
       auto found = distinctPairs.find(function.name);
-      if (found == distinctPairs.end()) continue;
-      changed |= interchangeRowRecurrences(*function.body, found->second);
+      static const std::set<std::string> noDistinctParameters;
+      const std::set<std::string>& pairs =
+          found == distinctPairs.end() ? noDistinctParameters : found->second;
+      changed |=
+          interchangeRowRecurrences(*function.body, pairs, concreteArrays);
     }
     return changed;
   }
@@ -164,7 +176,7 @@ class AnnihilatorRecurrenceSkipPass final : public MirPass {
 bool propagateProvenVectorNoAlias(MirStmtPtr& stmt, bool proven) {
   if (!stmt) return false;
   proven |= stmt->metadata["row_recurrence_interchange"] ==
-            "closed_world_distinct_arrays";
+            "affine-row-partition-closed-world-v2";
   bool changed = false;
   if (proven && stmt->kind == MirStmtKind::VectorMulAdd &&
       stmt->metadata["alias_guard"] != "proven-noalias") {
