@@ -372,7 +372,7 @@ bool collapseLoop(MirStmtPtr& loop, const std::set<std::string>& liveAfter,
       loop->metadata["fixed_point_versioned"] == "true") {
     return false;
   }
-  const std::int64_t trips = constantTripCount(*loop);
+  const std::int64_t trips = constantTripCount(*loop);//trip count: the number of times the loop will execute
   const std::string induction = loop->metadata["induction"];
   const std::string step = loop->metadata["step"];
   if (trips < 1 || induction.empty() ||

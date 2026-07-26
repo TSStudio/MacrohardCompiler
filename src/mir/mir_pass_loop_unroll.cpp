@@ -198,8 +198,9 @@ bool hoistLoopLocalsInBlock(MirStmt& block) {
                         !stmtStoresScalarName(*stmt->body, bodyStmt->local.name);
         if (canHoist) {
           std::set<std::string> exprReads;
-          collectExprReads(*bodyStmt->local.init->expr, exprReads);
+          collectExprReads(*bodyStmt->local.init->expr, exprReads); // collect all the variable names that are read in the expression of the local variable initialization
           for (const std::string& read : exprReads) {
+            // if any of the variables read in the expression are written to in the loop body, we cannot hoist this local variable declaration
             if (writes.find(read) != writes.end()) {
               canHoist = false;
               break;

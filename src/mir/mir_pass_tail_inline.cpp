@@ -95,6 +95,7 @@ class InlineTailRecursivePass final : public MirPass {
   bool run(MirModule& module) override {
     std::unordered_map<std::string, TailInlineCandidate> candidates;
     for (const MirFunction& function : module.functions) {
+      // for each function
       bool hasSelfCall = false;
       std::size_t statementCount = 0;
       bool hasArrayParameter =
@@ -104,6 +105,7 @@ class InlineTailRecursivePass final : public MirPass {
           !hasArrayParameter && function.body && stmtTerminates(*function.body) &&
           validateTailInlineStmt(*function.body, function.name, hasSelfCall, statementCount) &&
           hasSelfCall) {
+        // if the function has a self-call in tail position, and all statements are valid for inlining, and the function returns an int scalar type, and it has no array parameters
         candidates[function.name] = {&function};
       }
     }
@@ -163,6 +165,7 @@ bool simplifyKnownNonzeroExpr(MirExprPtr& expr,
 void collectFalseNonzeroFacts(const MirExpr& expr,
                               const std::unordered_set<std::string>& parameters,
                               std::unordered_set<std::string>& nonzero) {
+  // if is (exp1 || exp2), collect false nonzero facts from both sides, as if the whole expression is false, both sides must be false
   if (expr.kind == MirExprKind::Binary && expr.op == "||" && expr.operands.size() == 2) {
     collectFalseNonzeroFacts(*expr.operands[0], parameters, nonzero);
     collectFalseNonzeroFacts(*expr.operands[1], parameters, nonzero);
@@ -171,6 +174,7 @@ void collectFalseNonzeroFacts(const MirExpr& expr,
   if (expr.kind != MirExprKind::Binary || expr.op != "==" || expr.operands.size() != 2) {
     return;
   }
+  // now consider (exp == exp2), if one side is a load of a parameter and the other side is 0, then we can conclude that the parameter is nonzero
   const std::string* lhs = scalarLoadName(expr.operands[0].get());
   const std::string* rhs = scalarLoadName(expr.operands[1].get());
   if (lhs && parameters.find(*lhs) != parameters.end() &&
@@ -190,7 +194,9 @@ bool propagateNonzeroInStmt(MirStmt& stmt,
 bool propagateNonzeroInBlock(MirStmt& block,
                              const std::unordered_set<std::string>& parameters,
                              std::unordered_set<std::string>& nonzero) {
+  // nonzero: a set of parameter names that are known to be nonzero at the start of the block
   if (block.kind != MirStmtKind::Block) {
+    // if the statement is not a block, propagate nonzero facts in the statement
     return propagateNonzeroInStmt(block, parameters, nonzero);
   }
   bool changed = false;

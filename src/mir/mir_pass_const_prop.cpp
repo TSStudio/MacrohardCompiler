@@ -34,6 +34,7 @@ bool propagateExpr(MirExprPtr& expr, ConstEnv& env) {
   if (expr->kind == MirExprKind::Load && expr->address && expr->address->indices.empty()) {
     auto found = env.find(expr->address->name);
     if (found != env.end()) {
+      // replace the load expression with the constant value from the environment
       expr = cloneMirExpr(*found->second);
       return true;
     }
@@ -56,6 +57,7 @@ bool propagateInit(MirInit& init, ConstEnv& env) {
   if (init.expr) {
     changed |= propagateExpr(init.expr, env);
     if (exprHasSideEffects(*init.expr)) {
+      // if the init expression has side effects, we cannot propagate any constants across it
       killForCall(env);
     }
   }
@@ -91,24 +93,30 @@ bool propagateStmt(MirStmt& stmt, ConstEnv& env) {
       }
       if (stmt.local.type.isScalar() && stmt.local.init && stmt.local.init->expr &&
           exprIsPlainConst(stmt.local.init->expr)) {
-        env[stmt.local.name] = cloneMirExpr(*stmt.local.init->expr);
+        env[stmt.local.name] = cloneMirExpr(*stmt.local.init->expr); // add the local variable to the environment if it is a scalar and initialized with a constant expression
       } else {
-        env.erase(stmt.local.name);
+        env.erase(stmt.local.name); // remove the local variable from the environment if it is not a scalar or not initialized with a constant expression
       }
       break;
     case MirStmtKind::Store:
+    // stmt.address : the address being stored to
+    // stmt.expr : the expression being stored
       if (stmt.address) {
+        // propagate the address and its indices
         changed |= propagateAddress(*stmt.address, env);
       }
       if (stmt.expr) {
+        // propagate the expression
         changed |= propagateExpr(stmt.expr, env);
       }
       if (stmt.address && stmt.address->indices.empty() && stmt.expr && exprIsPlainConst(stmt.expr)) {
+        // if the store is to a scalar variable and the expression is a constant, add it to the environment
         env[stmt.address->name] = cloneMirExpr(*stmt.expr);
       } else if (stmt.address) {
         env.erase(stmt.address->name);
       } else {
         killForCall(env);
+        // if the store is to an unknown address, we cannot propagate any constants across it
       }
       break;
     case MirStmtKind::Eval:
@@ -116,6 +124,7 @@ bool propagateStmt(MirStmt& stmt, ConstEnv& env) {
       if (stmt.expr) {
         changed |= propagateExpr(stmt.expr, env);
         if (exprHasSideEffects(*stmt.expr)) {
+          // if the expression has side effects, we cannot propagate any constants across it
           killForCall(env);
         }
       }
@@ -213,6 +222,8 @@ class ConstPropPass final : public MirPass {
     for (MirDecl& global : module.globals) {
       bool inferredImmutable = !global.isConst &&
                                writtenNames.find(global.name) == writtenNames.end();
+      // inferred immutable globals are treated as const for the purposes of constant propagation, but they are not actually marked as const in the MIR.
+      // which are globals never written
       if ((global.isConst || inferredImmutable) && global.type.isScalar() && global.init &&
           global.init->expr &&
           exprIsPlainConst(global.init->expr)) {
@@ -224,9 +235,10 @@ class ConstPropPass final : public MirPass {
     bool changed = false;
     for (MirFunction& fn : module.functions) {
       if (fn.body) {
-        changed |= propagateImmutableStmt(*fn.body, globals);
+        changed |= propagateImmutableStmt(*fn.body, globals); // propagate constants from globals into the function body
         ConstEnv env;
         changed |= propagateBlock(*fn.body, env);
+        // propagate constants from the function body into itself
       }
     }
     return changed;

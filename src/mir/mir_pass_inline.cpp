@@ -143,6 +143,7 @@ std::unordered_map<std::string, SimpleFunction> collectSimpleFunctions(const Mir
     MirExprPtr ret = simpleFunctionExpr(fn);
     if (!ret || expressionCost(*ret) > 1024 || exprHasSideEffects(*ret) ||
         exprMentionsCallTo(*ret, fn.name)) {
+          // if the function is too complex, has side effects, or calls itself, we don't consider it simple
       continue;
     }
     SimpleFunction simple;
@@ -303,6 +304,10 @@ bool guardRecursiveInit(
   return changed;
 }
 
+/**
+ * @details Guards recursive calls in a statement by inlining base cases.
+ * @example int f(int n) { if (n == 0) return 1; return n * f(n - 1); } becomes int f(int n) { if (n == 0) return 1; int result; if (n == 0) { result = 1; } else { result = n * f(n - 1); } return result; }
+ */
 bool guardRecursiveStmt(
     MirStmt& stmt,
     const std::unordered_map<std::string, RecursiveBaseCase>& baseCases) {
