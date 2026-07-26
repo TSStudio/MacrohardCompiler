@@ -63,6 +63,128 @@ bool skipsMultiplicativeIdentity(const MirExpr* condition,
   return false;
 }
 
+bool isReductionLatch(const MirStmt& stmt, const std::string& induction) {
+  if (stmt.kind != MirStmtKind::Store ||
+      !isScalarAddressOf(stmt.address.get(), induction) || !stmt.expr) {
+    return false;
+  }
+  std::string step;
+  return matchStepExpr(stmt.expr.get(), induction, step) && step == "1";
+}
+
+bool findIdentitySkippedVector(MirStmt& reductionLoop, MirStmt*& execute,
+                               MirStmt*& vector) {
+  if (!reductionLoop.body ||
+      reductionLoop.body->kind != MirStmtKind::Block) {
+    return false;
+  }
+  const auto induction = reductionLoop.metadata.find("induction");
+  if (induction == reductionLoop.metadata.end() ||
+      induction->second.empty()) {
+    return false;
+  }
+
+  bool sawLatch = false;
+  for (MirStmtPtr& statement : reductionLoop.body->statements) {
+    if (statement->kind == MirStmtKind::Nop) continue;
+    if (isReductionLatch(*statement, induction->second)) {
+      if (sawLatch) return false;
+      sawLatch = true;
+      continue;
+    }
+    if (statement->kind != MirStmtKind::If || execute ||
+        !statement->thenStmt ||
+        statement->thenStmt->kind != MirStmtKind::Block ||
+        statement->elseStmt) {
+      return false;
+    }
+    execute = statement.get();
+    for (MirStmtPtr& guarded : execute->thenStmt->statements) {
+      if (guarded->kind == MirStmtKind::Nop ||
+          guarded->kind == MirStmtKind::Local ||
+          guarded->kind == MirStmtKind::Store) {
+        continue;
+      }
+      if (guarded->kind != MirStmtKind::VectorMulAdd || vector) {
+        return false;
+      }
+      vector = guarded.get();
+    }
+  }
+  if (!sawLatch || !execute || !vector || !vector->coefficientAddress ||
+      vector->metadata.count("mode") != 0 ||
+      !skipsMultiplicativeIdentity(execute->condition.get(),
+                                   *vector->coefficientAddress)) {
+    return false;
+  }
+
+  const auto vectorInduction = vector->metadata.find("induction");
+  if (vectorInduction == vector->metadata.end() ||
+      vectorInduction->second.empty()) {
+    return false;
+  }
+  bool sawVectorInit = false;
+  bool sawVector = false;
+  for (MirStmtPtr& guarded : execute->thenStmt->statements) {
+    if (guarded->kind == MirStmtKind::Nop) continue;
+    if (guarded.get() == vector) {
+      sawVector = true;
+      continue;
+    }
+    if (sawVector || sawVectorInit ||
+        !scalarZeroDefinition(*guarded, vectorInduction->second)) {
+      return false;
+    }
+    sawVectorInit = true;
+  }
+  return sawVectorInit && sawVector;
+}
+
+bool findReductionRoles(MirStmt& rowLoop, MirStmt*& reductionInit,
+                        MirStmt*& reductionLoop, std::size_t& loopIndex) {
+  if (!rowLoop.body || rowLoop.body->kind != MirStmtKind::Block) {
+    return false;
+  }
+  for (std::size_t index = 0; index < rowLoop.body->statements.size();
+       ++index) {
+    MirStmt& statement = *rowLoop.body->statements[index];
+    if (statement.metadata["row_recurrence_interchange"] ==
+        "reduction_inner") {
+      if (statement.kind != MirStmtKind::While || reductionLoop) return false;
+      reductionLoop = &statement;
+      loopIndex = index;
+    }
+  }
+  if (!reductionLoop || !reductionLoop->condition ||
+      reductionLoop->condition->kind != MirExprKind::Binary ||
+      reductionLoop->condition->op != "<" ||
+      reductionLoop->condition->operands.size() != 2) {
+    return false;
+  }
+
+  const MirExpr* inductionLoad =
+      reductionLoop->condition->operands[0].get();
+  if (!inductionLoad || inductionLoad->kind != MirExprKind::Load ||
+      !inductionLoad->address ||
+      !inductionLoad->address->indices.empty()) {
+    return false;
+  }
+  const std::string& induction = inductionLoad->address->name;
+  for (std::size_t index = 0; index < loopIndex; ++index) {
+    MirStmt& statement = *rowLoop.body->statements[index];
+    if (statement.kind == MirStmtKind::Nop) continue;
+    if (statement.kind == MirStmtKind::Store &&
+        isScalarAddressOf(statement.address.get(), induction)) {
+      if (reductionInit) return false;
+      reductionInit = &statement;
+      continue;
+    }
+    return false;
+  }
+  return reductionInit && reductionInit->expr &&
+         isLoadOf(reductionLoop->condition->operands[0].get(), induction);
+}
+
 bool addAnnihilatorRecurrenceSkip(MirStmtPtr& stmt) {
   if (!stmt) return false;
   bool changed = false;
@@ -75,45 +197,28 @@ bool addAnnihilatorRecurrenceSkip(MirStmtPtr& stmt) {
   if (stmt->kind != MirStmtKind::While ||
       stmt->metadata["row_recurrence_interchange"] != "row_outer" ||
       stmt->metadata["annihilator_recurrence_skip"] == "true" ||
-      !stmt->body || stmt->body->kind != MirStmtKind::Block ||
-      stmt->body->statements.size() < 3) {
+      !stmt->body || stmt->body->kind != MirStmtKind::Block) {
     return changed;
   }
 
-  MirStmt& reductionInit = *stmt->body->statements[0];
-  MirStmt& reductionLoop = *stmt->body->statements[1];
-  if (reductionInit.kind != MirStmtKind::Store || !reductionInit.address ||
-      !reductionInit.address->indices.empty() ||
-      reductionLoop.kind != MirStmtKind::While || !reductionLoop.condition ||
-      reductionLoop.condition->kind != MirExprKind::Binary ||
-      reductionLoop.condition->op != "<" ||
-      reductionLoop.condition->operands.size() != 2 ||
-      reductionLoop.metadata["row_recurrence_interchange"] != "reduction_inner" ||
-      !reductionLoop.body || reductionLoop.body->kind != MirStmtKind::Block ||
-      reductionLoop.body->statements.size() != 2) {
-    return changed;
-  }
-  const std::string reduction = reductionInit.address->name;
-  if (!isLoadOf(reductionLoop.condition->operands[0].get(), reduction)) {
-    return changed;
-  }
-  MirStmt& execute = *reductionLoop.body->statements[0];
-  if (execute.kind != MirStmtKind::If || !execute.thenStmt ||
-      execute.thenStmt->kind != MirStmtKind::Block ||
-      execute.thenStmt->statements.size() != 2) {
-    return changed;
-  }
-  MirStmt& vector = *execute.thenStmt->statements[1];
-  if (vector.kind != MirStmtKind::VectorMulAdd || !vector.coefficientAddress ||
-      vector.metadata.count("mode") != 0 ||
-      !skipsMultiplicativeIdentity(execute.condition.get(),
-                                   *vector.coefficientAddress)) {
+  MirStmt* reductionInit = nullptr;
+  MirStmt* reductionLoop = nullptr;
+  std::size_t reductionLoopIndex = 0;
+  if (!findReductionRoles(*stmt, reductionInit, reductionLoop,
+                          reductionLoopIndex)) {
     return changed;
   }
 
-  SourceLocation loc = reductionLoop.loc;
-  MirExprPtr upper = cloneMirExpr(*reductionLoop.condition->operands[1]);
-  reductionInit.expr = makeBinaryExpr(
+  MirStmt* execute = nullptr;
+  MirStmt* vector = nullptr;
+  if (!findIdentitySkippedVector(*reductionLoop, execute, vector)) {
+    return changed;
+  }
+  const std::string reduction = reductionInit->address->name;
+
+  SourceLocation loc = reductionLoop->loc;
+  MirExprPtr upper = cloneMirExpr(*reductionLoop->condition->operands[1]);
+  reductionInit->expr = makeBinaryExpr(
       loc, "-", cloneMirExpr(*upper), makeIntConst(loc, 1));
 
   auto scan = std::make_unique<MirStmt>();
@@ -130,7 +235,7 @@ bool addAnnihilatorRecurrenceSkip(MirStmtPtr& stmt) {
   found->kind = MirStmtKind::If;
   found->loc = loc;
   found->condition = makeBinaryExpr(
-      loc, "==", makeAddressLoad(cloneMirAddress(*vector.coefficientAddress)),
+      loc, "==", makeAddressLoad(cloneMirAddress(*vector->coefficientAddress)),
       makeIntConst(loc, 0));
   found->thenStmt = std::make_unique<MirStmt>();
   found->thenStmt->kind = MirStmtKind::Break;
@@ -152,10 +257,14 @@ bool addAnnihilatorRecurrenceSkip(MirStmtPtr& stmt) {
       makeScalarStore(loc, reduction, Type::intType(), makeIntConst(loc, 0));
   normalize->metadata["annihilator_fallback"] = "no_zero";
 
-  stmt->body->statements.insert(stmt->body->statements.begin() + 1,
-                                std::move(scan));
-  stmt->body->statements.insert(stmt->body->statements.begin() + 2,
-                                std::move(normalize));
+  stmt->body->statements.insert(
+      stmt->body->statements.begin() +
+          static_cast<std::ptrdiff_t>(reductionLoopIndex),
+      std::move(scan));
+  stmt->body->statements.insert(
+      stmt->body->statements.begin() +
+          static_cast<std::ptrdiff_t>(reductionLoopIndex + 1),
+      std::move(normalize));
   stmt->metadata["annihilator_recurrence_skip"] = "true";
   return true;
 }

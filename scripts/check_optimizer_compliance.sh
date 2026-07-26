@@ -57,7 +57,8 @@ fi
 
 row_interchange_shape_fingerprints=$(rg -n \
   'statements[.]size[(][)][[:space:]]*[!=]=|statements\[[0-9]+\]' \
-  src/mir/mir_pass_row_recurrence_interchange.cpp || true)
+  src/mir/mir_pass_row_recurrence_interchange.cpp \
+  src/mir/mir_pass_recurrence.cpp || true)
 if [[ -n "$row_interchange_shape_fingerprints" ]]; then
   printf '%s\n%s\n' \
     'compliance error: row recurrence interchange uses a fixed statement shape' \

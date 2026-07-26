@@ -1239,6 +1239,14 @@ reduction 顺序不变。proof metadata 为
 `affine-row-partition-closed-world-v2`，后续 `vector-noalias-propagation` 只消费该
 metadata，不自行猜测 alias。
 
+后续 `annihilator-recurrence-skip` 同样不依赖交换后块的固定 statement 数量或位置。
+[`findReductionRoles`](../src/mir/mir_pass_recurrence.cpp#L143) 根据
+`reduction_inner` metadata、条件中的标量归纳变量和位于循环前的唯一定义寻找 reduction；
+[`findIdentitySkippedVector`](../src/mir/mir_pass_recurrence.cpp#L75) 再证明 unit latch、
+`coefficient != 1` guard、零起点 vector induction 和唯一 `VectorMulAdd`。出现第二个候选或
+任何无法分类的额外语句都会拒绝吸收元跳过。静态合规脚本同时禁止这两个实现文件重新引入
+`statements.size() == N` 或 `statements[N]` 形式的轮廓指纹。
+
 **合规测试：** 原有用例保留 `continue` guard；新增泛化正例使用不同 row/reduction 上界、
 正向 guard、`row+1` affine 地址、全局数组和无 guard 的退出状态函数。拒绝用例覆盖
 依赖 reduction 的三角 row bound，以及调用点将 source/destination 绑定到同一数组的情形。
