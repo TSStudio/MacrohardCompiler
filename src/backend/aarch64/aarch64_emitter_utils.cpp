@@ -136,9 +136,13 @@ std::string sanitize(std::string name) {
 ParallelLayout parallelLayout(const MachineParallelRegion& region) {
   ParallelLayout layout;
   layout.resultBase = layout.captureBase + region.captureClasses.size() * 8;
-  layout.threadBase = layout.resultBase + 5 * 8;
-  layout.flagBase = layout.threadBase + 3 * 8;
-  layout.size = layout.flagBase + 3 * 8;
+  // Keep one result slot per participating thread and one extra slot for the
+  // sequential-fallback sentinel passed to the common thunk.
+  layout.threadBase =
+      layout.resultBase + static_cast<std::size_t>(kParallelThreadCount + 1) * 8;
+  layout.flagBase =
+      layout.threadBase + static_cast<std::size_t>(kParallelWorkerCount) * 8;
+  layout.size = layout.flagBase + static_cast<std::size_t>(kParallelWorkerCount) * 8;
   return layout;
 }
 

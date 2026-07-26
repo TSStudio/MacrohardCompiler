@@ -130,7 +130,7 @@ void FunctionEmitter::emitParallelFor(const MachineInstruction& instruction) {
   out_ << "  b " << combine << '\n';
 
   out_ << sequential << ":\n";
-  out_ << "  mov x0, #4\n";
+  out_ << "  mov x0, #" << kParallelThreadCount << '\n';
   out_ << "  bl " << externalSymbol(thunk) << '\n';
   out_ << "  b " << done << '\n';
 
@@ -144,7 +144,7 @@ void FunctionEmitter::emitParallelFor(const MachineInstruction& instruction) {
     out_ << "  b.lt " << invalidReduction << '\n';
     emitLoadInteger("w12", static_cast<std::uint32_t>(region.reductionModulus), false);
   }
-  for (int tid = 1; tid < 4; ++tid) {
+  for (int tid = 1; tid < kParallelThreadCount; ++tid) {
     out_ << "  ldr w14, [x15, #" << layout.resultBase + tid * 8 << "]\n";
     if (region.reductionOp == "+") out_ << "  add w0, w0, w14\n";
     if (region.reductionOp == "^") out_ << "  eor w0, w0, w14\n";

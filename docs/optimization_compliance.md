@@ -159,7 +159,7 @@ double 初始被乘数，因此使用更严格的 `被乘数 <= INT32_MAX/2`。g
 | `parallel-mark` | 规范循环、affine/连续行 slice、闭世界调用点参数 alias、private scalar、整数环绕 reduction，以及带范围版本化的非负模加 reduction 证明；只读 const scalar 的闭世界纯调用可在线程间执行，动态正步长模加必须有静态非负贡献证明。 |
 | `parallel-modular-versioning` | 对仅缺少 signed contribution 范围证明的模加归约生成运行时版本；任一 worker 发现范围不满足时恢复快照并顺序重跑。当前因版本化开销默认关闭。 |
 | `modular-add-strength-reduce` | 仅在现有非负模加版本 guard 下把 `(acc + contribution) % modulus` 改写成 add、compare 和 conditional subtract；要求两项均在 `[0, modulus)` 且 `modulus <= INT_MAX/2`。 |
-| `parallel-outline` | 仅 outline 已证明的循环；四路静态分块，主线程执行第 0 块，短循环和线程创建失败时顺序执行。动态步长使用 64 位 trip count、正步长和 i32 端点 guard；模加贡献越界时恢复并行前快照并重跑原循环。 |
+| `parallel-outline` | 仅 outline 已证明的循环；按评测机可参与的两个核心做二路静态分块，主线程执行第 0 块、一个持久 pthread 执行第 1 块，短循环和线程创建失败时顺序执行。动态步长使用 64 位 trip count、正步长和 i32 端点 guard；模加贡献越界时恢复并行前快照并重跑原循环。 |
 | `parallel-row-interchange` | 仅匹配已 outline 的列独立 worker和完整点积归约；整数路径要求连续列地址、连续 coefficient、静态行 stride，且 coefficient 不读取目标对象。Apple 使用 8 列寄存器块，A53 使用线程私有临时行与连续 AXPY；浮点路径保留逐元素 reduction 次序。 |
 
 部分 loop/vector idiom 会要求循环体只包含若干语义角色。这是为了证明不存在未处理的

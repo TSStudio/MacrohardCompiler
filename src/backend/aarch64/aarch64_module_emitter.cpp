@@ -115,7 +115,7 @@ void writeParallelRuntime(std::ostream& out, const MachineModule& module) {
   out << "  cbnz w9, " << initialized << '\n';
   out << "  mov w21, wzr\n";
   out << "  mov w22, wzr\n";
-  for (int tid = 1; tid < 4; ++tid) {
+  for (int tid = 1; tid < kParallelThreadCount; ++tid) {
     std::string failed = (apple ? "L" : ".L") + std::string("mc_parallel_create_failed_") +
                          std::to_string(tid);
     out << "  add x0, x20, #" << 32 + (tid - 1) * 8 << '\n';
@@ -146,7 +146,7 @@ void writeParallelRuntime(std::ostream& out, const MachineModule& module) {
   out << "  mov x0, #0\n";
   out << "  blr x19\n";
   out << "  ldr w22, [x20, #16]\n";
-  for (int tid = 1; tid < 4; ++tid) {
+  for (int tid = 1; tid < kParallelThreadCount; ++tid) {
     std::string present = (apple ? "L" : ".L") + std::string("mc_parallel_present_") +
                           std::to_string(tid);
     out << "  tbnz w22, #" << tid << ", " << present << '\n';
@@ -188,7 +188,7 @@ void writeParallelThunks(std::ostream& out, const MachineModule& module) {
     emitModuleAddress(out, module, "x9", parallelContextName(region));
     out << "  ldr w10, [x9]\n";
     out << "  ldr w11, [x9, #8]\n";
-    out << "  cmp x19, #4\n";
+    out << "  cmp x19, #" << kParallelThreadCount << '\n';
     out << "  b.eq " << full << '\n';
     if (region.cyclicStrideCapture >= 0) {
       out << "  add w0, w10, w19\n";
@@ -205,21 +205,21 @@ void writeParallelThunks(std::ostream& out, const MachineModule& module) {
       out << "  sub x12, x12, #1\n";
       out << "  sdiv x12, x12, x15\n";
       out << "  mul x13, x12, x19\n";
-      out << "  asr x13, x13, #2\n";
+      out << "  asr x13, x13, #" << exactLog2(kParallelThreadCount) << '\n';
       out << "  madd x0, x13, x15, x10\n";
       out << "  add x14, x19, #1\n";
       out << "  mul x13, x12, x14\n";
-      out << "  asr x13, x13, #2\n";
+      out << "  asr x13, x13, #" << exactLog2(kParallelThreadCount) << '\n';
       out << "  madd x1, x13, x15, x10\n";
     } else {
       out << "  sub w12, w11, w10\n";
       out << "  sxtw x12, w12\n";
       out << "  mul x13, x12, x19\n";
-      out << "  asr x13, x13, #2\n";
+      out << "  asr x13, x13, #" << exactLog2(kParallelThreadCount) << '\n';
       out << "  add w0, w10, w13\n";
       out << "  add x14, x19, #1\n";
       out << "  mul x13, x12, x14\n";
-      out << "  asr x13, x13, #2\n";
+      out << "  asr x13, x13, #" << exactLog2(kParallelThreadCount) << '\n';
       out << "  add w1, w10, w13\n";
     }
     out << "  b " << args << '\n';
@@ -251,7 +251,7 @@ void writeParallelThunks(std::ostream& out, const MachineModule& module) {
         throw std::runtime_error("cyclic parallel stride is not a GPR capture");
       }
       out << "  mov w15, #1\n";
-      out << "  cmp x19, #4\n";
+      out << "  cmp x19, #" << kParallelThreadCount << '\n';
       out << "  csel w" << cyclicStrideRegister << ", w15, w"
           << cyclicStrideRegister << ", eq\n";
     }

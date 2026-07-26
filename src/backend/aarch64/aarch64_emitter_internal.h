@@ -1,6 +1,7 @@
 #pragma once
 
 #include "machine_ir.h"
+#include "parallel_config.h"
 
 #include <cstddef>
 #include <cstdint>

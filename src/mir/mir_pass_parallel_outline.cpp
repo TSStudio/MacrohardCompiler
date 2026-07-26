@@ -1,4 +1,5 @@
 #include "mir_pass_support.h"
+#include "parallel_config.h"
 
 namespace mc::mir_detail {
 
@@ -220,7 +221,7 @@ bool outlineParallelLoop(MirStmtPtr& loop, MirFunction& function,
   for (std::size_t index = 0; index < captures.size(); ++index) {
     parallel->operands.push_back(
         static_cast<int>(index) == cyclicStrideCapture
-            ? makeIntConst(loop->loc, 4)
+            ? makeIntConst(loop->loc, kParallelThreadCount)
             : makeCapturedValue(loop->loc, captures[index]));
   }
   if (!reductionName.empty()) {

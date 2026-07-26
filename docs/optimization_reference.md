@@ -250,7 +250,8 @@ loop 并调度。调度实现
   [`emitEpilogue`](../src/backend/aarch64/aarch64_emit_control.cpp#L182) 根据 frame layout
   保存/恢复寄存器；叶函数在允许时省略 frame record。
 - [`writeParallelRuntime`](../src/backend/aarch64/aarch64_module_emitter.cpp#L51) 直接输出
-  基于 pthread 的持久 worker runtime，主线程也参与四路静态分块。
+  基于 pthread 的持久 worker runtime；针对评测机两个可参与核心，主线程与一个 worker
+  共同执行二路静态分块。
 - `aarch64_emit_vector_*.cpp` 发射经过 MIR 严格模式证明后的 NEON kernel；通用 scalar
   指令选择不会偷偷变成某个测试用例专用汇编。
 
@@ -480,7 +481,7 @@ SSA 构造使用 sealed-block 方法：
 | `parallel-mark` | [`mir_pass_parallel_mark.cpp:5`](../src/mir/mir_pass_parallel_mark.cpp#L5) | driver 调用 access、scalar、alias 和 pure-call 分析；只写 candidate/private/reduction metadata |
 | `parallel-modular-versioning` | [`mir_pass_parallel_mark.cpp:135`](../src/mir/mir_pass_parallel_mark.cpp#L135) | 实验 pass；为无法静态证明贡献非负的模归约增加运行时 range guard |
 | `modular-add-strength-reduce` | [`mir_pass_parallel_mark.cpp:48`](../src/mir/mir_pass_parallel_mark.cpp#L48) | 将已证明范围内 `% M` 改成条件减，越界风险存在时不改 |
-| `parallel-cyclic-schedule` | [`mir_pass_parallel_mark.cpp:102`](../src/mir/mir_pass_parallel_mark.cpp#L102) | 仅为负载不均而迭代间独立的 candidate 标记四路 cyclic stride |
+| `parallel-cyclic-schedule` | [`mir_pass_parallel_mark.cpp:102`](../src/mir/mir_pass_parallel_mark.cpp#L102) | 仅为负载不均而迭代间独立的 candidate 标记二路 cyclic stride |
 | `parallel-outline` | [`mir_pass_parallel_worker.cpp:5`](../src/mir/mir_pass_parallel_worker.cpp#L5) | 实际核心 [`outlineParallelLoop`](../src/mir/mir_pass_parallel_outline.cpp#L5) 构造 worker、capture、reduction 和顺序 fallback |
 | `parallel-worker-unroll` | [`mir_pass_parallel_worker.cpp:86`](../src/mir/mir_pass_parallel_worker.cpp#L86) | 实验 pass；只处理已 outlined 且结构简单的 worker loop |
 | `parallel-row-interchange` | [`mir_pass_parallel_rows.cpp:261`](../src/mir/mir_pass_parallel_rows.cpp#L261) | 在已证明 row partition 的并行 region 内交换循环，使 worker 连续访问内存 |
@@ -2388,8 +2389,8 @@ private 定义和整数 `+ / & / | / ^ / mod+` reduction。指针形参之间默
 维度外，还证明 `outer*stride+inner` 且 `inner in [0,stride)` 的连续行切片。只有所有写入
 均分区且不存在未知 call/control transfer 时才标记候选。
 
-`parallel-outline` 将候选循环变为独立 worker。运行时采用四路静态分块，主线程执行 tid 0，
-三条 pthread 持久等待 generation；trip count 未达到按循环成本计算的阈值时直接调用完整顺序
+`parallel-outline` 将候选循环变为独立 worker。运行时采用二路静态分块，主线程执行 tid 0，
+一条 pthread 持久等待 generation；trip count 未达到按循环成本计算的阈值时直接调用完整顺序
 worker，线程创建失败时主线程补做缺失分块。整数 reduction 每线程使用 identity 初始化，结束后
 按固定 tid 顺序合并。
 
@@ -2400,11 +2401,11 @@ worker，线程创建失败时主线程补做缺失分块。整数 reduction 每
 `mod+` 只匹配纯 i32 贡献与编译期正常数模数，并限制 `M <= INT32_MAX/2`，从而在已证明
 范围内保证 `acc + contribution` 不发生有符号溢出。worker 每次只计算一次 contribution，
 越界时写入粘滞失败标记；主线程发现任意失败后恢复累加器和归纳变量快照，执行未改写的
-原循环。合法 partial 在每次相加后使用一次条件减法代替余数指令，四路合并同样不会溢出。
+原循环。合法 partial 在每次相加后使用一次条件减法代替余数指令，二路合并同样不会溢出。
 
 `parallel-cyclic-schedule` 只处理已经通过上述依赖与 reduction 证明、单位步长且包含明确
-状态机内层循环的候选，例如尾递归消除产生的循环或规范化的 `while (1)`。四个 worker
-分别执行 `lower + tid + 4*k`，以均衡由数据相关迭代次数造成的静态分块偏斜；顺序回退仍以
+状态机内层循环的候选，例如尾递归消除产生的循环或规范化的 `while (1)`。两个执行线程
+分别执行 `lower + tid + 2*k`，以均衡由数据相关迭代次数造成的静态分块偏斜；顺序回退仍以
 步长 1 运行原范围。规则 canonical 内层循环不触发该变换。
 
 `parallel-row-interchange` 是通用后续变换：当一个已证明列独立的 worker 完整计算
