@@ -1242,9 +1242,10 @@ while (i < n) {
 4. consumer 仅把该 `While` 替换成一个 block：首先以
    `ArithmeticRecurrence(operation=signed-divide-power-of-two)` 更新 value，再令
    `i = bound > 0 ? bound : 0`，保持循环退出后的归纳变量语义。
-5. CFG lowering 将通用 recurrence operation 展开为普通 compare、branch、phi、
-   multiply 和 shift。负 count 保持原值；累计 shift 达到 32 时结果为 0；其余情况
-   在算术右移前加入符号 bias，以严格保持 C/SysY 有符号除法向零取整。不存在专用
+5. CFG lowering 将通用 recurrence operation 展开为普通 compare、select、multiply
+   和 shift。先以 `select` 把非活动路径的动态 shift 钳到合法范围，再无条件计算商，
+   最后选择负 count 的原值、累计 shift 达到 32 时的零或有效商。这避免在热循环内为
+   每次求值建立五个 CFG block，同时严格保持 C/SysY 有符号除法向零取整；不存在专用
    runtime helper、MachineOpcode 或 emitter 模板。
 
 **识别示例：**
@@ -1390,12 +1391,15 @@ recurrence、`Local`/`Store` 两种定义和循环后 accumulator 读取；拒�
 **目的：** 在结构化基本块内只计算一次完全相同的昂贵纯调用表达式，供后续语句复用。
 
 纯度由闭世界递归 fixed point 证明：函数只能操作标量形参/局部量、读取 const scalar 全局并
-调用同样已证明纯的函数。CSE 候选必须只有标量输入且结构、类型、callee 与全部 operand
-完全一致；缓存不跨 scalar store、控制流、自定义向量/并行语句或任何不纯/未知 call，含动态
-数组读取的实参也不缓存。首次出现被物化为带 `pure_call_cse` proof metadata 的局部量。
+调用同样已证明纯的函数。跨语句候选要求只有标量输入，结构、类型、callee 与全部 operand
+完全一致；每个缓存记录自己的 read set，scalar store 只杀死真正读取该标量的候选。控制流、
+自定义向量/并行语句和不纯/未知 call 仍是屏障。另允许在同一条 statement 内合并参数含数组
+load 的重复纯调用，因为地址和值表达式均在该 statement 的唯一写生效前取值；这种 snapshot
+绝不跨 statement。首次出现被物化为带 `pure_call_cse` proof metadata 的局部量。
 
 **识别示例：** 同一循环迭代的两个输出都使用 `f(x,y)`，且 `f` 闭世界纯、两次之间只写数组
-输出时，第二次复用第一次结果；若参数直接读取数组或中间更新了标量，则拒绝。
+输出时，第二次复用第一次结果；`bucket[f(a[i])] = bucket[f(a[i])] + 1` 也在该 store 内
+只读取一次 `a[i]`。若中间更新了候选真正读取的标量，则对应缓存立即失效。
 
 ### 3.24.3 `ordered-recurrence-unroll`
 

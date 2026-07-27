@@ -1,0 +1,18 @@
+int values[8];
+int buckets[16];
+
+int low_nibble(int value) {
+    return value % 16;
+}
+
+int main() {
+    int count = getarray(values);
+    int index = getint();
+    if (index >= 0 && index < count) {
+        buckets[low_nibble(values[index])] =
+            buckets[low_nibble(values[index])] + 1;
+        putint(buckets[low_nibble(values[index])]);
+        putch(10);
+    }
+    return 0;
+}

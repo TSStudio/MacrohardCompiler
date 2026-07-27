@@ -218,6 +218,9 @@ check_proof_absent \
 check_proof "$root_dir/cases/optimizer_compliance/pure_call_cse.sy" \
   "$mir_dir/pure_call_cse.mir.xml" \
   'pure_call_cse="closed_world_scalar_inputs"'
+check_proof "$root_dir/cases/optimizer_compliance/pure_call_cse_read_snapshot.sy" \
+  "$mir_dir/pure_call_cse_read_snapshot.mir.xml" \
+  'pure_call_cse="same_statement_read_snapshot"'
 check_proof "$root_dir/cases/optimizer_compliance/pure_call_cse_memory_only.sy" \
   "$mir_dir/pure_call_cse_memory_only.mir.xml" \
   'pure_call_cse="closed_world_scalar_inputs"'
