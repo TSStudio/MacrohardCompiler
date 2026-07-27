@@ -128,6 +128,7 @@ class FunctionEmitter {
   void emitLoadStore(const MachineInstruction& instruction, bool load,
                      bool floating, bool wide);
   void emitAtomicLoadAcquire(const MachineInstruction& instruction);
+  void emitAtomicStoreRelease(const MachineInstruction& instruction);
   void emitAtomicOrRelease(const MachineInstruction& instruction);
 
   void emitVectorMulAdd(const MachineInstruction& instruction);

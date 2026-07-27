@@ -19,6 +19,24 @@ void FunctionEmitter::emitAtomicLoadAcquire(
   commitDefinition(instruction.definition, destination);
 }
 
+void FunctionEmitter::emitAtomicStoreRelease(
+    const MachineInstruction& instruction) {
+  if (instruction.operands.size() != 2) {
+    throw std::runtime_error(
+        "atomic release store requires address and value operands");
+  }
+  moveRegister("x9", readOperand(instruction.operands.at(0), 0),
+               MachineValueClass::Gpr64);
+  moveRegister("w10", readOperand(instruction.operands.at(1), 1),
+               MachineValueClass::Gpr32);
+  out_ << "  stlr w10, [x9]\n";
+  if (instruction.definition >= 0) {
+    std::string destination = definitionRegister(instruction.definition);
+    moveRegister(destination, "w10", MachineValueClass::Gpr32);
+    commitDefinition(instruction.definition, destination);
+  }
+}
+
 void FunctionEmitter::emitAtomicOrRelease(
     const MachineInstruction& instruction) {
   if (instruction.operands.size() != 2) {

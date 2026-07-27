@@ -91,6 +91,9 @@ void FunctionEmitter::emitInstruction(const MachineInstruction& instruction) {
     case MachineOpcode::AtomicLoadAcquire32:
       emitAtomicLoadAcquire(instruction);
       return;
+    case MachineOpcode::AtomicStoreRelease32:
+      emitAtomicStoreRelease(instruction);
+      return;
     case MachineOpcode::AtomicOrRelease32:
       emitAtomicOrRelease(instruction);
       return;

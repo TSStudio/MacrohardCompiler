@@ -9,6 +9,7 @@ namespace mc::machine_opt_detail {
 
 void sinkPureComputations(MachineFunction& function) {
   for (MachineBlock& block : function.blocks) {
+    std::unordered_set<int> sunkDefinitions;
     bool changed = true;
     while (changed) {
       changed = false;
@@ -33,6 +34,7 @@ void sinkPureComputations(MachineFunction& function) {
       for (std::size_t index = 0; index < count; ++index) {
         const MachineInstruction& instruction = block.instructions[index];
         if (!isSinkable(instruction) ||
+            sunkDefinitions.count(instruction.definition) != 0 ||
             !hasUse[static_cast<std::size_t>(instruction.definition)]) {
           continue;
         }
@@ -81,12 +83,14 @@ void sinkPureComputations(MachineFunction& function) {
       }
 
       if (bestIndex != count && bestBenefit >= 2.0) {
+        const int definition = block.instructions[bestIndex].definition;
         MachineInstruction instruction = std::move(block.instructions[bestIndex]);
         block.instructions.erase(block.instructions.begin() +
                                  static_cast<std::ptrdiff_t>(bestIndex));
         block.instructions.insert(block.instructions.begin() +
                                       static_cast<std::ptrdiff_t>(bestUse - 1),
                                   std::move(instruction));
+        sunkDefinitions.insert(definition);
         changed = true;
       }
     }

@@ -13,6 +13,13 @@ int trace_state(int state, int accumulated) {
   return trace_state(state - 1, accumulated + 1);
 }
 
+int trace_negative(int state, int accumulated) {
+  if (state <= 0) {
+    return -17;
+  }
+  return trace_negative(state - 1, accumulated + 1);
+}
+
 int main() {
   threshold = getint();
   putint(trace_state(9, 4));
@@ -20,6 +27,10 @@ int main() {
   putint(trace_state(101, 4));
   putch(10);
   putint(trace_state(9, 10));
+  putch(10);
+  putint(trace_negative(4, 3));
+  putch(10);
+  putint(trace_negative(4, 99));
   putch(10);
   return 0;
 }

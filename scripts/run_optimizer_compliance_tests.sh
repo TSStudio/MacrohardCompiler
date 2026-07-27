@@ -182,13 +182,13 @@ check_proof_absent \
   'observable_storage_contract='
 check_proof "$root_dir/cases/optimizer_compliance/affine_recurrence_summary.sy" \
   "$mir_dir/affine_recurrence_summary.mir.xml" \
-  'affine_summary_publication="value-then-release-tag"'
+  'affine_summary_publication="single-word-release-encoded"'
 check_proof "$root_dir/cases/optimizer_compliance/affine_recurrence_summary.sy" \
   "$mir_dir/affine_recurrence_summary.mir.xml" \
   'affine_summary_global_keys="write-once-before-calls"'
 check_asm_present "$root_dir/cases/optimizer_compliance/affine_recurrence_summary.sy" \
   "$mir_dir/affine_recurrence_summary.s" \
-  'ldar|ldaxr|stlxr'
+  'ldar|stlr'
 check_proof_absent \
   "$root_dir/cases/optimizer_compliance/affine_recurrence_summary_reject.sy" \
   "$mir_dir/affine_recurrence_summary_reject.mir.xml" \

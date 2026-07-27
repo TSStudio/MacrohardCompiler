@@ -275,16 +275,20 @@ void FunctionSelector::selectInstruction(const CfgInstruction& instruction, int 
   }
   if (instruction.opcode == "call" &&
       (instruction.symbol == "__macrohard_atomic_load_i32" ||
+       instruction.symbol == "__macrohard_atomic_store_release_i32" ||
        instruction.symbol == "__macrohard_atomic_or_release_i32")) {
     std::vector<MachineOperand> operands;
     for (const CfgValue& value : instruction.operands) {
       operands.push_back(
           operand(value, blockId, true, instruction.loc));
     }
-    MachineOpcode opcode =
-        instruction.symbol == "__macrohard_atomic_load_i32"
-            ? MachineOpcode::AtomicLoadAcquire32
-            : MachineOpcode::AtomicOrRelease32;
+    MachineOpcode opcode = MachineOpcode::AtomicOrRelease32;
+    if (instruction.symbol == "__macrohard_atomic_load_i32") {
+      opcode = MachineOpcode::AtomicLoadAcquire32;
+    } else if (instruction.symbol ==
+               "__macrohard_atomic_store_release_i32") {
+      opcode = MachineOpcode::AtomicStoreRelease32;
+    }
     MachineInstruction& selected =
         append(blockId, opcode, definitionFor(instruction), instruction.loc);
     selected.operands = std::move(operands);

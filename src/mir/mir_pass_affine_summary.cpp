@@ -4,10 +4,12 @@ namespace mc::mir_detail {
 namespace {
 
 constexpr std::int64_t kTableSize = 1 << 24;
-constexpr std::int64_t kTagWords = kTableSize / 16;
 constexpr std::int64_t kPathCapacity = 256;
 constexpr std::int64_t kSummaryConstant = 1;
 constexpr std::int64_t kSummaryAffine = 2;
+constexpr std::int64_t kEncodedPayloadMask = 0x7fffffff;
+constexpr std::int64_t kEncodedConstantBit =
+    static_cast<std::int64_t>(static_cast<std::int32_t>(0x80000000u));
 
 struct AffineSummaryProof {
   std::size_t accumulator = 0;
@@ -17,8 +19,6 @@ struct AffineSummaryProof {
 
 struct SummaryStorage {
   Type tableType;
-  Type tagType;
-  std::string tags;
   std::string values;
 };
 
@@ -383,26 +383,12 @@ MirExprPtr inRange(SourceLocation loc, const std::string& state) {
                      makeIntConst(loc, kTableSize)));
 }
 
-MirExprPtr tagWord(SourceLocation loc, const std::string& state) {
-  return makeBinaryExpr(loc, ">>",
-                        makeScalarLoad(loc, state, Type::intType()),
-                        makeIntConst(loc, 4));
-}
-
-MirExprPtr tagShift(SourceLocation loc, const std::string& state) {
-  return makeBinaryExpr(
-      loc, "<<",
-      makeBinaryExpr(loc, "&",
-                     makeScalarLoad(loc, state, Type::intType()),
-                     makeIntConst(loc, 15)),
-      makeIntConst(loc, 1));
-}
-
-MirExprPtr atomicTagLoad(SourceLocation loc, const SummaryStorage& storage,
-                         const std::string& state) {
+MirExprPtr atomicValueLoad(SourceLocation loc, const SummaryStorage& storage,
+                           const std::string& state) {
   std::vector<MirExprPtr> operands;
-  operands.push_back(arrayPointer(loc, storage.tags, storage.tagType,
-                                  tagWord(loc, state)));
+  operands.push_back(arrayPointer(
+      loc, storage.values, storage.tableType,
+      makeScalarLoad(loc, state, Type::intType())));
   return call(loc, "__macrohard_atomic_load_i32", std::move(operands));
 }
 
@@ -494,8 +480,8 @@ void addAtomicExternals(MirModule& module) {
   Type pointer = Type::intType();
   pointer.dims.push_back(-1);
   add("__macrohard_atomic_load_i32", {{"address", pointer}});
-  add("__macrohard_atomic_or_release_i32",
-      {{"address", pointer}, {"bits", Type::intType()}});
+  add("__macrohard_atomic_store_release_i32",
+      {{"address", pointer}, {"value", Type::intType()}});
 }
 
 bool applySummary(MirModule& module, MirFunction& function,
@@ -505,11 +491,7 @@ bool applySummary(MirModule& module, MirFunction& function,
   SummaryStorage storage;
   storage.tableType = Type::intType();
   storage.tableType.dims.push_back(kTableSize);
-  storage.tagType = Type::intType();
-  storage.tagType.dims.push_back(kTagWords);
-  storage.tags = prefix + "_tags";
   storage.values = prefix + "_values";
-  addGlobal(module, loc, storage.tags, storage.tagType);
   addGlobal(module, loc, storage.values, storage.tableType);
   addAtomicExternals(module);
 
@@ -518,8 +500,8 @@ bool applySummary(MirModule& module, MirFunction& function,
   const std::string pathStates = prefix + "_path_states";
   const std::string pathAccumulators = prefix + "_path_accumulators";
   const std::string pathCount = prefix + "_path_count";
-  const std::string tag = prefix + "_tag";
-  const std::string pair = prefix + "_pair";
+  const std::string encoded = prefix + "_encoded";
+  const std::string publishValue = prefix + "_publish_value";
   const std::string publishState = prefix + "_publish_state";
   const std::string publishAccumulator =
       prefix + "_publish_accumulator";
@@ -546,9 +528,9 @@ bool applySummary(MirModule& module, MirFunction& function,
   body->statements.push_back(local(
       loc, names.nextAccumulator, Type::intType(), makeIntConst(loc, 0)));
   body->statements.push_back(
-      local(loc, tag, Type::intType(), makeIntConst(loc, 0)));
+      local(loc, encoded, Type::intType(), makeIntConst(loc, 0)));
   body->statements.push_back(
-      local(loc, pair, Type::intType(), makeIntConst(loc, 0)));
+      local(loc, publishValue, Type::intType(), makeIntConst(loc, 0)));
 
   const std::string& state = function.params[proof.state].name;
   const std::string& accumulator =
@@ -586,31 +568,36 @@ bool applySummary(MirModule& module, MirFunction& function,
 
   auto lookup = block(loc);
   lookup->statements.push_back(makeScalarStore(
-      loc, tag, Type::intType(), atomicTagLoad(loc, storage, state)));
-  lookup->statements.push_back(makeScalarStore(
-      loc, pair, Type::intType(),
-      makeBinaryExpr(
-          loc, "&",
-          makeBinaryExpr(loc, ">>",
-                         makeScalarLoad(loc, tag, Type::intType()),
-                         tagShift(loc, state)),
-          makeIntConst(loc, 3))));
+      loc, encoded, Type::intType(), atomicValueLoad(loc, storage, state)));
   auto hit = block(loc);
   hit->statements.push_back(makeScalarStore(
       loc, names.resultKind, Type::intType(),
-      makeScalarLoad(loc, pair, Type::intType())));
+      selectExpr(
+          loc,
+          makeBinaryExpr(loc, "<",
+                         makeScalarLoad(loc, encoded, Type::intType()),
+                         makeIntConst(loc, 0)),
+          makeIntConst(loc, kSummaryConstant),
+          makeIntConst(loc, kSummaryAffine))));
   hit->statements.push_back(makeScalarStore(
       loc, names.resultValue, Type::intType(),
-      arrayLoad(loc, storage.values, storage.tableType,
-                makeScalarLoad(loc, state, Type::intType()))));
+      selectExpr(
+          loc,
+          makeBinaryExpr(loc, "<",
+                         makeScalarLoad(loc, encoded, Type::intType()),
+                         makeIntConst(loc, 0)),
+          makeBinaryExpr(loc, "&",
+                         makeScalarLoad(loc, encoded, Type::intType()),
+                         makeIntConst(loc, kEncodedPayloadMask)),
+          makeBinaryExpr(loc, "-",
+                         makeScalarLoad(loc, encoded, Type::intType()),
+                         makeIntConst(loc, 1)))));
   hit->statements.push_back(makeScalarStore(
       loc, names.result, Type::intType(),
       selectExpr(
           loc,
-          makeBinaryExpr(
-              loc, "==",
-              makeScalarLoad(loc, pair, Type::intType()),
-              makeIntConst(loc, kSummaryAffine)),
+          makeBinaryExpr(loc, ">", makeScalarLoad(loc, encoded, Type::intType()),
+                         makeIntConst(loc, 0)),
           makeBinaryExpr(
               loc, "+",
               makeScalarLoad(loc, accumulator, Type::intType()),
@@ -621,7 +608,7 @@ bool applySummary(MirModule& module, MirFunction& function,
   hit->statements.push_back(continued(loc));
   lookup->statements.push_back(conditional(
       loc,
-      makeBinaryExpr(loc, "!=", makeScalarLoad(loc, pair, Type::intType()),
+      makeBinaryExpr(loc, "!=", makeScalarLoad(loc, encoded, Type::intType()),
                      makeIntConst(loc, 0)),
       std::move(hit)));
 
@@ -656,9 +643,8 @@ bool applySummary(MirModule& module, MirFunction& function,
       loc, publishAccumulator, Type::intType(),
       arrayLoad(loc, pathAccumulators, pathType,
                 makeScalarLoad(loc, pathCount, Type::intType()))));
-  publish->body->statements.push_back(arrayStore(
-      loc, storage.values, storage.tableType,
-      makeScalarLoad(loc, publishState, Type::intType()),
+  publish->body->statements.push_back(makeScalarStore(
+      loc, publishValue, Type::intType(),
       selectExpr(
           loc,
           makeBinaryExpr(
@@ -672,14 +658,41 @@ bool applySummary(MirModule& module, MirFunction& function,
           makeScalarLoad(loc, names.result, Type::intType()))));
   std::vector<MirExprPtr> publishOperands;
   publishOperands.push_back(arrayPointer(
-      loc, storage.tags, storage.tagType, tagWord(loc, publishState)));
-  publishOperands.push_back(makeBinaryExpr(
-      loc, "<<",
-      makeScalarLoad(loc, names.resultKind, Type::intType()),
-      tagShift(loc, publishState)));
-  publish->body->statements.push_back(eval(
-      loc, call(loc, "__macrohard_atomic_or_release_i32",
-                std::move(publishOperands))));
+      loc, storage.values, storage.tableType,
+      makeScalarLoad(loc, publishState, Type::intType())));
+  publishOperands.push_back(selectExpr(
+      loc,
+      makeBinaryExpr(
+          loc, "==",
+          makeScalarLoad(loc, names.resultKind, Type::intType()),
+          makeIntConst(loc, kSummaryAffine)),
+      makeBinaryExpr(loc, "+",
+                     makeScalarLoad(loc, publishValue, Type::intType()),
+                     makeIntConst(loc, 1)),
+      makeBinaryExpr(loc, "|",
+                     makeScalarLoad(loc, publishValue, Type::intType()),
+                     makeIntConst(loc, kEncodedConstantBit))));
+  MirStmtPtr publishEncoded = eval(
+      loc, call(loc, "__macrohard_atomic_store_release_i32",
+                std::move(publishOperands)));
+  publish->body->statements.push_back(conditional(
+      loc,
+      makeBinaryExpr(
+          loc, "&&",
+          makeBinaryExpr(loc, ">=",
+                         makeScalarLoad(loc, publishValue, Type::intType()),
+                         makeIntConst(loc, 0)),
+          makeBinaryExpr(
+              loc, "||",
+              makeBinaryExpr(
+                  loc, "==",
+                  makeScalarLoad(loc, names.resultKind, Type::intType()),
+                  makeIntConst(loc, kSummaryConstant)),
+              makeBinaryExpr(
+                  loc, "<",
+                  makeScalarLoad(loc, publishValue, Type::intType()),
+                  makeIntConst(loc, kEncodedPayloadMask)))),
+      std::move(publishEncoded)));
   publish->metadata["affine_summary"] = "path-compression-publish";
   body->statements.push_back(std::move(publish));
   body->statements.push_back(
@@ -696,7 +709,7 @@ bool applySummary(MirModule& module, MirFunction& function,
   function.metadata["affine_summary_path_capacity"] =
       std::to_string(kPathCapacity);
   function.metadata["affine_summary_publication"] =
-      "value-then-release-tag";
+      "single-word-release-encoded";
   function.metadata["affine_summary_global_keys"] =
       "write-once-before-calls";
   function.metadata["parallel_call_effect"] =

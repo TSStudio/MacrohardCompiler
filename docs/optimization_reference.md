@@ -459,7 +459,7 @@ SSA 构造使用 sealed-block 方法：
 | `sparse-affine-array-demand` | [`mir_pass_sparse_array_transform.cpp`](../src/mir/mir_pass_sparse_array_transform.cpp) | [`proveAffineCopyTransfer`](../src/mir/mir_pass_sparse_array_proof.cpp) 按循环、地址和 def-use 角色证明 mixed-radix copy transfer；[`findSparseArrayDemandProof`](../src/mir/mir_pass_sparse_array_proof.cpp) 做闭世界数组使用审计；转换生成普通 MIR resolver 和带成本守卫的顺序回退 |
 | `observable-storage-contract` | [`mir_pass_observable_storage.cpp`](../src/mir/mir_pass_observable_storage.cpp) | 闭世界证明常量初始化、正向三维 stencil sweep 和有限切片观察；按词典序 reaching definition 将三维对象改写为两平面 ring，并为真正可观察的二维切片生成快照 |
 | `terminal-matrix-aggregate` | [`mir_pass_terminal_matrix.cpp`](../src/mir/mir_pass_terminal_matrix.cpp) | 从完整 use chain 证明条件点积矩阵只被行 minimum 广播、原地轴交换取负和最终求和观察；反向传播最终 aggregate，把 2D 物化改为 1D 行摘要 |
-| `affine-recurrence-summary` | [`mir_pass_affine_summary.cpp`](../src/mir/mir_pass_affine_summary.cpp) | 证明单状态 tail recurrence 的返回值为 `accumulator + offset` 或 accumulator 无关常量；生成迭代 resolver、有界路径压缩、value table 和 acquire/release packed tag |
+| `affine-recurrence-summary` | [`mir_pass_affine_summary.cpp`](../src/mir/mir_pass_affine_summary.cpp) | 证明单状态 tail recurrence 的返回值为 `accumulator + offset` 或 accumulator 无关常量；生成迭代 resolver、有界路径压缩和 acquire/release 单字摘要表 |
 | `axis-swapped-shadow` | [`mir_pass_shadow_layout.cpp`](../src/mir/mir_pass_shadow_layout.cpp) | 闭世界证明 concrete 2D global 不逃逸、无未知 alias，识别同一热循环的行流和轴交换流；对深层单跨步 reduction 使用矩阵规模盈利门槛，并与 `row-update-interchange` 协作，在连续行更新结束后一次性同步转置 shadow |
 | `loop-canon` | [`mir_pass_loop_canon.cpp:106`](../src/mir/mir_pass_loop_canon.cpp#L106) | [`tryMarkLoopCanon`](../src/mir/mir_pass_loop_canon.cpp#L34) 识别 init/header/latch，写入 induction、lower、upper、step、bound-op metadata |
 | `loop-guard-clamp` | [`mir_pass_loop_canon.cpp`](../src/mir/mir_pass_loop_canon.cpp) | `matchMonotonicGuard` 将前置 continue guard 规范成 exclusive lower/upper；证明边界循环不变、无 call/escaping control 后，对称地抬高 lower 或压低 upper |
@@ -1061,19 +1061,19 @@ key。它们必须在唯一调用 owner 中恰好写一次，而且该写位于 
 函数写其他 global、额外状态、未知 call 和有副作用表达式都会拒绝。这个条件使
 configuration 在全部缓存调用期间稳定，不需要按调用清空缓存。
 
-实现使用统一的 16M-entry 资源预算。每个 state 用 packed 2-bit tag 区分未计算、affine 与
-constant，i32 value table 保存 offset 或常量。递归调用改成参数更新加 `continue`，resolver
-不再消耗调用栈。每次 miss 最多记录 256 个 `(state, accumulator)`，求得终点后逆序写回；
-超过容量仍继续正确计算，只是不再记录更深路径。并发发布严格遵循：
+实现使用统一的 16M-entry 资源预算。每个 state 只有一个原子 i32 摘要字：`0` 表示尚未
+缓存；正数 `offset + 1` 表示 affine 摘要；负数的最高位表示 accumulator 无关的非负常量，
+其余 31 位保存常量值。递归调用改成参数更新加 `continue`，resolver 不再消耗调用栈。
+每次 miss 最多记录 256 个 `(state, accumulator)`，求得终点后逆序写回；超过容量仍继续
+正确计算，只是不再记录更深路径。
 
-1. 普通 store 写入 value；
-2. `stlxr` release-OR 发布对应的 packed tag；
-3. 查询方用 `ldar` acquire 读取 tag，非零后才读取 value。
-
-同一 state 的摘要由证明保证唯一；不同 state 即使共享一个 tag word，也通过原子 OR 保留
-彼此的 2-bit 槽。函数标注 `stable-read-atomic-cache` 后，并行分析只把这个已证明的内部缓存
-效应视为可重复调用，未知副作用调用仍会拒绝。固定容量和原子协议不读取函数名、输入值或
-测试身份。该 pass 在 O1 默认启用。
+发布方用 `stlr` 写完整摘要，查询方用 `ldar` 获取，因此不会出现 kind 已可见而 value
+尚未可见的撕裂状态，也不需要 packed tag 的独占读改写。编码不是正确性前提：负摘要、
+过大的 affine offset 等不可表示结果仍按原递推求值，只跳过缓存发布。多个线程可能重复
+计算同一 state，但证明保证其摘要唯一，发布相同编码是幂等的。函数标注
+`stable-read-atomic-cache` 后，并行分析只把这个已证明的内部缓存效应视为可重复调用，
+未知副作用调用仍会拒绝。固定容量和原子协议不读取函数名、输入值或测试身份。该 pass
+在 O1 默认启用。
 
 ### 3.15.5 `axis-swapped-shadow`
 
