@@ -1653,6 +1653,15 @@ MIR 生成 `partitioned-row-recurrence-block-i32`，CFG 和 MachineIR 分别保�
 基线此前正确。因此在查清目标相关故障前，该 pass 不进入 O1 preset；可用
 `--mir-opt=partitioned-row-recurrence-block` 显式生成，以便继续做 A53 定位。
 
+故障定位到后端伪指令的隐式寄存器破坏：行分块 emitter 使用
+`x0-x8/x14-x17` 作为内部工作寄存器，但最初没有将该操作标记为
+caller-saved clobber，导致寄存器分配器把跨操作仍活跃的值留在 `w3` 等寄存器。
+官方 A53 路径随后读取已被地址计算覆盖的值并触发越界。候选修复将该伪指令纳入
+跨调用活跃约束，并在固定寄存器赋值前暂存可能冲突的入口参数。修复后的 A53
+汇编把跨操作值保存在 `w24`，可由 AArch64 assembler 接受；三组 Apple Silicon
+显式 opt-in 测试输出一致，单次配对几何收益为 `4.479906x`。在 Cortex-A53
+官方隔离验证前仍保持默认关闭。
+
 ## 4. SSA CFG 优化
 
 CFG 优化在 `-O1` 下运行。Pass 不是独立 CLI 开关。模块先运行 hot leaf inline 和第一轮

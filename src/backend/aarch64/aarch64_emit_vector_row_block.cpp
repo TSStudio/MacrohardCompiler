@@ -26,12 +26,15 @@ void FunctionEmitter::emitVectorPartitionedRowBlock(
                MachineValueClass::Gpr32);
   moveRegister("w12", readOperand(instruction.operands.at(3), 3),
                MachineValueClass::Gpr32);
-  moveRegister("w13", readOperand(instruction.operands.at(4), 4),
+  // Stage columns before assigning w8/w13: both are allocatable registers, so
+  // a later operand may still reside in either one.
+  moveRegister("w15", readOperand(instruction.operands.at(4), 4),
                MachineValueClass::Gpr32);
   moveRegister("w14", readOperand(instruction.operands.at(5), 5),
                MachineValueClass::Gpr32);
-  moveRegister("w8", readOperand(instruction.operands.at(6), 6),
+  moveRegister("w8", readOperand(instruction.operands.at(6), 8),
                MachineValueClass::Gpr32);
+  moveRegister("w13", "w15", MachineValueClass::Gpr32);
 
   const std::string done = localLabel("partition_row_block_done");
   const std::string outer = localLabel("partition_row_block_outer");
