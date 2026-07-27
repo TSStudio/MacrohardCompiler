@@ -251,7 +251,8 @@ bool validateCellPromotionStmt(const MirStmt& stmt, const MirAddress& candidate,
     return false;
   }
   if (stmt.kind == MirStmtKind::Store && stmt.address && !stmt.address->indices.empty() &&
-      !sameVectorAddress(*stmt.address, candidate)) {
+      !sameVectorAddress(*stmt.address, candidate) &&
+      !memoryAddressesCannotAlias(*stmt.address, candidate, facts)) {
     return false;
   }
   if (stmt.local.init && stmt.local.init->expr &&
@@ -278,44 +279,94 @@ bool validateCellPromotionStmt(const MirStmt& stmt, const MirAddress& candidate,
   return true;
 }
 
-void rewritePromotedCellExpr(MirExprPtr& expr, const MirAddress& candidate,
+bool matchesLogicalCell(const MirAddress& address,
+                        const std::vector<std::unique_ptr<MirAddress>>& logicalCells) {
+  return std::any_of(logicalCells.begin(), logicalCells.end(),
+                     [&](const std::unique_ptr<MirAddress>& candidate) {
+                       return sameVectorAddress(address, *candidate);
+                     });
+}
+
+void collectMirroredReplicas(const MirStmt& stmt, const MirAddress& candidate,
+                             std::vector<std::unique_ptr<MirAddress>>& replicas) {
+  auto metadata = stmt.metadata.find("axis_swapped_shadow");
+  if (stmt.kind == MirStmtKind::Block && metadata != stmt.metadata.end() &&
+      metadata->second == "mirrored-store") {
+    const MirStmt* primary = nullptr;
+    for (const MirStmtPtr& child : stmt.statements) {
+      if (child->kind == MirStmtKind::Store && child->address &&
+          sameVectorAddress(*child->address, candidate)) {
+        primary = child.get();
+        break;
+      }
+    }
+    if (primary && primary->expr) {
+      for (const MirStmtPtr& child : stmt.statements) {
+        if (child.get() == primary || child->kind != MirStmtKind::Store ||
+            !child->address || !child->expr ||
+            !sameVectorExpr(*child->expr, *primary->expr)) {
+          continue;
+        }
+        bool duplicate = sameVectorAddress(*child->address, candidate);
+        for (const std::unique_ptr<MirAddress>& replica : replicas) {
+          duplicate |= sameVectorAddress(*child->address, *replica);
+        }
+        if (!duplicate) replicas.push_back(cloneMirAddress(*child->address));
+      }
+    }
+  }
+  if (stmt.thenStmt) collectMirroredReplicas(*stmt.thenStmt, candidate, replicas);
+  if (stmt.elseStmt) collectMirroredReplicas(*stmt.elseStmt, candidate, replicas);
+  if (stmt.body) collectMirroredReplicas(*stmt.body, candidate, replicas);
+  for (const MirStmtPtr& child : stmt.statements) {
+    collectMirroredReplicas(*child, candidate, replicas);
+  }
+}
+
+void rewritePromotedCellExpr(
+    MirExprPtr& expr, const std::vector<std::unique_ptr<MirAddress>>& logicalCells,
                              const std::string& temporary, const Type& type) {
   if (!expr) return;
   if (expr->kind == MirExprKind::Load && expr->address &&
-      sameVectorAddress(*expr->address, candidate)) {
+      matchesLogicalCell(*expr->address, logicalCells)) {
     expr = makeScalarLoad(expr->loc, temporary, type);
     return;
   }
   if (expr->address) {
     for (MirExprPtr& index : expr->address->indices) {
-      rewritePromotedCellExpr(index, candidate, temporary, type);
+      rewritePromotedCellExpr(index, logicalCells, temporary, type);
     }
   }
   for (MirExprPtr& operand : expr->operands) {
-    rewritePromotedCellExpr(operand, candidate, temporary, type);
+    rewritePromotedCellExpr(operand, logicalCells, temporary, type);
   }
 }
 
-void rewritePromotedCellStmt(MirStmt& stmt, const MirAddress& candidate,
+void rewritePromotedCellStmt(
+    MirStmt& stmt, const std::vector<std::unique_ptr<MirAddress>>& logicalCells,
                              const std::string& temporary, const Type& type) {
   if (stmt.local.init && stmt.local.init->expr) {
-    rewritePromotedCellExpr(stmt.local.init->expr, candidate, temporary, type);
+    rewritePromotedCellExpr(stmt.local.init->expr, logicalCells, temporary, type);
   }
-  rewritePromotedCellExpr(stmt.expr, candidate, temporary, type);
-  rewritePromotedCellExpr(stmt.secondaryExpr, candidate, temporary, type);
-  rewritePromotedCellExpr(stmt.condition, candidate, temporary, type);
+  rewritePromotedCellExpr(stmt.expr, logicalCells, temporary, type);
+  rewritePromotedCellExpr(stmt.secondaryExpr, logicalCells, temporary, type);
+  rewritePromotedCellExpr(stmt.condition, logicalCells, temporary, type);
   if (stmt.kind == MirStmtKind::Store && stmt.address &&
-      sameVectorAddress(*stmt.address, candidate)) {
+      matchesLogicalCell(*stmt.address, logicalCells)) {
     stmt.address = std::make_unique<MirAddress>();
     stmt.address->loc = stmt.loc;
     stmt.address->name = temporary;
     stmt.address->type = type;
   }
-  if (stmt.thenStmt) rewritePromotedCellStmt(*stmt.thenStmt, candidate, temporary, type);
-  if (stmt.elseStmt) rewritePromotedCellStmt(*stmt.elseStmt, candidate, temporary, type);
-  if (stmt.body) rewritePromotedCellStmt(*stmt.body, candidate, temporary, type);
+  if (stmt.thenStmt) {
+    rewritePromotedCellStmt(*stmt.thenStmt, logicalCells, temporary, type);
+  }
+  if (stmt.elseStmt) {
+    rewritePromotedCellStmt(*stmt.elseStmt, logicalCells, temporary, type);
+  }
+  if (stmt.body) rewritePromotedCellStmt(*stmt.body, logicalCells, temporary, type);
   for (MirStmtPtr& child : stmt.statements) {
-    rewritePromotedCellStmt(*child, candidate, temporary, type);
+    rewritePromotedCellStmt(*child, logicalCells, temporary, type);
   }
 }
 
@@ -336,10 +387,18 @@ bool tryPromoteLoopCell(MirStmt& loop, std::size_t& nextTemporary) {
   std::vector<CellCandidate> candidates;
   collectCellCandidatesStmt(*loop.body, candidates);
   CellCandidate* selected = nullptr;
+  std::vector<std::unique_ptr<MirAddress>> selectedReplicas;
   for (CellCandidate& candidate : candidates) {
-    if (candidate.stores >= 2 && candidate.loads >= 3 &&
-        (!selected || candidate.stores + candidate.loads > selected->stores + selected->loads)) {
+    std::vector<std::unique_ptr<MirAddress>> replicas;
+    collectMirroredReplicas(*loop.body, *candidate.address, replicas);
+    const bool ordinaryCandidate = candidate.stores >= 2 && candidate.loads >= 3;
+    const bool synchronizedReplicaCandidate =
+        candidate.stores >= 1 && candidate.loads >= 1 && !replicas.empty();
+    if ((ordinaryCandidate || synchronizedReplicaCandidate) &&
+        (!selected || candidate.stores + candidate.loads >
+                         selected->stores + selected->loads)) {
       selected = &candidate;
+      selectedReplicas = std::move(replicas);
     }
   }
   if (!selected) return false;
@@ -347,9 +406,20 @@ bool tryPromoteLoopCell(MirStmt& loop, std::size_t& nextTemporary) {
   ScalarRangeFacts facts;
   addLoopRangeFacts(loop, facts);
   if (!validateCellPromotionStmt(*loop.body, *selected->address, facts)) return false;
+  for (const std::unique_ptr<MirAddress>& replica : selectedReplicas) {
+    if (!validateCellPromotionStmt(*loop.body, *replica, facts)) return false;
+  }
+
+  std::vector<std::unique_ptr<MirAddress>> logicalCells;
+  logicalCells.push_back(cloneMirAddress(*selected->address));
+  for (const std::unique_ptr<MirAddress>& replica : selectedReplicas) {
+    logicalCells.push_back(cloneMirAddress(*replica));
+  }
 
   std::set<std::string> indexNames;
-  for (const MirExprPtr& index : selected->address->indices) collectExprReads(*index, indexNames);
+  for (const std::unique_ptr<MirAddress>& address : logicalCells) {
+    for (const MirExprPtr& index : address->indices) collectExprReads(*index, indexNames);
+  }
   std::size_t boundary = loop.body->statements.size();
   for (std::size_t i = 0; i < loop.body->statements.size(); ++i) {
     for (const std::string& name : indexNames) {
@@ -360,8 +430,19 @@ bool tryPromoteLoopCell(MirStmt& loop, std::size_t& nextTemporary) {
     }
     if (boundary != loop.body->statements.size()) break;
   }
+  auto induction = loop.metadata.find("induction");
+  if (induction != loop.metadata.end() && !induction->second.empty()) {
+    for (std::size_t i = 0; i < boundary; ++i) {
+      if (stmtStoresScalarName(*loop.body->statements[i], induction->second)) {
+        boundary = i;
+        break;
+      }
+    }
+  }
   for (std::size_t i = boundary; i < loop.body->statements.size(); ++i) {
-    if (stmtAccessesCell(*loop.body->statements[i], *selected->address)) return false;
+    for (const std::unique_ptr<MirAddress>& address : logicalCells) {
+      if (stmtAccessesCell(*loop.body->statements[i], *address)) return false;
+    }
   }
 
   Type cellType = selected->address->type;
@@ -387,20 +468,25 @@ bool tryPromoteLoopCell(MirStmt& loop, std::size_t& nextTemporary) {
   local->local.metadata["promoted_memory_cell"] = selected->address->name;
 
   for (std::size_t i = 0; i < boundary; ++i) {
-    rewritePromotedCellStmt(*loop.body->statements[i], *selected->address, temporary, cellType);
+    rewritePromotedCellStmt(*loop.body->statements[i], logicalCells, temporary, cellType);
   }
-  auto flush = std::make_unique<MirStmt>();
-  flush->kind = MirStmtKind::Store;
-  flush->loc = loc;
-  flush->address = cloneMirAddress(*selected->address);
-  flush->expr = makeScalarLoad(loc, temporary, cellType);
-  flush->metadata["promoted_memory_cell"] = "flush";
 
   loop.body->statements.insert(loop.body->statements.begin(), std::move(local));
-  loop.body->statements.insert(loop.body->statements.begin() +
-                                   static_cast<std::ptrdiff_t>(boundary + 1),
-                               std::move(flush));
+  std::size_t flushPosition = boundary + 1;
+  for (const std::unique_ptr<MirAddress>& address : logicalCells) {
+    auto flush = std::make_unique<MirStmt>();
+    flush->kind = MirStmtKind::Store;
+    flush->loc = loc;
+    flush->address = cloneMirAddress(*address);
+    flush->expr = makeScalarLoad(loc, temporary, cellType);
+    flush->metadata["promoted_memory_cell"] = "flush";
+    loop.body->statements.insert(
+        loop.body->statements.begin() + static_cast<std::ptrdiff_t>(flushPosition++),
+        std::move(flush));
+  }
   loop.metadata["memoryssa_promoted_cell"] = selected->address->name;
+  loop.metadata["memoryssa_logical_replica_count"] =
+      std::to_string(logicalCells.size());
   return true;
 }
 

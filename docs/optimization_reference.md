@@ -1202,6 +1202,12 @@ if (loop_condition) {
 
 **变换：** 循环体开始 load 一次，中间访问改为标量，最后 store 一次。遇到 call、未知别名、控制流或范围证明不足时拒绝。
 
+若前序布局 pass 已证明两个物理地址是同步镜像，且镜像 block 中的 store
+写入结构相同的值，promotion 会把它们视为同一个逻辑 MemorySSA 单元。循环中的原对象和
+镜像访问都改读写同一标量，latch 前再分别写回每个物理副本。每个副本仍单独通过 affine
+不别名验证；没有 `axis_swapped_shadow="mirrored-store"` 证明、写入值不同或循环内存在
+可能观察中间物理 store 的访问时拒绝。
+
 **收益：** 减少 DP cell 的重复 load/store，让条件更新进入寄存器并有机会降为 `csel`。
 
 **识别示例：** 在一次内层迭代中多次读写 `dp[i][j]`，且别名分析证明其他地址不会覆盖它时，转换为 `cell = dp[i][j]`、若干标量更新、`dp[i][j] = cell`。
