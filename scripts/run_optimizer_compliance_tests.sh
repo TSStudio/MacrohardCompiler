@@ -332,15 +332,13 @@ check_proof \
   "$root_dir/cases/optimizer_compliance/persistent_parallel_fusion.sy" \
   "$mir_dir/persistent_parallel_fusion.mir.xml" \
   'parallel_persistent="partition-independent-v1"'
-check_proof_opt_in \
+check_proof \
   "$root_dir/cases/optimizer_compliance/persistent_parallel_fusion.sy" \
   "$mir_dir/persistent_parallel_fusion.mir.xml" \
-  "partitioned-row-recurrence-block" \
   'partitioned_row_recurrence_block="four-row-delta-correction-v1"'
-check_proof_opt_in \
+check_proof \
   "$root_dir/cases/optimizer_compliance/persistent_parallel_fusion.sy" \
   "$mir_dir/persistent_parallel_fusion.mir.xml" \
-  "partitioned-row-recurrence-block" \
   'partitioned_row_block_guard="column-count-multiple-of-four"'
 check_proof_absent \
   "$root_dir/cases/optimizer_compliance/row_recurrence_interchange_reject.sy" \

@@ -241,10 +241,22 @@ void FunctionEmitter::emitCompare(const MachineInstruction& instruction, bool fl
 }
 
 void FunctionEmitter::emitSelect(const MachineInstruction& instruction) {
+  const MachineValueClass resultClass =
+      function_.virtualRegisters.at(static_cast<std::size_t>(instruction.definition));
+  const bool floatingResult =
+      resultClass == MachineValueClass::Fpr32 || resultClass == MachineValueClass::Fpr64;
+  const bool floatingComparison =
+      instruction.predicate == "oeq" || instruction.predicate == "une" ||
+      instruction.predicate == "olt" || instruction.predicate == "ogt" ||
+      instruction.predicate == "ole" || instruction.predicate == "oge";
   std::size_t valueOffset = instruction.predicate.empty() ? 1 : 2;
   if (instruction.predicate.empty()) {
     std::string condition = readOperand(instruction.operands.at(0), 0);
     out_ << "  cmp " << condition << ", #0\n";
+  } else if (floatingComparison) {
+    std::string lhs = readOperand(instruction.operands.at(0), 0);
+    std::string rhs = readOperand(instruction.operands.at(1), 1);
+    out_ << "  fcmp " << lhs << ", " << rhs << '\n';
   } else {
     std::string lhs = readOperand(instruction.operands.at(0), 0);
     const MachineOperand& rhsOperand = instruction.operands.at(1);
@@ -257,9 +269,12 @@ void FunctionEmitter::emitSelect(const MachineInstruction& instruction) {
   std::string trueValue = readOperand(instruction.operands.at(valueOffset), 1);
   std::string falseValue = readOperand(instruction.operands.at(valueOffset + 1), 2);
   std::string destination = definitionRegister(instruction.definition);
-  out_ << "  csel " << destination << ", " << trueValue << ", " << falseValue
-       << ", " << (instruction.predicate.empty() ? "ne"
-                                                 : intCondition(instruction.predicate))
+  out_ << "  " << (floatingResult ? "fcsel " : "csel ") << destination << ", "
+       << trueValue << ", " << falseValue << ", "
+       << (instruction.predicate.empty()
+               ? "ne"
+               : (floatingComparison ? floatCondition(instruction.predicate)
+                                     : intCondition(instruction.predicate)))
        << '\n';
   commitDefinition(instruction.definition, destination);
 }
