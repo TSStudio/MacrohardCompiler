@@ -1,0 +1,90 @@
+int left_side[5][5];
+int transposed[5][5];
+int materialized[5][5];
+const int TOP = 2147483647;
+
+int main() {
+    int row = 0;
+    int column;
+    int reduction;
+    int total = 0;
+    while (row < 5) {
+        column = 0;
+        while (column < 5) {
+            left_side[row][column] = row * 5 + column - 7;
+            column = column + 1;
+        }
+        row = row + 1;
+    }
+
+    row = 0;
+    while (row < 5) {
+        column = 0;
+        while (column < 5) {
+            transposed[row][column] = left_side[column][row];
+            column = column + 1;
+        }
+        row = row + 1;
+    }
+
+    row = 0;
+    while (row < 5) {
+        column = 0;
+        while (column < 5) {
+            reduction = 0;
+            int dot = 0;
+            while (reduction < 5) {
+                if (left_side[row][reduction] *
+                        transposed[reduction][column] % 2 == 0) {
+                    dot = dot + transposed[row][reduction] *
+                        left_side[reduction][column];
+                }
+                reduction = reduction + 1;
+            }
+            materialized[row][column] = dot;
+            column = column + 1;
+        }
+        row = row + 1;
+    }
+
+    row = 0;
+    while (row < 5) {
+        column = 0;
+        int minimum = TOP;
+        while (column < 5) {
+            if (materialized[row][column] < minimum) {
+                minimum = materialized[row][column];
+            }
+            column = column + 1;
+        }
+        column = 0;
+        while (column < 5) {
+            materialized[row][column] = minimum;
+            column = column + 1;
+        }
+        row = row + 1;
+    }
+
+    row = 0;
+    while (row < 5) {
+        column = 0;
+        while (column < 5) {
+            materialized[row][column] = -materialized[column][row];
+            column = column + 1;
+        }
+        row = row + 1;
+    }
+
+    row = 0;
+    while (row < 5) {
+        column = 0;
+        while (column < 5) {
+            total = total + materialized[row][column];
+            column = column + 1;
+        }
+        row = row + 1;
+    }
+    putint(total);
+    putch(10);
+    return 0;
+}

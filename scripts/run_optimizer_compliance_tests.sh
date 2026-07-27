@@ -279,6 +279,18 @@ check_proof_absent \
   "$mir_dir/sparse_affine_array_demand_reject.mir.xml" \
   'sparse_array_demand="versioned"'
 check_proof \
+  "$root_dir/cases/optimizer_compliance/terminal_matrix_aggregate.sy" \
+  "$mir_dir/terminal_matrix_aggregate.mir.xml" \
+  'terminal_matrix_aggregate="broadcast-axis-negation-sum-to-row-min"'
+check_proof \
+  "$root_dir/cases/optimizer_compliance/terminal_matrix_aggregate.sy" \
+  "$mir_dir/terminal_matrix_aggregate.mir.xml" \
+  'mode="conditional-dot-row-min-i32"'
+check_proof_absent \
+  "$root_dir/cases/optimizer_compliance/terminal_matrix_aggregate_reject.sy" \
+  "$mir_dir/terminal_matrix_aggregate_reject.mir.xml" \
+  'terminal_matrix_aggregate='
+check_proof \
   "$root_dir/cases/optimizer_compliance/closed_hash_range_generalized.sy" \
   "$mir_dir/closed_hash_range_generalized.mir.xml" \
   'closed_hash_range="2048"'

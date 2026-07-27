@@ -155,6 +155,9 @@ void collectLocalArrayObjects(const MirStmt& stmt,
                               std::set<std::string>& objects);
 bool canonicalZeroBasedUnitLoop(const MirStmt& loop, std::string& induction);
 bool scalarZeroDefinition(const MirStmt& stmt, const std::string& name);
+bool vectorizeAxisSwapConditionalDots(
+    MirStmt& stmt, const std::unordered_map<std::string, Type>& globalTypes,
+    bool allowRowKernel);
 bool markParallelStmt(
     MirStmt& stmt, const std::set<std::string>& parameterArrays,
     const std::set<std::string>& distinctParameterPairs,
@@ -259,6 +262,7 @@ MC_DECLARE_MIR_PASS_FACTORY(AnnihilatorRecurrenceSkipPass);
 MC_DECLARE_MIR_PASS_FACTORY(VectorNoAliasPropagationPass);
 MC_DECLARE_MIR_PASS_FACTORY(AxisSwapConditionalDotPass);
 MC_DECLARE_MIR_PASS_FACTORY(AxisSwapConditionalRowPass);
+MC_DECLARE_MIR_PASS_FACTORY(TerminalMatrixAggregatePass);
 MC_DECLARE_MIR_PASS_FACTORY(ParallelMarkPass);
 MC_DECLARE_MIR_PASS_FACTORY(ModularAddStrengthReducePass);
 MC_DECLARE_MIR_PASS_FACTORY(ParallelCyclicSchedulePass);

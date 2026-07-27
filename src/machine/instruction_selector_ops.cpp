@@ -171,6 +171,18 @@ void FunctionSelector::selectInstruction(const CfgInstruction& instruction, int 
     selected.operands = std::move(operands);
     return;
   }
+  if (instruction.opcode == "vector_conditional_dot_row_min_i32") {
+    std::vector<MachineOperand> operands;
+    for (const CfgValue& value : instruction.operands) {
+      operands.push_back(operand(value, blockId, true, instruction.loc));
+    }
+    MachineInstruction& selected =
+        append(blockId, MachineOpcode::VectorConditionalDotRowI32,
+               definitionFor(instruction), instruction.loc);
+    selected.operands = std::move(operands);
+    selected.predicate = "row-min";
+    return;
+  }
   if (instruction.opcode == "vector_dot_row_i32") {
     std::vector<MachineOperand> operands;
     for (const CfgValue& value : instruction.operands) {

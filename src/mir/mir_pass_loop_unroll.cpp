@@ -75,6 +75,23 @@ bool containsUnrolledIteration(const MirStmt& stmt) {
   return false;
 }
 
+bool containsVectorPseudo(const MirStmt& stmt) {
+  if (stmt.kind == MirStmtKind::VectorMulAdd ||
+      stmt.kind == MirStmtKind::VectorFill ||
+      stmt.kind == MirStmtKind::VectorAxpy ||
+      stmt.kind == MirStmtKind::VectorDivAdd ||
+      stmt.kind == MirStmtKind::ParallelFor) {
+    return true;
+  }
+  if (stmt.thenStmt && containsVectorPseudo(*stmt.thenStmt)) return true;
+  if (stmt.elseStmt && containsVectorPseudo(*stmt.elseStmt)) return true;
+  if (stmt.body && containsVectorPseudo(*stmt.body)) return true;
+  for (const MirStmtPtr& child : stmt.statements) {
+    if (containsVectorPseudo(*child)) return true;
+  }
+  return false;
+}
+
 std::size_t scalarStoreCount(const MirStmt& stmt, const std::string& name) {
   std::size_t count = stmt.kind == MirStmtKind::Store && stmt.address &&
                               stmt.address->indices.empty() && stmt.address->name == name
@@ -113,6 +130,7 @@ bool unrollLoopsInBlock(MirStmt& block, std::size_t& budget) {
     growth = canUnroll && tripCount > 1 ? bodyCost * (tripCount - 1) : 0;
     canUnroll = canUnroll && bodyCost <= 48 && growth <= budget &&
                 !containsUnrolledIteration(*stmt->body) &&
+                !containsVectorPseudo(*stmt->body) &&
                 scalarStoreCount(*stmt->body, stmt->metadata["induction"]) == 1 &&
                 !stmtHasBreakOrContinue(*stmt->body) && !stmtHasCall(*stmt->body);
     if (!canUnroll) {

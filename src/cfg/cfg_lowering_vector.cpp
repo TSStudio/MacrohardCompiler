@@ -11,6 +11,34 @@ void FunctionLowerer::lowerVectorMulAdd(const MirStmt& stmt) {
     throw std::runtime_error("incomplete vector mul-add MIR statement");
   }
   auto mode = stmt.metadata.find("mode");
+  if (mode != stmt.metadata.end() &&
+      mode->second == "conditional-dot-row-min-i32") {
+    if (!stmt.condition || !stmt.secondaryExpr || stmt.operands.size() != 2) {
+      throw std::runtime_error(
+          "incomplete vector conditional-dot-row-min MIR statement");
+    }
+    AddressResult destination = lowerAddress(*stmt.address);
+    AddressResult maskMatrix = lowerAddress(*stmt.sourceAddress);
+    AddressResult productMatrix = lowerAddress(*stmt.coefficientAddress);
+    CfgValue maskScalar = lowerExpr(*stmt.condition);
+    CfgValue productScalar = lowerExpr(*stmt.secondaryExpr);
+    CfgValue columns = castTo(lowerExpr(*stmt.expr), "i32", stmt.loc);
+    CfgValue rows = castTo(lowerExpr(*stmt.operands[0]), "i32", stmt.loc);
+    CfgValue stride = castTo(lowerExpr(*stmt.operands[1]), "i32", stmt.loc);
+    emitValue(
+        "i32", "vector_conditional_dot_row_min_i32",
+        "call i32 @__macrohard.vector.conditional.dot.row.min.i32(ptr " +
+            destination.pointer.name + ", ptr " + maskMatrix.pointer.name +
+            ", ptr " + productMatrix.pointer.name + ", ptr " +
+            maskScalar.name + ", ptr " + productScalar.name + ", i32 " +
+            rows.name + ", i32 " + columns.name + ", i32 " + stride.name +
+            ")",
+        stmt.loc);
+    lastInstruction().operands = {
+        destination.pointer, maskMatrix.pointer, productMatrix.pointer,
+        maskScalar, productScalar, rows, columns, stride};
+    return;
+  }
   if (mode != stmt.metadata.end() && mode->second == "conditional-dot-row-i32") {
     if (!stmt.condition || !stmt.secondaryExpr || stmt.operands.size() != 2) {
       throw std::runtime_error("incomplete vector conditional-dot-row MIR statement");

@@ -458,6 +458,7 @@ SSA 构造使用 sealed-block 方法：
 | `closed-hash-range-widen` | [`mir_pass_hash_widen.cpp:524`](../src/mir/mir_pass_hash_widen.cpp#L524) | 枚举 helper 的全部调用点，证明 hash local 只作同一 bucket 下标，并逐函数审计 bucket、key、link 与 prepend；容量允许时把有符号余数换成 power-of-two mask |
 | `sparse-affine-array-demand` | [`mir_pass_sparse_array_transform.cpp`](../src/mir/mir_pass_sparse_array_transform.cpp) | [`proveAffineCopyTransfer`](../src/mir/mir_pass_sparse_array_proof.cpp) 按循环、地址和 def-use 角色证明 mixed-radix copy transfer；[`findSparseArrayDemandProof`](../src/mir/mir_pass_sparse_array_proof.cpp) 做闭世界数组使用审计；转换生成普通 MIR resolver 和带成本守卫的顺序回退 |
 | `observable-storage-contract` | [`mir_pass_observable_storage.cpp`](../src/mir/mir_pass_observable_storage.cpp) | 闭世界证明常量初始化、正向三维 stencil sweep 和有限切片观察；按词典序 reaching definition 将三维对象改写为两平面 ring，并为真正可观察的二维切片生成快照 |
+| `terminal-matrix-aggregate` | [`mir_pass_terminal_matrix.cpp`](../src/mir/mir_pass_terminal_matrix.cpp) | 从完整 use chain 证明条件点积矩阵只被行 minimum 广播、原地轴交换取负和最终求和观察；反向传播最终 aggregate，把 2D 物化改为 1D 行摘要 |
 | `affine-recurrence-summary` | [`mir_pass_affine_summary.cpp`](../src/mir/mir_pass_affine_summary.cpp) | 证明单状态 tail recurrence 的返回值为 `accumulator + offset` 或 accumulator 无关常量；生成迭代 resolver、有界路径压缩、value table 和 acquire/release packed tag |
 | `axis-swapped-shadow` | [`mir_pass_shadow_layout.cpp`](../src/mir/mir_pass_shadow_layout.cpp) | 闭世界证明 concrete 2D global 不逃逸、无未知 alias，识别同一热循环的行流和轴交换流；对深层单跨步 reduction 使用矩阵规模盈利门槛，并与 `row-update-interchange` 协作，在连续行更新结束后一次性同步转置 shadow |
 | `loop-canon` | [`mir_pass_loop_canon.cpp:106`](../src/mir/mir_pass_loop_canon.cpp#L106) | [`tryMarkLoopCanon`](../src/mir/mir_pass_loop_canon.cpp#L34) 识别 init/header/latch，写入 induction、lower、upper、step、bound-op metadata |
@@ -974,6 +975,51 @@ helper 以严格递减的词典序写入位置为 ranking function，持续追�
 [`observable_storage_contract_reject.sy`](../cases/optimizer_compliance/observable_storage_contract_reject.sy)
 仅把初始化改成坐标相关表达式，必须保持原对象。两者共同验证触发依据是数据流证明，而非
 样例指纹。
+
+### 3.15.1.2 `terminal-matrix-aggregate`
+
+**问题模型：** 若二维中间矩阵的元素身份从未对外可见，后续操作只把每行广播成
+`m_i`、按 `C[i][j] = -C[j][i]` 的源顺序原地改写，再对全部元素做 i32 加法规约，则无需
+保存完整矩阵。
+
+原地轴交换取负后的元素按位置分三类：
+
+```text
+j < i:  C'[i][j] =  m_i
+j = i:  C'[i][i] = -m_i
+j > i:  C'[i][j] = -m_j
+```
+
+因此每个 `m_q` 的总系数为 `q - 1 - q = -1`，最终可观察值精确等于
+`-sum(m_q)`；所有加减仍使用语言规定的 i32 回绕。
+
+[`findTerminalChain`](../src/mir/mir_pass_terminal_matrix.cpp) 先临时调用通用轴交换条件点积
+识别器，再按对象 def-use 寻找语义角色，不读取函数名和标识符：
+
+1. producer 必须是完整 transpose 关系证明得到的 `conditional-dot-row-i32`，输出方阵的
+   一整行；
+2. minimum 阶段必须以 `INT_MAX` 为 signed minimum identity，逐行完整规约并广播；
+3. 下一阶段必须是同域、同对象的源顺序原地 axis-negation；
+4. 最终阶段必须从既有 scalar accumulator 做完整 i32 加法规约；
+5. 模块中该对象除此之外没有任何 load、store 或跨函数观察。
+
+证明失败时恢复变换前克隆，不保留轴交换行核或部分改写。
+[`materializeTerminalChain`](../src/mir/mir_pass_terminal_matrix.cpp) 新建一维 row-minimum
+对象，让 producer 每行只写一个摘要，并把最终双层循环改成单层 `sum -= row_min[i]`；
+原二维 global 随后删除。该 pass 在完全展开前和后端向量化前各运行一次，既保留小常量域
+的结构，也能消费前序变换暴露的模式。
+
+AArch64 的
+[`emitVectorConditionalDotRow`](../src/backend/aarch64/aarch64_emit_vector_conditional.cpp)
+复用 32 列 k-outer NEON kernel，以 `sminv` 横向规约每个四元素 accumulator，并最终只写
+一个 scalar minimum。每列内部的 row/reduction 累加顺序与源程序一致。LLVM 调试路径有
+等价的普通 CFG helper，仍可独立用 clang 检查。
+
+合规正例
+[`terminal_matrix_aggregate.sy`](../cases/optimizer_compliance/terminal_matrix_aggregate.sy)
+使用改名的 5x5 对象和非平凡值，并覆盖四 lane SIMD 后的 scalar tail；反例
+[`terminal_matrix_aggregate_reject.sy`](../cases/optimizer_compliance/terminal_matrix_aggregate_reject.sy)
+只额外输出一个矩阵元素，因此必须保留二维物化。
 
 ### 3.15.2 `append-only-aggregate`
 
@@ -2411,6 +2457,7 @@ Phase D: 循环规范化和先外提后复制
   loop-canon                       # 重新分析剩余循环
 
 Phase E: 高收益循环 idiom 与常量循环
+  terminal-matrix-aggregate        # 展开前保留完整矩阵数据流结构
   arithmetic-recurrence-collapse
   loop-unroll                      # 共享每函数 growth budget
   const-prop
@@ -2431,7 +2478,8 @@ Phase F: 内存提升和 SIMD
   row-recurrence-interchange
   annihilator-recurrence-skip
   vector-noalias-propagation
-  axis-swap-conditional-row         # 默认关闭
+  terminal-matrix-aggregate         # 再消费前序变换暴露的终端 aggregate
+  axis-swap-conditional-row         # 独立行物化版本默认关闭
   axis-swap-conditional-dot
   unroll-and-jam
   ordered-recurrence-unroll

@@ -79,6 +79,16 @@ std::string formatCfgInstruction(const CfgInstruction& instruction) {
         << instruction.operands.at(5).name << ", i32 "
         << instruction.operands.at(6).name << ", i32 "
         << instruction.operands.at(7).name << ')';
+  } else if (instruction.opcode == "vector_conditional_dot_row_min_i32") {
+    out << "call i32 @__macrohard.vector.conditional.dot.row.min.i32(ptr "
+        << instruction.operands.at(0).name << ", ptr "
+        << instruction.operands.at(1).name << ", ptr "
+        << instruction.operands.at(2).name << ", ptr "
+        << instruction.operands.at(3).name << ", ptr "
+        << instruction.operands.at(4).name << ", i32 "
+        << instruction.operands.at(5).name << ", i32 "
+        << instruction.operands.at(6).name << ", i32 "
+        << instruction.operands.at(7).name << ')';
   } else if (instruction.opcode == "vector_dot_row_i32") {
     out << "call i32 @__macrohard.vector.dot.row.i32(ptr "
         << instruction.operands.at(0).name << ", ptr " << instruction.operands.at(1).name

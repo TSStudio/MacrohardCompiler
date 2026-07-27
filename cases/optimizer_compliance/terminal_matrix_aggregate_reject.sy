@@ -1,0 +1,85 @@
+int lhs[4][4];
+int rhs_t[4][4];
+int observed[4][4];
+const int CEILING = 2147483647;
+
+int main() {
+    int r = 0;
+    int c;
+    int k;
+    int answer = 0;
+    while (r < 4) {
+        c = 0;
+        while (c < 4) {
+            lhs[r][c] = r * 5 + c - 7;
+            c = c + 1;
+        }
+        r = r + 1;
+    }
+    r = 0;
+    while (r < 4) {
+        c = 0;
+        while (c < 4) {
+            rhs_t[r][c] = lhs[c][r];
+            c = c + 1;
+        }
+        r = r + 1;
+    }
+    r = 0;
+    while (r < 4) {
+        c = 0;
+        while (c < 4) {
+            k = 0;
+            int value = 0;
+            while (k < 4) {
+                if (lhs[r][k] * rhs_t[k][c] % 2 == 0) {
+                    value = value + rhs_t[r][k] * lhs[k][c];
+                }
+                k = k + 1;
+            }
+            observed[r][c] = value;
+            c = c + 1;
+        }
+        r = r + 1;
+    }
+    r = 0;
+    while (r < 4) {
+        c = 0;
+        int minimum = CEILING;
+        while (c < 4) {
+            if (observed[r][c] < minimum) {
+                minimum = observed[r][c];
+            }
+            c = c + 1;
+        }
+        c = 0;
+        while (c < 4) {
+            observed[r][c] = minimum;
+            c = c + 1;
+        }
+        r = r + 1;
+    }
+    r = 0;
+    while (r < 4) {
+        c = 0;
+        while (c < 4) {
+            observed[r][c] = -observed[c][r];
+            c = c + 1;
+        }
+        r = r + 1;
+    }
+    r = 0;
+    while (r < 4) {
+        c = 0;
+        while (c < 4) {
+            answer = answer + observed[r][c];
+            c = c + 1;
+        }
+        r = r + 1;
+    }
+    putint(observed[0][0]);
+    putch(10);
+    putint(answer);
+    putch(10);
+    return 0;
+}

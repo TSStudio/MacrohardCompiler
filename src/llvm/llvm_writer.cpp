@@ -40,6 +40,7 @@ void writeLlvmIr(std::ostream& out, const CfgModule& module) {
   bool usesVectorMulAdd = false;
   bool usesVectorConditionalDot = false;
   bool usesVectorConditionalDotRow = false;
+  bool usesVectorConditionalDotRowMin = false;
   bool usesVectorDotRow = false;
   bool usesVectorFill = false;
   bool usesVectorIotaFill = false;
@@ -58,6 +59,8 @@ void writeLlvmIr(std::ostream& out, const CfgModule& module) {
             instruction.opcode == "vector_conditional_dot_i32";
         usesVectorConditionalDotRow |=
             instruction.opcode == "vector_conditional_dot_row_i32";
+        usesVectorConditionalDotRowMin |=
+            instruction.opcode == "vector_conditional_dot_row_min_i32";
         usesVectorDotRow |= instruction.opcode == "vector_dot_row_i32";
         usesVectorFill |= instruction.opcode == "vector_fill2_i32";
         usesVectorIotaFill |= instruction.opcode == "vector_iota_fill_i32";
@@ -174,6 +177,51 @@ void writeLlvmIr(std::ostream& out, const CfgModule& module) {
            "  %column.next = add i32 %column, 1\n"
            "  br label %column.loop\n"
            "exit:\n"
+           "  ret i32 %column\n"
+           "}\n\n";
+  }
+  if (usesVectorConditionalDotRowMin) {
+    out << "define internal i32 @__macrohard.vector.conditional.dot.row.min.i32("
+           "ptr %dst, ptr %mask.matrix, ptr %product.matrix, ptr %mask.scalar, "
+           "ptr %product.scalar, i32 %rows, i32 %columns, i32 %stride) {\n"
+           "entry:\n"
+           "  br label %column.loop\n"
+           "column.loop:\n"
+           "  %column = phi i32 [ 0, %entry ], [ %column.next, %column.exit ]\n"
+           "  %minimum = phi i32 [ 2147483647, %entry ], [ %minimum.next, %column.exit ]\n"
+           "  %column.cond = icmp slt i32 %column, %columns\n"
+           "  br i1 %column.cond, label %row.loop, label %exit\n"
+           "row.loop:\n"
+           "  %row = phi i32 [ 0, %column.loop ], [ %row.next, %row.body ]\n"
+           "  %sum = phi i32 [ 0, %column.loop ], [ %sum.next, %row.body ]\n"
+           "  %row.cond = icmp slt i32 %row, %rows\n"
+           "  br i1 %row.cond, label %row.body, label %column.exit\n"
+           "row.body:\n"
+           "  %row.offset = mul i32 %row, %stride\n"
+           "  %matrix.index = add i32 %row.offset, %column\n"
+           "  %mask.matrix.ptr = getelementptr i32, ptr %mask.matrix, i32 %matrix.index\n"
+           "  %product.matrix.ptr = getelementptr i32, ptr %product.matrix, i32 %matrix.index\n"
+           "  %mask.scalar.ptr = getelementptr i32, ptr %mask.scalar, i32 %row\n"
+           "  %product.scalar.ptr = getelementptr i32, ptr %product.scalar, i32 %row\n"
+           "  %mask.matrix.value = load i32, ptr %mask.matrix.ptr\n"
+           "  %product.matrix.value = load i32, ptr %product.matrix.ptr\n"
+           "  %mask.scalar.value = load i32, ptr %mask.scalar.ptr\n"
+           "  %product.scalar.value = load i32, ptr %product.scalar.ptr\n"
+           "  %mask.product = mul i32 %mask.matrix.value, %mask.scalar.value\n"
+           "  %remainder = srem i32 %mask.product, 2\n"
+           "  %include = icmp eq i32 %remainder, 0\n"
+           "  %product = mul i32 %product.matrix.value, %product.scalar.value\n"
+           "  %selected = select i1 %include, i32 %product, i32 0\n"
+           "  %sum.next = add i32 %sum, %selected\n"
+           "  %row.next = add i32 %row, 1\n"
+           "  br label %row.loop\n"
+           "column.exit:\n"
+           "  %smaller = icmp slt i32 %sum, %minimum\n"
+           "  %minimum.next = select i1 %smaller, i32 %sum, i32 %minimum\n"
+           "  %column.next = add i32 %column, 1\n"
+           "  br label %column.loop\n"
+           "exit:\n"
+           "  store i32 %minimum, ptr %dst\n"
            "  ret i32 %column\n"
            "}\n\n";
   }

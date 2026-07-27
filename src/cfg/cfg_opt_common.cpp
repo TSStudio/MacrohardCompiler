@@ -76,6 +76,7 @@ bool isPure(const CfgInstruction& instruction) {
          instruction.opcode != "vector_affine_i32" &&
          instruction.opcode != "vector_conditional_dot_i32" &&
          instruction.opcode != "vector_conditional_dot_row_i32" &&
+         instruction.opcode != "vector_conditional_dot_row_min_i32" &&
          instruction.opcode != "vector_divadd_f32";
 }
 

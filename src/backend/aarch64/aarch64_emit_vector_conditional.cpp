@@ -5,6 +5,7 @@
 namespace mc::aarch64_detail {
 
 void FunctionEmitter::emitVectorConditionalDotRow(const MachineInstruction& instruction) {
+  const bool reduceToMinimum = instruction.predicate == "row-min";
   moveRegister("x9", readOperand(instruction.operands.at(0), 0),
                MachineValueClass::Gpr64);
   moveRegister("x10", readOperand(instruction.operands.at(1), 1),
@@ -33,6 +34,7 @@ void FunctionEmitter::emitVectorConditionalDotRow(const MachineInstruction& inst
   std::string scalarStore = localLabel("conditional_dot_row_scalar_store");
   std::string done = localLabel("conditional_dot_row_done");
 
+  if (reduceToMinimum) out_ << "  mov w13, #0x7fffffff\n";
   out_ << "  cmp w16, #0\n";
   out_ << "  b.le " << done << '\n';
   out_ << "  sxtw x17, w17\n";
@@ -79,10 +81,19 @@ void FunctionEmitter::emitVectorConditionalDotRow(const MachineInstruction& inst
   out_ << "  subs w4, w4, #1\n";
   out_ << "  b.ne " << block32Rows << '\n';
   out_ << "3:\n";
-  out_ << "  stp q16, q17, [x9], #32\n";
-  out_ << "  stp q18, q19, [x9], #32\n";
-  out_ << "  stp q20, q21, [x9], #32\n";
-  out_ << "  stp q22, q23, [x9], #32\n";
+  if (reduceToMinimum) {
+    for (int accumulator = 16; accumulator < 24; ++accumulator) {
+      out_ << "  sminv s24, v" << accumulator << ".4s\n";
+      out_ << "  fmov w5, s24\n";
+      out_ << "  cmp w5, w13\n";
+      out_ << "  csel w13, w5, w13, lt\n";
+    }
+  } else {
+    out_ << "  stp q16, q17, [x9], #32\n";
+    out_ << "  stp q18, q19, [x9], #32\n";
+    out_ << "  stp q20, q21, [x9], #32\n";
+    out_ << "  stp q22, q23, [x9], #32\n";
+  }
   out_ << "  add x10, x10, #128\n";
   out_ << "  add x11, x11, #128\n";
   out_ << "  sub w16, w16, #32\n";
@@ -124,7 +135,16 @@ void FunctionEmitter::emitVectorConditionalDotRow(const MachineInstruction& inst
   out_ << "  subs w4, w4, #1\n";
   out_ << "  b.ne " << block8Rows << '\n';
   out_ << "1:\n";
-  out_ << "  stp q16, q17, [x9], #32\n";
+  if (reduceToMinimum) {
+    for (int accumulator = 16; accumulator < 18; ++accumulator) {
+      out_ << "  sminv s24, v" << accumulator << ".4s\n";
+      out_ << "  fmov w5, s24\n";
+      out_ << "  cmp w5, w13\n";
+      out_ << "  csel w13, w5, w13, lt\n";
+    }
+  } else {
+    out_ << "  stp q16, q17, [x9], #32\n";
+  }
   out_ << "  add x10, x10, #32\n";
   out_ << "  add x11, x11, #32\n";
   out_ << "  sub w16, w16, #8\n";
@@ -159,7 +179,14 @@ void FunctionEmitter::emitVectorConditionalDotRow(const MachineInstruction& inst
   out_ << "  subs w4, w4, #1\n";
   out_ << "  b.ne " << block4Rows << '\n';
   out_ << "2:\n";
-  out_ << "  str q16, [x9], #16\n";
+  if (reduceToMinimum) {
+    out_ << "  sminv s24, v16.4s\n";
+    out_ << "  fmov w5, s24\n";
+    out_ << "  cmp w5, w13\n";
+    out_ << "  csel w13, w5, w13, lt\n";
+  } else {
+    out_ << "  str q16, [x9], #16\n";
+  }
   out_ << "  add x10, x10, #16\n";
   out_ << "  add x11, x11, #16\n";
   out_ << "  sub w16, w16, #4\n";
@@ -177,9 +204,9 @@ void FunctionEmitter::emitVectorConditionalDotRow(const MachineInstruction& inst
   out_ << "  ldr w5, [x2], #4\n";
   out_ << "  ldr w6, [x0]\n";
   out_ << "  ldr w7, [x3], #4\n";
-  out_ << "  ldr w13, [x1]\n";
   out_ << "  and w5, w5, w6\n";
-  out_ << "  mul w7, w7, w13\n";
+  out_ << "  ldr w6, [x1]\n";
+  out_ << "  mul w7, w7, w6\n";
   out_ << "  tst w5, #1\n";
   out_ << "  csel w7, w7, wzr, eq\n";
   out_ << "  add w4, w4, w7\n";
@@ -188,12 +215,18 @@ void FunctionEmitter::emitVectorConditionalDotRow(const MachineInstruction& inst
   out_ << "  subs w8, w8, #1\n";
   out_ << "  b.ne " << scalarRows << '\n';
   out_ << scalarStore << ":\n";
-  out_ << "  str w4, [x9], #4\n";
+  if (reduceToMinimum) {
+    out_ << "  cmp w4, w13\n";
+    out_ << "  csel w13, w4, w13, lt\n";
+  } else {
+    out_ << "  str w4, [x9], #4\n";
+  }
   out_ << "  add x10, x10, #4\n";
   out_ << "  add x11, x11, #4\n";
   out_ << "  subs w16, w16, #1\n";
   out_ << "  b.ne " << scalar << '\n';
   out_ << done << ":\n";
+  if (reduceToMinimum) out_ << "  str w13, [x9]\n";
   if (instruction.definition >= 0) {
     std::string destination = definitionRegister(instruction.definition);
     moveRegister(destination, "wzr", MachineValueClass::Gpr32);
