@@ -2521,9 +2521,10 @@ worker，线程创建失败时主线程补做缺失分块。整数 reduction 每
 范围内保证 `acc + contribution` 不发生有符号溢出。worker 每次只计算一次 contribution，
 越界时写入粘滞失败标记；主线程发现任意失败后恢复累加器和归纳变量快照，执行未改写的
 原循环。合法 partial 在每次相加后使用一次条件减法代替余数指令，四路合并同样不会溢出。
-`parallel-modular-versioning` 在 O1 默认启用，但只有 `parallel-mark` 已将唯一拒绝原因标成
-`signed_modular_stride_not_composable` 时才建立上述运行期版本；普通循环不会因此线程化。
-该选择面向 Cortex-A53 的多核吞吐，Apple Silicon 本机结果只用于正确性和明显回归检查。
+`parallel-modular-versioning` 保留为显式实验 pass，但不在 O1 默认启用。真实 Cortex-A53
+结果显示，即使循环具有很大 trip count，逐项 range guard、线程归约和失败回退仍可让三组
+signed modular loop 的几何速度降至原来的约 0.63x。普通已静态证明 nonnegative 的
+`mod+` 并行路径不受影响。
 
 `parallel-cyclic-schedule` 只处理已经通过上述依赖与 reduction 证明、单位步长且包含明确
 状态机内层循环的候选，例如尾递归消除产生的循环或规范化的 `while (1)`。两个执行线程
