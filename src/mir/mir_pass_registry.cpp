@@ -103,7 +103,6 @@ std::vector<std::string> optimizedPassSchedule() {
                                    "modular-add-strength-reduce",
                                    "parallel-cyclic-schedule",
                                    "parallel-outline",
-                                   "persistent-parallel-fusion",
                                    "vectorize-affine",
                                    "parallel-worker-unroll",
                                    "parallel-row-interchange"});

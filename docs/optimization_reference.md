@@ -496,7 +496,7 @@ SSA 构造使用 sealed-block 方法：
 | `modular-add-strength-reduce` | [`mir_pass_parallel_mark.cpp:48`](../src/mir/mir_pass_parallel_mark.cpp#L48) | 将已证明范围内 `% M` 改成条件减，越界风险存在时不改 |
 | `parallel-cyclic-schedule` | [`mir_pass_parallel_mark.cpp:102`](../src/mir/mir_pass_parallel_mark.cpp#L102) | 仅为负载不均而迭代间独立的 candidate 标记按运行时线程数 cyclic stride |
 | `parallel-outline` | [`mir_pass_parallel_worker.cpp:5`](../src/mir/mir_pass_parallel_worker.cpp#L5) | 实际核心 [`outlineParallelLoop`](../src/mir/mir_pass_parallel_outline.cpp#L5) 构造 worker、capture、reduction 和顺序 fallback |
-| `persistent-parallel-fusion` | [`mir_pass_persistent_parallel.cpp`](../src/mir/mir_pass_persistent_parallel.cpp) | 以语义角色证明顺序 outer recurrence 内只有一个已 outline、无归约 inner region；生成单次 dispatch、逐轮静态 inner 分块和 acquire/release barrier，规模小或线程不足时执行原顺序路径 |
+| `persistent-parallel-fusion` | [`mir_pass_persistent_parallel.cpp`](../src/mir/mir_pass_persistent_parallel.cpp) | 显式 opt-in；以语义角色证明顺序 outer recurrence 内只有一个已 outline、无归约 inner region，生成单次 dispatch、逐轮静态 inner 分块和 acquire/release barrier。A53 官方结果表明高频 barrier 负收益，因此不在 O1 默认管线中 |
 | `parallel-worker-unroll` | [`mir_pass_parallel_worker.cpp:86`](../src/mir/mir_pass_parallel_worker.cpp#L86) | 实验 pass；只处理已 outlined 且结构简单的 worker loop |
 | `parallel-row-interchange` | [`mir_pass_parallel_rows.cpp:261`](../src/mir/mir_pass_parallel_rows.cpp#L261) | 在已证明 row partition 的并行 region 内交换循环，使 worker 连续访问内存 |
 

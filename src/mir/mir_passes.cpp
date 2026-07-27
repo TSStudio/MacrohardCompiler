@@ -49,6 +49,10 @@ MirPassPipeline::MirPassPipeline(MirPassConfig config) : config_(std::move(confi
     for (const std::string& pass : templateSchedule) {
       if (selected.find(pass) != selected.end()) schedule.push_back(pass);
     }
+    std::set<std::string> scheduled(schedule.begin(), schedule.end());
+    for (const std::string& pass : config_.enable) {
+      if (scheduled.insert(pass).second) schedule.push_back(pass);
+    }
   }
 
   for (const std::string& pass : schedule) {

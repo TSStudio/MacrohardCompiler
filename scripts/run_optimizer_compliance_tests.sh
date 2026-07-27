@@ -37,6 +37,20 @@ check_proof_absent() {
   fi
 }
 
+check_proof_opt_in() {
+  local source=$1
+  local output=$2
+  local pass=$3
+  local proof=$4
+  if ! "$compiler" --emit-mir -O1 --mir-opt="$pass" "$source" -o "$output"; then
+    echo "FAIL MIR generation with --mir-opt=$pass: $source" >&2
+    status=1
+  elif ! rg -q "$proof" "$output"; then
+    echo "FAIL expected opt-in proof metadata '$proof': $source" >&2
+    status=1
+  fi
+}
+
 check_llvm_absent() {
   local source=$1
   local output=$2
@@ -265,8 +279,10 @@ check_proof "$root_dir/cases/optimizer_compliance/local_array_init.sy" \
 check_proof "$root_dir/cases/optimizer_compliance/local_array_init.sy" \
   "$mir_dir/local_array_init.mir.xml" \
   'initializer_sunk="after_terminating_guard"'
-check_proof "$root_dir/cases/optimizer_compliance/persistent_parallel_fusion.sy" \
+check_proof_opt_in \
+  "$root_dir/cases/optimizer_compliance/persistent_parallel_fusion.sy" \
   "$mir_dir/persistent_parallel_fusion.mir.xml" \
+  "persistent-parallel-fusion" \
   'persistent_parallel_fusion="ordered-outer-barrier-v1"'
 check_llvm_absent "$root_dir/cases/optimizer_compliance/constant_argument_region_inline.sy" \
   "$mir_dir/constant_argument_region_inline.ll" \
