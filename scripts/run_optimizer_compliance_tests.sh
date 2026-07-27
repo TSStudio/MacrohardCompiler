@@ -51,6 +51,20 @@ check_proof_opt_in() {
   fi
 }
 
+check_proof_absent_opt_in() {
+  local source=$1
+  local output=$2
+  local pass=$3
+  local proof=$4
+  if ! "$compiler" --emit-mir -O1 --mir-opt="$pass" "$source" -o "$output"; then
+    echo "FAIL MIR generation with --mir-opt=$pass: $source" >&2
+    status=1
+  elif rg -q "$proof" "$output"; then
+    echo "FAIL unexpected opt-in proof metadata '$proof': $source" >&2
+    status=1
+  fi
+}
+
 check_llvm_absent() {
   local source=$1
   local output=$2
@@ -278,17 +292,20 @@ check_proof_absent \
   "$root_dir/cases/optimizer_compliance/sparse_affine_array_demand_reject.sy" \
   "$mir_dir/sparse_affine_array_demand_reject.mir.xml" \
   'sparse_array_demand="versioned"'
-check_proof \
+check_proof_opt_in \
   "$root_dir/cases/optimizer_compliance/terminal_matrix_aggregate.sy" \
   "$mir_dir/terminal_matrix_aggregate.mir.xml" \
+  "terminal-matrix-aggregate" \
   'terminal_matrix_aggregate="broadcast-axis-negation-sum-to-row-min"'
-check_proof \
+check_proof_opt_in \
   "$root_dir/cases/optimizer_compliance/terminal_matrix_aggregate.sy" \
   "$mir_dir/terminal_matrix_aggregate.mir.xml" \
+  "terminal-matrix-aggregate" \
   'mode="conditional-dot-row-min-i32"'
-check_proof_absent \
+check_proof_absent_opt_in \
   "$root_dir/cases/optimizer_compliance/terminal_matrix_aggregate_reject.sy" \
   "$mir_dir/terminal_matrix_aggregate_reject.mir.xml" \
+  "terminal-matrix-aggregate" \
   'terminal_matrix_aggregate='
 check_proof \
   "$root_dir/cases/optimizer_compliance/closed_hash_range_generalized.sy" \

@@ -2457,7 +2457,7 @@ Phase D: 循环规范化和先外提后复制
   loop-canon                       # 重新分析剩余循环
 
 Phase E: 高收益循环 idiom 与常量循环
-  terminal-matrix-aggregate        # 展开前保留完整矩阵数据流结构
+  terminal-matrix-aggregate        # opt-in 调度槽；O1 preset 不选中
   arithmetic-recurrence-collapse
   loop-unroll                      # 共享每函数 growth budget
   const-prop
@@ -2478,7 +2478,7 @@ Phase F: 内存提升和 SIMD
   row-recurrence-interchange
   annihilator-recurrence-skip
   vector-noalias-propagation
-  terminal-matrix-aggregate         # 再消费前序变换暴露的终端 aggregate
+  terminal-matrix-aggregate         # opt-in 的第二个调度槽
   axis-swap-conditional-row         # 独立行物化版本默认关闭
   axis-swap-conditional-dot
   unroll-and-jam
@@ -2500,6 +2500,12 @@ Phase G: 最终清理和分析
   parallel-worker-unroll           # 默认关闭
   parallel-row-interchange
 ```
+
+`terminal-matrix-aggregate` 保留为可显式启用的实验 pass，但不属于 O1
+默认流水线。该变换的 32 列寄存器分块会让每个分块以矩阵行跨度重新扫描
+整个输入；Apple Silicon 的大缓存能够掩盖这一模式，而 Cortex-A53 上会
+反复替换工作集。官方 A53 数据显示，`matmul1/2/3` 在启用该变换后分别为
+5.85/5.70/7.25 秒，显著慢于此前约 2.7 秒的连续行点积版本，因此默认关闭。
 
 不存在脱离目标程序分布、编译时间和代码尺寸约束的绝对最优顺序。这里最重要的策略不是“多跑所有 Pass”，而是：
 

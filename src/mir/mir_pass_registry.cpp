@@ -310,6 +310,7 @@ std::set<std::string> presetPasses(int level) {
   result.erase("parallel-modular-versioning");
   result.erase("inline-modular-multiply-fastpath");
   result.erase("axis-swap-conditional-row");
+  result.erase("terminal-matrix-aggregate");
   return result;
 }
 
