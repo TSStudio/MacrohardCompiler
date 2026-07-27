@@ -204,6 +204,12 @@ check_proof_absent \
   "$root_dir/cases/optimizer_compliance/pure_call_cse_scalar_clobber_reject.sy" \
   "$mir_dir/pure_call_cse_scalar_clobber_reject.mir.xml" \
   'pure_call_cse="closed_world_scalar_inputs"'
+check_proof "$root_dir/cases/optimizer_compliance/axis_swapped_shadow_deep.sy" \
+  "$mir_dir/axis_swapped_shadow_deep.mir.xml" \
+  'axis_swapped_shadow="deep-single-strided-reduction"'
+check_proof "$root_dir/cases/optimizer_compliance/axis_swapped_shadow_deep.sy" \
+  "$mir_dir/axis_swapped_shadow_deep.mir.xml" \
+  'axis_swapped_shadow="row-update-final-sync"'
 check_proof "$root_dir/cases/optimizer_compliance/dead_global_store.sy" \
   "$mir_dir/dead_global_store.mir.xml" \
   'dead_global_store_count="1"'

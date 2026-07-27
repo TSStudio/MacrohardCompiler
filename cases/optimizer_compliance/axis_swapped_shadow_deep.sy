@@ -1,0 +1,45 @@
+int matrix[256][256];
+
+void factor_rows(int count, int data[][256]) {
+    int row;
+    int column;
+    int reduction;
+    int value;
+    row = 0;
+    while (row < count) {
+        column = 0;
+        while (column < row) {
+            value = data[row][column];
+            reduction = 0;
+            while (reduction < column) {
+                value = value -
+                        data[row][reduction] * data[reduction][column - 1];
+                reduction = reduction + 1;
+            }
+            data[row][column] = value;
+            column = column + 1;
+        }
+
+        column = row;
+        while (column < count) {
+            value = data[row][column];
+            reduction = 0;
+            while (reduction < row) {
+                value = value -
+                        data[row][reduction] * data[reduction][column];
+                reduction = reduction + 1;
+            }
+            data[row][column] = value;
+            column = column + 1;
+        }
+        row = row + 1;
+    }
+}
+
+int main() {
+    int count = getint();
+    factor_rows(count, matrix);
+    putint(matrix[0][0]);
+    putch(10);
+    return 0;
+}

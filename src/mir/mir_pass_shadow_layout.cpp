@@ -111,15 +111,28 @@ bool validateTargetExpr(const MirExpr& expr, const std::string& target) {
 bool validateTargetStmt(const MirStmt& stmt, const std::string& target) {
   if (stmt.kind == MirStmtKind::VectorMulAdd ||
       stmt.kind == MirStmtKind::VectorFill ||
-      stmt.kind == MirStmtKind::VectorAxpy ||
       stmt.kind == MirStmtKind::VectorDivAdd ||
       stmt.kind == MirStmtKind::ParallelFor) {
+    return false;
+  }
+  if (stmt.kind == MirStmtKind::VectorAxpy &&
+      (stmt.metadata.find("row_update_interchange") == stmt.metadata.end() ||
+       !stmt.address || stmt.address->name != target ||
+       stmt.address->indices.size() != 2 ||
+       addressHasSideEffects(*stmt.address))) {
     return false;
   }
   if (stmt.address && stmt.address->name == target &&
       (stmt.address->indices.size() != 2 ||
        addressHasSideEffects(*stmt.address))) {
     return false;
+  }
+  for (const MirAddress* address :
+       {stmt.sourceAddress.get(), stmt.coefficientAddress.get()}) {
+    if (address && address->name == target &&
+        (address->indices.size() != 2 || addressHasSideEffects(*address))) {
+      return false;
+    }
   }
   if (stmt.local.init && stmt.local.init->expr &&
       !validateTargetExpr(*stmt.local.init->expr, target)) {
@@ -143,6 +156,12 @@ bool validateTargetStmt(const MirStmt& stmt, const std::string& target) {
 struct StreamCounts {
   std::size_t contiguous = 0;
   std::size_t axisSwapped = 0;
+};
+
+struct HotLoop {
+  MirStmt* loop = nullptr;
+  std::string induction;
+  bool deepSingleSwappedStream = false;
 };
 
 void countStreamsExpr(const MirExpr* expr, const std::string& target,
@@ -190,21 +209,33 @@ void countStreamsStmt(const MirStmt& stmt, const std::string& target,
 }
 
 void findHotLoops(MirStmt& stmt, const std::string& target,
-                  std::vector<std::pair<MirStmt*, std::string>>& loops) {
+                  std::vector<HotLoop>& loops,
+                  std::size_t enclosingLoops = 0) {
   if (stmt.kind == MirStmtKind::While && stmt.body) {
     auto induction = stmt.metadata.find("induction");
     if (induction != stmt.metadata.end() && !induction->second.empty()) {
       StreamCounts counts;
       countStreamsStmt(*stmt.body, target, induction->second, counts, false);
       if (counts.contiguous != 0 && counts.axisSwapped >= 2) {
-        loops.emplace_back(&stmt, induction->second);
+        loops.push_back({&stmt, induction->second, false});
+      } else if (counts.contiguous != 0 && counts.axisSwapped == 1 &&
+                 enclosingLoops >= 2) {
+        loops.push_back({&stmt, induction->second, true});
       }
     }
   }
-  if (stmt.thenStmt) findHotLoops(*stmt.thenStmt, target, loops);
-  if (stmt.elseStmt) findHotLoops(*stmt.elseStmt, target, loops);
-  if (stmt.body) findHotLoops(*stmt.body, target, loops);
-  for (MirStmtPtr& child : stmt.statements) findHotLoops(*child, target, loops);
+  std::size_t nestedLoops =
+      enclosingLoops + (stmt.kind == MirStmtKind::While ? 1 : 0);
+  if (stmt.thenStmt) {
+    findHotLoops(*stmt.thenStmt, target, loops, nestedLoops);
+  }
+  if (stmt.elseStmt) {
+    findHotLoops(*stmt.elseStmt, target, loops, nestedLoops);
+  }
+  if (stmt.body) findHotLoops(*stmt.body, target, loops, nestedLoops);
+  for (MirStmtPtr& child : stmt.statements) {
+    findHotLoops(*child, target, loops, nestedLoops);
+  }
 }
 
 void rewriteStreamExpr(MirExpr* expr, const std::string& target,
@@ -347,6 +378,75 @@ MirStmtPtr makeShadowInitialization(SourceLocation loc,
   return block;
 }
 
+MirStmt* findRowUpdateVector(MirStmt& stmt, const std::string& target,
+                             std::size_t& matches) {
+  MirStmt* result = nullptr;
+  if (stmt.kind == MirStmtKind::VectorAxpy && stmt.address &&
+      stmt.address->name == target && stmt.address->indices.size() == 2 &&
+      stmt.expr &&
+      stmt.metadata.find("row_update_interchange") != stmt.metadata.end()) {
+    ++matches;
+    result = &stmt;
+  }
+  auto inspect = [&](MirStmtPtr& child) {
+    if (!child) return;
+    MirStmt* nested = findRowUpdateVector(*child, target, matches);
+    if (nested) result = nested;
+  };
+  inspect(stmt.thenStmt);
+  inspect(stmt.elseStmt);
+  inspect(stmt.body);
+  for (MirStmtPtr& child : stmt.statements) inspect(child);
+  return result;
+}
+
+MirStmtPtr makeShadowRowSynchronization(SourceLocation loc,
+                                        const MirStmt& vector,
+                                        const std::string& target,
+                                        const std::string& shadow,
+                                        const std::string& induction) {
+  auto block = std::make_unique<MirStmt>();
+  block->kind = MirStmtKind::Block;
+  block->loc = loc;
+  block->statements.push_back(makeLocal(loc, induction, 0));
+
+  auto loop = std::make_unique<MirStmt>();
+  loop->kind = MirStmtKind::While;
+  loop->loc = loc;
+  loop->condition = makeBinaryExpr(
+      loc, "<", makeScalarLoad(loc, induction, Type::intType()),
+      cloneMirExpr(*vector.expr));
+  loop->body = std::make_unique<MirStmt>();
+  loop->body->kind = MirStmtKind::Block;
+  loop->body->loc = loc;
+
+  MirExprPtr first = cloneMirExpr(*vector.address->indices[0]);
+  MirExprPtr second = makeBinaryExpr(
+      loc, "+", cloneMirExpr(*vector.address->indices[1]),
+      makeScalarLoad(loc, induction, Type::intType()));
+  auto copy = std::make_unique<MirStmt>();
+  copy->kind = MirStmtKind::Store;
+  copy->loc = loc;
+  copy->address = matrixAddress(loc, shadow, cloneMirExpr(*second),
+                                cloneMirExpr(*first));
+  copy->expr = std::make_unique<MirExpr>();
+  copy->expr->kind = MirExprKind::Load;
+  copy->expr->loc = loc;
+  copy->expr->type = Type::intType();
+  copy->expr->address =
+      matrixAddress(loc, target, std::move(first), std::move(second));
+  loop->body->statements.push_back(std::move(copy));
+  loop->body->statements.push_back(makeScalarStore(
+      loc, induction, Type::intType(),
+      makeBinaryExpr(loc, "+",
+                     makeScalarLoad(loc, induction, Type::intType()),
+                     makeIntConst(loc, 1))));
+  loop->metadata["axis_swapped_shadow"] = "row-update-final-sync";
+  block->statements.push_back(std::move(loop));
+  block->metadata["axis_swapped_shadow"] = "row-update-final-sync";
+  return block;
+}
+
 bool mirrorStores(MirStmtPtr& stmt, const std::string& target,
                   const std::string& shadow, std::size_t& nextTemporary) {
   if (!stmt) return false;
@@ -394,6 +494,19 @@ bool mirrorStores(MirStmtPtr& stmt, const std::string& target,
   for (MirStmtPtr& child : stmt->statements) {
     changed |= mirrorStores(child, target, shadow, nextTemporary);
   }
+  auto rowUpdate = stmt->metadata.find("row_update_interchange");
+  if (stmt->kind == MirStmtKind::Block &&
+      rowUpdate != stmt->metadata.end() && rowUpdate->second == "k_outer") {
+    std::size_t matches = 0;
+    MirStmt* vector = findRowUpdateVector(*stmt, target, matches);
+    if (matches == 1 && vector) {
+      std::string induction =
+          "__mc_shadow_sync_" + std::to_string(nextTemporary++);
+      stmt->statements.push_back(makeShadowRowSynchronization(
+          stmt->loc, *vector, target, shadow, induction));
+      changed = true;
+    }
+  }
   return changed;
 }
 
@@ -413,17 +526,30 @@ bool transformParameter(MirModule& module, MirFunction& function,
                         const ConcreteArrayArgument& concrete) {
   const std::string& target = function.params[parameterIndex].name;
   if (!function.body || !validateTargetStmt(*function.body, target)) return false;
-  std::vector<std::pair<MirStmt*, std::string>> hotLoops;
+  std::vector<HotLoop> hotLoops;
   findHotLoops(*function.body, target, hotLoops);
   std::int64_t elements = concrete.type.dims[0] * concrete.type.dims[1];
   if (hotLoops.empty() || elements < 65536 || elements > 16777216) return false;
+  hotLoops.erase(
+      std::remove_if(
+          hotLoops.begin(), hotLoops.end(), [&](const HotLoop& hotLoop) {
+            return hotLoop.deepSingleSwappedStream &&
+                   (concrete.type.dims[0] < 256 ||
+                    concrete.type.dims[1] < 256);
+          }),
+      hotLoops.end());
+  if (hotLoops.empty()) return false;
 
-  std::string shadow =
-      uniqueName(module, "__mc_axis_shadow_" + function.name);
-  for (const auto& hotLoop : hotLoops) {
-    rewriteLoopStreams(*hotLoop.first->body, target, shadow, hotLoop.second);
-    hotLoop.first->metadata["axis_swapped_shadow"] =
-        "affine-unit-stride-version";
+  std::string shadow = uniqueName(module, "__mc_axis_shadow_" + function.name);
+  bool usedDeepSingleStream = false;
+  for (const HotLoop& hotLoop : hotLoops) {
+    rewriteLoopStreams(*hotLoop.loop->body, target, shadow,
+                       hotLoop.induction);
+    hotLoop.loop->metadata["axis_swapped_shadow"] =
+        hotLoop.deepSingleSwappedStream
+            ? "deep-single-strided-reduction"
+            : "affine-unit-stride-version";
+    usedDeepSingleStream |= hotLoop.deepSingleSwappedStream;
   }
   std::size_t nextTemporary = 0;
   if (!mirrorStores(function.body, target, shadow, nextTemporary)) return false;
@@ -458,6 +584,10 @@ bool transformParameter(MirModule& module, MirFunction& function,
   function.metadata["axis_swapped_shadow"] =
       "closed-world-coherent-affine-layout";
   function.metadata["axis_swapped_shadow_object"] = concrete.object;
+  if (usedDeepSingleStream) {
+    function.metadata["axis_swapped_shadow_profitability"] =
+        "two-enclosing-loops-large-matrix";
+  }
   return true;
 }
 
