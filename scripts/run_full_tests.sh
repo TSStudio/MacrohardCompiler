@@ -10,6 +10,14 @@ performance_report=${FULL_TEST_REPORT:-"$root_dir/docs/performance/local/latest_
 performance_previous_report=${FULL_TEST_PREVIOUS_REPORT:-"${performance_report%.csv}_previous.csv"}
 performance_comparison_report=${FULL_TEST_COMPARISON_REPORT:-"${performance_report%.csv}_vs_previous.csv"}
 
+case "${TEST_CACHE_CLEAR:-0}" in
+  1|true|TRUE|yes|YES|on|ON)
+    cache_database=${TEST_CACHE_DB:-"$root_dir/artifacts/test-cache/apple_asm_results.sqlite3"}
+    python3 "$root_dir/scripts/asm_test_cache.py" --db "$cache_database" clear
+    export TEST_CACHE_CLEAR=0
+    ;;
+esac
+
 if [[ -f "$performance_report" ]]; then
   cp "$performance_report" "$performance_previous_report"
 fi

@@ -113,6 +113,16 @@ COMPILER_OPT_LEVEL=1 RUN_TIMEOUT=20 scripts/run_apple_asm_tests.sh
 进度；功能测试默认 4 路并发，性能测试保持单线程。可用 `FUNCTIONAL_JOBS`、
 `FUNCTIONAL_TIMEOUT` 和 `PERFORMANCE_TIMEOUT` 覆盖默认配置。
 
+Apple 汇编回归使用 SQLite 持久缓存
+`artifacts/test-cache/apple_asm_results.sqlite3`。每次仍重新生成 `.s`；仅当完整汇编、
+输入、期望输出、本地 runtime、Clang/宿主指纹和超时配置均一致，且历史结果成功时，
+跳过链接与执行并复用计时。报告中的 `cache_hit` 列标记命中情况。设置
+`TEST_CACHE_ENABLED=0` 可禁用，`TEST_CACHE_REFRESH=1` 可强制重跑并刷新，
+`TEST_CACHE_CLEAR=1` 可在测试前清空；也可运行
+`python3 scripts/asm_test_cache.py stats|clear` 检查或清理默认缓存。`TEST_CASE_FILTER`
+接受正则表达式，可用于定向验证缓存。消融和重复采样 benchmark 不使用该缓存，因为它们
+本身需要重新计时。
+
 `HOST_OPT_LEVEL` 只控制 Clang 如何生成本机测试程序，不会改变编译器产生的 `.ll`，
 也不会用于 `compiler -S`。每个用例的标准输出、标准错误、实际结果和失败 diff 按
 编译器/宿主优化级别保存在 `build/runtime-tests/compiler-Ox-host-Oy/`。该脚本只验证
