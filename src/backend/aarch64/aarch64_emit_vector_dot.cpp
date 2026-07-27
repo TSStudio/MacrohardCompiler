@@ -195,14 +195,12 @@ void FunctionEmitter::emitVectorDotRowA53(const MachineInstruction& instruction)
   const std::array<const char*, 8> rowPointers = {
       "x1", "x3", "x4", "x5", "x6", "x8", "x11", "x12"};
   for (std::size_t row = 0; row < rowPointers.size(); ++row) {
-    out_ << "  ldr q28, [" << rowPointers[row] << "], #16\n";
-    out_ << "  ldr q29, [" << rowPointers[row] << "], #16\n";
+    out_ << "  ldp q28, q29, [" << rowPointers[row] << "], #32\n";
+    out_ << "  ldp q30, q31, [" << rowPointers[row] << "], #32\n";
     out_ << "  mla v16.4s, v28.4s, v" << (20 + row) << ".4s\n";
-    out_ << "  ldr q28, [" << rowPointers[row] << "], #16\n";
     out_ << "  mla v17.4s, v29.4s, v" << (20 + row) << ".4s\n";
-    out_ << "  ldr q29, [" << rowPointers[row] << "], #16\n";
-    out_ << "  mla v18.4s, v28.4s, v" << (20 + row) << ".4s\n";
-    out_ << "  mla v19.4s, v29.4s, v" << (20 + row) << ".4s\n";
+    out_ << "  mla v18.4s, v30.4s, v" << (20 + row) << ".4s\n";
+    out_ << "  mla v19.4s, v31.4s, v" << (20 + row) << ".4s\n";
   }
   out_ << "  sub w10, w10, #16\n";
   out_ << "  stp q16, q17, [x0]\n";
