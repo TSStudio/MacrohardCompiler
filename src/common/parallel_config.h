@@ -2,8 +2,9 @@
 
 namespace mc {
 
-// The contest runner schedules each submission on two participating cores.
-inline constexpr int kParallelThreadCount = 2;
+// Four static partitions are the best-performing configuration on the contest
+// runner. Small loops still use the sequential fallback.
+inline constexpr int kParallelThreadCount = 4;
 inline constexpr int kParallelWorkerCount = kParallelThreadCount - 1;
 
 static_assert(kParallelThreadCount >= 2);
