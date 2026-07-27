@@ -57,14 +57,16 @@ if [[ -n "$unexpected_name_comparisons" ]]; then
   status=1
 fi
 
-row_interchange_shape_fingerprints=$(rg -n \
+fixed_statement_shape_fingerprints=$(rg -n \
   'statements[.]size[(][)][[:space:]]*[!=]=|statements\[[0-9]+\]' \
   src/mir/mir_pass_row_recurrence_interchange.cpp \
-  src/mir/mir_pass_recurrence.cpp || true)
-if [[ -n "$row_interchange_shape_fingerprints" ]]; then
+  src/mir/mir_pass_recurrence.cpp \
+  src/mir/mir_pass_sparse_array_proof.cpp \
+  src/mir/mir_pass_sparse_array_transform.cpp || true)
+if [[ -n "$fixed_statement_shape_fingerprints" ]]; then
   printf '%s\n%s\n' \
-    'compliance error: row recurrence interchange uses a fixed statement shape' \
-    "$row_interchange_shape_fingerprints" >&2
+    'compliance error: semantic loop optimization uses a fixed statement shape' \
+    "$fixed_statement_shape_fingerprints" >&2
   status=1
 fi
 

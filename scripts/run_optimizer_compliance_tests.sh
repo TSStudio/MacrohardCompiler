@@ -190,6 +190,22 @@ check_proof "$root_dir/cases/optimizer_compliance/fixed_point_loop.sy" \
 check_proof "$root_dir/cases/optimizer_compliance/transpose_conditional_dot.sy" \
   "$mir_dir/transpose_conditional_dot.mir.xml" \
   'axis_swap_relation="proven_complete_no_intervening_write"'
+check_proof \
+  "$root_dir/cases/optimizer_compliance/sparse_affine_array_demand_generalized.sy" \
+  "$mir_dir/sparse_affine_array_demand_generalized.mir.xml" \
+  'sparse_array_demand="versioned"'
+check_proof \
+  "$root_dir/cases/optimizer_compliance/sparse_affine_array_demand_generalized.sy" \
+  "$mir_dir/sparse_affine_array_demand_generalized.mir.xml" \
+  'sparse_affine_resolver="mixed_radix_copy"'
+check_proof \
+  "$root_dir/cases/optimizer_compliance/sparse_affine_array_demand_generalized.sy" \
+  "$mir_dir/sparse_affine_array_demand_generalized.mir.xml" \
+  'sparse_array_validation="mixed_radix_no_overflow"'
+check_proof_absent \
+  "$root_dir/cases/optimizer_compliance/sparse_affine_array_demand_reject.sy" \
+  "$mir_dir/sparse_affine_array_demand_reject.mir.xml" \
+  'sparse_array_demand="versioned"'
 check_llvm_absent "$root_dir/cases/optimizer_compliance/constant_argument_region_inline.sy" \
   "$mir_dir/constant_argument_region_inline.ll" \
   'call i32 @advance_window'

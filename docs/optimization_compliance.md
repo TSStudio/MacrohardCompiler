@@ -136,6 +136,7 @@ double 初始被乘数，因此使用更严格的 `被乘数 <= INT32_MAX/2`。g
 | `algebraic-simplify` | 整数/浮点运算恒等式；删除操作数前检查副作用。 |
 | `cf-simplify` / `dce` | 常量控制流、可达性、use 和副作用。 |
 | `copy-store-back` | 同一标量/地址的数据流与中间无 clobber 证明。 |
+| `sparse-affine-array-demand` | 对闭世界一维 i32 数组证明逐点初始化、唯一 mixed-radix 单射 copy transfer 和稀疏只读消费。目标地址由循环域唯一反解，按严格递减词典序追踪 reaching definition，再逆序组合调用；额外数组观察、冲突写、未知调用、非稳定 bound 或副作用表达式均拒绝。快速路径受统一 `calls * demands <= initialization / 8`、4096 上限和逐调用 `inner_extent <= INT_MAX / outer_extent` 无回绕验证保护，并在改变数组前决定是否执行完整顺序 fallback。实现不读取 statement 数量、固定位置、函数/变量名、源码路径或运行时输入模式。 |
 | `axis-swap-conditional-dot` | 第 3.1 节的完整转置、无 clobber、连续地址和整数奇偶归约证明。 |
 | `loop-canon` | 初始化、条件和 latch update 的归纳变量关系，仅写分析 metadata。 |
 | `loop-guard-clamp` | 对 strict increasing unit-step loop，将前置 continue guard 规范成 exclusive lower/upper。只在边界与 loop bound 无副作用、循环内不变，且其余 body 无 call 或 escaping control 时抬高 lower/压低 upper；饱和处理 inclusive `INT_MAX`。upper clamp 后恢复原 induction 退出值，只有全函数扫描证明该值死亡时才省略。 |
@@ -222,8 +223,10 @@ scripts/run_optimizer_compliance_tests.sh
 scripts/run_full_tests.sh
 ```
 
-静态检查会拒绝优化器源码中的用例路径、输入输出文件后缀、公开 benchmark 标识符和
-未审核的函数字面量比较。定向回归覆盖泛化模乘、泛化低位按位重构、全局状态变化
+静态检查会拒绝优化器源码中的用例路径、输入输出文件后缀、公开 benchmark 标识符、
+未审核的函数字面量比较，以及语义循环 pass 中的固定 statement 形状。定向回归覆盖
+改名且交换参数顺序的 sparse affine array demand 正例和带额外可观察读取的拒绝反例、
+泛化模乘、泛化低位按位重构、全局状态变化
 前后对同一个四参数纯递归函数的两次外层调用、常量实参有状态区域内联、有符号二次幂
 余数的正负与 `INT_MIN` 边界、重复模加的摘要与溢出 fallback，以及非负模加
 并行的成功路径、贡献越界回退和初值越界回退。标准全量回归仍为 O0

@@ -115,6 +115,8 @@ add_executable(compiler
   src/mir/mir_pass_parallel_mark.cpp
   src/mir/mir_pass_parallel_outline.cpp
   src/mir/mir_pass_row_recurrence_interchange.cpp
+  src/mir/mir_pass_sparse_array_proof.cpp
+  src/mir/mir_pass_sparse_array_transform.cpp
   src/mir/mir_pass_parallel_rows.cpp
   src/mir/mir_pass_parallel_support.cpp
   src/mir/mir_pass_parallel_worker.cpp

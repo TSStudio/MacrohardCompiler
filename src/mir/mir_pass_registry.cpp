@@ -16,6 +16,7 @@ std::vector<std::string> passRegistry() {
           "wrap-affine",
           "const-fold",             "algebraic-simplify",   "const-prop",
           "cf-simplify",            "dce",                  "copy-store-back",
+          "sparse-affine-array-demand",
           "loop-canon",             "loop-guard-clamp",
           "fixed-point-loop-collapse", "pure-call-licm",
           "licm-lite",
@@ -60,7 +61,9 @@ std::vector<std::string> optimizedPassSchedule() {
   for (int round = 0; round < 3; ++round) appendScalarCleanup(schedule);
 
   schedule.insert(schedule.end(), {"copy-store-back", "const-fold", "algebraic-simplify",
-                                   "dce", "loop-canon", "loop-guard-clamp",
+                                   "dce", "loop-canon",
+                                   "sparse-affine-array-demand",
+                                   "loop-guard-clamp",
                                    "fixed-point-loop-collapse", "const-prop",
                                    "cf-simplify", "dce", "loop-canon"});
 
@@ -158,6 +161,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   }
   if (name == "copy-store-back") {
     return createCopyStoreBackPass();
+  }
+  if (name == "sparse-affine-array-demand") {
+    return createSparseAffineArrayDemandPass();
   }
   if (name == "inline-simple") {
     return createInlineSimplePass();

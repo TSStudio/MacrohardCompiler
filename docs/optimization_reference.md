@@ -401,7 +401,7 @@ SSA 构造使用 sealed-block 方法：
 
 ## 3. Structured MacroIR Pass
 
-当前可枚举的 MIR Pass 名称共 51 个，其中
+当前可枚举的 MIR Pass 名称共 52 个，其中
 `modular-multiply-idiom` 是 `arithmetic-recurrence` 的兼容别名。`-O1` 启用通过
 正确性证明和本地消融门槛的 canonical pass；
 `parallel-worker-unroll`、`vectorize-affine`、
@@ -446,6 +446,7 @@ SSA 构造使用 sealed-block 方法：
 | `cf-simplify` | [`mir_pass_control.cpp:70`](../src/mir/mir_pass_control.cpp#L70) | [`simplifyControlStmt`](../src/mir/mir_pass_control.cpp#L32) 选择常量分支、删除 `while(0)`、扁平化 block |
 | `dce` | [`mir_pass_control.cpp:139`](../src/mir/mir_pass_control.cpp#L139) | [`dceStmt`](../src/mir/mir_pass_control.cpp#L87) 删除无读取 local、纯 Eval 和 terminator 后不可达语句；副作用表达式保留 |
 | `copy-store-back` | [`mir_pass_memory.cpp:76`](../src/mir/mir_pass_memory.cpp#L76) | [`eliminateCopyStoreBackInBlock`](../src/mir/mir_pass_memory.cpp#L33) 验证中间无别名 store/call 后消除回写并 forward load |
+| `sparse-affine-array-demand` | [`mir_pass_sparse_array_transform.cpp`](../src/mir/mir_pass_sparse_array_transform.cpp) | [`proveAffineCopyTransfer`](../src/mir/mir_pass_sparse_array_proof.cpp) 按循环、地址和 def-use 角色证明 mixed-radix copy transfer；[`findSparseArrayDemandProof`](../src/mir/mir_pass_sparse_array_proof.cpp) 做闭世界数组使用审计；转换生成普通 MIR resolver 和带成本守卫的顺序回退 |
 | `loop-canon` | [`mir_pass_loop_canon.cpp:106`](../src/mir/mir_pass_loop_canon.cpp#L106) | [`tryMarkLoopCanon`](../src/mir/mir_pass_loop_canon.cpp#L34) 识别 init/header/latch，写入 induction、lower、upper、step、bound-op metadata |
 | `loop-guard-clamp` | [`mir_pass_loop_canon.cpp`](../src/mir/mir_pass_loop_canon.cpp) | `matchMonotonicGuard` 将前置 continue guard 规范成 exclusive lower/upper；证明边界循环不变、无 call/escaping control 后，对称地抬高 lower 或压低 upper |
 | `fixed-point-loop-collapse` | [`mir_pass_fixed_point.cpp:493`](../src/mir/mir_pass_fixed_point.cpp#L493) | 详细实现见 3.17.1 和 3.17.2；入口只在 O1 默认 pipeline 中运行一次 |
@@ -884,6 +885,50 @@ A[idx] = tmp;
 ```
 
 当源地址结构相同且下标无副作用时，将中间 copy 改为 `B[idx2] = tmp`，并删除恢复 store。这样减少一次 load 和一次 store，也给后续 forwarding 更清楚的数据流。
+
+### 3.15.1 `sparse-affine-array-demand`
+
+**目的：** 当一个大数组只经过可逆定位的 copy transfer，最终却只读取很少的元素时，
+从每个最终需求反向追踪其初始来源，避免物化整个数组的中间版本。这是通用的
+demand-driven array evaluation，不读取函数名、变量名、源码路径、输入值或固定 statement
+数量。
+
+证明分三层：
+
+1. [`proveAffineCopyTransfer`](../src/mir/mir_pass_sparse_array_proof.cpp) 要求被调用函数只有一个
+   数组对象角色；其余参数为纯 i32 scalar。它按语义角色寻找两个零起点、单位步长的
+   canonical loop、inner reset、可选 continue guard、唯一 copy store 和两个 latch。
+2. store 目标必须为 mixed-radix 单射
+   `inner * outer_extent + outer`，其中 `0 <= outer < outer_extent`。source 可以是由 scalar
+   参数、纯 prologue local 和两个 induction 构成的任意纯一维下标表达式。该限制使目标
+   索引可唯一反解为 `(outer, inner)`。
+3. [`findSparseArrayDemandProof`](../src/mir/mir_pass_sparse_array_proof.cpp) 要求数组为
+   zero-initialized 一维 i32 global，并证明它只有三类闭世界使用：逐点初始化循环、唯一的
+   transfer 调用循环、只读消费循环。初始化可含纯 local 和条件覆盖 store，并被汇总成
+   `value(index)` 的 `Select` 表达式。任何其他函数访问、区间外观察、未知 call、冲突 store、
+   非稳定 bound 或具有副作用的下标都会拒绝变换。
+
+转换由 [`makeResolver`](../src/mir/mir_pass_sparse_array_transform.cpp) 生成普通 MIR helper。
+给定最终索引 `x`，它用 `% outer_extent` 和 `/ outer_extent` 反解可能写入 `x` 的
+`(outer, inner)`，检查原 guard 和循环域，然后把 `x` 改为该 store 的 source index。
+helper 以严格递减的词典序写入位置为 ranking function，持续追踪同一次 transfer 中更早的
+定义，因此必然终止。多个 transfer 调用按原调用顺序的逆序重放 resolver，最后直接计算
+`value(x)`；不引入专用 MIR opcode，也不硬编码结果。
+
+变换保留原路径作为 fallback。快速路径只在初始化、调用数和最终需求数均非负、调用数和
+需求数不超过 4096，且 `calls * demands <= initialization / 8` 时启用。原调用循环仍以
+`x=-1` 执行 resolver 的纯 scalar prologue，从而保留原本每次调用的 scalar 求值行为。
+此外，在跳过初始化之前用独立 induction 验证每次 transfer 的 mixed-radix 域：
+正的 `outer_extent`、`inner_extent` 必须满足
+`inner_extent <= INT_MAX / outer_extent`。这证明原目标线性化不发生 i32 回绕，逆映射仍为
+单射；任一次失败立即清除快速路径标志，随后从未改变的数组状态执行完整顺序版本。
+
+泛化正例
+[`sparse_affine_array_demand_generalized.sy`](../cases/optimizer_compliance/sparse_affine_array_demand_generalized.sy)
+改变了函数名、标识符、数组规模、参数顺序、guard 和初始化表达式；反例
+[`sparse_affine_array_demand_reject.sy`](../cases/optimizer_compliance/sparse_affine_array_demand_reject.sy)
+只增加一次额外可观察数组读取，证明器必须拒绝。静态审计另外禁止该 pass 使用
+`statements.size()==N` 或 `statements[N]`。
 
 ### 3.16 `loop-canon`
 
@@ -2052,6 +2097,11 @@ loop-canon              5 次
 `parallel-row-interchange`。`loop-canon` 每次运行都会先
 清除旧 canonical 和 parallel metadata，再重新分析剩余循环，因此重复 invocation 不会
 沿用已经失效的循环结论。
+
+`sparse-affine-array-demand` 位于 `copy-store-back` 和第一轮后续循环变换之间：
+前者先删除无效的 copy-store-back，使 transfer 成为显式单向 copy；`loop-canon` 随后提供
+归纳变量证明。该 pass 生成 resolver 后，后续 scalar cleanup、LICM、CFG SCCP 和后端
+地址模式仍可继续优化普通 MIR/SSA，不需要专用 lowering。
 
 注意，`inline-simple` 自己最多迭代 4 轮，因此虽然 pipeline 只调用它一次，它内部已经能处理一部分“内联后又出现新的可内联调用”的情况。
 
