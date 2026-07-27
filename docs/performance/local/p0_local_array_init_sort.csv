@@ -1,0 +1,4 @@
+case,status,enabled_min_seconds,disabled_min_seconds,pass_benefit,output_match,enabled_run1_seconds,disabled_run1_seconds,enabled_run2_seconds,disabled_run2_seconds,enabled_run3_seconds,disabled_run3_seconds
+03_sort1,AC,0.063683,0.069780,1.095740,true,0.064885,0.069780,0.063683,0.071345,0.065161,0.070829
+03_sort2,AC,0.006479,0.006676,1.030406,true,0.006877,0.006676,0.006479,0.007529,0.006726,0.006809
+03_sort3,AC,0.010818,0.015398,1.423368,true,0.010818,0.019374,0.015826,0.016446,0.012538,0.015398

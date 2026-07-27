@@ -96,6 +96,31 @@ void FunctionSelector::selectInstruction(const CfgInstruction& instruction, int 
     return selectMemory(instruction, blockId, opcode, true);
   }
   if (instruction.opcode == "memset") {
+    AddressAlias address = addressOf(instruction.operands.front());
+    if (instruction.immediate > 0 && instruction.immediate <= 128 &&
+        instruction.immediate % 4 == 0 &&
+        address.index.kind == MachineOperandKind::Invalid &&
+        address.base.kind == MachineOperandKind::StackObject) {
+      MachineOperand zero;
+      zero.kind = MachineOperandKind::IntegerImmediate;
+      zero.valueClass = MachineValueClass::Gpr64;
+      for (std::int64_t offset = 0; offset + 8 <= instruction.immediate;
+           offset += 8) {
+        MachineInstruction& store =
+            append(blockId, MachineOpcode::Store64, -1, instruction.loc);
+        store.operands = {zero};
+        store.address = {address.base, address.offset + offset};
+      }
+      if (instruction.immediate % 8 != 0) {
+        zero.valueClass = MachineValueClass::Gpr32;
+        MachineInstruction& store =
+            append(blockId, MachineOpcode::Store32, -1, instruction.loc);
+        store.operands = {zero};
+        store.address = {address.base,
+                         address.offset + instruction.immediate - 4};
+      }
+      return;
+    }
     MachineOperand pointer =
         operand(instruction.operands.front(), blockId, true, instruction.loc);
     MachineInstruction& call = append(blockId, MachineOpcode::Call, -1, instruction.loc);

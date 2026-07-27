@@ -17,6 +17,7 @@ std::vector<std::string> passRegistry() {
           "wrap-affine",
           "const-fold",             "algebraic-simplify",   "const-prop",
           "cf-simplify",            "dce",                  "dead-global-store",
+          "local-array-init",
           "copy-store-back",
           "append-only-aggregate",
           "closed-hash-range-widen",
@@ -70,6 +71,7 @@ std::vector<std::string> optimizedPassSchedule() {
   schedule.insert(schedule.end(), {"copy-store-back", "dead-global-store",
                                    "const-fold", "algebraic-simplify",
                                    "dce", "loop-canon",
+                                   "local-array-init",
                                    "sparse-affine-array-demand",
                                    "loop-guard-clamp",
                                    "fixed-point-loop-collapse", "const-prop",
@@ -173,6 +175,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   }
   if (name == "dead-global-store") {
     return createDeadGlobalStorePass();
+  }
+  if (name == "local-array-init") {
+    return createLocalArrayInitPass();
   }
   if (name == "copy-store-back") {
     return createCopyStoreBackPass();

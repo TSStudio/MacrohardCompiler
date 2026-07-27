@@ -229,6 +229,12 @@ check_proof_absent \
   "$root_dir/cases/optimizer_compliance/closed_hash_range_reject.sy" \
   "$mir_dir/closed_hash_range_reject.mir.xml" \
   'closed_hash_range='
+check_proof "$root_dir/cases/optimizer_compliance/local_array_init.sy" \
+  "$mir_dir/local_array_init.mir.xml" \
+  'dead_zero_initializer="complete_write_before_read"'
+check_proof "$root_dir/cases/optimizer_compliance/local_array_init.sy" \
+  "$mir_dir/local_array_init.mir.xml" \
+  'initializer_sunk="after_terminating_guard"'
 check_llvm_absent "$root_dir/cases/optimizer_compliance/constant_argument_region_inline.sy" \
   "$mir_dir/constant_argument_region_inline.ll" \
   'call i32 @advance_window'

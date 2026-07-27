@@ -224,8 +224,18 @@ bool FunctionEmitter::emitLoadStorePair(const MachineInstruction& first,
     highRegister = physicalName(high->definition);
     if (lowRegister == highRegister) return false;
   } else {
-    lowRegister = readOperand(low->operands.front(), 0);
-    highRegister = readOperand(high->operands.front(), 1);
+    const MachineOperand& lowOperand = low->operands.front();
+    const MachineOperand& highOperand = high->operands.front();
+    lowRegister = !floating &&
+                          lowOperand.kind == MachineOperandKind::IntegerImmediate &&
+                          lowOperand.integer == 0
+                      ? (wide ? "xzr" : "wzr")
+                      : readOperand(lowOperand, 0);
+    highRegister = !floating &&
+                           highOperand.kind == MachineOperandKind::IntegerImmediate &&
+                           highOperand.integer == 0
+                       ? (wide ? "xzr" : "wzr")
+                       : readOperand(highOperand, 1);
   }
   MemoryReference reference = pairMemoryReference(low->address, static_cast<std::size_t>(accessSize));
   out_ << "  " << (load ? "ldp " : "stp ") << lowRegister << ", " << highRegister << ", "

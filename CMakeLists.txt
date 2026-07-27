@@ -105,6 +105,7 @@ add_executable(compiler
   src/mir/mir_pass_licm.cpp
   src/mir/mir_pass_loop_canon.cpp
   src/mir/mir_pass_loop_unroll.cpp
+  src/mir/mir_pass_local_init.cpp
   src/mir/mir_pass_memoize.cpp
   src/mir/mir_pass_memory.cpp
   src/mir/mir_pass_modular_add.cpp

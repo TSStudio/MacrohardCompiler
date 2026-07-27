@@ -394,13 +394,20 @@ SSA 构造使用 sealed-block 方法：
 
 ### 2.5 静态数据与批量清零
 
-未显式初始化的全局数组输出到 BSS/zero-initializer，不生成启动期逐元素 store。局部数组需要清零时，CFG 使用 `llvm.memset` 语义节点，后端转为 libc `memset` 调用，而不是手写标量循环。
+未显式初始化的全局数组输出到 BSS/zero-initializer，不生成启动期逐元素 store。局部数组
+需要清零时，CFG 使用 `llvm.memset` 语义节点。`local-array-init` 在 MIR 层先证明并删除
+“第一次读取前已被完整覆盖”的一维数组零初始化；若数组声明后紧接不读取它的终止 guard，
+则把初始化下沉到 guard 之后。剩余不超过 128 字节、4 字节对齐的栈清零在指令选择时展开
+成 `str/stp wzr/xzr`，更大的区域仍调用 libc `memset`。
 
-**识别示例：** `int global[1000000];` 只占 BSS；函数内 `int local[4096]={0};` 生成一次 `memset`，而非 4096 次显式 store。
+**识别示例：** `int global[1000000];` 只占 BSS；函数内 `int local[4096]={0};` 生成一次
+`memset`，而非 4096 次显式 store。若随后 canonical loop 在任何读取前覆盖
+`local[0..4095]`，则初始化完全删除；若初始化仍有语义且数组只有 16 个 i32，则生成四条
+`stp xzr,xzr`。
 
 ## 3. Structured MacroIR Pass
 
-当前可枚举的 MIR Pass 名称共 56 个，其中
+当前可枚举的 MIR Pass 名称共 57 个，其中
 `modular-multiply-idiom` 是 `arithmetic-recurrence` 的兼容别名。`-O1` 启用通过
 正确性证明和本地消融门槛的 canonical pass；
 `parallel-worker-unroll`、`vectorize-affine`、
@@ -445,6 +452,7 @@ SSA 构造使用 sealed-block 方法：
 | `cf-simplify` | [`mir_pass_control.cpp:70`](../src/mir/mir_pass_control.cpp#L70) | [`simplifyControlStmt`](../src/mir/mir_pass_control.cpp#L32) 选择常量分支、删除 `while(0)`、扁平化 block |
 | `dce` | [`mir_pass_control.cpp:139`](../src/mir/mir_pass_control.cpp#L139) | [`dceStmt`](../src/mir/mir_pass_control.cpp#L87) 删除无读取 local、纯 Eval 和 terminator 后不可达语句；副作用表达式保留 |
 | `dead-global-store` | [`mir_pass_dead_global_store.cpp`](../src/mir/mir_pass_dead_global_store.cpp) | 闭世界收集全局数组的 load、取地址、capture 和复合内存操作；仅当对象从未被观察且所有 store 的地址和值均无副作用时，删除全部 store 和对象声明 |
+| `local-array-init` | [`mir_pass_local_init.cpp`](../src/mir/mir_pass_local_init.cpp) | 先按对象 use/escape 证明终止 guard 不观察数组，再下沉零初始化；随后以覆盖前缀和 canonical unit-loop 证明首次读取前完整写入，删除死初始化。未知索引、逃逸、call、复杂控制流或覆盖缺口均拒绝 |
 | `copy-store-back` | [`mir_pass_memory.cpp:76`](../src/mir/mir_pass_memory.cpp#L76) | [`eliminateCopyStoreBackInBlock`](../src/mir/mir_pass_memory.cpp#L33) 验证中间无别名 store/call 后消除回写并 forward load |
 | `append-only-aggregate` | [`mir_pass_aggregate_deforest.cpp:454`](../src/mir/mir_pass_aggregate_deforest.cpp#L454) | 从 prepend、key 查找和最终 sum consumer 建立闭世界 use policy；模块级审计拒绝任何节点身份或次序观察，再将重复 payload 以 i32 回绕加法并入代表节点 |
 | `closed-hash-range-widen` | [`mir_pass_hash_widen.cpp:524`](../src/mir/mir_pass_hash_widen.cpp#L524) | 枚举 helper 的全部调用点，证明 hash local 只作同一 bucket 下标，并逐函数审计 bucket、key、link 与 prepend；容量允许时把有符号余数换成 power-of-two mask |

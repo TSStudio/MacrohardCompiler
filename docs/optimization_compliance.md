@@ -135,6 +135,7 @@ double 初始被乘数，因此使用更严格的 `被乘数 <= INT32_MAX/2`。g
 | `exact-divisibility` | 仅在支配路径已证明 `x % 2^k == 0` 且 `x` 尚未改写时，将对应有符号除法标为精确算术右移；正负数均保持向零取整语义。 |
 | `algebraic-simplify` | 整数/浮点运算恒等式；删除操作数前检查副作用。 |
 | `cf-simplify` / `dce` | 常量控制流、可达性、use 和副作用。 |
+| `local-array-init` | 仅处理静态一维局部数组的递归全零初始化。下沉要求声明到终止 guard 间只有同组声明/Nop，且 guard 条件和退出分支都不读取或逃逸对象；删除要求直接 store 或 canonical unit-step loop 在任何读取前连续覆盖全部元素。未知下标、非单位步长、call、复杂控制流、覆盖缺口和先读后写一律拒绝。小型必要清零只在 StackObject、常量字节数且 4 字节整除时改写为零寄存器 store。 |
 | `copy-store-back` | 同一标量/地址的数据流与中间无 clobber 证明。 |
 | `append-only-aggregate` | 闭世界审计 append-only 链的 link/value 数组：只允许 prepend、按 key 查找和最终加法规约。重复 key 的新节点不再物化，而以语言规定的 i32 回绕加法更新代表节点；任何节点身份、遍历次序或 payload 的额外观察都会拒绝。 |
 | `closed-hash-range-widen` | 证明 `% modulus` helper 的 key 参数及全部调用均直接形成 bucket 下标；其他参数必须与返回无关。mutable modulus 还必须恰好一次赋值，并在同一 owner 的所有字典调用前完成。bucket 的模块级所有访问都使用对应 hash 结果，并且 key 比较、链推进和 prepend 保持完整字典语义。只有隐式零初始化的一维 bucket 可改用不超过容量的最大二次幂 mask；不读取函数名、输入值或固定源码形状。 |

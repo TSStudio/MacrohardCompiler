@@ -231,7 +231,13 @@ void FunctionEmitter::emitLoadStore(const MachineInstruction& instruction, bool 
     out_ << "  " << mnemonic << ' ' << destination << ", " << reference.text << '\n';
     commitDefinition(instruction.definition, destination);
   } else {
-    std::string source = readOperand(instruction.operands.front(), 0);
+    const MachineOperand& sourceOperand = instruction.operands.front();
+    std::string source =
+        !floating &&
+                sourceOperand.kind == MachineOperandKind::IntegerImmediate &&
+                sourceOperand.integer == 0
+            ? (wide ? "xzr" : "wzr")
+            : readOperand(sourceOperand, 0);
     out_ << "  " << mnemonic << ' ' << source << ", " << reference.text << '\n';
   }
   (void)cls;
