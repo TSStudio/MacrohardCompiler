@@ -551,6 +551,7 @@ terminator 和源码位置。LLVM IR 使用标准 `.ll` 文本，不包装为 XM
 - `modular-add-strength-reduce`
 - `parallel-cyclic-schedule`
 - `parallel-outline`
+- `partitioned-parallel-fusion`
 - `parallel-worker-unroll`（默认关闭）
 - `parallel-row-interchange`
 - `vector-noalias-propagation`

@@ -42,6 +42,7 @@ std::vector<std::string> passRegistry() {
           "modular-add-strength-reduce",
           "parallel-cyclic-schedule",
           "parallel-outline",       "persistent-parallel-fusion",
+          "partitioned-parallel-fusion",
           "parallel-worker-unroll",
           "parallel-row-interchange"};
 }
@@ -108,6 +109,7 @@ std::vector<std::string> optimizedPassSchedule() {
                                    "modular-add-strength-reduce",
                                    "parallel-cyclic-schedule",
                                    "parallel-outline",
+                                   "partitioned-parallel-fusion",
                                    "vectorize-affine",
                                    "parallel-worker-unroll",
                                    "parallel-row-interchange"});
@@ -289,6 +291,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   }
   if (name == "persistent-parallel-fusion") {
     return createPersistentParallelFusionPass();
+  }
+  if (name == "partitioned-parallel-fusion") {
+    return createPartitionedParallelFusionPass();
   }
   if (name == "parallel-worker-unroll") {
     return createParallelWorkerUnrollPass();

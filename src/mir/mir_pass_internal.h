@@ -204,6 +204,8 @@ bool proveGuardedRecurrencePath(const MirStmt& stateLoopBody,
                                 const MirStmt& targetGuard,
                                 const std::string& shiftedValue,
                                 std::int64_t divisor);
+bool provePartitionPreservingWorker(const MirFunction& worker,
+                                    const std::string& partition);
 std::vector<std::string> passRegistry();
 std::vector<std::string> optimizedPassSchedule();
 std::unique_ptr<MirPass> makePass(const std::string& name);
@@ -269,6 +271,7 @@ MC_DECLARE_MIR_PASS_FACTORY(ParallelCyclicSchedulePass);
 MC_DECLARE_MIR_PASS_FACTORY(ParallelModularVersioningPass);
 MC_DECLARE_MIR_PASS_FACTORY(ParallelOutlinePass);
 MC_DECLARE_MIR_PASS_FACTORY(PersistentParallelFusionPass);
+MC_DECLARE_MIR_PASS_FACTORY(PartitionedParallelFusionPass);
 MC_DECLARE_MIR_PASS_FACTORY(ParallelWorkerUnrollPass);
 MC_DECLARE_MIR_PASS_FACTORY(ParallelRowInterchangePass);
 

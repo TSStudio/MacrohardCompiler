@@ -324,11 +324,18 @@ check_proof "$root_dir/cases/optimizer_compliance/local_array_init.sy" \
 check_proof "$root_dir/cases/optimizer_compliance/local_array_init.sy" \
   "$mir_dir/local_array_init.mir.xml" \
   'initializer_sunk="after_terminating_guard"'
-check_proof_opt_in \
+check_proof \
   "$root_dir/cases/optimizer_compliance/persistent_parallel_fusion.sy" \
   "$mir_dir/persistent_parallel_fusion.mir.xml" \
-  "persistent-parallel-fusion" \
-  'persistent_parallel_fusion="ordered-outer-barrier-v1"'
+  'partitioned_parallel_fusion="partition-independent-v1"'
+check_proof \
+  "$root_dir/cases/optimizer_compliance/persistent_parallel_fusion.sy" \
+  "$mir_dir/persistent_parallel_fusion.mir.xml" \
+  'parallel_persistent="partition-independent-v1"'
+check_proof_absent \
+  "$root_dir/cases/optimizer_compliance/row_recurrence_interchange_reject.sy" \
+  "$mir_dir/partitioned_parallel_fusion_reject.mir.xml" \
+  'partitioned_parallel_fusion='
 check_llvm_absent "$root_dir/cases/optimizer_compliance/constant_argument_region_inline.sy" \
   "$mir_dir/constant_argument_region_inline.ll" \
   'call i32 @advance_window'

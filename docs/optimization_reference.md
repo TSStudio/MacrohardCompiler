@@ -499,6 +499,7 @@ SSA 构造使用 sealed-block 方法：
 | `parallel-cyclic-schedule` | [`mir_pass_parallel_mark.cpp:102`](../src/mir/mir_pass_parallel_mark.cpp#L102) | 仅为负载不均而迭代间独立的 candidate 标记按运行时线程数 cyclic stride |
 | `parallel-outline` | [`mir_pass_parallel_worker.cpp:5`](../src/mir/mir_pass_parallel_worker.cpp#L5) | 实际核心 [`outlineParallelLoop`](../src/mir/mir_pass_parallel_outline.cpp#L5) 构造 worker、capture、reduction 和顺序 fallback |
 | `persistent-parallel-fusion` | [`mir_pass_persistent_parallel.cpp`](../src/mir/mir_pass_persistent_parallel.cpp) | 显式 opt-in；以语义角色证明顺序 outer recurrence 内只有一个已 outline、无归约 inner region，生成单次 dispatch、逐轮静态 inner 分块和 acquire/release barrier。A53 官方结果表明高频 barrier 负收益，因此不在 O1 默认管线中 |
+| `partitioned-parallel-fusion` | [`mir_pass_persistent_parallel.cpp`](../src/mir/mir_pass_persistent_parallel.cpp) | O1 默认；在上述结构上额外调用 [`provePartitionPreservingWorker`](../src/mir/mir_pass_partition_proof.cpp)，证明所有被写共享对象的每次读写都保留同一分块下标后，将整个 outer recurrence 放入一次 parallel region，线程之间无需 barrier |
 | `parallel-worker-unroll` | [`mir_pass_parallel_worker.cpp:86`](../src/mir/mir_pass_parallel_worker.cpp#L86) | 实验 pass；只处理已 outlined 且结构简单的 worker loop |
 | `parallel-row-interchange` | [`mir_pass_parallel_rows.cpp:261`](../src/mir/mir_pass_parallel_rows.cpp#L261) | 在已证明 row partition 的并行 region 内交换循环，使 worker 连续访问内存 |
 
@@ -1566,6 +1567,38 @@ may-alias 处理。
 
 **识别示例：** `for (i=0; i<n; i++) a[i]=b[i]+1;` 是分区写候选；
 `sum += a[i]` 是整数加法 reduction 候选；带未知 call 或跨迭代数组依赖的循环仍拒绝。
+
+### 3.27 `partitioned-parallel-fusion`
+
+**状态：O1 默认启用；只处理已经通过 `parallel-outline` 的 inner region。**
+
+目标形态是顺序 outer recurrence 中反复执行同一个、按 inner 维度分块的并行 worker：
+
+```text
+for outer:
+    parallel_for partition:
+        update shared[outer][partition]
+        using shared[history][partition]
+```
+
+通常的 persistent region 每轮需要 barrier，因为下一轮可能读取另一个线程尚未写完的数据。
+本 pass 只有在 [`mir_pass_partition_proof.cpp`](../src/mir/mir_pass_partition_proof.cpp)
+证明依赖不会跨 partition 时才删除 barrier。证明分两遍完成：
+
+1. 收集 worker 内所有共享写；每个被写 root 必须具有唯一的 partition 下标位置，该位置
+   必须是归纳变量的直接 load，其他下标不得读取 partition。
+2. 重新遍历这个 root 的全部读写；每个访问都必须在同一位置使用完全相同的 partition。
+   任意 call、嵌套 parallel/vector pseudo、标量共享写、`partition+1`、维度位置变化或漏掉
+   partition 都拒绝变换。
+
+标量参数和 worker 局部对象按线程私有处理；数组参数仍视为共享对象。证明成立后，
+[`makePersistentWorker`](../src/mir/mir_pass_persistent_parallel.cpp) 生成一个线程函数：
+每个线程先计算一次静态 chunk，然后在自己的 chunk 上执行全部 outer 迭代。主线程只调用
+一次 `__macrohard_parallel_dispatch`；顺序 fallback 与原 outer loop 完整保留。
+
+这不是矩阵或函数名识别。它是基于内存下标的通用 partition-closed dependence proof。
+合规正例覆盖原地行递推，拒绝用例包含不能证明的跨迭代访问。三组本地冷热交替配对测试
+输出一致，几何平均收益为 `1.496757x`。
 
 ## 4. SSA CFG 优化
 

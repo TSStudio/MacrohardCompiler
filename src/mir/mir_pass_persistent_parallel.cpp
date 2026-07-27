@@ -172,7 +172,7 @@ MirStmtPtr makePersistentLoop(
     const std::string& outerUpper, const std::string& innerLower,
     const std::string& innerUpper, const std::string& thread,
     const std::vector<ParameterInfo>& forwarded,
-    std::size_t dynamicOuterCapture, bool parallel) {
+    std::size_t dynamicOuterCapture, bool parallel, bool barrier) {
   auto block = std::make_unique<MirStmt>();
   block->kind = MirStmtKind::Block;
   block->loc = loc;
@@ -193,7 +193,8 @@ MirStmtPtr makePersistentLoop(
   loop->metadata["step"] = "1";
   loop->metadata["bound_op"] = "<";
   loop->metadata["persistent_parallel_outer"] =
-      parallel ? "barrier" : "sequential_fallback";
+      parallel ? (barrier ? "barrier" : "partition_independent")
+               : "sequential_fallback";
   loop->body = std::make_unique<MirStmt>();
   loop->body->kind = MirStmtKind::Block;
   loop->body->loc = loc;
@@ -202,7 +203,7 @@ MirStmtPtr makePersistentLoop(
                     makeInnerCallArguments(
                         loc, originalWorker, innerLower, innerUpper, outer,
                         thread, forwarded, dynamicOuterCapture, parallel))));
-  if (parallel) {
+  if (parallel && barrier) {
     loop->body->statements.push_back(makeEval(
         loc, makeCall(loc, "__macrohard_parallel_barrier", {})));
   }
@@ -219,7 +220,8 @@ MirFunction makePersistentWorker(
     const std::string& originalWorker,
     const std::vector<ParameterInfo>& captures,
     const std::vector<ParameterInfo>& forwarded,
-    std::size_t dynamicOuterCapture, std::set<std::string>& names) {
+    std::size_t dynamicOuterCapture, bool barrier,
+    std::set<std::string>& names) {
   MirFunction worker;
   worker.loc = loc;
   worker.name = name;
@@ -231,7 +233,8 @@ MirFunction makePersistentWorker(
   worker.params.insert(worker.params.end(), captures.begin(), captures.end());
   worker.metadata["parallel_worker"] = "true";
   worker.metadata["persistent_parallel_worker"] =
-      "ordered-outer-barrier-v1";
+      barrier ? "ordered-outer-barrier-v1"
+              : "partition-independent-v1";
 
   const std::string outer =
       freshName(names, "__macrohard_persistent_outer");
@@ -259,10 +262,10 @@ MirFunction makePersistentWorker(
       makeIntConst(loc, 1));
   mode->thenStmt = makePersistentLoop(
       loc, originalWorker, outer, outerLower, outerUpper, innerLower,
-      innerUpper, thread, forwarded, dynamicOuterCapture, true);
+      innerUpper, thread, forwarded, dynamicOuterCapture, true, barrier);
   mode->elseStmt = makePersistentLoop(
       loc, originalWorker, outer, outerLower, outerUpper, innerLower,
-      innerUpper, thread, forwarded, dynamicOuterCapture, false);
+      innerUpper, thread, forwarded, dynamicOuterCapture, false, false);
   worker.body->statements.push_back(std::move(mode));
   worker.body->statements.push_back(makeReturnZero(loc));
   return worker;
@@ -280,7 +283,8 @@ bool fuseOuterLoop(MirStmtPtr& loopPtr, const MirStmt& initialization,
                    const std::unordered_map<std::string, MirFunction*>& functions,
                    std::set<std::string>& names,
                    std::vector<MirFunction>& generated,
-                   std::size_t& nextWorker) {
+                   std::size_t& nextWorker,
+                   bool requirePartitionProof) {
   if (!loopPtr || loopPtr->kind != MirStmtKind::While || !loopPtr->body ||
       loopPtr->body->kind != MirStmtKind::Block ||
       loopPtr->metadata["canonical"] != "true" ||
@@ -326,6 +330,11 @@ bool fuseOuterLoop(MirStmtPtr& loopPtr, const MirStmt& initialization,
   if (workerName == parallel.metadata.end()) return false;
   auto worker = functions.find(workerName->second);
   if (worker == functions.end()) return false;
+  const bool partitionPreserving =
+      !worker->second->params.empty() &&
+      provePartitionPreservingWorker(*worker->second,
+                                     worker->second->params.front().name);
+  if (requirePartitionProof && !partitionPreserving) return false;
   std::set<std::string> workerWrites;
   if (!findWorkerWrites(*worker->second, workerWrites)) return false;
 
@@ -404,12 +413,14 @@ bool fuseOuterLoop(MirStmtPtr& loopPtr, const MirStmt& initialization,
   }
   if (gprs > 8 || fprs > 8) return false;
 
+  const std::string workerStem = partitionPreserving
+                                     ? "__macrohard_partition_worker_"
+                                     : "__macrohard_persistent_worker_";
   const std::string persistentName =
-      freshName(names, "__macrohard_persistent_worker_" +
-                           std::to_string(nextWorker++));
+      freshName(names, workerStem + std::to_string(nextWorker++));
   generated.push_back(makePersistentWorker(
       loopPtr->loc, persistentName, workerName->second, captures, forwarded,
-      dynamicOuterCapture, names));
+      dynamicOuterCapture, !partitionPreserving, names));
 
   auto persistent = std::make_unique<MirStmt>();
   persistent->kind = MirStmtKind::ParallelFor;
@@ -424,7 +435,8 @@ bool fuseOuterLoop(MirStmtPtr& loopPtr, const MirStmt& initialization,
   persistent->metadata["parallel_min_trip"] = "1";
   persistent->metadata["parallel_outlined"] = "true";
   persistent->metadata["parallel_persistent"] =
-      "ordered-outer-barrier-v1";
+      partitionPreserving ? "partition-independent-v1"
+                          : "ordered-outer-barrier-v1";
 
   auto fast = std::make_unique<MirStmt>();
   fast->kind = MirStmtKind::Block;
@@ -448,7 +460,8 @@ bool fuseOuterLoop(MirStmtPtr& loopPtr, const MirStmt& initialization,
   version->thenStmt = std::move(fast);
   version->elseStmt = cloneMirStmt(*loopPtr);
   version->metadata["persistent_parallel_fusion"] =
-      "ordered-outer-barrier-v1";
+      partitionPreserving ? "partition-independent-v1"
+                          : "ordered-outer-barrier-v1";
   loopPtr = std::move(version);
   return true;
 }
@@ -457,7 +470,8 @@ bool fuseInBlock(MirStmt& stmt,
                  const std::unordered_map<std::string, MirFunction*>& functions,
                  std::set<std::string>& names,
                  std::vector<MirFunction>& generated,
-                 std::size_t& nextWorker) {
+                 std::size_t& nextWorker,
+                 bool requirePartitionProof) {
   bool changed = false;
   if (stmt.kind == MirStmtKind::Block) {
     for (std::size_t index = 0; index < stmt.statements.size(); ++index) {
@@ -471,24 +485,25 @@ bool fuseInBlock(MirStmt& stmt,
             stmt.statements[previous - 1]->kind == MirStmtKind::Store) {
           changed |= fuseOuterLoop(
               stmt.statements[index], *stmt.statements[previous - 1],
-              functions, names, generated, nextWorker);
+              functions, names, generated, nextWorker,
+              requirePartitionProof);
         }
       }
       changed |= fuseInBlock(*stmt.statements[index], functions, names,
-                             generated, nextWorker);
+                             generated, nextWorker, requirePartitionProof);
     }
   }
   if (stmt.thenStmt) {
     changed |= fuseInBlock(*stmt.thenStmt, functions, names, generated,
-                           nextWorker);
+                           nextWorker, requirePartitionProof);
   }
   if (stmt.elseStmt) {
     changed |= fuseInBlock(*stmt.elseStmt, functions, names, generated,
-                           nextWorker);
+                           nextWorker, requirePartitionProof);
   }
   if (stmt.body) {
-    changed |=
-        fuseInBlock(*stmt.body, functions, names, generated, nextWorker);
+    changed |= fuseInBlock(*stmt.body, functions, names, generated,
+                           nextWorker, requirePartitionProof);
   }
   return changed;
 }
@@ -522,7 +537,7 @@ class PersistentParallelFusionPass final : public MirPass {
         continue;
       }
       changed |= fuseInBlock(*function.body, functions, names, generated,
-                             nextWorker);
+                             nextWorker, false);
     }
     if (!changed) return false;
 
@@ -546,8 +561,51 @@ class PersistentParallelFusionPass final : public MirPass {
   }
 };
 
+class PartitionedParallelFusionPass final : public MirPass {
+ public:
+  std::string name() const override {
+    return "partitioned-parallel-fusion";
+  }
+
+  bool run(MirModule& module) override {
+    std::unordered_map<std::string, MirFunction*> functions;
+    std::set<std::string> names;
+    for (MirDecl& global : module.globals) names.insert(global.name);
+    for (MirFunction& function : module.functions) {
+      functions[function.name] = &function;
+      names.insert(function.name);
+      for (const ParameterInfo& parameter : function.params) {
+        names.insert(parameter.name);
+      }
+      if (function.body) collectDeclaredNames(*function.body, names);
+    }
+
+    std::vector<MirFunction> generated;
+    std::size_t nextWorker = 0;
+    bool changed = false;
+    const std::size_t sourceFunctions = module.functions.size();
+    for (std::size_t index = 0; index < sourceFunctions; ++index) {
+      MirFunction& function = module.functions[index];
+      if (function.metadata["parallel_worker"] == "true" || !function.body) {
+        continue;
+      }
+      changed |= fuseInBlock(*function.body, functions, names, generated,
+                             nextWorker, true);
+    }
+    if (!changed) return false;
+
+    for (MirFunction& worker : generated) {
+      module.functions.push_back(std::move(worker));
+    }
+    module.metadata["partitioned_parallel_fusion"] =
+        "partition-independent-v1";
+    return true;
+  }
+};
+
 }  // namespace
 
 MC_DEFINE_MIR_PASS_FACTORY(PersistentParallelFusionPass)
+MC_DEFINE_MIR_PASS_FACTORY(PartitionedParallelFusionPass)
 
 }  // namespace mc::mir_detail
