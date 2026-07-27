@@ -156,6 +156,7 @@ CfgValue FunctionLowerer::lowerBinary(const MirExpr& expr, CfgValue lhs) {
     if (expr.op == "&") opcode = "and";
     if (expr.op == "|") opcode = "or";
     if (expr.op == "^") opcode = "xor";
+    if (expr.op == "<<") opcode = "shl";
     if (expr.op == ">>") opcode = "ashr";
   }
   if (opcode.empty()) {

@@ -136,7 +136,11 @@ double 初始被乘数，因此使用更严格的 `被乘数 <= INT32_MAX/2`。g
 | `algebraic-simplify` | 整数/浮点运算恒等式；删除操作数前检查副作用。 |
 | `cf-simplify` / `dce` | 常量控制流、可达性、use 和副作用。 |
 | `copy-store-back` | 同一标量/地址的数据流与中间无 clobber 证明。 |
+| `append-only-aggregate` | 闭世界审计 append-only 链的 link/value 数组：只允许 prepend、按 key 查找和最终加法规约。重复 key 的新节点不再物化，而以语言规定的 i32 回绕加法更新代表节点；任何节点身份、遍历次序或 payload 的额外观察都会拒绝。 |
+| `closed-hash-range-widen` | 证明 `% modulus` helper 的 key 参数及全部调用均直接形成 bucket 下标；其他参数必须与返回无关。mutable modulus 还必须恰好一次赋值，并在同一 owner 的所有字典调用前完成。bucket 的模块级所有访问都使用对应 hash 结果，并且 key 比较、链推进和 prepend 保持完整字典语义。只有隐式零初始化的一维 bucket 可改用不超过容量的最大二次幂 mask；不读取函数名、输入值或固定源码形状。 |
 | `sparse-affine-array-demand` | 对闭世界一维 i32 数组证明逐点初始化、唯一 mixed-radix 单射 copy transfer 和稀疏只读消费。目标地址由循环域唯一反解，按严格递减词典序追踪 reaching definition，再逆序组合调用；额外数组观察、冲突写、未知调用、非稳定 bound 或副作用表达式均拒绝。快速路径受统一 `calls * demands <= initialization / 8`、4096 上限和逐调用 `inner_extent <= INT_MAX / outer_extent` 无回绕验证保护，并在改变数组前决定是否执行完整顺序 fallback。实现不读取 statement 数量、固定位置、函数/变量名、源码路径或运行时输入模式。 |
+| `affine-recurrence-summary` | 对一状态 tail recursion 证明返回值关于 accumulator 的斜率为 1，递归 transition 只依赖 state 和循环不变配置 scalar。缓存仅保存 `result(state,0)`，配置变化时清空 validity bitset；未命中沿原递归链计算。该 pass 正确但本地负收益，O1 默认关闭，只允许显式实验。 |
+| `axis-swapped-shadow` | 对 concrete 二维全局数组做闭世界 escape/alias/call 审计；只有热 canonical loop 同时存在行连续流和至少两个轴交换读取流时建立转置影子。函数入口完成一次全量同步，之后每个原数组 store 同步镜像，只有已证明热 load 改读影子；额外别名、未知调用或无法镜像的写入均拒绝。 |
 | `axis-swap-conditional-dot` | 第 3.1 节的完整转置、无 clobber、连续地址和整数奇偶归约证明。 |
 | `loop-canon` | 初始化、条件和 latch update 的归纳变量关系，仅写分析 metadata。 |
 | `loop-guard-clamp` | 对 strict increasing unit-step loop，将前置 continue guard 规范成 exclusive lower/upper。只在边界与 loop bound 无副作用、循环内不变，且其余 body 无 call 或 escaping control 时抬高 lower/压低 upper；饱和处理 inclusive `INT_MAX`。upper clamp 后恢复原 induction 退出值，只有全函数扫描证明该值死亡时才省略。 |
@@ -160,7 +164,7 @@ double 初始被乘数，因此使用更严格的 `被乘数 <= INT32_MAX/2`。g
 | `parallel-mark` | 规范循环、affine/连续行 slice、闭世界调用点参数 alias、private scalar、整数环绕 reduction，以及带范围版本化的非负模加 reduction 证明；只读 const scalar 的闭世界纯调用可在线程间执行，动态正步长模加必须有静态非负贡献证明。 |
 | `parallel-modular-versioning` | 对仅缺少 signed contribution 范围证明的模加归约生成运行时版本；任一 worker 发现范围不满足时恢复快照并顺序重跑。当前因版本化开销默认关闭。 |
 | `modular-add-strength-reduce` | 仅在现有非负模加版本 guard 下把 `(acc + contribution) % modulus` 改写成 add、compare 和 conditional subtract；要求两项均在 `[0, modulus)` 且 `modulus <= INT_MAX/2`。 |
-| `parallel-outline` | 仅 outline 已证明的循环；按评测机可参与的两个核心做二路静态分块，主线程执行第 0 块、一个持久 pthread 执行第 1 块，短循环和线程创建失败时顺序执行。动态步长使用 64 位 trip count、正步长和 i32 端点 guard；模加贡献越界时恢复并行前快照并重跑原循环。 |
+| `parallel-outline` | 仅 outline 已证明的循环；按四路静态分块执行，主线程处理第 0 块、三个持久 pthread 处理其余块，短循环和线程创建失败时顺序执行或由主线程补做缺失分块。动态步长使用 64 位 trip count、正步长和 i32 端点 guard；模加贡献越界时恢复并行前快照并重跑原循环。 |
 | `parallel-row-interchange` | 仅匹配已 outline 的列独立 worker和完整点积归约；整数路径要求连续列地址、连续 coefficient、静态行 stride，且 coefficient 不读取目标对象。Apple 使用 8 列寄存器块，A53 使用线程私有临时行与连续 AXPY；浮点路径保留逐元素 reduction 次序。 |
 
 部分 loop/vector idiom 会要求循环体只包含若干语义角色。这是为了证明不存在未处理的

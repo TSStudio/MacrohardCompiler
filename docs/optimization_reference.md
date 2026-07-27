@@ -137,7 +137,7 @@ IR 不变。工厂宏在 [`mir_pass_support.h:20-21`](../src/mir/mir_pass_suppor
 O1 的模板在
 [`mir_pass_registry.cpp:44-91`](../src/mir/mir_pass_registry.cpp#L44-L91)，默认集合在
 [`mir_pass_registry.cpp:248-260`](../src/mir/mir_pass_registry.cpp#L248-L260)。当前注册
-50 个 pass，O1 默认启用 45 个；由于 cleanup、LICM 和 loop-canon 有界重复，默认管线
+56 个可枚举名称（含一个兼容别名），O1 默认启用 49 个；由于 cleanup、LICM 和 loop-canon 有界重复，默认管线
 共有 88 次 invocation。运行
 `build/compiler --list-mir-pipeline -O1` 得到的输出是判断真实顺序的最终依据。
 
@@ -250,8 +250,7 @@ loop 并调度。调度实现
   [`emitEpilogue`](../src/backend/aarch64/aarch64_emit_control.cpp#L182) 根据 frame layout
   保存/恢复寄存器；叶函数在允许时省略 frame record。
 - [`writeParallelRuntime`](../src/backend/aarch64/aarch64_module_emitter.cpp#L51) 直接输出
-  基于 pthread 的持久 worker runtime；针对评测机两个可参与核心，主线程与一个 worker
-  共同执行二路静态分块。
+  基于 pthread 的持久 worker runtime；主线程与三个 worker 共同执行四路静态分块。
 - `aarch64_emit_vector_*.cpp` 发射经过 MIR 严格模式证明后的 NEON kernel；通用 scalar
   指令选择不会偷偷变成某个测试用例专用汇编。
 
@@ -401,7 +400,7 @@ SSA 构造使用 sealed-block 方法：
 
 ## 3. Structured MacroIR Pass
 
-当前可枚举的 MIR Pass 名称共 52 个，其中
+当前可枚举的 MIR Pass 名称共 56 个，其中
 `modular-multiply-idiom` 是 `arithmetic-recurrence` 的兼容别名。`-O1` 启用通过
 正确性证明和本地消融门槛的 canonical pass；
 `parallel-worker-unroll`、`vectorize-affine`、
@@ -446,7 +445,11 @@ SSA 构造使用 sealed-block 方法：
 | `cf-simplify` | [`mir_pass_control.cpp:70`](../src/mir/mir_pass_control.cpp#L70) | [`simplifyControlStmt`](../src/mir/mir_pass_control.cpp#L32) 选择常量分支、删除 `while(0)`、扁平化 block |
 | `dce` | [`mir_pass_control.cpp:139`](../src/mir/mir_pass_control.cpp#L139) | [`dceStmt`](../src/mir/mir_pass_control.cpp#L87) 删除无读取 local、纯 Eval 和 terminator 后不可达语句；副作用表达式保留 |
 | `copy-store-back` | [`mir_pass_memory.cpp:76`](../src/mir/mir_pass_memory.cpp#L76) | [`eliminateCopyStoreBackInBlock`](../src/mir/mir_pass_memory.cpp#L33) 验证中间无别名 store/call 后消除回写并 forward load |
+| `append-only-aggregate` | [`mir_pass_aggregate_deforest.cpp:454`](../src/mir/mir_pass_aggregate_deforest.cpp#L454) | 从 prepend、key 查找和最终 sum consumer 建立闭世界 use policy；模块级审计拒绝任何节点身份或次序观察，再将重复 payload 以 i32 回绕加法并入代表节点 |
+| `closed-hash-range-widen` | [`mir_pass_hash_widen.cpp:524`](../src/mir/mir_pass_hash_widen.cpp#L524) | 枚举 helper 的全部调用点，证明 hash local 只作同一 bucket 下标，并逐函数审计 bucket、key、link 与 prepend；容量允许时把有符号余数换成 power-of-two mask |
 | `sparse-affine-array-demand` | [`mir_pass_sparse_array_transform.cpp`](../src/mir/mir_pass_sparse_array_transform.cpp) | [`proveAffineCopyTransfer`](../src/mir/mir_pass_sparse_array_proof.cpp) 按循环、地址和 def-use 角色证明 mixed-radix copy transfer；[`findSparseArrayDemandProof`](../src/mir/mir_pass_sparse_array_proof.cpp) 做闭世界数组使用审计；转换生成普通 MIR resolver 和带成本守卫的顺序回退 |
+| `affine-recurrence-summary` | [`mir_pass_affine_summary.cpp:491`](../src/mir/mir_pass_affine_summary.cpp#L491) | 证明 tail recurrence 的返回值为 `accumulator + summary(state, configuration)`；生成持久 validity bitset/value table 和配置变化 invalidation。正确但本地负收益，因此不在 O1 preset |
+| `axis-swapped-shadow` | [`mir_pass_shadow_layout.cpp:464`](../src/mir/mir_pass_shadow_layout.cpp#L464) | 闭世界证明 concrete 2D global 不逃逸、无未知 alias，识别同一热循环的行流和轴交换流；建立转置 shadow、入口同步、store 镜像和 hot-load 重写 |
 | `loop-canon` | [`mir_pass_loop_canon.cpp:106`](../src/mir/mir_pass_loop_canon.cpp#L106) | [`tryMarkLoopCanon`](../src/mir/mir_pass_loop_canon.cpp#L34) 识别 init/header/latch，写入 induction、lower、upper、step、bound-op metadata |
 | `loop-guard-clamp` | [`mir_pass_loop_canon.cpp`](../src/mir/mir_pass_loop_canon.cpp) | `matchMonotonicGuard` 将前置 continue guard 规范成 exclusive lower/upper；证明边界循环不变、无 call/escaping control 后，对称地抬高 lower 或压低 upper |
 | `fixed-point-loop-collapse` | [`mir_pass_fixed_point.cpp:493`](../src/mir/mir_pass_fixed_point.cpp#L493) | 详细实现见 3.17.1 和 3.17.2；入口只在 O1 默认 pipeline 中运行一次 |
@@ -482,7 +485,7 @@ SSA 构造使用 sealed-block 方法：
 | `parallel-mark` | [`mir_pass_parallel_mark.cpp:5`](../src/mir/mir_pass_parallel_mark.cpp#L5) | driver 调用 access、scalar、alias 和 pure-call 分析；只写 candidate/private/reduction metadata |
 | `parallel-modular-versioning` | [`mir_pass_parallel_mark.cpp:135`](../src/mir/mir_pass_parallel_mark.cpp#L135) | 实验 pass；为无法静态证明贡献非负的模归约增加运行时 range guard |
 | `modular-add-strength-reduce` | [`mir_pass_parallel_mark.cpp:48`](../src/mir/mir_pass_parallel_mark.cpp#L48) | 将已证明范围内 `% M` 改成条件减，越界风险存在时不改 |
-| `parallel-cyclic-schedule` | [`mir_pass_parallel_mark.cpp:102`](../src/mir/mir_pass_parallel_mark.cpp#L102) | 仅为负载不均而迭代间独立的 candidate 标记二路 cyclic stride |
+| `parallel-cyclic-schedule` | [`mir_pass_parallel_mark.cpp:102`](../src/mir/mir_pass_parallel_mark.cpp#L102) | 仅为负载不均而迭代间独立的 candidate 标记按运行时线程数 cyclic stride |
 | `parallel-outline` | [`mir_pass_parallel_worker.cpp:5`](../src/mir/mir_pass_parallel_worker.cpp#L5) | 实际核心 [`outlineParallelLoop`](../src/mir/mir_pass_parallel_outline.cpp#L5) 构造 worker、capture、reduction 和顺序 fallback |
 | `parallel-worker-unroll` | [`mir_pass_parallel_worker.cpp:86`](../src/mir/mir_pass_parallel_worker.cpp#L86) | 实验 pass；只处理已 outlined 且结构简单的 worker loop |
 | `parallel-row-interchange` | [`mir_pass_parallel_rows.cpp:261`](../src/mir/mir_pass_parallel_rows.cpp#L261) | 在已证明 row partition 的并行 region 内交换循环，使 worker 连续访问内存 |
@@ -929,6 +932,60 @@ helper 以严格递减的词典序写入位置为 ranking function，持续追�
 [`sparse_affine_array_demand_reject.sy`](../cases/optimizer_compliance/sparse_affine_array_demand_reject.sy)
 只增加一次额外可观察数组读取，证明器必须拒绝。静态审计另外禁止该 pass 使用
 `statements.size()==N` 或 `statements[N]`。
+
+### 3.15.2 `append-only-aggregate`
+
+**问题模型：** 某些 append-only 多值映射为同一 key 建立 payload 链，而唯一消费者最终只做
+i32 加法规约。此时中间节点的身份和顺序若不可观察，链本身只是 aggregate 的冗余表示。
+
+实现先按 def-use 识别 `link[new] = old_head; head = new` 或等价 splice，再确定 payload
+数组。随后该文件后半部对整个模块分类每个 link/value load 和 store：允许初始化、prepend、
+沿链游标推进、key 查找以及从零开始的加法 reduction；未知 call、数组形参逃逸、返回节点
+编号、非加法 consumer 或其他地址关系全部拒绝。证明完成后，重复 key 不再分配 payload
+节点，而在代表节点执行普通 i32 回绕加法。首次 key 仍走原插入路径，因此查找、缺失结果和
+外部状态保持不变。
+
+### 3.15.3 `closed-hash-range-widen`
+
+该 pass 解决“小运行时模数把大量 key 挤进极少 bucket”的表示问题，但触发条件完全来自
+闭世界字典语义，不读取测试输入：
+
+1. helper 必须返回 key 参数 `% scalar`，其他形参不得参与返回；全部调用都直接初始化一个
+   hash local，mutable modulus 必须只有一次直接赋值，且在同一 owner 的所有客户端调用前完成；
+2. hash local 的每一次使用必须是同一个一维 bucket 的唯一 index；
+3. bucket 在整个模块中的所有访问必须属于这些客户端并使用各自 hash local，显式数组
+   initializer、旁路访问和未知函数观察都会拒绝；
+4. 客户端必须具有 `key[cursor] == argument`、`cursor = link[cursor]` 的冲突消解，
+   至少一个客户端还要证明 coherent prepend。
+
+这些条件说明 bucket 编号只是不可观察的内部 partition；任意确定性 key-to-bucket 映射都保持
+映射抽象语义。变换选取不超过真实 bucket 容量的最大二次幂，把 `%` 改写为 `& (count-1)`，
+既扩大分布范围又允许 AArch64 直接使用 `and`。若 bucket 布局可观察，pass 保持原代码。
+
+### 3.15.4 `affine-recurrence-summary`
+
+该实验 pass 对一状态 tail recursion 建立
+`result(state, accumulator) = accumulator + summary(state, configuration)` 证书。
+证明器要求每条递归边对 accumulator 只有循环不变仿射增量，state 严格推进，base return
+斜率为 1；其他 mutable scalar global 成为 configuration key。实现以 validity bitset 区分
+值为零与未计算，以 i32 table 保存 `summary(state,0)`；configuration 变化时清空 bitset，
+未命中时仍沿原 recurrence 计算并回填。
+
+这项变换通过正确性测试，但 4M-entry table 的 cache/TLB 成本在本机三组目标上造成负收益，
+因此 registry 保留 `--mir-opt=affine-recurrence-summary`，O1 默认不运行。这里明确把正确性和
+profitability 分开：证明成立不等于生产 preset 必须启用。
+
+### 3.15.5 `axis-swapped-shadow`
+
+该 pass 为同一二维数组的两种热点访问方向维护同步布局。证明器从 concrete global object
+出发，审计所有调用点、array parameter mapping、读写和 escape；未知 call、可能 alias、
+动态形状或无法镜像的 store 会直接拒绝。只有 canonical 热循环同时出现
+`A[outer][iv]` 连续流和至少两个 `A[iv+c][outer]` 轴交换流时，复制成本才有机会摊销。
+
+改写新增维度颠倒的 shadow global，在函数入口执行一次完整转置同步；随后每个原对象 store
+都追加镜像 store，热循环中已证明的轴交换 load 改读 shadow。原数组仍保持最新值，其他代码
+继续观察原布局；shadow 只服务于已证明读取。生成的仍是普通 MIR load/store/loop，后续
+canonicalization、向量化和 AArch64 addressing 正常处理。
 
 ### 3.16 `loop-canon`
 
@@ -1971,7 +2028,7 @@ Apple Silicon 本地时间不用于决定该调度器是否启用，因为 Apple
 本轮按外部代码审查意见重核了负 definition、barrier、NZCV、multi-def、访存融合和
 启发式权重。验证结果：
 
-- O1 optimizer compliance：20/20；
+- O1 optimizer compliance：40/40；
 - O0 functional + h_functional：140/140，4 线程；
 - O1 performance：60/60，无超时；
 - 60 份 Cortex-A53 汇编全部通过
@@ -2237,6 +2294,9 @@ instruction selection
 ```text
 Phase A: 一次性高层复杂度和递归 idiom
   memoize-pure-recursion
+  append-only-aggregate
+  closed-hash-range-widen
+  affine-recurrence-summary         # 正确但当前负收益，默认关闭
   repeat-reduction
   repeat-modular-add
   bitwise-loop-idiom
@@ -2298,6 +2358,7 @@ Phase E: 高收益循环 idiom 与常量循环
   loop-canon                       # 只分析未被消去的循环
 
 Phase F: 内存提升和 SIMD
+  axis-swapped-shadow              # 闭世界二维对象的同步转置影子
   memory-cell-promote              # 每循环建议最多 1~2 个并做压力检查
   vectorize-muladd
   row-update-interchange           # 三角行更新交换为连续 k-outer AXPY
@@ -2439,8 +2500,8 @@ private 定义和整数 `+ / & / | / ^ / mod+` reduction。指针形参之间默
 维度外，还证明 `outer*stride+inner` 且 `inner in [0,stride)` 的连续行切片。只有所有写入
 均分区且不存在未知 call/control transfer 时才标记候选。
 
-`parallel-outline` 将候选循环变为独立 worker。运行时采用二路静态分块，主线程执行 tid 0，
-一条 pthread 持久等待 generation；trip count 未达到按循环成本计算的阈值时直接调用完整顺序
+`parallel-outline` 将候选循环变为独立 worker。运行时采用四路静态分块，主线程执行 tid 0，
+三条 pthread 持久等待 generation；trip count 未达到按循环成本计算的阈值时直接调用完整顺序
 worker，线程创建失败时主线程补做缺失分块。整数 reduction 每线程使用 identity 初始化，结束后
 按固定 tid 顺序合并。
 
@@ -2451,7 +2512,7 @@ worker，线程创建失败时主线程补做缺失分块。整数 reduction 每
 `mod+` 只匹配纯 i32 贡献与编译期正常数模数，并限制 `M <= INT32_MAX/2`，从而在已证明
 范围内保证 `acc + contribution` 不发生有符号溢出。worker 每次只计算一次 contribution，
 越界时写入粘滞失败标记；主线程发现任意失败后恢复累加器和归纳变量快照，执行未改写的
-原循环。合法 partial 在每次相加后使用一次条件减法代替余数指令，二路合并同样不会溢出。
+原循环。合法 partial 在每次相加后使用一次条件减法代替余数指令，四路合并同样不会溢出。
 
 `parallel-cyclic-schedule` 只处理已经通过上述依赖与 reduction 证明、单位步长且包含明确
 状态机内层循环的候选，例如尾递归消除产生的循环或规范化的 `while (1)`。两个执行线程
@@ -2509,6 +2570,7 @@ scripts/analyze_mir_ablation.sh
 当前最近一次完整正确性结果：
 
 - O0 functional + h_functional：140/140；
+- O1 optimizer compliance：40/40；
 - O1 performance：60/60；
 - 手写 Apple AArch64 输出与样例匹配；
 - 关键 Cortex-A53 汇编通过 AArch64 assembler 检查。

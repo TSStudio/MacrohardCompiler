@@ -1,0 +1,4 @@
+case,status,run_seconds,wall_seconds,measurement,output_match,cache_hit
+performance/h-1-01,passed,2.380871,2.778786,program_timer,true,false
+performance/h-1-02,passed,0.176134,0.603996,program_timer,true,false
+performance/h-1-03,passed,0.954415,1.350235,program_timer,true,false

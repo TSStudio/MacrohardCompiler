@@ -187,7 +187,6 @@ bool runHotLeafInlining(CfgModule& module) {
   }
 
   bool changed = false;
-  std::size_t callId = 0;
   for (CfgFunction& caller : module.functions) {
     std::size_t inlinedInstructions = 0;
     for (;;) {
@@ -204,7 +203,8 @@ bool runHotLeafInlining(CfgModule& module) {
             cost += block->instructions.size() + block->phis.size();
           }
           if (inlinedInstructions + cost > 240) continue;
-          if (inlineCallSite(caller, blockId, index, *candidate->second, callId++)) {
+          const std::size_t callId = caller.blocks.size();
+          if (inlineCallSite(caller, blockId, index, *candidate->second, callId)) {
             inlinedInstructions += cost;
             changed = inlined = true;
             break;
@@ -295,7 +295,6 @@ bool runHotConstantArgumentInlining(CfgModule& module) {
   }
 
   bool changed = false;
-  std::size_t callId = 0;
   for (CfgFunction& caller : module.functions) {
     std::size_t inlinedInstructions = 0;
     std::size_t inlinedSites = 0;
@@ -318,7 +317,9 @@ bool runHotConstantArgumentInlining(CfgModule& module) {
               inlinedInstructions + candidate->second.cost > 900 || inlinedSites >= 4) {
             continue;
           }
-          if (inlineCallSite(caller, blockId, index, *candidate->second.function, callId++)) {
+          const std::size_t callId = caller.blocks.size();
+          if (inlineCallSite(caller, blockId, index, *candidate->second.function,
+                             callId)) {
             inlinedInstructions += candidate->second.cost;
             ++inlinedSites;
             changed = inlined = true;

@@ -1,0 +1,4 @@
+case,status,run_seconds,wall_seconds,measurement,output_match,cache_hit
+performance/shuffle0,passed,0.001105,0.421898,program_timer,true,false
+performance/shuffle1,passed,0.011579,0.501454,program_timer,true,false
+performance/shuffle2,passed,0.006375,0.440883,program_timer,true,false

@@ -206,6 +206,14 @@ check_proof_absent \
   "$root_dir/cases/optimizer_compliance/sparse_affine_array_demand_reject.sy" \
   "$mir_dir/sparse_affine_array_demand_reject.mir.xml" \
   'sparse_array_demand="versioned"'
+check_proof \
+  "$root_dir/cases/optimizer_compliance/closed_hash_range_generalized.sy" \
+  "$mir_dir/closed_hash_range_generalized.mir.xml" \
+  'closed_hash_range="2048"'
+check_proof_absent \
+  "$root_dir/cases/optimizer_compliance/closed_hash_range_reject.sy" \
+  "$mir_dir/closed_hash_range_reject.mir.xml" \
+  'closed_hash_range='
 check_llvm_absent "$root_dir/cases/optimizer_compliance/constant_argument_region_inline.sy" \
   "$mir_dir/constant_argument_region_inline.ll" \
   'call i32 @advance_window'

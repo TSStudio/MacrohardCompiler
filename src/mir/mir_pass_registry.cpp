@@ -3,7 +3,8 @@
 namespace mc::mir_detail {
 
 std::vector<std::string> passRegistry() {
-  return {"memoize-pure-recursion", "repeat-reduction",    "repeat-modular-add",
+  return {"affine-recurrence-summary", "memoize-pure-recursion",
+          "repeat-reduction",    "repeat-modular-add",
           "bitwise-loop-idiom",
           "arithmetic-recurrence", "arithmetic-recurrence-collapse",
           "modular-multiply-idiom",
@@ -16,7 +17,9 @@ std::vector<std::string> passRegistry() {
           "wrap-affine",
           "const-fold",             "algebraic-simplify",   "const-prop",
           "cf-simplify",            "dce",                  "copy-store-back",
-          "sparse-affine-array-demand",
+          "append-only-aggregate",
+          "closed-hash-range-widen",
+          "sparse-affine-array-demand", "axis-swapped-shadow",
           "loop-canon",             "loop-guard-clamp",
           "fixed-point-loop-collapse", "pure-call-licm",
           "licm-lite",
@@ -46,7 +49,9 @@ void appendScalarCleanup(std::vector<std::string>& schedule) {
 
 std::vector<std::string> optimizedPassSchedule() {
   std::vector<std::string> schedule = {
-      "memoize-pure-recursion", "repeat-reduction",     "repeat-modular-add",
+      "memoize-pure-recursion", "append-only-aggregate",
+      "closed-hash-range-widen",
+      "repeat-reduction",     "repeat-modular-add",
       "bitwise-loop-idiom",
       "arithmetic-recurrence", "inline-modular-multiply-fastpath",
       "inline-tail-recursive",  "recursive-base-inline",
@@ -76,7 +81,8 @@ std::vector<std::string> optimizedPassSchedule() {
   schedule.insert(schedule.end(), {"arithmetic-recurrence-collapse",
                                    "loop-unroll", "const-prop",
                                    "const-fold", "algebraic-simplify", "cf-simplify", "dce",
-                                   "loop-canon", "memory-cell-promote", "vectorize-muladd",
+                                   "loop-canon", "axis-swapped-shadow",
+                                   "memory-cell-promote", "vectorize-muladd",
                                    "row-update-interchange",
                                    "vectorize-axpy", "vectorize-divadd", "vectorize-fill",
                                    "row-recurrence-interchange",
@@ -98,6 +104,9 @@ std::vector<std::string> optimizedPassSchedule() {
 }
 
 std::unique_ptr<MirPass> makePass(const std::string& name) {
+  if (name == "affine-recurrence-summary") {
+    return createAffineRecurrenceSummaryPass();
+  }
   if (name == "memoize-pure-recursion") {
     return createMemoizePureRecursionPass();
   }
@@ -162,8 +171,17 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   if (name == "copy-store-back") {
     return createCopyStoreBackPass();
   }
+  if (name == "append-only-aggregate") {
+    return createAppendOnlyAggregatePass();
+  }
+  if (name == "closed-hash-range-widen") {
+    return createClosedHashRangeWidenPass();
+  }
   if (name == "sparse-affine-array-demand") {
     return createSparseAffineArrayDemandPass();
+  }
+  if (name == "axis-swapped-shadow") {
+    return createAxisSwappedShadowPass();
   }
   if (name == "inline-simple") {
     return createInlineSimplePass();

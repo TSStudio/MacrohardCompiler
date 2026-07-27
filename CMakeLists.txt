@@ -85,6 +85,8 @@ add_executable(compiler
   src/mir/ir_builder.cpp
   src/mir/mir_clone.cpp
   src/mir/mir_pass_algebra.cpp
+  src/mir/mir_pass_aggregate_deforest.cpp
+  src/mir/mir_pass_affine_summary.cpp
   src/mir/mir_pass_arithmetic_recurrence.cpp
   src/mir/mir_pass_arithmetic_recurrence_collapse.cpp
   src/mir/mir_pass_arithmetic_recurrence_loops.cpp
@@ -96,6 +98,7 @@ add_executable(compiler
   src/mir/mir_pass_fixed_point.cpp
   src/mir/mir_pass_guarded_recurrence.cpp
   src/mir/mir_pass_guarded_recurrence_path.cpp
+  src/mir/mir_pass_hash_widen.cpp
   src/mir/mir_pass_inline.cpp
   src/mir/mir_pass_integer_idioms.cpp
   src/mir/mir_pass_licm.cpp
@@ -117,6 +120,7 @@ add_executable(compiler
   src/mir/mir_pass_row_recurrence_interchange.cpp
   src/mir/mir_pass_sparse_array_proof.cpp
   src/mir/mir_pass_sparse_array_transform.cpp
+  src/mir/mir_pass_shadow_layout.cpp
   src/mir/mir_pass_parallel_rows.cpp
   src/mir/mir_pass_parallel_support.cpp
   src/mir/mir_pass_parallel_worker.cpp
