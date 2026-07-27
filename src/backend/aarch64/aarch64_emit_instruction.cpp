@@ -64,6 +64,9 @@ void FunctionEmitter::emitInstruction(const MachineInstruction& instruction) {
     case MachineOpcode::VectorDotRowI32:
       emitVectorDotRow(instruction);
       return;
+    case MachineOpcode::VectorPartitionedRowBlockI32:
+      emitVectorPartitionedRowBlock(instruction);
+      return;
     case MachineOpcode::VectorFill2I32:
       emitVectorFill(instruction);
       return;

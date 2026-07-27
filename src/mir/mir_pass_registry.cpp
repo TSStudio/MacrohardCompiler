@@ -44,7 +44,7 @@ std::vector<std::string> passRegistry() {
           "parallel-outline",       "persistent-parallel-fusion",
           "partitioned-parallel-fusion",
           "parallel-worker-unroll",
-          "parallel-row-interchange"};
+          "parallel-row-interchange", "partitioned-row-recurrence-block"};
 }
 
 void appendScalarCleanup(std::vector<std::string>& schedule) {
@@ -112,7 +112,8 @@ std::vector<std::string> optimizedPassSchedule() {
                                    "partitioned-parallel-fusion",
                                    "vectorize-affine",
                                    "parallel-worker-unroll",
-                                   "parallel-row-interchange"});
+                                   "parallel-row-interchange",
+                                   "partitioned-row-recurrence-block"});
   return schedule;
 }
 
@@ -300,6 +301,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   }
   if (name == "parallel-row-interchange") {
     return createParallelRowInterchangePass();
+  }
+  if (name == "partitioned-row-recurrence-block") {
+    return createPartitionedRowRecurrenceBlockPass();
   }
   throw std::runtime_error("unknown MIR optimization pass: " + name);
 }

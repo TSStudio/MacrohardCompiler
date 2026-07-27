@@ -23,6 +23,7 @@ add_executable(compiler
   src/backend/aarch64/aarch64_emit_scalar.cpp
   src/backend/aarch64/aarch64_emit_vector_conditional.cpp
   src/backend/aarch64/aarch64_emit_vector_dot.cpp
+  src/backend/aarch64/aarch64_emit_vector_row_block.cpp
   src/backend/aarch64/aarch64_emit_vector_elementwise.cpp
   src/backend/aarch64/aarch64_emit_vector_misc.cpp
   src/backend/aarch64/aarch64_emit_vector_muladd.cpp
@@ -123,6 +124,7 @@ add_executable(compiler
   src/mir/mir_pass_parallel_outline.cpp
   src/mir/mir_pass_persistent_parallel.cpp
   src/mir/mir_pass_partition_proof.cpp
+  src/mir/mir_pass_partition_rows.cpp
   src/mir/mir_pass_row_recurrence_interchange.cpp
   src/mir/mir_pass_sparse_array_proof.cpp
   src/mir/mir_pass_sparse_array_transform.cpp

@@ -113,6 +113,35 @@ void FunctionLowerer::lowerVectorMulAdd(const MirStmt& stmt) {
                                   coefficient.pointer, rows, columns, stride};
     return;
   }
+  if (mode != stmt.metadata.end() &&
+      mode->second == "partitioned-row-recurrence-block-i32") {
+    if (!stmt.secondaryExpr || stmt.operands.size() != 3) {
+      throw std::runtime_error(
+          "incomplete partitioned row-recurrence block MIR statement");
+    }
+    AddressResult state = lowerAddress(*stmt.address);
+    AddressResult coefficient = lowerAddress(*stmt.coefficientAddress);
+    CfgValue columns = castTo(lowerExpr(*stmt.expr), "i32", stmt.loc);
+    CfgValue outputRows =
+        castTo(lowerExpr(*stmt.secondaryExpr), "i32", stmt.loc);
+    CfgValue reductionRows =
+        castTo(lowerExpr(*stmt.operands[0]), "i32", stmt.loc);
+    CfgValue stride = castTo(lowerExpr(*stmt.operands[1]), "i32", stmt.loc);
+    CfgValue coefficientStride =
+        castTo(lowerExpr(*stmt.operands[2]), "i32", stmt.loc);
+    emitValue(
+        "i32", "vector_partitioned_row_block_i32",
+        "call i32 @__macrohard.vector.partitioned.row.block.i32(ptr " +
+            state.pointer.name + ", ptr " + coefficient.pointer.name +
+            ", i32 " + outputRows.name + ", i32 " + reductionRows.name +
+            ", i32 " + columns.name + ", i32 " + stride.name + ", i32 " +
+            coefficientStride.name + ")",
+        stmt.loc);
+    lastInstruction().operands = {
+        state.pointer, coefficient.pointer, outputRows,
+        reductionRows, columns, stride, coefficientStride};
+    return;
+  }
   AddressResult destination = lowerAddress(*stmt.address);
   AddressResult source = lowerAddress(*stmt.sourceAddress);
   AddressResult coefficient = lowerAddress(*stmt.coefficientAddress);

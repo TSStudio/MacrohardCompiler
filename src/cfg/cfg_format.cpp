@@ -96,6 +96,15 @@ std::string formatCfgInstruction(const CfgInstruction& instruction) {
         << instruction.operands.at(3).name << ", i32 "
         << instruction.operands.at(4).name << ", i32 "
         << instruction.operands.at(5).name << ')';
+  } else if (instruction.opcode == "vector_partitioned_row_block_i32") {
+    out << "call i32 @__macrohard.vector.partitioned.row.block.i32(ptr "
+        << instruction.operands.at(0).name << ", ptr "
+        << instruction.operands.at(1).name << ", i32 "
+        << instruction.operands.at(2).name << ", i32 "
+        << instruction.operands.at(3).name << ", i32 "
+        << instruction.operands.at(4).name << ", i32 "
+        << instruction.operands.at(5).name << ", i32 "
+        << instruction.operands.at(6).name << ')';
   } else if (instruction.opcode == "vector_fill2_i32") {
     out << "call i32 @__macrohard.vector.fill2.i32(ptr " << instruction.operands.at(0).name
         << ", ptr " << instruction.operands.at(1).name << ", i32 "

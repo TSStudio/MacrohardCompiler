@@ -42,6 +42,7 @@ void writeLlvmIr(std::ostream& out, const CfgModule& module) {
   bool usesVectorConditionalDotRow = false;
   bool usesVectorConditionalDotRowMin = false;
   bool usesVectorDotRow = false;
+  bool usesVectorPartitionedRowBlock = false;
   bool usesVectorFill = false;
   bool usesVectorIotaFill = false;
   bool usesVectorAxpyI32Add = false;
@@ -62,6 +63,8 @@ void writeLlvmIr(std::ostream& out, const CfgModule& module) {
         usesVectorConditionalDotRowMin |=
             instruction.opcode == "vector_conditional_dot_row_min_i32";
         usesVectorDotRow |= instruction.opcode == "vector_dot_row_i32";
+        usesVectorPartitionedRowBlock |=
+            instruction.opcode == "vector_partitioned_row_block_i32";
         usesVectorFill |= instruction.opcode == "vector_fill2_i32";
         usesVectorIotaFill |= instruction.opcode == "vector_iota_fill_i32";
         usesVectorAxpyI32Add |=
@@ -257,6 +260,55 @@ void writeLlvmIr(std::ostream& out, const CfgModule& module) {
            "  br label %column.loop\n"
            "exit:\n"
            "  ret i32 %column\n"
+           "}\n\n";
+  }
+  if (usesVectorPartitionedRowBlock) {
+    out << "define internal i32 @__macrohard.vector.partitioned.row.block.i32("
+           "ptr %state, ptr %coeff, i32 %output.rows, i32 %reduction.rows, "
+           "i32 %columns, i32 %stride, i32 %coefficient.stride) {\n"
+           "entry:\n"
+           "  br label %output.loop\n"
+           "output.loop:\n"
+           "  %output = phi i32 [ 0, %entry ], [ %output.next, %output.exit ]\n"
+           "  %output.cond = icmp slt i32 %output, %output.rows\n"
+           "  br i1 %output.cond, label %column.loop, label %exit\n"
+           "column.loop:\n"
+           "  %column = phi i32 [ 0, %output.loop ], [ %column.next, %column.exit ]\n"
+           "  %column.cond = icmp slt i32 %column, %columns\n"
+           "  br i1 %column.cond, label %reduction.loop, label %output.exit\n"
+           "reduction.loop:\n"
+           "  %reduction = phi i32 [ 0, %column.loop ], "
+           "[ %reduction.next, %reduction.body ]\n"
+           "  %sum = phi i32 [ 0, %column.loop ], [ %sum.next, %reduction.body ]\n"
+           "  %reduction.cond = icmp slt i32 %reduction, %reduction.rows\n"
+           "  br i1 %reduction.cond, label %reduction.body, label %column.exit\n"
+           "reduction.body:\n"
+           "  %source.row = mul i32 %reduction, %stride\n"
+           "  %source.index = add i32 %source.row, %column\n"
+           "  %source.ptr = getelementptr i32, ptr %state, i32 %source.index\n"
+           "  %coefficient.row = mul i32 %output, %coefficient.stride\n"
+           "  %coefficient.index = add i32 %coefficient.row, %reduction\n"
+           "  %coefficient.ptr = getelementptr i32, ptr %coeff, "
+           "i32 %coefficient.index\n"
+           "  %source.value = load i32, ptr %source.ptr\n"
+           "  %coefficient.value = load i32, ptr %coefficient.ptr\n"
+           "  %product = mul i32 %source.value, %coefficient.value\n"
+           "  %sum.next = add i32 %sum, %product\n"
+           "  %reduction.next = add i32 %reduction, 1\n"
+           "  br label %reduction.loop\n"
+           "column.exit:\n"
+           "  %destination.row = mul i32 %output, %stride\n"
+           "  %destination.index = add i32 %destination.row, %column\n"
+           "  %destination.ptr = getelementptr i32, ptr %state, "
+           "i32 %destination.index\n"
+           "  store i32 %sum, ptr %destination.ptr\n"
+           "  %column.next = add i32 %column, 1\n"
+           "  br label %column.loop\n"
+           "output.exit:\n"
+           "  %output.next = add i32 %output, 1\n"
+           "  br label %output.loop\n"
+           "exit:\n"
+           "  ret i32 %output\n"
            "}\n\n";
   }
   if (usesVectorFill) {

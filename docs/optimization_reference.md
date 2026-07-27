@@ -500,6 +500,7 @@ SSA 构造使用 sealed-block 方法：
 | `parallel-outline` | [`mir_pass_parallel_worker.cpp:5`](../src/mir/mir_pass_parallel_worker.cpp#L5) | 实际核心 [`outlineParallelLoop`](../src/mir/mir_pass_parallel_outline.cpp#L5) 构造 worker、capture、reduction 和顺序 fallback |
 | `persistent-parallel-fusion` | [`mir_pass_persistent_parallel.cpp`](../src/mir/mir_pass_persistent_parallel.cpp) | 显式 opt-in；以语义角色证明顺序 outer recurrence 内只有一个已 outline、无归约 inner region，生成单次 dispatch、逐轮静态 inner 分块和 acquire/release barrier。A53 官方结果表明高频 barrier 负收益，因此不在 O1 默认管线中 |
 | `partitioned-parallel-fusion` | [`mir_pass_persistent_parallel.cpp`](../src/mir/mir_pass_persistent_parallel.cpp) | O1 默认；在上述结构上额外调用 [`provePartitionPreservingWorker`](../src/mir/mir_pass_partition_proof.cpp)，证明所有被写共享对象的每次读写都保留同一分块下标后，将整个 outer recurrence 放入一次 parallel region，线程之间无需 barrier |
+| `partitioned-row-recurrence-block` | [`mir_pass_partition_rows.cpp`](../src/mir/mir_pass_partition_rows.cpp) | O1 默认；只消费上述证明产生的 partition worker 和规范 `dot-row-i32`，以四行 delta correction 合并原地线性行递推，同时保留列宽 guard 与原循环尾部 |
 | `parallel-worker-unroll` | [`mir_pass_parallel_worker.cpp:86`](../src/mir/mir_pass_parallel_worker.cpp#L86) | 实验 pass；只处理已 outlined 且结构简单的 worker loop |
 | `parallel-row-interchange` | [`mir_pass_parallel_rows.cpp:261`](../src/mir/mir_pass_parallel_rows.cpp#L261) | 在已证明 row partition 的并行 region 内交换循环，使 worker 连续访问内存 |
 
@@ -1600,6 +1601,55 @@ for outer:
 合规正例覆盖原地行递推，拒绝用例包含不能证明的跨迭代访问。三组本地冷热交替配对测试
 输出一致，几何平均收益为 `1.496757x`。
 
+### 3.28 `partitioned-row-recurrence-block`
+
+**状态：O1 默认启用；只消费编译器已经证明并构造的
+`partition-independent-v1` worker。**
+
+目标是下面一类原地线性行递推，而不是某个矩阵尺寸或函数：
+
+```text
+for i:
+    for j in this_thread_column_partition:
+        state[i][j] = sum(k, coefficient[i][k] * state[k][j])
+```
+
+顺序语义要求计算第 `i` 行时，`k<i` 读取新行，`k>=i` 读取旧行。普通 dot-row
+因此每生成一行都重新扫描全部 source rows。该 pass 每次处理四个连续输出行：
+
+1. 在 block 开始时按旧状态同时计算四个 base dot product；
+2. 第 `q` 行发布后保存逐元素
+   `delta_q = new_state[q] - old_state[q]`；
+3. 对后续第 `b` 行加入
+   `coefficient[b][q] * delta_q (q<b)`，再发布该行。
+
+因为
+`coefficient[b][q] * new_q =
+ coefficient[b][q] * old_q + coefficient[b][q] * (new_q-old_q)`，
+修正后的每一行与原顺序循环逐元素相同；i32 运算都在相同的模 2^32 环中完成。
+四行之外的 outer tail 仍运行原循环。
+
+[`blockPartitionWorker`](../src/mir/mir_pass_partition_rows.cpp) 不重新猜测源码形状。
+它要求 worker 带有 `partition-independent-v1` 证明，内部调用的是
+`parallel-row-interchange` 生成的规范 `dot-row-i32`，destination/source 是同一
+i32 root，coefficient 是另一 root，outer induction 必须精确传给输出行参数。
+state stride 取自 dot-row operand，coefficient stride 独立取自全局类型；二者不相等
+时也不能混用。列 chunk 不是四元素倍数时由运行时 guard 执行原 worker。
+
+MIR 生成 `partitioned-row-recurrence-block-i32`，CFG 和 MachineIR 分别保留为
+`vector_partitioned_row_block_i32` 与 `VectorPartitionedRowBlockI32`。LLVM writer
+提供逐元素参考实现以验证语义；AArch64 emitter
+[`aarch64_emit_vector_row_block.cpp`](../src/backend/aarch64/aarch64_emit_vector_row_block.cpp)
+为每线程动态分配四个 accumulator 行和四个 delta 行，按八个 source rows 为一组：
+每个连续 source 向量只 load 一次，同时更新四条独立 NEON accumulator 链。发布时同步
+写回 state 和 delta，之后用 delta 完成三角修正。只使用 caller-saved向量寄存器，
+动态栈空间在伪指令结束前恢复。
+
+`persistent_parallel_fusion` 合规用例同时验证 state stride 64、coefficient stride 4、
+四行快路径和最终可观察输出。三组 `many_mat_cal` 在 Apple Silicon 上进行三次交错配对，
+输出全部一致；以最小值计算的几何平均收益为 `5.417779x`，原始数据见
+[`round_76_partition_row_block.csv`](performance/local/round_76_partition_row_block.csv)。
+
 ## 4. SSA CFG 优化
 
 CFG 优化在 `-O1` 下运行。Pass 不是独立 CLI 开关。模块先运行 hot leaf inline 和第一轮
@@ -2533,9 +2583,11 @@ Phase G: 最终清理和分析
   modular-add-strength-reduce
   parallel-cyclic-schedule
   parallel-outline
+  partitioned-parallel-fusion
   vectorize-affine                  # 默认关闭；outline 后的显式实验位置
   parallel-worker-unroll           # 默认关闭
   parallel-row-interchange
+  partitioned-row-recurrence-block
 ```
 
 `terminal-matrix-aggregate` 保留为可显式启用的实验 pass，但不属于 O1

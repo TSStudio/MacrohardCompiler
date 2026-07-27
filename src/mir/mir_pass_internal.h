@@ -272,6 +272,7 @@ MC_DECLARE_MIR_PASS_FACTORY(ParallelModularVersioningPass);
 MC_DECLARE_MIR_PASS_FACTORY(ParallelOutlinePass);
 MC_DECLARE_MIR_PASS_FACTORY(PersistentParallelFusionPass);
 MC_DECLARE_MIR_PASS_FACTORY(PartitionedParallelFusionPass);
+MC_DECLARE_MIR_PASS_FACTORY(PartitionedRowRecurrenceBlockPass);
 MC_DECLARE_MIR_PASS_FACTORY(ParallelWorkerUnrollPass);
 MC_DECLARE_MIR_PASS_FACTORY(ParallelRowInterchangePass);
 

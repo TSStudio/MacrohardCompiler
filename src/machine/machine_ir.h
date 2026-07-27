@@ -102,6 +102,7 @@ enum class MachineOpcode {
   VectorConditionalDotI32,
   VectorConditionalDotRowI32,
   VectorDotRowI32,
+  VectorPartitionedRowBlockI32,
   VectorFill2I32,
   VectorIotaFillI32,
   VectorAxpyI32,

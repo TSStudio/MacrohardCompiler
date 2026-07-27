@@ -194,6 +194,17 @@ void FunctionSelector::selectInstruction(const CfgInstruction& instruction, int 
     selected.operands = std::move(operands);
     return;
   }
+  if (instruction.opcode == "vector_partitioned_row_block_i32") {
+    std::vector<MachineOperand> operands;
+    for (const CfgValue& value : instruction.operands) {
+      operands.push_back(operand(value, blockId, true, instruction.loc));
+    }
+    MachineInstruction& selected =
+        append(blockId, MachineOpcode::VectorPartitionedRowBlockI32,
+               definitionFor(instruction), instruction.loc);
+    selected.operands = std::move(operands);
+    return;
+  }
   if (instruction.opcode == "vector_fill2_i32") {
     std::vector<MachineOperand> operands;
     for (const CfgValue& value : instruction.operands) {
