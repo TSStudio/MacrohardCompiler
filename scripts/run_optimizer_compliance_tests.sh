@@ -129,6 +129,12 @@ check_asm_absent "$root_dir/cases/optimizer_compliance/constant_global_modular_p
 check_proof "$root_dir/cases/optimizer_compliance/memo_invocation_scope.sy" \
   "$mir_dir/memo_invocation_scope.mir.xml" \
   'memo_cache_scope="dynamic_outermost_invocation"'
+check_proof "$root_dir/cases/optimizer_compliance/affine_recurrence_summary.sy" \
+  "$mir_dir/affine_recurrence_summary.mir.xml" \
+  'affine_summary="tail-recurrence"'
+check_proof "$root_dir/cases/optimizer_compliance/affine_recurrence_summary.sy" \
+  "$mir_dir/affine_recurrence_summary.mir.xml" \
+  'affine_summary_kinds="constant,accumulator-plus-offset"'
 check_proof "$root_dir/cases/optimizer_compliance/general_modular_reduction.sy" \
   "$mir_dir/general_modular_reduction.mir.xml" \
   'parallel_version="nonnegative_modular_reduction"'

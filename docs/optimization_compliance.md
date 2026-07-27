@@ -142,6 +142,7 @@ double 初始被乘数，因此使用更严格的 `被乘数 <= INT32_MAX/2`。g
 | `affine-recurrence-summary` | 对一状态 tail recursion 证明返回值关于 accumulator 的斜率为 1，递归 transition 只依赖 state 和循环不变配置 scalar。缓存仅保存 `result(state,0)`，配置变化时清空 validity bitset；未命中沿原递归链计算。该 pass 正确但本地负收益，O1 默认关闭，只允许显式实验。 |
 | `axis-swapped-shadow` | 对 concrete 二维全局数组做闭世界 escape/alias/call 审计；只有热 canonical loop 同时存在行连续流和至少两个轴交换读取流时建立转置影子。函数入口完成一次全量同步，之后每个原数组 store 同步镜像，只有已证明热 load 改读影子；额外别名、未知调用或无法镜像的写入均拒绝。 |
 | `memory-cell-promote` synchronized replicas | 仅消费 `axis-swapped-shadow` 已产生的 `mirrored-store` 证明；要求原对象和镜像 store 写入结构相同的值，并分别证明循环内其余物理访问不别名。所有逻辑副本在循环内映射到同一标量，latch 前逐一写回；缺少镜像 metadata、值不一致、未知 call/alias 或中途可观察副本时拒绝。 |
+| `affine-recurrence-summary` | 对无副作用、单一递归状态和一个 accumulator 的自递归函数证明每条递归边只给 accumulator 加编译期常量，终点只能返回 `accumulator + constant` 或与 accumulator 无关的纯常量。缓存记录两类摘要并按所有可变只读全局配置失效；状态越界、额外状态、global write、未知 call、依赖 accumulator 的控制流或非 affine 更新均拒绝。固定缓存容量是统一的编译器资源预算，不读取程序参数或测试输入。 |
 | `axis-swap-conditional-dot` | 第 3.1 节的完整转置、无 clobber、连续地址和整数奇偶归约证明。 |
 | `loop-canon` | 初始化、条件和 latch update 的归纳变量关系，仅写分析 metadata。 |
 | `loop-guard-clamp` | 对 strict increasing unit-step loop，将前置 continue guard 规范成 exclusive lower/upper。只在边界与 loop bound 无副作用、循环内不变，且其余 body 无 call 或 escaping control 时抬高 lower/压低 upper；饱和处理 inclusive `INT_MAX`。upper clamp 后恢复原 induction 退出值，只有全函数扫描证明该值死亡时才省略。 |

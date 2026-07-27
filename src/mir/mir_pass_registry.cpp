@@ -49,6 +49,7 @@ void appendScalarCleanup(std::vector<std::string>& schedule) {
 
 std::vector<std::string> optimizedPassSchedule() {
   std::vector<std::string> schedule = {
+      "affine-recurrence-summary",
       "memoize-pure-recursion", "append-only-aggregate",
       "closed-hash-range-widen",
       "repeat-reduction",     "repeat-modular-add",

@@ -3,7 +3,7 @@
 namespace mc::mir_detail {
 namespace {
 
-constexpr std::int64_t kAffineSummaryTableSize = 1 << 22;
+constexpr std::int64_t kAffineSummaryTableSize = 1 << 24;
 constexpr std::int64_t kAffineSummaryValidWords = kAffineSummaryTableSize / 32;
 constexpr std::int64_t kSummaryConstant = 1;
 constexpr std::int64_t kSummaryAffine = 2;
@@ -247,6 +247,7 @@ struct SummaryStorage {
   Type tableType;
   Type validType;
   std::string validTable;
+  std::string kindTable;
   std::string valueTable;
   std::vector<std::string> configuredKeys;
   std::string initialized;
@@ -295,14 +296,29 @@ void appendSummaryCommit(MirStmt& block, SourceLocation loc,
           summaryArrayLoad(loc, storage.validTable, storage.validType,
                            summaryValidWord(loc, state)),
           summaryValidMask(loc, state))));
+  auto markAffine = summaryBlock(loc);
+  markAffine->statements.push_back(summaryArrayStore(
+      loc, storage.kindTable, storage.validType, summaryValidWord(loc, state),
+      makeBinaryExpr(
+          loc, "|",
+          summaryArrayLoad(loc, storage.kindTable, storage.validType,
+                           summaryValidWord(loc, state)),
+          summaryValidMask(loc, state))));
+  commit->statements.push_back(summaryIf(
+      loc,
+      makeBinaryExpr(
+          loc, "==",
+          makeScalarLoad(loc, storage.lastKind, Type::intType()),
+          makeIntConst(loc, kSummaryAffine)),
+      std::move(markAffine)));
   block.statements.push_back(summaryIf(
       loc,
       makeBinaryExpr(
           loc, "&&", stateInRange(loc, state),
           makeBinaryExpr(
-              loc, "==",
+              loc, "!=",
               makeScalarLoad(loc, storage.lastKind, Type::intType()),
-              makeIntConst(loc, kSummaryAffine))),
+              makeIntConst(loc, 0))),
       std::move(commit)));
 }
 
@@ -383,6 +399,7 @@ bool applyAffineSummary(MirModule& module, MirFunction& function,
   storage.validType = Type::intType();
   storage.validType.dims.push_back(kAffineSummaryValidWords);
   storage.validTable = prefix + "_valid";
+  storage.kindTable = prefix + "_kind";
   storage.valueTable = prefix + "_value";
   storage.initialized = prefix + "_initialized";
   storage.lastKind = prefix + "_last_kind";
@@ -392,6 +409,7 @@ bool applyAffineSummary(MirModule& module, MirFunction& function,
                                      std::to_string(i));
   }
   addSummaryGlobal(module, loc, storage.validTable, storage.validType);
+  addSummaryGlobal(module, loc, storage.kindTable, storage.validType);
   addSummaryGlobal(module, loc, storage.valueTable, storage.tableType);
   for (const std::string& key : storage.configuredKeys) {
     addSummaryGlobal(module, loc, key, Type::intType());
@@ -433,6 +451,9 @@ bool applyAffineSummary(MirModule& module, MirFunction& function,
   clearLoop->body->statements.push_back(summaryArrayStore(
       loc, storage.validTable, storage.validType,
       makeScalarLoad(loc, clearIndex, Type::intType()), makeIntConst(loc, 0)));
+  clearLoop->body->statements.push_back(summaryArrayStore(
+      loc, storage.kindTable, storage.validType,
+      makeScalarLoad(loc, clearIndex, Type::intType()), makeIntConst(loc, 0)));
   clearLoop->body->statements.push_back(makeScalarStore(
       loc, clearIndex, Type::intType(),
       makeBinaryExpr(
@@ -456,7 +477,21 @@ bool applyAffineSummary(MirModule& module, MirFunction& function,
   auto cached = summaryBlock(loc);
   cached->statements.push_back(makeScalarStore(
       loc, storage.lastKind, Type::intType(),
-      makeIntConst(loc, kSummaryAffine)));
+      std::make_unique<MirExpr>()));
+  MirExprPtr& cachedKind = cached->statements.back()->expr;
+  cachedKind->kind = MirExprKind::Select;
+  cachedKind->loc = loc;
+  cachedKind->type = Type::intType();
+  cachedKind->operands.push_back(makeBinaryExpr(
+      loc, "!=",
+      makeBinaryExpr(
+          loc, "&",
+          summaryArrayLoad(loc, storage.kindTable, storage.validType,
+                           summaryValidWord(loc, state)),
+          summaryValidMask(loc, state)),
+      makeIntConst(loc, 0)));
+  cachedKind->operands.push_back(makeIntConst(loc, kSummaryAffine));
+  cachedKind->operands.push_back(makeIntConst(loc, kSummaryConstant));
   cached->statements.push_back(makeScalarStore(
       loc, storage.lastValue, Type::intType(),
       summaryArrayLoad(loc, storage.valueTable, storage.tableType,
@@ -485,6 +520,8 @@ bool applyAffineSummary(MirModule& module, MirFunction& function,
       std::to_string(kAffineSummaryTableSize);
   function.metadata["affine_summary_global_keys"] =
       std::to_string(proof.globalKeys.size());
+  function.metadata["affine_summary_kinds"] =
+      "constant,accumulator-plus-offset";
   return true;
 }
 

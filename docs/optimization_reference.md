@@ -448,7 +448,7 @@ SSA 构造使用 sealed-block 方法：
 | `append-only-aggregate` | [`mir_pass_aggregate_deforest.cpp:454`](../src/mir/mir_pass_aggregate_deforest.cpp#L454) | 从 prepend、key 查找和最终 sum consumer 建立闭世界 use policy；模块级审计拒绝任何节点身份或次序观察，再将重复 payload 以 i32 回绕加法并入代表节点 |
 | `closed-hash-range-widen` | [`mir_pass_hash_widen.cpp:524`](../src/mir/mir_pass_hash_widen.cpp#L524) | 枚举 helper 的全部调用点，证明 hash local 只作同一 bucket 下标，并逐函数审计 bucket、key、link 与 prepend；容量允许时把有符号余数换成 power-of-two mask |
 | `sparse-affine-array-demand` | [`mir_pass_sparse_array_transform.cpp`](../src/mir/mir_pass_sparse_array_transform.cpp) | [`proveAffineCopyTransfer`](../src/mir/mir_pass_sparse_array_proof.cpp) 按循环、地址和 def-use 角色证明 mixed-radix copy transfer；[`findSparseArrayDemandProof`](../src/mir/mir_pass_sparse_array_proof.cpp) 做闭世界数组使用审计；转换生成普通 MIR resolver 和带成本守卫的顺序回退 |
-| `affine-recurrence-summary` | [`mir_pass_affine_summary.cpp:491`](../src/mir/mir_pass_affine_summary.cpp#L491) | 证明 tail recurrence 的返回值为 `accumulator + summary(state, configuration)`；生成持久 validity bitset/value table 和配置变化 invalidation。正确但本地负收益，因此不在 O1 preset |
+| `affine-recurrence-summary` | [`mir_pass_affine_summary.cpp`](../src/mir/mir_pass_affine_summary.cpp) | 证明单状态 tail recurrence 的返回值为 `accumulator + offset` 或 accumulator 无关常量；生成持久 valid/kind bitset、value table 和配置变化 invalidation |
 | `axis-swapped-shadow` | [`mir_pass_shadow_layout.cpp:464`](../src/mir/mir_pass_shadow_layout.cpp#L464) | 闭世界证明 concrete 2D global 不逃逸、无未知 alias，识别同一热循环的行流和轴交换流；建立转置 shadow、入口同步、store 镜像和 hot-load 重写 |
 | `loop-canon` | [`mir_pass_loop_canon.cpp:106`](../src/mir/mir_pass_loop_canon.cpp#L106) | [`tryMarkLoopCanon`](../src/mir/mir_pass_loop_canon.cpp#L34) 识别 init/header/latch，写入 induction、lower、upper、step、bound-op metadata |
 | `loop-guard-clamp` | [`mir_pass_loop_canon.cpp`](../src/mir/mir_pass_loop_canon.cpp) | `matchMonotonicGuard` 将前置 continue guard 规范成 exclusive lower/upper；证明边界循环不变、无 call/escaping control 后，对称地抬高 lower 或压低 upper |
@@ -964,16 +964,18 @@ i32 加法规约。此时中间节点的身份和顺序若不可观察，链本�
 
 ### 3.15.4 `affine-recurrence-summary`
 
-该实验 pass 对一状态 tail recursion 建立
-`result(state, accumulator) = accumulator + summary(state, configuration)` 证书。
-证明器要求每条递归边对 accumulator 只有循环不变仿射增量，state 严格推进，base return
-斜率为 1；其他 mutable scalar global 成为 configuration key。实现以 validity bitset 区分
-值为零与未计算，以 i32 table 保存 `summary(state,0)`；configuration 变化时清空 bitset，
-未命中时仍沿原 recurrence 计算并回填。
+该 pass 对一状态 tail recursion 建立两类证书：
+`result(state, accumulator) = accumulator + offset(state, configuration)`，或
+`result(state, accumulator) = constant(state, configuration)`。证明器要求每条递归边对
+accumulator 只有编译期常量增量；分支和 state 更新不得读取 accumulator；base return
+只能是上述 affine 或 constant 形式。其他只读 mutable scalar global 成为 configuration
+key，函数写 global、额外状态、未知 call 和有副作用表达式都会拒绝。
 
-这项变换通过正确性测试，但 4M-entry table 的 cache/TLB 成本在本机三组目标上造成负收益，
-因此 registry 保留 `--mir-opt=affine-recurrence-summary`，O1 默认不运行。这里明确把正确性和
-profitability 分开：证明成立不等于生产 preset 必须启用。
+实现使用统一的 16M-entry 资源预算：validity 和 kind bitset 区分未计算、affine 与 constant，
+i32 value table 保存 offset 或常量。configuration 变化时同时清空两个 bitset；状态越界时
+沿原 recurrence 计算，不改变语义。回程会为经过的每个状态写入摘要，因此后续调用形成
+functional-graph path compression。补齐 constant summary 后，本机三组配对几何平均约
+1.93x，故在 O1 默认启用。
 
 ### 3.15.5 `axis-swapped-shadow`
 
@@ -2299,10 +2301,10 @@ instruction selection
 
 ```text
 Phase A: 一次性高层复杂度和递归 idiom
+  affine-recurrence-summary
   memoize-pure-recursion
   append-only-aggregate
   closed-hash-range-widen
-  affine-recurrence-summary         # 正确但当前负收益，默认关闭
   repeat-reduction
   repeat-modular-add
   bitwise-loop-idiom

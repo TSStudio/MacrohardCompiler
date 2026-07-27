@@ -1,0 +1,25 @@
+int threshold;
+
+int trace_state(int state, int accumulated) {
+  if (state <= 0) {
+    return accumulated;
+  }
+  if (state > threshold) {
+    return 17;
+  }
+  if (state % 3 == 0) {
+    return trace_state(state / 3, accumulated + 2);
+  }
+  return trace_state(state - 1, accumulated + 1);
+}
+
+int main() {
+  threshold = getint();
+  putint(trace_state(9, 4));
+  putch(10);
+  putint(trace_state(101, 4));
+  putch(10);
+  putint(trace_state(9, 10));
+  putch(10);
+  return 0;
+}
