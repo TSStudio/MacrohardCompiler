@@ -24,6 +24,7 @@ MachineModule selectAArch64Instructions(const CfgModule& cfg, AArch64Target targ
     selected.minTrip = region.minTrip;
     selected.strideCapture = region.strideCapture;
     selected.cyclicStrideCapture = region.cyclicStrideCapture;
+    selected.persistent = region.persistent;
     for (const std::string& type : region.captureTypes) {
       selected.captureClasses.push_back(isel_detail::valueClass(type));
     }

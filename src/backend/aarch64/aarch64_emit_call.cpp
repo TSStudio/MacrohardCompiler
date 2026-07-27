@@ -126,6 +126,7 @@ void FunctionEmitter::emitParallelFor(const MachineInstruction& instruction) {
   out_ << "  b.lt " << sequential << '\n';
 
   emitGlobalAddress("x0", thunk, 0);
+  out_ << "  mov w1, #" << (region.persistent ? 1 : 0) << '\n';
   out_ << "  bl " << externalSymbol("__macrohard_parallel_dispatch") << '\n';
   out_ << "  b " << combine << '\n';
 

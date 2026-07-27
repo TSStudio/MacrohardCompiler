@@ -123,6 +123,7 @@ struct CfgParallelRegion {
   std::int64_t minTrip = 1;
   int strideCapture = -1;
   int cyclicStrideCapture = -1;
+  bool persistent = false;
 };
 
 struct CfgModule {

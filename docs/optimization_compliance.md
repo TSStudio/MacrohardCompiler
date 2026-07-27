@@ -168,6 +168,7 @@ double 初始被乘数，因此使用更严格的 `被乘数 <= INT32_MAX/2`。g
 | `parallel-modular-versioning` | 对仅缺少 signed contribution 范围证明的模加归约生成运行时版本；任一 worker 发现范围不满足时恢复快照并顺序重跑。当前因版本化开销默认关闭。 |
 | `modular-add-strength-reduce` | 仅在现有非负模加版本 guard 下把 `(acc + contribution) % modulus` 改写成 add、compare 和 conditional subtract；要求两项均在 `[0, modulus)` 且 `modulus <= INT_MAX/2`。 |
 | `parallel-outline` | 仅 outline 已证明的循环；按四路静态分块执行，主线程处理第 0 块、三个持久 pthread 处理其余块，短循环和线程创建失败时顺序执行或由主线程补做缺失分块。动态步长使用 64 位 trip count、正步长和 i32 端点 guard；模加贡献越界时恢复并行前快照并重跑原循环。 |
+| `persistent-parallel-fusion` | 只消费已由 `parallel-outline` 证明的无归约 inner region。outer 必须是零起点、严格上界、单位 latch 的 canonical loop；body 以 def-use 角色完整分类为 inner induction 初始化、唯一 ParallelFor 和 outer latch，不检查 statement 总数。outer induction 必须恰好占一个 i32 capture，其余边界/capture 无副作用、不读取两层 induction，且 worker write-set 不得使其变化。生成一次 dispatch 和每轮 acquire/release barrier；动态规模小于两行或 64 列执行原循环，pthread 数不足时不进入 barrier，由主线程执行完整顺序 fallback。 |
 | `parallel-row-interchange` | 仅匹配已 outline 的列独立 worker和完整点积归约；整数路径要求连续列地址、连续 coefficient、静态行 stride，且 coefficient 不读取目标对象。Apple 使用 8 列寄存器块，A53 使用线程私有临时行与连续 AXPY；浮点路径保留逐元素 reduction 次序。 |
 
 部分 loop/vector idiom 会要求循环体只包含若干语义角色。这是为了证明不存在未处理的

@@ -1,5 +1,6 @@
 #include "aarch64_emitter_internal.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <iomanip>
 #include <sstream>
@@ -61,6 +62,8 @@ void writeParallelRuntime(std::ostream& out, const MachineModule& module) {
       (apple ? "L" : ".L") + std::string("mc_parallel_pool_initialized");
   std::string dispatchTask =
       (apple ? "L" : ".L") + std::string("mc_parallel_pool_dispatch");
+  std::string startTask =
+      (apple ? "L" : ".L") + std::string("mc_parallel_pool_start_task");
   std::string waitDone =
       (apple ? "L" : ".L") + std::string("mc_parallel_pool_wait_done");
 
@@ -110,6 +113,7 @@ void writeParallelRuntime(std::ostream& out, const MachineModule& module) {
   out << "  stp x23, x24, [sp, #32]\n";
   out << "  stp x25, x30, [sp, #48]\n";
   out << "  mov x19, x0\n";
+  out << "  mov w25, w1\n";
   emitModuleAddress(out, module, "x20", pool);
   out << "  ldar w9, [x20]\n";
   out << "  cbnz w9, " << initialized << '\n';
@@ -135,6 +139,16 @@ void writeParallelRuntime(std::ostream& out, const MachineModule& module) {
   out << "  mov w9, #1\n";
   out << "  stlr w9, [x20]\n";
   out << initialized << ":\n";
+  out << "  cbz w25, " << startTask << '\n';
+  out << "  ldr w9, [x20, #12]\n";
+  out << "  cmp w9, #" << kParallelThreadCount - 1 << '\n';
+  out << "  b.eq " << startTask << '\n';
+  out << "  mov x0, #" << kParallelThreadCount << '\n';
+  out << "  blr x19\n";
+  out << "  b " << dispatchTask << '\n';
+  out << startTask << ":\n";
+  out << "  str wzr, [x20, #56]\n";
+  out << "  str wzr, [x20, #60]\n";
   out << "  add x9, x20, #24\n";
   out << "  stlr x19, [x9]\n";
   out << "  str wzr, [x20, #8]\n";
@@ -170,6 +184,49 @@ void writeParallelRuntime(std::ostream& out, const MachineModule& module) {
   out << "  ret\n";
   if (!apple) out << ".size " << dispatch << ", .-" << dispatch << '\n';
   out << '\n';
+
+  const bool needsBarrier = std::any_of(
+      module.parallelRegions.begin(), module.parallelRegions.end(),
+      [](const MachineParallelRegion& region) { return region.persistent; });
+  if (needsBarrier) {
+    std::string barrier =
+        moduleDataSymbol(module, "__macrohard_parallel_barrier");
+    std::string barrierRetry =
+        (apple ? "L" : ".L") + std::string("mc_parallel_barrier_retry");
+    std::string barrierWait =
+        (apple ? "L" : ".L") + std::string("mc_parallel_barrier_wait");
+    std::string barrierRelease =
+        (apple ? "L" : ".L") + std::string("mc_parallel_barrier_release");
+    out << (apple ? ".globl " : ".global ") << barrier << '\n';
+    if (!apple) out << ".type " << barrier << ", %function\n";
+    out << ".p2align 2\n" << barrier << ":\n";
+    emitModuleAddress(out, module, "x9", pool);
+    out << "  add x10, x9, #60\n";
+    out << "  ldar w11, [x10]\n";
+    out << "  add x12, x9, #56\n";
+    out << barrierRetry << ":\n";
+    out << "  ldaxr w13, [x12]\n";
+    out << "  add w13, w13, #1\n";
+    out << "  stlxr w14, w13, [x12]\n";
+    out << "  cbnz w14, " << barrierRetry << '\n';
+    out << "  cmp w13, #" << kParallelThreadCount << '\n';
+    out << "  b.eq " << barrierRelease << '\n';
+    out << barrierWait << ":\n";
+    out << "  yield\n";
+    out << "  ldar w14, [x10]\n";
+    out << "  cmp w14, w11\n";
+    out << "  b.eq " << barrierWait << '\n';
+    out << "  mov w0, wzr\n";
+    out << "  ret\n";
+    out << barrierRelease << ":\n";
+    out << "  str wzr, [x12]\n";
+    out << "  add w11, w11, #1\n";
+    out << "  stlr w11, [x10]\n";
+    out << "  mov w0, wzr\n";
+    out << "  ret\n";
+    if (!apple) out << ".size " << barrier << ", .-" << barrier << '\n';
+    out << '\n';
+  }
 }
 
 void writeParallelThunks(std::ostream& out, const MachineModule& module) {
