@@ -16,7 +16,8 @@ std::vector<std::string> passRegistry() {
           "inline-simple",
           "wrap-affine",
           "const-fold",             "algebraic-simplify",   "const-prop",
-          "cf-simplify",            "dce",                  "copy-store-back",
+          "cf-simplify",            "dce",                  "dead-global-store",
+          "copy-store-back",
           "append-only-aggregate",
           "closed-hash-range-widen",
           "sparse-affine-array-demand", "axis-swapped-shadow",
@@ -66,7 +67,8 @@ std::vector<std::string> optimizedPassSchedule() {
   // approach a fixed point without making compile time depend on arbitrary source convergence.
   for (int round = 0; round < 3; ++round) appendScalarCleanup(schedule);
 
-  schedule.insert(schedule.end(), {"copy-store-back", "const-fold", "algebraic-simplify",
+  schedule.insert(schedule.end(), {"copy-store-back", "dead-global-store",
+                                   "const-fold", "algebraic-simplify",
                                    "dce", "loop-canon",
                                    "sparse-affine-array-demand",
                                    "loop-guard-clamp",
@@ -168,6 +170,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   }
   if (name == "dce") {
     return createDcePass();
+  }
+  if (name == "dead-global-store") {
+    return createDeadGlobalStorePass();
   }
   if (name == "copy-store-back") {
     return createCopyStoreBackPass();

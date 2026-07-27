@@ -1,0 +1,12 @@
+int retained[4];
+
+int produce() {
+    putint(7);
+    return 1;
+}
+
+int main() {
+    retained[0] = produce();
+    putch(10);
+    return 0;
+}

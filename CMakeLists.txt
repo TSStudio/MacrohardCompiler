@@ -95,6 +95,7 @@ add_executable(compiler
   src/mir/mir_pass_const_fold.cpp
   src/mir/mir_pass_const_prop.cpp
   src/mir/mir_pass_control.cpp
+  src/mir/mir_pass_dead_global_store.cpp
   src/mir/mir_pass_fixed_point.cpp
   src/mir/mir_pass_guarded_recurrence.cpp
   src/mir/mir_pass_guarded_recurrence_path.cpp

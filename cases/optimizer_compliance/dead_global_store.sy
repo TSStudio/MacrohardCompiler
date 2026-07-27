@@ -1,0 +1,14 @@
+int discarded[128];
+int visible[128];
+
+int main() {
+    int i = 0;
+    while (i < 128) {
+        discarded[i] = i * i;
+        visible[i] = i;
+        i = i + 1;
+    }
+    putint(visible[17]);
+    putch(10);
+    return 0;
+}
