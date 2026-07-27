@@ -500,7 +500,7 @@ SSA 构造使用 sealed-block 方法：
 | `parallel-outline` | [`mir_pass_parallel_worker.cpp:5`](../src/mir/mir_pass_parallel_worker.cpp#L5) | 实际核心 [`outlineParallelLoop`](../src/mir/mir_pass_parallel_outline.cpp#L5) 构造 worker、capture、reduction 和顺序 fallback |
 | `persistent-parallel-fusion` | [`mir_pass_persistent_parallel.cpp`](../src/mir/mir_pass_persistent_parallel.cpp) | 显式 opt-in；以语义角色证明顺序 outer recurrence 内只有一个已 outline、无归约 inner region，生成单次 dispatch、逐轮静态 inner 分块和 acquire/release barrier。A53 官方结果表明高频 barrier 负收益，因此不在 O1 默认管线中 |
 | `partitioned-parallel-fusion` | [`mir_pass_persistent_parallel.cpp`](../src/mir/mir_pass_persistent_parallel.cpp) | O1 默认；在上述结构上额外调用 [`provePartitionPreservingWorker`](../src/mir/mir_pass_partition_proof.cpp)，证明所有被写共享对象的每次读写都保留同一分块下标后，将整个 outer recurrence 放入一次 parallel region，线程之间无需 barrier |
-| `partitioned-row-recurrence-block` | [`mir_pass_partition_rows.cpp`](../src/mir/mir_pass_partition_rows.cpp) | O1 默认；只消费上述证明产生的 partition worker 和规范 `dot-row-i32`，以四行 delta correction 合并原地线性行递推，同时保留列宽 guard 与原循环尾部 |
+| `partitioned-row-recurrence-block` | [`mir_pass_partition_rows.cpp`](../src/mir/mir_pass_partition_rows.cpp) | 实验 pass，默认关闭；只消费上述证明产生的 partition worker 和规范 `dot-row-i32`，以四行 delta correction 合并原地线性行递推，同时保留列宽 guard 与原循环尾部 |
 | `parallel-worker-unroll` | [`mir_pass_parallel_worker.cpp:86`](../src/mir/mir_pass_parallel_worker.cpp#L86) | 实验 pass；只处理已 outlined 且结构简单的 worker loop |
 | `parallel-row-interchange` | [`mir_pass_parallel_rows.cpp:261`](../src/mir/mir_pass_parallel_rows.cpp#L261) | 在已证明 row partition 的并行 region 内交换循环，使 worker 连续访问内存 |
 
@@ -1603,7 +1603,7 @@ for outer:
 
 ### 3.28 `partitioned-row-recurrence-block`
 
-**状态：O1 默认启用；只消费编译器已经证明并构造的
+**状态：实验 pass，O1 默认关闭；只消费编译器已经证明并构造的
 `partition-independent-v1` worker。**
 
 目标是下面一类原地线性行递推，而不是某个矩阵尺寸或函数：
@@ -1649,6 +1649,9 @@ MIR 生成 `partitioned-row-recurrence-block-i32`，CFG 和 MachineIR 分别保�
 四行快路径和最终可观察输出。三组 `many_mat_cal` 在 Apple Silicon 上进行三次交错配对，
 输出全部一致；以最小值计算的几何平均收益为 `5.417779x`，原始数据见
 [`round_76_partition_row_block.csv`](performance/local/round_76_partition_row_block.csv)。
+但是提交 `46f5b75` 的 Cortex-A53 官方评测中三组用例均未通过，而顺序 dot-row
+基线此前正确。因此在查清目标相关故障前，该 pass 不进入 O1 preset；可用
+`--mir-opt=partitioned-row-recurrence-block` 显式生成，以便继续做 A53 定位。
 
 ## 4. SSA CFG 优化
 
@@ -2587,7 +2590,7 @@ Phase G: 最终清理和分析
   vectorize-affine                  # 默认关闭；outline 后的显式实验位置
   parallel-worker-unroll           # 默认关闭
   parallel-row-interchange
-  partitioned-row-recurrence-block
+  partitioned-row-recurrence-block  # 默认关闭；A53 官方正确性待定位
 ```
 
 `terminal-matrix-aggregate` 保留为可显式启用的实验 pass，但不属于 O1

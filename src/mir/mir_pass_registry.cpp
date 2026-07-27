@@ -112,8 +112,7 @@ std::vector<std::string> optimizedPassSchedule() {
                                    "partitioned-parallel-fusion",
                                    "vectorize-affine",
                                    "parallel-worker-unroll",
-                                   "parallel-row-interchange",
-                                   "partitioned-row-recurrence-block"});
+                                   "parallel-row-interchange"});
   return schedule;
 }
 
