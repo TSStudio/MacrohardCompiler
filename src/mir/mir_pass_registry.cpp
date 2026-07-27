@@ -21,7 +21,8 @@ std::vector<std::string> passRegistry() {
           "copy-store-back",
           "append-only-aggregate",
           "closed-hash-range-widen",
-          "sparse-affine-array-demand", "axis-swapped-shadow",
+          "sparse-affine-array-demand", "observable-storage-contract",
+          "axis-swapped-shadow",
           "loop-canon",             "loop-guard-clamp",
           "fixed-point-loop-collapse", "pure-call-licm",
           "licm-lite",
@@ -74,6 +75,7 @@ std::vector<std::string> optimizedPassSchedule() {
                                    "dce", "loop-canon",
                                    "local-array-init",
                                    "sparse-affine-array-demand",
+                                   "observable-storage-contract",
                                    "loop-guard-clamp",
                                    "fixed-point-loop-collapse", "const-prop",
                                    "cf-simplify", "dce", "loop-canon"});
@@ -191,6 +193,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   }
   if (name == "sparse-affine-array-demand") {
     return createSparseAffineArrayDemandPass();
+  }
+  if (name == "observable-storage-contract") {
+    return createObservableStorageContractPass();
   }
   if (name == "axis-swapped-shadow") {
     return createAxisSwappedShadowPass();

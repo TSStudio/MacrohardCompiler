@@ -242,6 +242,7 @@ MC_DECLARE_MIR_PASS_FACTORY(AppendOnlyAggregatePass);
 MC_DECLARE_MIR_PASS_FACTORY(ClosedHashRangeWidenPass);
 MC_DECLARE_MIR_PASS_FACTORY(AffineRecurrenceSummaryPass);
 MC_DECLARE_MIR_PASS_FACTORY(SparseAffineArrayDemandPass);
+MC_DECLARE_MIR_PASS_FACTORY(ObservableStorageContractPass);
 MC_DECLARE_MIR_PASS_FACTORY(AxisSwappedShadowPass);
 MC_DECLARE_MIR_PASS_FACTORY(MemoryCellPromotionPass);
 MC_DECLARE_MIR_PASS_FACTORY(VectorizeMulAddPass);

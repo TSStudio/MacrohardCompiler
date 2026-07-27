@@ -1,0 +1,38 @@
+int state[6][6][6];
+
+int main() {
+  int extent = getint();
+  int plane = 0;
+  int row = 0;
+  int column = 0;
+  while (plane < extent) {
+    row = 0;
+    while (row < extent) {
+      column = 0;
+      while (column < extent) {
+        state[plane][row][column] = plane + row + column;
+        column = column + 1;
+      }
+      row = row + 1;
+    }
+    plane = plane + 1;
+  }
+  plane = 1;
+  while (plane < extent - 1) {
+    row = 1;
+    while (row < extent - 1) {
+      column = 1;
+      while (column < extent - 1) {
+        state[plane][row][column] =
+            state[plane - 1][row][column] +
+            state[plane][row - 1][column] +
+            state[plane][row][column - 1];
+        column = column + 1;
+      }
+      row = row + 1;
+    }
+    plane = plane + 1;
+  }
+  putarray(extent, state[plane - 1][row - 1]);
+  return 0;
+}

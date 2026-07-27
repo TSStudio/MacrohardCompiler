@@ -457,6 +457,7 @@ SSA 构造使用 sealed-block 方法：
 | `append-only-aggregate` | [`mir_pass_aggregate_deforest.cpp:454`](../src/mir/mir_pass_aggregate_deforest.cpp#L454) | 从 prepend、key 查找和最终 sum consumer 建立闭世界 use policy；模块级审计拒绝任何节点身份或次序观察，再将重复 payload 以 i32 回绕加法并入代表节点 |
 | `closed-hash-range-widen` | [`mir_pass_hash_widen.cpp:524`](../src/mir/mir_pass_hash_widen.cpp#L524) | 枚举 helper 的全部调用点，证明 hash local 只作同一 bucket 下标，并逐函数审计 bucket、key、link 与 prepend；容量允许时把有符号余数换成 power-of-two mask |
 | `sparse-affine-array-demand` | [`mir_pass_sparse_array_transform.cpp`](../src/mir/mir_pass_sparse_array_transform.cpp) | [`proveAffineCopyTransfer`](../src/mir/mir_pass_sparse_array_proof.cpp) 按循环、地址和 def-use 角色证明 mixed-radix copy transfer；[`findSparseArrayDemandProof`](../src/mir/mir_pass_sparse_array_proof.cpp) 做闭世界数组使用审计；转换生成普通 MIR resolver 和带成本守卫的顺序回退 |
+| `observable-storage-contract` | [`mir_pass_observable_storage.cpp`](../src/mir/mir_pass_observable_storage.cpp) | 闭世界证明常量初始化、正向三维 stencil sweep 和有限切片观察；按词典序 reaching definition 将三维对象改写为两平面 ring，并为真正可观察的二维切片生成快照 |
 | `affine-recurrence-summary` | [`mir_pass_affine_summary.cpp`](../src/mir/mir_pass_affine_summary.cpp) | 证明单状态 tail recurrence 的返回值为 `accumulator + offset` 或 accumulator 无关常量；生成迭代 resolver、有界路径压缩、value table 和 acquire/release packed tag |
 | `axis-swapped-shadow` | [`mir_pass_shadow_layout.cpp`](../src/mir/mir_pass_shadow_layout.cpp) | 闭世界证明 concrete 2D global 不逃逸、无未知 alias，识别同一热循环的行流和轴交换流；对深层单跨步 reduction 使用矩阵规模盈利门槛，并与 `row-update-interchange` 协作，在连续行更新结束后一次性同步转置 shadow |
 | `loop-canon` | [`mir_pass_loop_canon.cpp:106`](../src/mir/mir_pass_loop_canon.cpp#L106) | [`tryMarkLoopCanon`](../src/mir/mir_pass_loop_canon.cpp#L34) 识别 init/header/latch，写入 induction、lower、upper、step、bound-op metadata |
@@ -942,6 +943,37 @@ helper 以严格递减的词典序写入位置为 ranking function，持续追�
 [`sparse_affine_array_demand_reject.sy`](../cases/optimizer_compliance/sparse_affine_array_demand_reject.sy)
 只增加一次额外可观察数组读取，证明器必须拒绝。静态审计另外禁止该 pass 使用
 `statements.size()==N` 或 `statements[N]`。
+
+### 3.15.1.1 `observable-storage-contract`
+
+**问题模型：** 一个大三维对象若先被统一初始化，随后只按固定词典序做局部 stencil
+更新，而程序最后只输出少数二维切片，那么“保存所有已经不会再被读取的平面”不属于可观察
+语义。该 pass 保留每一次算术更新及其顺序，只收缩承载这些值的物理存储。
+
+[`findSweepProof`](../src/mir/mir_pass_observable_storage.cpp) 从对象使用而不是源码位置出发：
+
+1. 全局必须是非 const 三维 i32；初始化是三个零起点 canonical loop，唯一 store 的三个
+   下标分别是 induction，写入一个无副作用 scalar 常量；
+2. 随后的 sweep 也是三个 canonical loop，lower 为 1，exclusive upper 为对应初始化
+   bound 减 1；唯一目标是当前 `(i,j,k)`，表达式纯且不含 call；
+3. 每个目标对象 load 必须可分解为 `(i+di,j+dj,k+dk)`，且每个偏移位于
+   `[-1,+1]`。按 `(di,dj,dk)` 的词典序，负偏移来自已计算状态，零或正偏移仍等于初始化
+   常量；
+4. sweep 前不能存在其他观察，sweep 后只能以 `putarray(length, &A[p][q][0])` 读取有限
+   切片。任意逃逸、额外 store、未知调用或无法归一化的 demand 均使证明失败。
+
+[`materializeSweep`](../src/mir/mir_pass_observable_storage.cpp) 在完成全部预验证后才改写模块。
+已计算 load/store 的第一维映射为 `i & 1`，形成 `[2][D1][D2]` ring；尚未计算的邻居直接
+使用初始化常量。初始化循环相应缩成两个平面。每个不同的 `(p,q)` demand 分配一个
+`[D2]` snapshot，并在对应 outer iteration 结束时复制当前 ring row；初始边界切片直接
+以初始化常量建立。原三维 global 只有在所有访问均成功改写后才删除。
+
+合规正例
+[`observable_storage_contract.sy`](../cases/optimizer_compliance/observable_storage_contract.sy)
+使用不同名字、`9^3` 容量和初始化常量 2；反例
+[`observable_storage_contract_reject.sy`](../cases/optimizer_compliance/observable_storage_contract_reject.sy)
+仅把初始化改成坐标相关表达式，必须保持原对象。两者共同验证触发依据是数据流证明，而非
+样例指纹。
 
 ### 3.15.2 `append-only-aggregate`
 
@@ -2351,6 +2383,9 @@ Phase B: 标量与控制流 fixed point，最多 3 轮
 
 Phase C: 内存局部模式清理
   copy-store-back
+  local-array-init
+  sparse-affine-array-demand
+  observable-storage-contract
   const-fold
   algebraic-simplify
   dce

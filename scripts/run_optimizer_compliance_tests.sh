@@ -159,6 +159,13 @@ check_proof "$root_dir/cases/optimizer_compliance/memo_invocation_scope.sy" \
 check_proof "$root_dir/cases/optimizer_compliance/affine_recurrence_summary.sy" \
   "$mir_dir/affine_recurrence_summary.mir.xml" \
   'affine_summary="iterative-path-compression-v1"'
+check_proof "$root_dir/cases/optimizer_compliance/observable_storage_contract.sy" \
+  "$mir_dir/observable_storage_contract.mir.xml" \
+  'observable_storage_contract="constant-init-lexicographic-ring"'
+check_proof_absent \
+  "$root_dir/cases/optimizer_compliance/observable_storage_contract_reject.sy" \
+  "$mir_dir/observable_storage_contract_reject.mir.xml" \
+  'observable_storage_contract='
 check_proof "$root_dir/cases/optimizer_compliance/affine_recurrence_summary.sy" \
   "$mir_dir/affine_recurrence_summary.mir.xml" \
   'affine_summary_publication="value-then-release-tag"'
