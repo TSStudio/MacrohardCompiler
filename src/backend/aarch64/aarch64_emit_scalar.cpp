@@ -5,6 +5,43 @@
 
 namespace mc::aarch64_detail {
 
+void FunctionEmitter::emitAtomicLoadAcquire(
+    const MachineInstruction& instruction) {
+  if (instruction.operands.size() != 1 || instruction.definition < 0) {
+    throw std::runtime_error(
+        "atomic acquire load requires one address and one definition (operands=" +
+        std::to_string(instruction.operands.size()) +
+        ", definition=" + std::to_string(instruction.definition) + ")");
+  }
+  std::string address = readOperand(instruction.operands.at(0), 0);
+  std::string destination = definitionRegister(instruction.definition);
+  out_ << "  ldar " << destination << ", [" << address << "]\n";
+  commitDefinition(instruction.definition, destination);
+}
+
+void FunctionEmitter::emitAtomicOrRelease(
+    const MachineInstruction& instruction) {
+  if (instruction.operands.size() != 2) {
+    throw std::runtime_error(
+        "atomic release OR requires address and value operands");
+  }
+  moveRegister("x9", readOperand(instruction.operands.at(0), 0),
+               MachineValueClass::Gpr64);
+  moveRegister("w10", readOperand(instruction.operands.at(1), 1),
+               MachineValueClass::Gpr32);
+  std::string retry = localLabel("atomic_or_retry");
+  out_ << retry << ":\n";
+  out_ << "  ldaxr w14, [x9]\n";
+  out_ << "  orr w14, w14, w10\n";
+  out_ << "  stlxr w15, w14, [x9]\n";
+  out_ << "  cbnz w15, " << retry << '\n';
+  if (instruction.definition >= 0) {
+    std::string destination = definitionRegister(instruction.definition);
+    moveRegister(destination, "w14", MachineValueClass::Gpr32);
+    commitDefinition(instruction.definition, destination);
+  }
+}
+
 void FunctionEmitter::emitBinary(const MachineInstruction& instruction, const std::string& mnemonic) {
   MachineOperand lhsOperand = instruction.operands.at(0);
   MachineOperand rhsOperand = instruction.operands.at(1);

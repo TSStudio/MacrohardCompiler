@@ -79,8 +79,10 @@ bool matchNonnegativeModularReduction(const MirStmt& stmt, std::string& name,
   std::size_t occurrences = 0;
   bool valid = true;
   MirExprPtr contribution = removeAccumulator(addition, occurrences, valid);
-  return valid && occurrences == 1 && contribution &&
-         !exprHasSideEffects(*contribution);
+  // Call effects are checked separately by stmtCallsOnlyPureScalarFunctions().
+  // Keeping reduction recognition structural lets a proven repeatable scalar
+  // call participate without weakening the parallel safety gate.
+  return valid && occurrences == 1 && contribution;
 }
 
 MirExprPtr modularReductionContribution(const MirStmt& stmt, const std::string& name,

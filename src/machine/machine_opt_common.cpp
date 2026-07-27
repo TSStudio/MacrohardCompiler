@@ -106,6 +106,8 @@ bool isMemoryBarrier(const MachineInstruction& instruction) {
          instruction.opcode == MachineOpcode::ParameterStack ||
          instruction.opcode == MachineOpcode::Call ||
          instruction.opcode == MachineOpcode::ParallelFor ||
+         instruction.opcode == MachineOpcode::AtomicLoadAcquire32 ||
+         instruction.opcode == MachineOpcode::AtomicOrRelease32 ||
          instruction.opcode == MachineOpcode::VectorMulAddI32 ||
          instruction.opcode == MachineOpcode::VectorConditionalDotI32 ||
          instruction.opcode == MachineOpcode::VectorConditionalDotRowI32 ||

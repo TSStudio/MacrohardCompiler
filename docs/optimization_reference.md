@@ -457,7 +457,7 @@ SSA 构造使用 sealed-block 方法：
 | `append-only-aggregate` | [`mir_pass_aggregate_deforest.cpp:454`](../src/mir/mir_pass_aggregate_deforest.cpp#L454) | 从 prepend、key 查找和最终 sum consumer 建立闭世界 use policy；模块级审计拒绝任何节点身份或次序观察，再将重复 payload 以 i32 回绕加法并入代表节点 |
 | `closed-hash-range-widen` | [`mir_pass_hash_widen.cpp:524`](../src/mir/mir_pass_hash_widen.cpp#L524) | 枚举 helper 的全部调用点，证明 hash local 只作同一 bucket 下标，并逐函数审计 bucket、key、link 与 prepend；容量允许时把有符号余数换成 power-of-two mask |
 | `sparse-affine-array-demand` | [`mir_pass_sparse_array_transform.cpp`](../src/mir/mir_pass_sparse_array_transform.cpp) | [`proveAffineCopyTransfer`](../src/mir/mir_pass_sparse_array_proof.cpp) 按循环、地址和 def-use 角色证明 mixed-radix copy transfer；[`findSparseArrayDemandProof`](../src/mir/mir_pass_sparse_array_proof.cpp) 做闭世界数组使用审计；转换生成普通 MIR resolver 和带成本守卫的顺序回退 |
-| `affine-recurrence-summary` | [`mir_pass_affine_summary.cpp`](../src/mir/mir_pass_affine_summary.cpp) | 证明单状态 tail recurrence 的返回值为 `accumulator + offset` 或 accumulator 无关常量；生成持久 valid/kind bitset、value table 和配置变化 invalidation |
+| `affine-recurrence-summary` | [`mir_pass_affine_summary.cpp`](../src/mir/mir_pass_affine_summary.cpp) | 证明单状态 tail recurrence 的返回值为 `accumulator + offset` 或 accumulator 无关常量；生成迭代 resolver、有界路径压缩、value table 和 acquire/release packed tag |
 | `axis-swapped-shadow` | [`mir_pass_shadow_layout.cpp:464`](../src/mir/mir_pass_shadow_layout.cpp#L464) | 闭世界证明 concrete 2D global 不逃逸、无未知 alias，识别同一热循环的行流和轴交换流；建立转置 shadow、入口同步、store 镜像和 hot-load 重写 |
 | `loop-canon` | [`mir_pass_loop_canon.cpp:106`](../src/mir/mir_pass_loop_canon.cpp#L106) | [`tryMarkLoopCanon`](../src/mir/mir_pass_loop_canon.cpp#L34) 识别 init/header/latch，写入 induction、lower、upper、step、bound-op metadata |
 | `loop-guard-clamp` | [`mir_pass_loop_canon.cpp`](../src/mir/mir_pass_loop_canon.cpp) | `matchMonotonicGuard` 将前置 continue guard 规范成 exclusive lower/upper；证明边界循环不变、无 call/escaping control 后，对称地抬高 lower 或压低 upper |
@@ -977,15 +977,25 @@ i32 加法规约。此时中间节点的身份和顺序若不可观察，链本�
 该 pass 对一状态 tail recursion 建立两类证书：
 `result(state, accumulator) = accumulator + offset(state, configuration)`，或
 `result(state, accumulator) = constant(state, configuration)`。证明器要求每条递归边对
-accumulator 只有编译期常量增量；分支和 state 更新不得读取 accumulator；base return
+accumulator 保持可证明的 affine 更新；分支和 state 更新不得读取 accumulator；base return
 只能是上述 affine 或 constant 形式。其他只读 mutable scalar global 成为 configuration
-key，函数写 global、额外状态、未知 call 和有副作用表达式都会拒绝。
+key。它们必须在唯一调用 owner 中恰好写一次，而且该写位于 owner 的全部目标调用之前；
+函数写其他 global、额外状态、未知 call 和有副作用表达式都会拒绝。这个条件使
+configuration 在全部缓存调用期间稳定，不需要按调用清空缓存。
 
-实现使用统一的 16M-entry 资源预算：validity 和 kind bitset 区分未计算、affine 与 constant，
-i32 value table 保存 offset 或常量。configuration 变化时同时清空两个 bitset；状态越界时
-沿原 recurrence 计算，不改变语义。回程会为经过的每个状态写入摘要，因此后续调用形成
-functional-graph path compression。补齐 constant summary 后，本机三组配对几何平均约
-1.93x，故在 O1 默认启用。
+实现使用统一的 16M-entry 资源预算。每个 state 用 packed 2-bit tag 区分未计算、affine 与
+constant，i32 value table 保存 offset 或常量。递归调用改成参数更新加 `continue`，resolver
+不再消耗调用栈。每次 miss 最多记录 256 个 `(state, accumulator)`，求得终点后逆序写回；
+超过容量仍继续正确计算，只是不再记录更深路径。并发发布严格遵循：
+
+1. 普通 store 写入 value；
+2. `stlxr` release-OR 发布对应的 packed tag；
+3. 查询方用 `ldar` acquire 读取 tag，非零后才读取 value。
+
+同一 state 的摘要由证明保证唯一；不同 state 即使共享一个 tag word，也通过原子 OR 保留
+彼此的 2-bit 槽。函数标注 `stable-read-atomic-cache` 后，并行分析只把这个已证明的内部缓存
+效应视为可重复调用，未知副作用调用仍会拒绝。固定容量和原子协议不读取函数名、输入值或
+测试身份。该 pass 在 O1 默认启用。
 
 ### 3.15.5 `axis-swapped-shadow`
 

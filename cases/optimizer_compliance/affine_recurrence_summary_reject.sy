@@ -1,0 +1,18 @@
+int floor_value;
+
+int descend(int state, int accumulated) {
+  if (state <= floor_value) {
+    return accumulated;
+  }
+  return descend(state - 1, accumulated + 1);
+}
+
+int main() {
+  floor_value = 2;
+  putint(descend(5, 0));
+  putch(10);
+  floor_value = 4;
+  putint(descend(5, 0));
+  putch(10);
+  return 0;
+}

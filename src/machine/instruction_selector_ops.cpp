@@ -261,6 +261,23 @@ void FunctionSelector::selectInstruction(const CfgInstruction& instruction, int 
     selected.immediate = instruction.immediate;
     return;
   }
+  if (instruction.opcode == "call" &&
+      (instruction.symbol == "__macrohard_atomic_load_i32" ||
+       instruction.symbol == "__macrohard_atomic_or_release_i32")) {
+    std::vector<MachineOperand> operands;
+    for (const CfgValue& value : instruction.operands) {
+      operands.push_back(
+          operand(value, blockId, true, instruction.loc));
+    }
+    MachineOpcode opcode =
+        instruction.symbol == "__macrohard_atomic_load_i32"
+            ? MachineOpcode::AtomicLoadAcquire32
+            : MachineOpcode::AtomicOrRelease32;
+    MachineInstruction& selected =
+        append(blockId, opcode, definitionFor(instruction), instruction.loc);
+    selected.operands = std::move(operands);
+    return;
+  }
   if (instruction.opcode == "call") return selectCall(instruction, blockId);
   if (instruction.opcode == "prepare_sdiv_abs" ||
       instruction.opcode == "prepare_sdiv_reciprocal" ||

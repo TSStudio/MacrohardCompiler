@@ -88,6 +88,12 @@ void FunctionEmitter::emitInstruction(const MachineInstruction& instruction) {
     case MachineOpcode::ParallelFor:
       emitParallelFor(instruction);
       return;
+    case MachineOpcode::AtomicLoadAcquire32:
+      emitAtomicLoadAcquire(instruction);
+      return;
+    case MachineOpcode::AtomicOrRelease32:
+      emitAtomicOrRelease(instruction);
+      return;
     case MachineOpcode::FrameAddress: {
       const MachineStackObject& object = function_.stackObjects.at(
           static_cast<std::size_t>(instruction.address.base.stackObject));

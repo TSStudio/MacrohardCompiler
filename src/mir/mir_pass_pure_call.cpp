@@ -126,6 +126,11 @@ std::unordered_map<std::string, bool> analyzePureScalarFunctions(const MirModule
     changed = false;
     for (const MirFunction& function : module.functions) {
       if (!pureFunctions[function.name]) continue;
+      auto parallelEffect = function.metadata.find("parallel_call_effect");
+      if (parallelEffect != function.metadata.end() &&
+          parallelEffect->second == "stable-read-atomic-cache") {
+        continue;
+      }
       std::set<std::string> scalarNames;
       for (const ParameterInfo& parameter : function.params) scalarNames.insert(parameter.name);
       collectFunctionLocalNames(*function.body, scalarNames);

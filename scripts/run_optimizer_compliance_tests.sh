@@ -63,6 +63,19 @@ check_asm_absent() {
   fi
 }
 
+check_asm_present() {
+  local source=$1
+  local output=$2
+  local required=$3
+  if ! "$compiler" -S -O1 "$source" -o "$output"; then
+    echo "FAIL A53 assembly generation: $source" >&2
+    status=1
+  elif ! rg -q "$required" "$output"; then
+    echo "FAIL expected optimized assembly pattern '$required': $source" >&2
+    status=1
+  fi
+}
+
 check_proof "$root_dir/cases/optimizer_compliance/general_bitwise.sy" \
   "$mir_dir/general_bitwise.mir.xml" 'bitwise_idiom_proof='
 check_proof "$root_dir/cases/optimizer_compliance/bitwise_truth_table.sy" \
@@ -131,10 +144,20 @@ check_proof "$root_dir/cases/optimizer_compliance/memo_invocation_scope.sy" \
   'memo_cache_scope="dynamic_outermost_invocation"'
 check_proof "$root_dir/cases/optimizer_compliance/affine_recurrence_summary.sy" \
   "$mir_dir/affine_recurrence_summary.mir.xml" \
-  'affine_summary="tail-recurrence"'
+  'affine_summary="iterative-path-compression-v1"'
 check_proof "$root_dir/cases/optimizer_compliance/affine_recurrence_summary.sy" \
   "$mir_dir/affine_recurrence_summary.mir.xml" \
-  'affine_summary_kinds="constant,accumulator-plus-offset"'
+  'affine_summary_publication="value-then-release-tag"'
+check_proof "$root_dir/cases/optimizer_compliance/affine_recurrence_summary.sy" \
+  "$mir_dir/affine_recurrence_summary.mir.xml" \
+  'affine_summary_global_keys="write-once-before-calls"'
+check_asm_present "$root_dir/cases/optimizer_compliance/affine_recurrence_summary.sy" \
+  "$mir_dir/affine_recurrence_summary.s" \
+  'ldar|ldaxr|stlxr'
+check_proof_absent \
+  "$root_dir/cases/optimizer_compliance/affine_recurrence_summary_reject.sy" \
+  "$mir_dir/affine_recurrence_summary_reject.mir.xml" \
+  'affine_summary="iterative-path-compression-v1"'
 check_proof "$root_dir/cases/optimizer_compliance/general_modular_reduction.sy" \
   "$mir_dir/general_modular_reduction.mir.xml" \
   'parallel_version="nonnegative_modular_reduction"'

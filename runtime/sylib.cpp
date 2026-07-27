@@ -135,6 +135,16 @@ extern "C" __attribute__((weak)) int __macrohard_parallel_barrier(void) {
   return 0;
 }
 
+extern "C" __attribute__((weak)) int __macrohard_atomic_load_i32(
+    const int* address) {
+  return __atomic_load_n(address, __ATOMIC_ACQUIRE);
+}
+
+extern "C" __attribute__((weak)) int __macrohard_atomic_or_release_i32(
+    int* address, int bits) {
+  return __atomic_fetch_or(address, bits, __ATOMIC_RELEASE) | bits;
+}
+
 extern "C" void _sysy_starttime(int line) {
   registerTimerPrinter();
   if (timerRunning()) return;
