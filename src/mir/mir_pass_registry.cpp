@@ -281,7 +281,6 @@ std::set<std::string> presetPasses(int level) {
   for (const std::string& pass : optimizedPassSchedule()) result.insert(pass);
   result.erase("parallel-worker-unroll");
   result.erase("vectorize-affine");
-  result.erase("parallel-modular-versioning");
   result.erase("inline-modular-multiply-fastpath");
   result.erase("axis-swap-conditional-row");
   return result;
