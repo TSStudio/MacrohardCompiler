@@ -65,6 +65,12 @@ Files:
   common cases, round 11 is 1.1095x faster geometrically; failed and zero-time cases are excluded.
 - `official_run_11_analysis.md`: performance interpretation, `h-9` root cause, the `a66f999`
   correctness fix, and fixed-version full-test results.
+- `official_run_15_2026-07-27.csv`: leaderboard snapshot supplied on 2026-07-27. Macrohard's
+  column is from an older submission predating fixed-point collapse and later recurrence,
+  sparse-demand, and two-thread work; team names are retained with the reported best times.
+- `official_run_15_analysis.md`: source/MIR/A53 analysis of the new leaders. It marks Huffman
+  and transpose as already solved, then prioritizes shuffle aggregate deforestation, h-1
+  region-scoped recurrence summaries, and transposed shadow layouts for h-8/h-5.
 - `local/round_04_before_5addcea.csv`: local M5 baseline from commit `5addcea`.
 - `local/round_04_after_worktree.csv`: local M5 result after the current optimization round.
 - `local/round_04_comparison.csv`: per-case local speedup (`before / after`).
