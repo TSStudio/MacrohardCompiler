@@ -1,0 +1,27 @@
+int values[4];
+
+int triangular(int n) {
+    int i = 0;
+    int sum = 0;
+    while (i <= n) {
+        sum = sum + i;
+        i = i + 1;
+    }
+    return sum;
+}
+
+int update_array(int data[], int value) {
+    data[0] = value;
+    data[1] = value + 1;
+    return data[0];
+}
+
+int main() {
+    int n = getint();
+    int first = triangular(n);
+    update_array(values, n);
+    int second = triangular(n);
+    putint(first + second + values[1]);
+    putch(10);
+    return 0;
+}

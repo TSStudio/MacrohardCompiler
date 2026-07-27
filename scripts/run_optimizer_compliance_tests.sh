@@ -183,6 +183,13 @@ check_proof_absent \
 check_proof "$root_dir/cases/optimizer_compliance/pure_call_cse.sy" \
   "$mir_dir/pure_call_cse.mir.xml" \
   'pure_call_cse="closed_world_scalar_inputs"'
+check_proof "$root_dir/cases/optimizer_compliance/pure_call_cse_memory_only.sy" \
+  "$mir_dir/pure_call_cse_memory_only.mir.xml" \
+  'pure_call_cse="closed_world_scalar_inputs"'
+check_proof_absent \
+  "$root_dir/cases/optimizer_compliance/pure_call_cse_scalar_clobber_reject.sy" \
+  "$mir_dir/pure_call_cse_scalar_clobber_reject.mir.xml" \
+  'pure_call_cse="closed_world_scalar_inputs"'
 check_proof "$root_dir/cases/optimizer_compliance/dead_global_store.sy" \
   "$mir_dir/dead_global_store.mir.xml" \
   'dead_global_store_count="1"'

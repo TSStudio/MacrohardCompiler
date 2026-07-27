@@ -149,7 +149,7 @@ double 初始被乘数，因此使用更严格的 `被乘数 <= INT32_MAX/2`。g
 | `fixed-point-loop-collapse` | O1 默认启用。只处理静态长 trip-count 且计数器在循环后死亡的确定性循环。闭世界调用图汇总所有持久写入，拒绝外部调用、递归和数组形参别名；复杂状态在运行时逐标量、逐数组元素比较连续两轮的完整状态，只有证明达到固定点才跳过余下迭代，否则从第二轮状态继续原循环。 |
 | `licm-lite` | 循环定义集、纯表达式和无未知内存读取。 |
 | `pure-call-licm` | 闭世界递归纯度 fixed point、循环定义集和首个必执行表达式；生成零次循环 guard，CFG 层禁止投机移动 call。 |
-| `pure-call-cse` | 闭世界递归纯度 fixed point、完全结构等价的标量表达式、仅标量输入，以及不跨 scalar store、控制流或不纯 call 的局部可用性。 |
+| `pure-call-cse` | 闭世界递归纯度 fixed point、完全结构等价的标量表达式和仅标量输入。调用图另行汇总可变标量全局写：可证明只修改数组/内存的模块内调用不会杀死纯标量表达式；scalar store、控制流、可变标量全局写和未知外部调用仍是屏障。正反合规用例分别覆盖跨数组写调用复用与 scalar clobber 拒绝。 |
 | `ordered-recurrence-unroll` | 仅处理 MemorySSA 已证明可提升的固定数组单元；条件读取旧单元值、分支执行不读取旧值的 replacement store、两个以上归纳相关数组 load，且无 call、内层循环、数组 store 或整数除法。两次迭代严格按源顺序执行并保留原循环作为尾部。 |
 | `row-recurrence-interchange` | 不读取 statement 数量/固定位置、函数名、参数数量或标识符拼写。按 def-use 发现两个 constant-lower unit-step canonical loop、初始化/latch、`VectorMulAdd` payload 和可选正向/continue guard；允许 row/reduction 上界不同。要求矩形域、vector count 不随两层 induction 变化、destination 具有非零 affine row partition 且不读 reduction、source 不读 row。destination 与只读根由全局/局部对象身份或所有调用点的 concrete-array noalias fact 分离；source/coefficient 之间允许只读 alias。guard 只能读取只读根或 destination 同一 row slice。变换保留每个元素的 reduction 顺序及 row/reduction/vector induction 退出状态。 |
 | `row-update-interchange` | 匹配同一二维 i32 对象上的 `j=row..upper, k=0..row` 标量递推，证明 `k < row <= j` 后交换为 k-outer 连续行更新；系数单元、源行和目标区间互不重叠，每个元素的 k 次序及 `j/k/accumulator` 最终值保持不变。 |

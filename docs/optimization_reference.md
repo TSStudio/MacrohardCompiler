@@ -434,7 +434,7 @@ SSA 构造使用 sealed-block 方法：
 | `inline-modular-multiply-fastpath` | [`mir_pass_modular_multiply_inline.cpp:121`](../src/mir/mir_pass_modular_multiply_inline.cpp#L121) | 实验 pass；只消费前一 pass 写下的参数角色和证明 metadata |
 | `inline-tail-recursive` | [`mir_pass_tail_inline.cpp:92`](../src/mir/mir_pass_tail_inline.cpp#L92) | 验证小型尾递归函数、无逃逸控制流、参数替换安全后在调用点展开 |
 | `recursive-base-inline` | [`mir_pass_inline.cpp:326`](../src/mir/mir_pass_inline.cpp#L326) | [`extractGuardedReturn`](../src/mir/mir_pass_inline.cpp#L220) 提取 base-case guard，递归分支仍保留原调用 |
-| `pure-call-cse` | [`mir_pass_pure_call.cpp:351`](../src/mir/mir_pass_pure_call.cpp#L351) | 闭世界纯度 fixed point、表达式结构等价、scalar 参数和 clobber 边界在该文件前半部共同决定可用性 |
+| `pure-call-cse` | [`mir_pass_pure_call.cpp`](../src/mir/mir_pass_pure_call.cpp) | 闭世界纯度 fixed point、表达式结构等价和 scalar 输入共同决定候选；传递调用图摘要证明 memory-only 调用不写可变标量全局时，局部可用性可安全跨越该调用 |
 | `nonzero-prop` | [`mir_pass_tail_inline.cpp:251`](../src/mir/mir_pass_tail_inline.cpp#L251) | 只在支配条件建立非零事实的区域改写除法/条件；store、未知 call 和 merge 使事实失效 |
 | `exact-divisibility` | [`mir_pass_integer_idioms.cpp:158`](../src/mir/mir_pass_integer_idioms.cpp#L158) | [`matchExactDivisibilityCondition`](../src/mir/mir_pass_integer_idioms.cpp#L42) 证明 `% 2^k == 0`，再由 [`markExactDivisionExpr`](../src/mir/mir_pass_integer_idioms.cpp#L68) 标记对应除法 |
 | `tail-recursion` | [`mir_pass_recursion.cpp:130`](../src/mir/mir_pass_recursion.cpp#L130) | 把严格 tail call 改成参数更新加循环；非尾位置、自递归实参副作用和复杂 alias 均拒绝 |

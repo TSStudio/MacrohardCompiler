@@ -1,0 +1,21 @@
+int bias;
+
+int adjusted(int n) {
+    return n + bias;
+}
+
+int change_bias(int value) {
+    bias = value;
+    return bias;
+}
+
+int main() {
+    int n = getint();
+    bias = 1;
+    int first = adjusted(n);
+    change_bias(3);
+    int second = adjusted(n);
+    putint(first + second);
+    putch(10);
+    return 0;
+}
