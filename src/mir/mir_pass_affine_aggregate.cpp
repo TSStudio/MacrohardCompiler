@@ -1,5 +1,6 @@
 #include "mir_pass_support.h"
 
+#include <optional>
 #include <set>
 
 namespace mc::mir_detail {
