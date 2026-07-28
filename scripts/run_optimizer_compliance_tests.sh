@@ -37,6 +37,21 @@ check_proof_absent() {
   fi
 }
 
+check_proof_with_disable() {
+  local source=$1
+  local output=$2
+  local disabled=$3
+  local proof=$4
+  if ! "$compiler" --emit-mir -O1 --mir-disable="$disabled" "$source" \
+      -o "$output"; then
+    echo "FAIL MIR generation with --mir-disable=$disabled: $source" >&2
+    status=1
+  elif ! rg -q "$proof" "$output"; then
+    echo "FAIL expected proof metadata '$proof' with disabled '$disabled': $source" >&2
+    status=1
+  fi
+}
+
 check_proof_opt_in() {
   local source=$1
   local output=$2
@@ -200,6 +215,14 @@ check_proof_absent_opt_in \
   "$mir_dir/closed_container_repartition_reject.mir.xml" \
   'closed-container-repartition' \
   'closed_container_repartition="nonnegative-power-of-two-with-signed-fallback"'
+check_proof \
+  "$root_dir/cases/optimizer_compliance/sparse_affine_array_demand_generalized.sy" \
+  "$mir_dir/demand_driven_affine_replay.mir.xml" \
+  'sparse_array_demand="versioned"'
+check_proof_absent \
+  "$root_dir/cases/optimizer_compliance/sparse_affine_array_demand_reject.sy" \
+  "$mir_dir/demand_driven_affine_replay_reject.mir.xml" \
+  'sparse_array_demand="versioned"'
 check_proof "$root_dir/cases/optimizer_compliance/general_modular_reduction.sy" \
   "$mir_dir/general_modular_reduction.mir.xml" \
   'parallel_version="nonnegative_modular_reduction"'
@@ -209,8 +232,10 @@ check_proof "$root_dir/cases/optimizer_compliance/general_modular_reduction.sy" 
 check_proof "$root_dir/cases/optimizer_compliance/exact_divisibility.sy" \
   "$mir_dir/exact_divisibility.mir.xml" \
   'exact_power_of_two_division="true"'
-check_proof "$root_dir/cases/optimizer_compliance/guarded_recurrence_batching_basic.sy" \
+check_proof_with_disable \
+  "$root_dir/cases/optimizer_compliance/guarded_recurrence_batching_basic.sy" \
   "$mir_dir/guarded_recurrence_batching_basic.mir.xml" \
+  'affine-state-cache' \
   'recurrence_batch="guarded-exact-shift-affine-v1"'
 check_proof "$root_dir/cases/optimizer_compliance/guarded_recurrence_batching.sy" \
   "$mir_dir/guarded_recurrence_batching.mir.xml" \

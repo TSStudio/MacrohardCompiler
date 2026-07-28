@@ -6,6 +6,7 @@ std::vector<std::string> passRegistry() {
   return {"affine-state-cache",
           "representative-aggregate-forwarding",
           "closed-container-repartition",
+          "demand-driven-affine-replay",
           "memoize-pure-recursion",
           "repeat-reduction",    "repeat-modular-add",
           "bitwise-loop-idiom",
@@ -76,6 +77,7 @@ std::vector<std::string> optimizedPassSchedule() {
                                    "const-fold", "algebraic-simplify",
                                    "dce", "loop-canon",
                                    "local-array-init",
+                                   "demand-driven-affine-replay",
                                    "loop-guard-clamp",
                                    "fixed-point-loop-collapse", "const-prop",
                                    "cf-simplify", "dce", "loop-canon"});
@@ -125,6 +127,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   }
   if (name == "closed-container-repartition") {
     return createClosedContainerRepartitionPass();
+  }
+  if (name == "demand-driven-affine-replay") {
+    return createDemandDrivenAffineReplayPass();
   }
   if (name == "memoize-pure-recursion") {
     return createMemoizePureRecursionPass();
@@ -307,7 +312,6 @@ std::set<std::string> presetPasses(int level) {
   result.erase("parallel-worker-unroll");
   result.erase("vectorize-affine");
   result.erase("parallel-modular-versioning");
-  result.erase("affine-state-cache");
   result.erase("inline-modular-multiply-fastpath");
   result.erase("axis-swap-conditional-row");
   return result;

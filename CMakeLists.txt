@@ -133,6 +133,8 @@ add_executable(compiler
   src/mir/mir_pass_recurrence.cpp
   src/mir/mir_pass_recursion.cpp
   src/mir/mir_pass_reductions.cpp
+  src/mir/mir_pass_sparse_array_proof.cpp
+  src/mir/mir_pass_sparse_array_transform.cpp
   src/mir/mir_pass_registry.cpp
   src/mir/mir_pass_tail_inline.cpp
   src/mir/mir_pass_unroll_jam.cpp

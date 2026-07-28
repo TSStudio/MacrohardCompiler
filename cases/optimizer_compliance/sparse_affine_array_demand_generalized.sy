@@ -1,4 +1,5 @@
 int buffer[128];
+int scratch[128];
 int widths[3] = {2, 4, 8};
 
 int redistribute(int extent, int width, int values[]) {
@@ -21,6 +22,8 @@ int redistribute(int extent, int width, int values[]) {
 }
 
 int main() {
+  redistribute(128, 2, scratch);
+
   int position = 0;
   while (position < 128) {
     buffer[position] = position + 1;

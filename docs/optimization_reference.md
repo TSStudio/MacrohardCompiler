@@ -902,7 +902,7 @@ A[idx] = tmp;
 2026-07 的严格复审删除了六个依赖完整算法轮廓的旧 matcher。旧名称
 `affine-recurrence-summary`、`append-only-aggregate`、`closed-hash-range-widen`、
 `sparse-affine-array-demand`、`observable-storage-contract` 和
-`terminal-matrix-aggregate` 仍由静态审计禁止。之后只重新建立了前三类中可由通用
+`terminal-matrix-aggregate` 仍由静态审计禁止。之后只重新建立了前四类中可由通用
 数据流性质证明、并在独立程序中复用的能力。
 
 #### `affine-state-cache`
@@ -917,8 +917,9 @@ statement 轮廓。每条递归路径必须把 accumulator 更新为
 
 变换将递归求值改为有界路径栈上的迭代求值，并把已解析 state 的 affine 摘要发布到直接
 索引缓存。读使用 acquire，写使用 release；缓存未命中、状态越界或路径容量不足时继续
-原有逐步求值，不猜测结果。该 pass 在 A53 配对测试中略慢，因此不属于 O1 preset，只能
-用 `--mir-opt=affine-state-cache` 显式实验。
+原有逐步求值，不猜测结果。该 pass 在 A53 上相对旧窄摘要实现约慢 5%，但完全移除摘要
+会使递归工作量恢复到原数量级，因此属于 O1 preset；仍可用
+`--mir-disable=affine-state-cache` 做消融。
 
 #### `representative-aggregate-forwarding`
 
@@ -948,9 +949,24 @@ modulus 只有在唯一直接 top-level store 支配所有 client 调用时才�
 representative aggregate forwarding 在 A53 的封闭链式容器负载上共同显著减少碰撞和
 遍历，二者均默认启用。
 
-仍退役的三项是 sparse affine demand、observable storage rolling contract 和 terminal
-matrix aggregate。矩阵计算属于常见工程范式，但“常见”不能替代 dependence、alias 和
-可观察行为证明。
+#### `demand-driven-affine-replay`
+
+证明与变换分别位于 `src/mir/mir_pass_sparse_array_proof.cpp` 和
+`src/mir/mir_pass_sparse_array_transform.cpp`。证明器识别一维 concrete array 的
+pointwise initializer、参数化二维 affine in-place copy transfer、重复调用循环和最终
+demand loop。transfer 可包含纯标量 prologue、三角 active guard 和混合进制地址；
+消费者可使用任意纯 demand index。对象闭包要求目标数组除这三个角色外没有任何读写或
+地址逃逸，但同一个 transfer 函数可以在其他调用点处理不同数组，不再要求全模块只有一个
+调用点。
+
+变换为单个 demand index 建立 affine copy 的逆向 resolver，并按相反调用顺序 replay，
+因此只计算最终可观察的元素，不物化完整数组。运行时 guard 检查非负范围、混合进制乘法
+溢出、逆映射有效性和 `calls * demands <= initialization / 8` 成本；任一条件失败就执行
+原 initializer、transfer 和 consumer。A53 三组验证为
+`0.000119 / 0.000198 / 0.001093s` 且输出一致，O1 默认启用。
+
+仍退役的两项是 observable storage rolling contract 和 terminal matrix aggregate。
+矩阵计算属于常见工程范式，但“常见”不能替代 dependence、alias 和可观察行为证明。
 
 ### 3.15.5 `axis-swapped-shadow`
 
@@ -2397,7 +2413,7 @@ instruction selection
 
 ```text
 Phase A: 一次性高层复杂度和递归 idiom
-  affine-state-cache               # 已证明的通用仿射状态摘要；A53 负收益，默认关闭
+  affine-state-cache               # 已证明的通用仿射状态摘要；O1 默认启用
   representative-aggregate-forwarding
   closed-container-repartition
   memoize-pure-recursion
@@ -2428,6 +2444,7 @@ Phase B: 标量与控制流 fixed point，最多 3 轮
 Phase C: 内存局部模式清理
   copy-store-back
   local-array-init
+  demand-driven-affine-replay       # 闭世界最终 demand 的 versioned affine 逆向重放
   const-fold
   algebraic-simplify
   dce
@@ -2497,7 +2514,7 @@ Phase G: 最终清理和分析
   partitioned-row-recurrence-block  # 四行 delta correction，真实 A53 已验证
 ```
 
-2026-07 的严格合规复审删除了若干依赖完整算法轮廓的实验 pass；其中三类能力后来以
+2026-07 的严格合规复审删除了若干依赖完整算法轮廓的实验 pass；其中四类能力后来以
 参数角色、对象闭包、reaching definition、调用图 effect 和运行时 fallback 重新建立，
 详见 3.15.1 与 `optimization_compliance.md`。矩阵类优化仍只允许基于 affine dependence、
 alias、reduction 和目标成本模型实现，不得以固定阶段链替代语义证明。

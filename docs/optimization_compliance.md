@@ -128,9 +128,10 @@ double 初始被乘数，因此使用更严格的 `被乘数 <= INT32_MAX/2`。g
 | Pass | 通用触发依据与保守边界 |
 | --- | --- |
 | `memoize-pure-recursion` | 纯度、调用图、状态单调性和统一缓存预算；缓存按调用隔离。 |
-| `affine-state-cache` | 对任意标量整数参数的自递归函数证明一个 accumulator、一个演化 state 和任意多个递归不变量参数；accumulator 更新必须是纯 affine `acc +/- contribution`，其余状态转移不得依赖 accumulator。外部调用点必须给所有不变量参数传相同常量；可变标量配置只允许在唯一 owner 中一次写入且支配全部调用。生成迭代求值和直接状态缓存，使用 acquire/release 发布。A53 配对测试为负收益，故只显式 opt-in。 |
+| `affine-state-cache` | 对任意标量整数参数的自递归函数证明一个 accumulator、一个演化 state 和任意多个递归不变量参数；accumulator 更新必须是纯 affine `acc +/- contribution`，其余状态转移不得依赖 accumulator。外部调用点必须给所有不变量参数传相同常量；可变标量配置只允许在唯一 owner 中一次写入且支配全部调用。生成迭代求值和直接状态缓存，使用 acquire/release 发布。与旧摘要实现的 A53 配对测试约有 5% 开销，但相对完全移除摘要仍保留数量级收益，因此 O1 默认启用。 |
 | `representative-aggregate-forwarding` | 对两个封闭的一维 i32 对象证明 singleton 初始化、代表链接 splice 和沿链接链的 wrapping-add fold。所有对象访问都必须属于已分类角色，地址不得逃逸，独立语句可重排但关键 def-use 顺序必须成立。`fresh == root` 时执行原 store 的运行时 fallback；否则把新节点 payload 直接累加到代表节点。 |
 | `closed-container-repartition` | 证明纯 `% modulus` 索引函数、封闭 bucket/key/link 对象、由 bucket 头开始的 key traversal、同一 hash 下有序的 prepend 更新，以及 modulus 在所有 client 调用前稳定。非负 key 使用统一容量模型选择的二次幂 mask，负 key 保留原有 signed `%`；未知调用、地址逃逸、旁路 bucket 访问或不完整链协议均拒绝。 |
+| `demand-driven-affine-replay` | 对一维 concrete array 证明 pointwise initializer、任意标量参数化的二维 affine in-place copy transfer、调用循环和最终 demand loop。只逆向重放被观察下标；对象有任何额外读取/逃逸即拒绝。允许同一 transfer 函数服务其他独立数组，不再要求全模块唯一调用点。运行时检查范围、乘法溢出、逆映射有效性和成本，不满足时执行原 initializer/transfer/consumer。 |
 | `repeat-reduction` | 与迭代变量无关的重复块和唯一加法 reduction；拒绝 call、外部写入和控制转移。 |
 | `repeat-modular-add` | 常量正增量/模数的完整 stepping 循环；i64 摘要受首步无溢出 guard 保护，否则执行原循环。 |
 | `bitwise-loop-idiom` | 第 2.1 节的数据流证明和非负 guard。 |
@@ -196,20 +197,22 @@ double 初始被乘数，因此使用更严格的 `被乘数 <= INT32_MAX/2`。g
 固定维数、固定阶段顺序或过窄的数据结构协议，无法满足“等价改写后仍由同一语义条件
 识别”的严格标准。旧名称仍由静态审计禁止，不能通过 `--mir-opt` 重新启用。
 
-其中三项有广泛工程意义的能力随后按证明属性重新实现，而不是恢复旧 matcher：
+其中四项有广泛工程意义的能力随后按证明属性重新实现，而不是恢复旧 matcher：
 
 - `affine-state-cache` 以参数角色、递归 def-use、全局 effect summary 和调用点常量一致性
   建立证书；不要求固定参数数量、固定语句数量或唯一调用。真实 A53 上对现有工作负载
-  负收益，因此默认关闭，仅保留实验入口。
+  相比旧窄实现略慢，但完全移除摘要会产生数量级退化，因此 O1 默认启用。
 - `representative-aggregate-forwarding` 以封闭对象用途和有序 reaching-definition
   证明聚合转发，并为别名代表节点保留运行时原语义 fallback。O1 默认启用。
 - `closed-container-repartition` 以容器对象闭包、遍历/插入协议和有符号 key fallback
   证明安全重分桶。O1 默认启用。
+- `demand-driven-affine-replay` 以被优化数组的对象闭包、affine copy 逆映射和最终 demand
+  slice 建立 versioned replay；同一 transfer 的其他数组调用不影响证明。O1 默认启用。
 
-三项均有改名、额外参数或透明语句的正例，以及 alias、逃逸或协议不完整的拒绝反例；
-它们也被纳入固定 statement 轮廓静态扫描。`sparse-affine-array-demand`、
-`observable-storage-contract` 和 `terminal-matrix-aggregate` 仍保持退役；若未来重建，
-仍须拆成可复用的 MemorySSA、affine dependence、layout 或 effect-summary 分析。
+四项均有改名、额外参数或透明语句的正例，以及 alias、逃逸或协议不完整的拒绝反例；
+它们也被纳入固定 statement 轮廓静态扫描。`observable-storage-contract` 和
+`terminal-matrix-aggregate` 仍保持退役；若未来重建，仍须拆成可复用的 MemorySSA、
+affine dependence、layout 或 effect-summary 分析。
 
 同次复审修正了数组形参别名：不同参数名不再自动视为不同对象。分区并行只接受所有
 闭世界调用点均证明互异的数组参数对；memory-cell promotion 只把明确的全局/局部存储
@@ -276,8 +279,9 @@ scripts/run_full_tests.sh
 泛化模乘、泛化低位按位重构、全局状态变化
 前后对同一个四参数纯递归函数的两次外层调用、常量实参有状态区域内联、有符号二次幂
 余数的正负与 `INT_MIN` 边界、重复模加的摘要与溢出 fallback，以及非负模加
-并行的成功路径、贡献越界回退和初值越界回退。重建的三项整程序能力另覆盖参数扩展、
-透明语句、独立语句重排、alias、地址逃逸、负 key 和容器协议缺口。标准全量回归仍为 O0
+并行的成功路径、贡献越界回退和初值越界回退。重建的整程序能力另覆盖参数扩展、
+透明语句、独立语句重排、多数组调用点、alias、地址逃逸、负 key 和容器协议缺口。
+标准全量回归仍为 O0
 functional/h_functional、O1 performance。
 
 新增或修改 pass 时应同步更新本文，并至少提供一个结构变化后的正例和一个 guard/

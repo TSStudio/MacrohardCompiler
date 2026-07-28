@@ -70,7 +70,9 @@ fixed_statement_shape_fingerprints=$(rg -n \
   src/mir/mir_pass_axis_swap.cpp \
   src/mir/mir_pass_affine_summary.cpp \
   src/mir/mir_pass_aggregate_deforest.cpp \
-  src/mir/mir_pass_hash_widen.cpp || true)
+  src/mir/mir_pass_hash_widen.cpp \
+  src/mir/mir_pass_sparse_array_proof.cpp \
+  src/mir/mir_pass_sparse_array_transform.cpp || true)
 if [[ -n "$fixed_statement_shape_fingerprints" ]]; then
   printf '%s\n%s\n' \
     'compliance error: semantic loop optimization uses a fixed statement shape' \

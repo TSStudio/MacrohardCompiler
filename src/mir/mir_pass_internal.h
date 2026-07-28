@@ -229,6 +229,7 @@ MC_DECLARE_MIR_PASS_FACTORY(WrappingAffinePass);
 MC_DECLARE_MIR_PASS_FACTORY(AffineStateCachePass);
 MC_DECLARE_MIR_PASS_FACTORY(RepresentativeAggregateForwardingPass);
 MC_DECLARE_MIR_PASS_FACTORY(ClosedContainerRepartitionPass);
+MC_DECLARE_MIR_PASS_FACTORY(DemandDrivenAffineReplayPass);
 MC_DECLARE_MIR_PASS_FACTORY(MemoizePureRecursionPass);
 MC_DECLARE_MIR_PASS_FACTORY(TailRecursionPass);
 MC_DECLARE_MIR_PASS_FACTORY(GuardedRecurrenceBatchingPass);
