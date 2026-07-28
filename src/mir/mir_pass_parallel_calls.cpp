@@ -73,7 +73,9 @@ computeDistinctArrayParameterPairs(const MirModule& module) {
   std::unordered_map<std::string, std::set<std::string>> result;
   for (const MirFunction& target : module.functions) {
     std::vector<std::size_t> arrayParameters;
+    std::set<std::string> parameterNames;
     for (std::size_t index = 0; index < target.params.size(); ++index) {
+      parameterNames.insert(target.params[index].name);
       if (target.params[index].type.isArray()) arrayParameters.push_back(index);
     }
     std::set<std::string> candidates;
@@ -85,6 +87,10 @@ computeDistinctArrayParameterPairs(const MirModule& module) {
     }
     for (const std::size_t parameter : arrayParameters) {
       for (const std::string& global : globalArrays) {
+        // A parameter shadows an identically named global in this function.
+        // Keeping both in the same name-based alias domain would also collide
+        // with a distinct parameter-pair fact such as (A, B).
+        if (parameterNames.count(global) != 0) continue;
         candidates.insert(
             parallelAliasPair(target.params[parameter].name, global));
       }
@@ -120,6 +126,7 @@ computeDistinctArrayParameterPairs(const MirModule& module) {
         for (const std::size_t parameter : arrayParameters) {
           const MirExpr& argument = *call->operands[parameter];
           for (const std::string& global : globalArrays) {
+            if (parameterNames.count(global) != 0) continue;
             const bool distinctConcreteObject =
                 argument.kind == MirExprKind::Address && argument.address &&
                 argument.address->indices.empty() &&

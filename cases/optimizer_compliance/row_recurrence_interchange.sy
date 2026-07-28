@@ -1,6 +1,6 @@
-int input_rows[128][128];
-int add_rows[128][128];
-int output_rows[128][128];
+int coefficients[128][128];
+int addends[128][128];
+int outputs[128][128];
 
 void row_recurrence(int n, int coefficients[][128], int addends[][128],
                     int outputs[][128]) {
@@ -36,11 +36,11 @@ void row_recurrence(int n, int coefficients[][128], int addends[][128],
 
 int main() {
   int n = getint();
-  input_rows[0][0] = getint();
-  add_rows[0][0] = getint();
-  output_rows[0][0] = getint();
-  row_recurrence(n, input_rows, add_rows, output_rows);
-  putint(output_rows[0][0]);
+  coefficients[0][0] = getint();
+  addends[0][0] = getint();
+  outputs[0][0] = getint();
+  row_recurrence(n, coefficients, addends, outputs);
+  putint(outputs[0][0]);
   putch(10);
   return 0;
 }

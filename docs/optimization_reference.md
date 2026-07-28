@@ -1336,6 +1336,9 @@ statement 总数或语句固定位置。
 - destination 与两个只读根对象必须不同。全局/局部数组按对象身份证明，数组形参则由
   [`computeDistinctArrayParameterPairs`](../src/mir/mir_pass_parallel_calls.cpp#L53)
   扫描全模块所有调用点，只有每次都传入不同 concrete object 才建立 no-alias fact；
+- 闭世界别名域区分函数作用域：若形参遮蔽同名全局对象，该全局在函数内不可见，不参与
+  形参-全局候选。这样 `(形参 A, 形参 B)` 不会与 `(形参 A, 全局 B)` 共用裸名称 key，
+  同名遮蔽既不会产生伪 no-alias，也不会误删已证明的形参对事实；
 - source 与 coefficient 均为只读，允许二者指向同一对象；
 - guard 只能读取 source、coefficient，或 destination 的同一 affine row slice，避免隐藏
   的跨 row flow dependence。
