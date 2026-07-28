@@ -71,6 +71,12 @@ Files:
 - `official_run_15_analysis.md`: source/MIR/A53 analysis of the new leaders. It marks Huffman
   and transpose as already solved, then prioritizes shuffle aggregate deforestation, h-1
   region-scoped recurrence summaries, and transposed shadow layouts for h-8/h-5.
+- `official_run_23_2eea504_2026-07-28.csv`: first official validation of the repaired
+  four-row partitioned recurrence kernel. All 60 cases pass; `many_mat_cal1/2/3` take
+  1.55/1.58/1.52 seconds instead of crashing and are within about 1.4x of the reported leader.
+- `scripts/run_a53_cases.sh`: generate Cortex-A53 assembly locally, reuse a password-authenticated
+  SSH control connection, link and run selected cases on the OpenWrt A53 host, validate output,
+  and write a timing CSV. The password is read only from `A53_PASSWORD`.
 - `local/round_04_before_5addcea.csv`: local M5 baseline from commit `5addcea`.
 - `local/round_04_after_worktree.csv`: local M5 result after the current optimization round.
 - `local/round_04_comparison.csv`: per-case local speedup (`before / after`).

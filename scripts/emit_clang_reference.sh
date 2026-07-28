@@ -14,7 +14,7 @@ output=${2:-"$root_dir/build/clang-reference/$name.s"}
 
 mkdir -p "$(dirname "$output")"
 clang -x c -S -O2 -target aarch64-linux-gnu -mcpu=cortex-a53 \
-  -fwrapv -fno-strict-aliasing -Wno-incompatible-pointer-types \
+  -fwrapv -fno-strict-aliasing -fno-addrsig -Wno-incompatible-pointer-types \
   -include "$root_dir/tools/sysy_clang_compat.h" "$source" -o "$output"
 
 echo "$output"
