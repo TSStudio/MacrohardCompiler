@@ -1,0 +1,61 @@
+int partition_count;
+int roots[2048];
+int successor[128];
+int labels[128];
+int value_successor[128];
+int payloads[128];
+int used;
+
+int partition(int label) {
+  return label % partition_count;
+}
+
+int attach_value(int label, int payload) {
+  int bucket = partition(label);
+  int cursor = roots[bucket];
+  while (cursor != 0) {
+    if (labels[cursor] == label) {
+      used = used + 1;
+      value_successor[used] = value_successor[cursor];
+      value_successor[cursor] = used;
+      payloads[used] = payload;
+      return 1;
+    }
+    cursor = successor[cursor];
+  }
+  used = used + 1;
+  successor[used] = roots[bucket];
+  roots[bucket] = used;
+  labels[used] = label;
+  value_successor[used] = 0;
+  payloads[used] = payload;
+  return 0;
+}
+
+int folded_value(int label) {
+  int bucket = partition(label);
+  int cursor = roots[bucket];
+  while (cursor != 0) {
+    if (labels[cursor] == label) {
+      int total = 0;
+      int value_cursor = cursor;
+      while (value_cursor != 0) {
+        total = total + payloads[value_cursor];
+        value_cursor = value_successor[value_cursor];
+      }
+      return total;
+    }
+    cursor = successor[cursor];
+  }
+  return 0;
+}
+
+int main() {
+  partition_count = getint();
+  attach_value(17, 4);
+  attach_value(33, 5);
+  attach_value(17, 6);
+  putint(folded_value(17) * 10 + folded_value(33));
+  putch(10);
+  return 0;
+}

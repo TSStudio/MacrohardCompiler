@@ -140,6 +140,12 @@ extern "C" __attribute__((weak)) int __macrohard_atomic_load_i32(
   return __atomic_load_n(address, __ATOMIC_ACQUIRE);
 }
 
+extern "C" __attribute__((weak)) int __macrohard_atomic_store_release_i32(
+    int* address, int value) {
+  __atomic_store_n(address, value, __ATOMIC_RELEASE);
+  return value;
+}
+
 extern "C" __attribute__((weak)) int __macrohard_atomic_or_release_i32(
     int* address, int bits) {
   return __atomic_fetch_or(address, bits, __ATOMIC_RELEASE) | bits;

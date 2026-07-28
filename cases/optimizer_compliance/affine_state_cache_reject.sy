@@ -1,0 +1,18 @@
+int changing_configuration;
+
+int follow_state_reject(int accumulated, int state) {
+  if (state == 0) {
+    return changing_configuration;
+  }
+  return follow_state_reject(accumulated + 1, state - 1);
+}
+
+int main() {
+  changing_configuration = 4;
+  putint(follow_state_reject(0, 3));
+  putch(10);
+  changing_configuration = 9;
+  putint(follow_state_reject(0, 3));
+  putch(10);
+  return 0;
+}

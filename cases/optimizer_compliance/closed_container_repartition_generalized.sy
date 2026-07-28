@@ -1,0 +1,50 @@
+int partition_count;
+int roots[2048];
+int successor[128];
+int labels[128];
+int payloads[128];
+int used;
+
+int partition(int label) {
+  return label % partition_count;
+}
+
+int attach(int label, int payload) {
+  int bucket = partition(label);
+  int cursor = roots[bucket];
+  while (cursor != 0) {
+    if (labels[cursor] == label) {
+      payloads[cursor] = payloads[cursor] + payload;
+      return 1;
+    }
+    cursor = successor[cursor];
+  }
+  used = used + 1;
+  successor[used] = roots[bucket];
+  roots[bucket] = used;
+  labels[used] = label;
+  payloads[used] = payload;
+  return 0;
+}
+
+int query(int label) {
+  int bucket = partition(label);
+  int cursor = roots[bucket];
+  while (cursor != 0) {
+    if (labels[cursor] == label) {
+      return payloads[cursor];
+    }
+    cursor = successor[cursor];
+  }
+  return 0;
+}
+
+int main() {
+  partition_count = getint();
+  attach(17, 4);
+  attach(33, 5);
+  attach(17, 6);
+  putint(query(17) * 10 + query(33));
+  putch(10);
+  return 0;
+}

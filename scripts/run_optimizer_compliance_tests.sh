@@ -170,6 +170,36 @@ check_asm_absent "$root_dir/cases/optimizer_compliance/constant_global_modular_p
 check_proof "$root_dir/cases/optimizer_compliance/memo_invocation_scope.sy" \
   "$mir_dir/memo_invocation_scope.mir.xml" \
   'memo_cache_scope="dynamic_outermost_invocation"'
+check_proof_opt_in \
+  "$root_dir/cases/optimizer_compliance/affine_state_cache_generalized.sy" \
+  "$mir_dir/affine_state_cache_generalized.mir.xml" \
+  'affine-state-cache' \
+  'affine_state_cache="iterative-path-compression-v1"'
+check_proof_absent_opt_in \
+  "$root_dir/cases/optimizer_compliance/affine_state_cache_reject.sy" \
+  "$mir_dir/affine_state_cache_reject.mir.xml" \
+  'affine-state-cache' \
+  'affine_state_cache="iterative-path-compression-v1"'
+check_proof_opt_in \
+  "$root_dir/cases/optimizer_compliance/representative_aggregate_generalized.sy" \
+  "$mir_dir/representative_aggregate_generalized.mir.xml" \
+  'representative-aggregate-forwarding' \
+  'representative_aggregate_forwarding="closed-object-use-wrapping-add"'
+check_proof_absent_opt_in \
+  "$root_dir/cases/optimizer_compliance/representative_aggregate_reject.sy" \
+  "$mir_dir/representative_aggregate_reject.mir.xml" \
+  'representative-aggregate-forwarding' \
+  'representative_aggregate_forwarding="closed-object-use-wrapping-add"'
+check_proof_opt_in \
+  "$root_dir/cases/optimizer_compliance/closed_container_repartition_generalized.sy" \
+  "$mir_dir/closed_container_repartition_generalized.mir.xml" \
+  'closed-container-repartition' \
+  'closed_container_repartition="nonnegative-power-of-two-with-signed-fallback"'
+check_proof_absent_opt_in \
+  "$root_dir/cases/optimizer_compliance/closed_container_repartition_reject.sy" \
+  "$mir_dir/closed_container_repartition_reject.mir.xml" \
+  'closed-container-repartition' \
+  'closed_container_repartition="nonnegative-power-of-two-with-signed-fallback"'
 check_proof "$root_dir/cases/optimizer_compliance/general_modular_reduction.sy" \
   "$mir_dir/general_modular_reduction.mir.xml" \
   'parallel_version="nonnegative_modular_reduction"'

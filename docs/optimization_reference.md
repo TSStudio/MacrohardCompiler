@@ -897,17 +897,60 @@ A[idx] = tmp;
 
 当源地址结构相同且下标无副作用时，将中间 copy 改为 `B[idx2] = tmp`，并删除恢复 store。这样减少一次 load 和一次 store，也给后续 forwarding 更清楚的数据流。
 
-### 3.15.1 严格复审后退役的整算法 matcher
+### 3.15.1 退役 matcher 与重新建立的通用能力
 
-2026-07 的复审删除了 `sparse-affine-array-demand`、`observable-storage-contract`、
-`terminal-matrix-aggregate`、`append-only-aggregate`、`closed-hash-range-widen` 和
-`affine-recurrence-summary`。这些设计没有读取测试名或输入，但实现依赖唯一调用、固定
-维数、固定参数数量或完整多阶段算法顺序，无法满足本项目当前采用的严格泛化标准。
+2026-07 的严格复审删除了六个依赖完整算法轮廓的旧 matcher。旧名称
+`affine-recurrence-summary`、`append-only-aggregate`、`closed-hash-range-widen`、
+`sparse-affine-array-demand`、`observable-storage-contract` 和
+`terminal-matrix-aggregate` 仍由静态审计禁止。之后只重新建立了前三类中可由通用
+数据流性质证明、并在独立程序中复用的能力。
 
-未来可重新实现其中的通用组成部分，例如 affine inverse mapping、N 维 rolling buffer、
-MemorySSA aggregate forwarding 和调用图 effect summary；它们必须独立形成可复用分析，
-并通过插入透明语句、重排独立语句、增加 invariant 参数、改变等价循环写法和构造 alias
-反例的变形测试。矩阵计算属于常见工程范式，但“常见”不能替代 dependence 和 alias 证明。
+#### `affine-state-cache`
+
+实现位于 `src/mir/mir_pass_affine_summary.cpp`。`proveFunction` 自动选择一个 accumulator
+和一个演化 state，其余任意多个整数参数都是递归不变量；它不要求固定参数数量或固定
+statement 轮廓。每条递归路径必须把 accumulator 更新为
+`accumulator +/- pure_contribution`，state 的下一值不得读取 accumulator，透明局部
+计算只要不破坏这些关系即可保留。模块级扫描还要求所有外部调用点对递归不变量传递同一
+组常量；若 contribution 读取可变标量全局，则该全局只能在唯一 owner 中直接写一次，
+且该写支配所有目标调用。
+
+变换将递归求值改为有界路径栈上的迭代求值，并把已解析 state 的 affine 摘要发布到直接
+索引缓存。读使用 acquire，写使用 release；缓存未命中、状态越界或路径容量不足时继续
+原有逐步求值，不猜测结果。该 pass 在 A53 配对测试中略慢，因此不属于 O1 preset，只能
+用 `--mir-opt=affine-state-cache` 显式实验。
+
+#### `representative-aggregate-forwarding`
+
+实现位于 `src/mir/mir_pass_aggregate_deforest.cpp`。它识别的不是某个容器名字，而是两个
+封闭一维 i32 对象之间的三种用途：singleton 初始化、`fresh -> old_root` 后
+`old_root -> fresh` 的 splice，以及沿 link 链执行 wrapping-add 的 fold。模块级
+`validatePolicy` 审计每个 load、store、initializer 和 address expression；未分类访问、
+地址逃逸、未知 call、对象别名或中途写入任一稳定 scalar 都会拒绝。
+
+证明成立后，payload 可直接累加到代表节点，避免随后沿只为求和而建立的链重复遍历。
+当 `fresh == root` 时变换会执行原 splice/payload store，因而索引表达式可能别名时仍有
+精确运行时 fallback。识别允许透明 statement 和无关语句存在，只要求三个关键定义按
+reaching-definition 顺序出现。
+
+#### `closed-container-repartition`
+
+实现位于 `src/mir/mir_pass_hash_widen.cpp`。它先证明一个纯整数函数返回
+`key % modulus`，再在闭世界调用图中证明 hash 结果只作为同一 bucket 对象的下标。每个
+client 必须从 `bucket[hash]` 初始化 cursor，以 `cursor != 0` 遍历，通过
+`key[cursor]` 比较，并由 `cursor = link[cursor]` 前进；插入必须在同一结构化块中先写
+`link[new] = bucket[hash]`，再写 `bucket[hash] = new`。bucket/key/link 必须是互异的
+具体一维 i32 全局对象，地址不能逃逸，所有 bucket 访问必须属于已证明 client。
+
+容量由统一成本模型取不超过 backing object capacity 的二次幂。非负 key 改为 mask，
+负 key 继续执行原 signed remainder，因此不利用负余数或溢出的未定义行为。mutable
+modulus 只有在唯一直接 top-level store 支配所有 client 调用时才可使用。该变换与
+representative aggregate forwarding 在 A53 的封闭链式容器负载上共同显著减少碰撞和
+遍历，二者均默认启用。
+
+仍退役的三项是 sparse affine demand、observable storage rolling contract 和 terminal
+matrix aggregate。矩阵计算属于常见工程范式，但“常见”不能替代 dependence、alias 和
+可观察行为证明。
 
 ### 3.15.5 `axis-swapped-shadow`
 
@@ -2354,6 +2397,9 @@ instruction selection
 
 ```text
 Phase A: 一次性高层复杂度和递归 idiom
+  affine-state-cache               # 已证明的通用仿射状态摘要；A53 负收益，默认关闭
+  representative-aggregate-forwarding
+  closed-container-repartition
   memoize-pure-recursion
   repeat-reduction
   repeat-modular-add
@@ -2451,9 +2497,10 @@ Phase G: 最终清理和分析
   partitioned-row-recurrence-block  # 四行 delta correction，真实 A53 已验证
 ```
 
-2026-07 的严格合规复审删除了若干依赖完整算法轮廓的实验 pass；删除清单和原因见
-`optimization_compliance.md`。矩阵类优化仍允许基于 affine dependence、alias、
-reduction 和目标成本模型实现，但不得以固定阶段链替代语义证明。
+2026-07 的严格合规复审删除了若干依赖完整算法轮廓的实验 pass；其中三类能力后来以
+参数角色、对象闭包、reaching definition、调用图 effect 和运行时 fallback 重新建立，
+详见 3.15.1 与 `optimization_compliance.md`。矩阵类优化仍只允许基于 affine dependence、
+alias、reduction 和目标成本模型实现，不得以固定阶段链替代语义证明。
 
 不存在脱离目标程序分布、编译时间和代码尺寸约束的绝对最优顺序。这里最重要的策略不是“多跑所有 Pass”，而是：
 

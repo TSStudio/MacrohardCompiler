@@ -3,7 +3,10 @@
 namespace mc::mir_detail {
 
 std::vector<std::string> passRegistry() {
-  return {"memoize-pure-recursion",
+  return {"affine-state-cache",
+          "representative-aggregate-forwarding",
+          "closed-container-repartition",
+          "memoize-pure-recursion",
           "repeat-reduction",    "repeat-modular-add",
           "bitwise-loop-idiom",
           "arithmetic-recurrence", "arithmetic-recurrence-collapse",
@@ -51,6 +54,9 @@ void appendScalarCleanup(std::vector<std::string>& schedule) {
 
 std::vector<std::string> optimizedPassSchedule() {
   std::vector<std::string> schedule = {
+      "affine-state-cache",
+      "representative-aggregate-forwarding",
+      "closed-container-repartition",
       "memoize-pure-recursion",
       "repeat-reduction",     "repeat-modular-add",
       "bitwise-loop-idiom",
@@ -111,6 +117,15 @@ std::vector<std::string> optimizedPassSchedule() {
 }
 
 std::unique_ptr<MirPass> makePass(const std::string& name) {
+  if (name == "affine-state-cache") {
+    return createAffineStateCachePass();
+  }
+  if (name == "representative-aggregate-forwarding") {
+    return createRepresentativeAggregateForwardingPass();
+  }
+  if (name == "closed-container-repartition") {
+    return createClosedContainerRepartitionPass();
+  }
   if (name == "memoize-pure-recursion") {
     return createMemoizePureRecursionPass();
   }
@@ -292,6 +307,7 @@ std::set<std::string> presetPasses(int level) {
   result.erase("parallel-worker-unroll");
   result.erase("vectorize-affine");
   result.erase("parallel-modular-versioning");
+  result.erase("affine-state-cache");
   result.erase("inline-modular-multiply-fastpath");
   result.erase("axis-swap-conditional-row");
   return result;
