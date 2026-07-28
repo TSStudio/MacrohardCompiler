@@ -11,8 +11,226 @@ MirExprPtr loadFromAddress(std::unique_ptr<MirAddress> address) {
   return load;
 }
 
+void collectRowUpdateStatements(MirStmt& stmt, std::vector<MirStmt*>& statements) {
+  if (stmt.kind == MirStmtKind::Nop) return;
+  if (stmt.kind == MirStmtKind::Block) {
+    for (MirStmtPtr& child : stmt.statements) {
+      if (child) collectRowUpdateStatements(*child, statements);
+    }
+    return;
+  }
+  statements.push_back(&stmt);
+}
+
+const MirExpr* scalarDefinitionValue(const MirStmt& stmt,
+                                     const std::string& name) {
+  if (stmt.kind == MirStmtKind::Store &&
+      isScalarAddressOf(stmt.address.get(), name)) {
+    return stmt.expr.get();
+  }
+  if (stmt.kind == MirStmtKind::Local && stmt.local.name == name &&
+      stmt.local.init && stmt.local.init->kind == MirInitKind::Expr) {
+    return stmt.local.init->expr.get();
+  }
+  return nullptr;
+}
+
+bool definesScalarName(const MirStmt& stmt, const std::string& name) {
+  if (stmt.kind == MirStmtKind::Local && stmt.local.name == name) return true;
+  return stmt.kind == MirStmtKind::Store &&
+         isScalarAddressOf(stmt.address.get(), name);
+}
+
+const MirStmt* findReachingScalarDefinition(const MirStmt& block,
+                                            std::size_t before,
+                                            const std::string& name) {
+  if (block.kind != MirStmtKind::Block || before > block.statements.size()) {
+    return nullptr;
+  }
+  std::vector<MirStmt*> statements;
+  for (std::size_t index = 0; index < before; ++index) {
+    if (block.statements[index]) {
+      collectRowUpdateStatements(*block.statements[index], statements);
+    }
+  }
+  for (auto statement = statements.rbegin(); statement != statements.rend();
+       ++statement) {
+    if (definesScalarName(**statement, name)) return *statement;
+    std::set<std::string> reads;
+    std::set<std::string> writes;
+    collectStmtReadsWrites(**statement, reads, writes);
+    if (writes.count(name) != 0) return nullptr;
+  }
+  return nullptr;
+}
+
+bool metadataEquals(const MirStmt& stmt, const std::string& key,
+                    const std::string& value) {
+  const auto found = stmt.metadata.find(key);
+  return found != stmt.metadata.end() && found->second == value;
+}
+
+bool unitInductionLatch(const MirStmt& stmt, const std::string& induction) {
+  if (stmt.kind != MirStmtKind::Store ||
+      !isScalarAddressOf(stmt.address.get(), induction)) {
+    return false;
+  }
+  std::string step;
+  return matchStepExpr(stmt.expr.get(), induction, step) && step == "1";
+}
+
+bool canonicalReductionLoop(const MirStmt& loop, const std::string& row,
+                            std::string& reduction) {
+  const auto induction = loop.metadata.find("induction");
+  if (loop.kind != MirStmtKind::While || !loop.body ||
+      !metadataEquals(loop, "canonical", "true") ||
+      !metadataEquals(loop, "lower", "0") ||
+      !metadataEquals(loop, "step", "1") ||
+      !metadataEquals(loop, "bound_op", "<") ||
+      induction == loop.metadata.end() || induction->second.empty() ||
+      !loop.condition || loop.condition->kind != MirExprKind::Binary ||
+      loop.condition->operands.size() != 2 ||
+      !isLoadOf(loop.condition->operands[0].get(), induction->second) ||
+      !isLoadOf(loop.condition->operands[1].get(), row)) {
+    return false;
+  }
+  reduction = induction->second;
+  return true;
+}
+
+struct RowUpdateRoles {
+  MirStmt* accumulatorInit = nullptr;
+  MirStmt* reductionInit = nullptr;
+  MirStmt* reductionLoop = nullptr;
+  MirStmt* recurrence = nullptr;
+  MirStmt* reductionLatch = nullptr;
+  MirStmt* outputStore = nullptr;
+  MirStmt* columnLatch = nullptr;
+  std::string accumulator;
+  std::string reduction;
+};
+
+bool matchReductionBodyRoles(MirStmt& body, const std::string& accumulator,
+                             const std::string& reduction,
+                             RowUpdateRoles& roles) {
+  std::vector<MirStmt*> statements;
+  collectRowUpdateStatements(body, statements);
+  std::set<MirStmt*> consumed;
+  for (MirStmt* statement : statements) {
+    if (unitInductionLatch(*statement, reduction)) {
+      if (roles.reductionLatch) return false;
+      roles.reductionLatch = statement;
+      consumed.insert(statement);
+    }
+  }
+  if (!roles.reductionLatch) return false;
+
+  for (MirStmt* statement : statements) {
+    if (consumed.count(statement) != 0 ||
+        statement->kind != MirStmtKind::Store ||
+        !isScalarAddressOf(statement->address.get(), accumulator) ||
+        !statement->expr || statement->expr->kind != MirExprKind::Binary ||
+        (statement->expr->op != "+" && statement->expr->op != "-") ||
+        statement->expr->operands.size() != 2) {
+      continue;
+    }
+    if (roles.recurrence) return false;
+    roles.recurrence = statement;
+    consumed.insert(statement);
+  }
+  if (!roles.recurrence) return false;
+
+  auto recurrencePosition =
+      std::find(statements.begin(), statements.end(), roles.recurrence);
+  auto latchPosition =
+      std::find(statements.begin(), statements.end(), roles.reductionLatch);
+  return consumed.size() == statements.size() &&
+         recurrencePosition < latchPosition;
+}
+
+bool matchRowBodyRoles(MirStmt& rowLoop, const std::string& row,
+                       const std::string& column, RowUpdateRoles& roles) {
+  std::vector<MirStmt*> statements;
+  collectRowUpdateStatements(*rowLoop.body, statements);
+  std::set<MirStmt*> consumed;
+
+  for (MirStmt* statement : statements) {
+    if (unitInductionLatch(*statement, column)) {
+      if (roles.columnLatch) return false;
+      roles.columnLatch = statement;
+      consumed.insert(statement);
+      continue;
+    }
+    std::string reduction;
+    if (canonicalReductionLoop(*statement, row, reduction)) {
+      if (roles.reductionLoop) return false;
+      roles.reductionLoop = statement;
+      roles.reduction = std::move(reduction);
+      consumed.insert(statement);
+    }
+  }
+  if (!roles.columnLatch || !roles.reductionLoop) return false;
+
+  for (MirStmt* statement : statements) {
+    if (consumed.count(statement) == 0 &&
+        scalarZeroDefinition(*statement, roles.reduction)) {
+      if (roles.reductionInit) return false;
+      roles.reductionInit = statement;
+      consumed.insert(statement);
+    }
+  }
+  if (!roles.reductionInit) return false;
+
+  for (MirStmt* statement : statements) {
+    if (consumed.count(statement) != 0 ||
+        statement->kind != MirStmtKind::Store || !statement->address ||
+        !statement->address->indices.empty() || !statement->expr ||
+        statement->expr->kind != MirExprKind::Load ||
+        !statement->expr->address) {
+      continue;
+    }
+    if (roles.accumulatorInit) return false;
+    roles.accumulatorInit = statement;
+    roles.accumulator = statement->address->name;
+    consumed.insert(statement);
+  }
+  if (!roles.accumulatorInit) return false;
+
+  for (MirStmt* statement : statements) {
+    if (consumed.count(statement) != 0 ||
+        statement->kind != MirStmtKind::Store || !statement->address ||
+        !isLoadOf(statement->expr.get(), roles.accumulator)) {
+      continue;
+    }
+    if (roles.outputStore) return false;
+    roles.outputStore = statement;
+    consumed.insert(statement);
+  }
+  if (!roles.outputStore || consumed.size() != statements.size()) return false;
+
+  auto accumulatorPosition =
+      std::find(statements.begin(), statements.end(), roles.accumulatorInit);
+  auto reductionInitPosition =
+      std::find(statements.begin(), statements.end(), roles.reductionInit);
+  auto reductionLoopPosition =
+      std::find(statements.begin(), statements.end(), roles.reductionLoop);
+  auto outputPosition =
+      std::find(statements.begin(), statements.end(), roles.outputStore);
+  auto columnLatchPosition =
+      std::find(statements.begin(), statements.end(), roles.columnLatch);
+  if (accumulatorPosition >= reductionLoopPosition ||
+      reductionInitPosition >= reductionLoopPosition ||
+      reductionLoopPosition >= outputPosition ||
+      outputPosition >= columnLatchPosition) {
+    return false;
+  }
+  return matchReductionBodyRoles(*roles.reductionLoop->body,
+                                 roles.accumulator, roles.reduction, roles);
+}
+
 bool tryInterchangeRowUpdate(MirStmt& block, std::size_t loopIndex,
-                             const MirStmt& outerLoop) {
+                             const MirStmt& outerLoop,
+                             const std::set<std::string>& globalScalars) {
   auto canonical = outerLoop.metadata.find("canonical");
   auto lower = outerLoop.metadata.find("lower");
   auto step = outerLoop.metadata.find("step");
@@ -30,76 +248,45 @@ bool tryInterchangeRowUpdate(MirStmt& block, std::size_t loopIndex,
     return false;
   }
   MirStmt& rowLoop = *block.statements[loopIndex];
-  MirStmt& columnInit = *block.statements[loopIndex - 1];
   const std::string& row = induction->second;
   if (rowLoop.kind != MirStmtKind::While ||
-      rowLoop.metadata["canonical"] != "true" ||
-      rowLoop.metadata["step"] != "1" ||
-      rowLoop.metadata["bound_op"] != "<" ||
+      !metadataEquals(rowLoop, "canonical", "true") ||
+      !metadataEquals(rowLoop, "step", "1") ||
+      !metadataEquals(rowLoop, "bound_op", "<") ||
       !rowLoop.condition || rowLoop.condition->kind != MirExprKind::Binary ||
       rowLoop.condition->operands.size() != 2 || !rowLoop.body ||
-      rowLoop.body->kind != MirStmtKind::Block ||
-      rowLoop.body->statements.size() != 5 ||
-      columnInit.kind != MirStmtKind::Store || !columnInit.address ||
-      !columnInit.address->indices.empty() ||
-      !isLoadOf(columnInit.expr.get(), row)) {
+      rowLoop.body->kind != MirStmtKind::Block) {
     return false;
   }
-  const std::string column = rowLoop.metadata["induction"];
-  if (column.empty() || columnInit.address->name != column ||
+  const auto columnMetadata = rowLoop.metadata.find("induction");
+  if (columnMetadata == rowLoop.metadata.end() ||
+      columnMetadata->second.empty()) {
+    return false;
+  }
+  const std::string column = columnMetadata->second;
+  const MirStmt* columnInit =
+      findReachingScalarDefinition(block, loopIndex, column);
+  if (!columnInit ||
+      !isLoadOf(scalarDefinitionValue(*columnInit, column), row) ||
       !isLoadOf(rowLoop.condition->operands[0].get(), column) ||
       exprSummary(*rowLoop.condition->operands[1]) !=
           exprSummary(*outerLoop.condition->operands[1])) {
     return false;
   }
 
-  MirStmt& accumulatorInit = *rowLoop.body->statements[0];
-  MirStmt& reductionInit = *rowLoop.body->statements[1];
-  MirStmt& reductionLoop = *rowLoop.body->statements[2];
-  MirStmt& outputStore = *rowLoop.body->statements[3];
-  MirStmt& columnUpdate = *rowLoop.body->statements[4];
-  if (accumulatorInit.kind != MirStmtKind::Store ||
-      !accumulatorInit.address || !accumulatorInit.address->indices.empty() ||
-      !accumulatorInit.expr || accumulatorInit.expr->kind != MirExprKind::Load ||
-      !accumulatorInit.expr->address ||
-      reductionInit.kind != MirStmtKind::Store || !reductionInit.address ||
-      !reductionInit.address->indices.empty() ||
-      !isIntegerConstant(reductionInit.expr.get(), 0) ||
-      reductionLoop.kind != MirStmtKind::While ||
-      reductionLoop.metadata["canonical"] != "true" ||
-      reductionLoop.metadata["lower"] != "0" ||
-      reductionLoop.metadata["step"] != "1" ||
-      reductionLoop.metadata["bound_op"] != "<" ||
-      !reductionLoop.condition ||
-      reductionLoop.condition->kind != MirExprKind::Binary ||
-      reductionLoop.condition->operands.size() != 2 ||
-      !isLoadOf(reductionLoop.condition->operands[1].get(), row) ||
-      !reductionLoop.body || reductionLoop.body->kind != MirStmtKind::Block ||
-      reductionLoop.body->statements.size() != 2 ||
-      outputStore.kind != MirStmtKind::Store || !outputStore.address ||
-      !outputStore.expr ||
-      !isLoadOf(outputStore.expr.get(), accumulatorInit.address->name)) {
-    return false;
-  }
-  const std::string reduction = reductionLoop.metadata["induction"];
-  if (reduction.empty() || reductionInit.address->name != reduction ||
-      !isLoadOf(reductionLoop.condition->operands[0].get(), reduction)) {
-    return false;
-  }
-  std::string reductionStep;
-  std::string columnStep;
-  MirStmt& recurrence = *reductionLoop.body->statements[0];
-  MirStmt& reductionUpdate = *reductionLoop.body->statements[1];
-  if (!matchStepExpr(reductionUpdate.expr.get(), reduction, reductionStep) ||
-      reductionStep != "1" ||
-      !matchStepExpr(columnUpdate.expr.get(), column, columnStep) ||
-      columnStep != "1" ||
-      recurrence.kind != MirStmtKind::Store || !recurrence.address ||
-      !recurrence.address->indices.empty() ||
-      recurrence.address->name != accumulatorInit.address->name ||
-      !recurrence.expr || recurrence.expr->kind != MirExprKind::Binary ||
-      (recurrence.expr->op != "+" && recurrence.expr->op != "-") ||
-      recurrence.expr->operands.size() != 2) {
+  RowUpdateRoles roles;
+  if (!matchRowBodyRoles(rowLoop, row, column, roles)) return false;
+  MirStmt& accumulatorInit = *roles.accumulatorInit;
+  MirStmt& reductionInit = *roles.reductionInit;
+  MirStmt& reductionLoop = *roles.reductionLoop;
+  MirStmt& outputStore = *roles.outputStore;
+  MirStmt& recurrence = *roles.recurrence;
+  MirStmt& reductionUpdate = *roles.reductionLatch;
+  const std::string& reduction = roles.reduction;
+  if (globalScalars.count(row) != 0 ||
+      globalScalars.count(column) != 0 ||
+      globalScalars.count(reduction) != 0 ||
+      globalScalars.count(roles.accumulator) != 0) {
     return false;
   }
 
@@ -195,24 +382,35 @@ bool tryInterchangeRowUpdate(MirStmt& block, std::size_t loopIndex,
   return true;
 }
 
-bool interchangeRowUpdates(MirStmt& stmt, const MirStmt* enclosingLoop = nullptr) {
+bool interchangeRowUpdates(MirStmt& stmt,
+                           const std::set<std::string>& globalScalars,
+                           const MirStmt* enclosingLoop = nullptr) {
   bool changed = false;
   if (stmt.kind == MirStmtKind::Block) {
     for (std::size_t index = 0; index < stmt.statements.size(); ++index) {
       if (enclosingLoop) {
-        changed |= tryInterchangeRowUpdate(stmt, index, *enclosingLoop);
+        changed |= tryInterchangeRowUpdate(stmt, index, *enclosingLoop,
+                                           globalScalars);
       }
       MirStmt* child = stmt.statements[index].get();
       changed |= interchangeRowUpdates(
-          *child, child->kind == MirStmtKind::While ? child : enclosingLoop);
+          *child, globalScalars,
+          child->kind == MirStmtKind::While ? child : enclosingLoop);
     }
     return changed;
   }
-  if (stmt.thenStmt) changed |= interchangeRowUpdates(*stmt.thenStmt, enclosingLoop);
-  if (stmt.elseStmt) changed |= interchangeRowUpdates(*stmt.elseStmt, enclosingLoop);
+  if (stmt.thenStmt) {
+    changed |=
+        interchangeRowUpdates(*stmt.thenStmt, globalScalars, enclosingLoop);
+  }
+  if (stmt.elseStmt) {
+    changed |=
+        interchangeRowUpdates(*stmt.elseStmt, globalScalars, enclosingLoop);
+  }
   if (stmt.body) {
     changed |= interchangeRowUpdates(
-        *stmt.body, stmt.kind == MirStmtKind::While ? &stmt : enclosingLoop);
+        *stmt.body, globalScalars,
+        stmt.kind == MirStmtKind::While ? &stmt : enclosingLoop);
   }
   return changed;
 }
@@ -221,9 +419,15 @@ class RowUpdateInterchangePass final : public MirPass {
  public:
   std::string name() const override { return "row-update-interchange"; }
   bool run(MirModule& module) override {
+    std::set<std::string> globalScalars;
+    for (const MirDecl& global : module.globals) {
+      if (global.type.isScalar()) globalScalars.insert(global.name);
+    }
     bool changed = false;
     for (MirFunction& function : module.functions) {
-      if (function.body) changed |= interchangeRowUpdates(*function.body);
+      if (function.body) {
+        changed |= interchangeRowUpdates(*function.body, globalScalars);
+      }
     }
     return changed;
   }

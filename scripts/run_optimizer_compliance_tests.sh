@@ -241,6 +241,10 @@ check_proof_absent "$root_dir/cases/optimizer_compliance/row_recurrence_intercha
 check_proof "$root_dir/cases/optimizer_compliance/row_update_interchange.sy" \
   "$mir_dir/row_update_interchange.mir.xml" \
   'row_update_interchange="k_outer"'
+check_proof \
+  "$root_dir/cases/optimizer_compliance/row_update_interchange_transparent_blocks.sy" \
+  "$mir_dir/row_update_interchange_transparent_blocks.mir.xml" \
+  'row_update_interchange="k_outer"'
 check_proof "$root_dir/cases/optimizer_compliance/annihilator_recurrence.sy" \
   "$mir_dir/annihilator_recurrence.mir.xml" \
   'annihilator_recurrence_skip="true"'
@@ -252,6 +256,10 @@ check_proof "$root_dir/cases/optimizer_compliance/fixed_point_loop.sy" \
   'fixed_point_collapsed="static"'
 check_proof "$root_dir/cases/optimizer_compliance/transpose_conditional_dot.sy" \
   "$mir_dir/transpose_conditional_dot.mir.xml" \
+  'axis_swap_relation="proven_complete_no_intervening_write"'
+check_proof \
+  "$root_dir/cases/optimizer_compliance/transpose_conditional_dot_transparent_blocks.sy" \
+  "$mir_dir/transpose_conditional_dot_transparent_blocks.mir.xml" \
   'axis_swap_relation="proven_complete_no_intervening_write"'
 check_proof "$root_dir/cases/optimizer_compliance/local_array_init.sy" \
   "$mir_dir/local_array_init.mir.xml" \

@@ -3,13 +3,27 @@
 namespace mc::mir_detail {
 
 MirStmt* lastStmtInBody(MirStmt* body) {
-  if (body == nullptr) {
+  if (!body || body->kind == MirStmtKind::Nop) return nullptr;
+  if (body->kind == MirStmtKind::Block) {
+    for (auto statement = body->statements.rbegin();
+         statement != body->statements.rend(); ++statement) {
+      if (MirStmt* tail = lastStmtInBody(statement->get())) return tail;
+    }
     return nullptr;
   }
-  if (body->kind == MirStmtKind::Block && !body->statements.empty()) {
-    return body->statements.back().get();
-  }
   return body;
+}
+
+void collectCanonicalPredecessors(MirStmt& statement,
+                                  std::vector<MirStmt*>& result) {
+  if (statement.kind == MirStmtKind::Nop) return;
+  if (statement.kind == MirStmtKind::Block) {
+    for (MirStmtPtr& child : statement.statements) {
+      collectCanonicalPredecessors(*child, result);
+    }
+    return;
+  }
+  result.push_back(&statement);
 }
 
 bool markLoopCanonInBlock(MirStmt& block);
@@ -86,16 +100,25 @@ bool markLoopCanonInBlock(MirStmt& block) {
   for (std::size_t i = 0; i < block.statements.size(); ++i) {
     MirStmt& stmt = *block.statements[i];
     if (stmt.kind == MirStmtKind::While) {
+      bool stop = false;
       for (std::size_t j = i; j > 0; --j) {
-        MirStmt* candidate = block.statements[j - 1].get();
-        if (tryMarkLoopCanon(stmt, candidate)) {
-          changed = true;
-          break;
+        std::vector<MirStmt*> candidates;
+        collectCanonicalPredecessors(*block.statements[j - 1], candidates);
+        for (auto candidate = candidates.rbegin();
+             candidate != candidates.rend(); ++candidate) {
+          if (tryMarkLoopCanon(stmt, *candidate)) {
+            changed = true;
+            stop = true;
+            break;
+          }
+          if ((*candidate)->kind != MirStmtKind::Local &&
+              (*candidate)->kind != MirStmtKind::Store &&
+              (*candidate)->kind != MirStmtKind::Eval) {
+            stop = true;
+            break;
+          }
         }
-        if (candidate->kind != MirStmtKind::Local && candidate->kind != MirStmtKind::Store &&
-            candidate->kind != MirStmtKind::Eval && candidate->kind != MirStmtKind::Nop) {
-          break;
-        }
+        if (stop) break;
       }
     }
     changed |= markLoopCanonStmt(stmt);
