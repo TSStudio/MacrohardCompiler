@@ -12,6 +12,19 @@ struct FusionRoles {
   bool invalid = false;
 };
 
+void collectLocalScalarNames(const MirStmt& stmt,
+                             std::set<std::string>& names) {
+  if (stmt.kind == MirStmtKind::Local && stmt.local.type.isScalar()) {
+    names.insert(stmt.local.name);
+  }
+  if (stmt.thenStmt) collectLocalScalarNames(*stmt.thenStmt, names);
+  if (stmt.elseStmt) collectLocalScalarNames(*stmt.elseStmt, names);
+  if (stmt.body) collectLocalScalarNames(*stmt.body, names);
+  for (const MirStmtPtr& child : stmt.statements) {
+    collectLocalScalarNames(*child, names);
+  }
+}
+
 void collectFusionRoles(MirStmt& stmt, const std::string& outer,
                         FusionRoles& roles) {
   if (roles.invalid || stmt.kind == MirStmtKind::Nop) return;
@@ -493,6 +506,7 @@ bool fuseInBlock(MirStmt& stmt,
                  const std::unordered_map<std::string, MirFunction*>& functions,
                  const std::unordered_map<std::string, std::set<std::string>>&
                      distinctArrayParameters,
+                 const std::set<std::string>& localScalars,
                  std::set<std::string>& names,
                  std::vector<MirFunction>& generated,
                  std::size_t& nextWorker,
@@ -503,7 +517,8 @@ bool fuseInBlock(MirStmt& stmt,
       MirStmt& candidate = *stmt.statements[index];
       if (candidate.kind == MirStmtKind::While) {
         auto induction = candidate.metadata.find("induction");
-        if (induction != candidate.metadata.end()) {
+        if (induction != candidate.metadata.end() &&
+            localScalars.find(induction->second) != localScalars.end()) {
           const MirStmt* initialization =
               findReachingZeroDefinition(stmt, index, induction->second);
           if (initialization) {
@@ -515,23 +530,23 @@ bool fuseInBlock(MirStmt& stmt,
         }
       }
       changed |= fuseInBlock(*stmt.statements[index], functions,
-                             distinctArrayParameters, names,
+                             distinctArrayParameters, localScalars, names,
                              generated, nextWorker, requirePartitionProof);
     }
   }
   if (stmt.thenStmt) {
     changed |= fuseInBlock(*stmt.thenStmt, functions, distinctArrayParameters,
-                           names, generated,
+                           localScalars, names, generated,
                            nextWorker, requirePartitionProof);
   }
   if (stmt.elseStmt) {
     changed |= fuseInBlock(*stmt.elseStmt, functions, distinctArrayParameters,
-                           names, generated,
+                           localScalars, names, generated,
                            nextWorker, requirePartitionProof);
   }
   if (stmt.body) {
     changed |= fuseInBlock(*stmt.body, functions, distinctArrayParameters,
-                           names, generated,
+                           localScalars, names, generated,
                            nextWorker, requirePartitionProof);
   }
   return changed;
@@ -567,9 +582,11 @@ class PersistentParallelFusionPass final : public MirPass {
       if (function.metadata["parallel_worker"] == "true" || !function.body) {
         continue;
       }
+      std::set<std::string> localScalars;
+      collectLocalScalarNames(*function.body, localScalars);
       changed |= fuseInBlock(*function.body, functions,
-                             distinctArrayParameters, names, generated,
-                             nextWorker, false);
+                             distinctArrayParameters, localScalars, names,
+                             generated, nextWorker, false);
     }
     if (!changed) return false;
 
@@ -623,9 +640,11 @@ class PartitionedParallelFusionPass final : public MirPass {
       if (function.metadata["parallel_worker"] == "true" || !function.body) {
         continue;
       }
+      std::set<std::string> localScalars;
+      collectLocalScalarNames(*function.body, localScalars);
       changed |= fuseInBlock(*function.body, functions,
-                             distinctArrayParameters, names, generated,
-                             nextWorker, true);
+                             distinctArrayParameters, localScalars, names,
+                             generated, nextWorker, true);
     }
     if (!changed) return false;
 

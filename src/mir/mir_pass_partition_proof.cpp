@@ -81,15 +81,17 @@ bool validateAddressAccesses(
       !partitionedAddress(*address, partition, position->second)) {
     return false;
   }
-  if (parameterArrays.find(address->name) != parameterArrays.end()) {
-    for (const auto& write : positions) {
-      if (write.first != address->name &&
-          parameterArrays.find(write.first) != parameterArrays.end() &&
-          distinctParameterPairs.find(
-              parallelAliasPair(write.first, address->name)) ==
-              distinctParameterPairs.end()) {
-        return false;
-      }
+  for (const auto& write : positions) {
+    const bool readIsParameter =
+        parameterArrays.find(address->name) != parameterArrays.end();
+    const bool writeIsParameter =
+        parameterArrays.find(write.first) != parameterArrays.end();
+    if (write.first != address->name &&
+        (readIsParameter || writeIsParameter) &&
+        distinctParameterPairs.find(
+            parallelAliasPair(write.first, address->name)) ==
+            distinctParameterPairs.end()) {
+      return false;
     }
   }
   for (const MirExprPtr& index : address->indices) {

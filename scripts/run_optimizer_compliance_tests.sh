@@ -287,6 +287,10 @@ check_proof_absent \
   "$root_dir/cases/optimizer_compliance/row_recurrence_interchange_reject.sy" \
   "$mir_dir/partitioned_parallel_fusion_reject.mir.xml" \
   'partitioned_parallel_fusion='
+check_proof_absent \
+  "$root_dir/cases/optimizer_compliance/partition_global_alias_reject.sy" \
+  "$mir_dir/partition_global_alias_reject.mir.xml" \
+  'partitioned_parallel_fusion='
 check_llvm_absent "$root_dir/cases/optimizer_compliance/constant_argument_region_inline.sy" \
   "$mir_dir/constant_argument_region_inline.ll" \
   'call i32 @advance_window'

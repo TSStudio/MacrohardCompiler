@@ -76,12 +76,17 @@ computeDistinctArrayParameterPairs(const MirModule& module) {
     for (std::size_t index = 0; index < target.params.size(); ++index) {
       if (target.params[index].type.isArray()) arrayParameters.push_back(index);
     }
-    if (arrayParameters.size() < 2) continue;
     std::set<std::string> candidates;
     for (std::size_t lhs = 0; lhs < arrayParameters.size(); ++lhs) {
       for (std::size_t rhs = lhs + 1; rhs < arrayParameters.size(); ++rhs) {
         candidates.insert(parallelAliasPair(target.params[arrayParameters[lhs]].name,
                                             target.params[arrayParameters[rhs]].name));
+      }
+    }
+    for (const std::size_t parameter : arrayParameters) {
+      for (const std::string& global : globalArrays) {
+        candidates.insert(
+            parallelAliasPair(target.params[parameter].name, global));
       }
     }
     bool sawCall = false;
@@ -109,6 +114,21 @@ computeDistinctArrayParameterPairs(const MirModule& module) {
             if (!directObjects) {
               candidates.erase(parallelAliasPair(target.params[lhsIndex].name,
                                                  target.params[rhsIndex].name));
+            }
+          }
+        }
+        for (const std::size_t parameter : arrayParameters) {
+          const MirExpr& argument = *call->operands[parameter];
+          for (const std::string& global : globalArrays) {
+            const bool distinctConcreteObject =
+                argument.kind == MirExprKind::Address && argument.address &&
+                argument.address->indices.empty() &&
+                argument.address->name != global &&
+                caller.concreteArrays.find(argument.address->name) !=
+                    caller.concreteArrays.end();
+            if (!distinctConcreteObject) {
+              candidates.erase(
+                  parallelAliasPair(target.params[parameter].name, global));
             }
           }
         }

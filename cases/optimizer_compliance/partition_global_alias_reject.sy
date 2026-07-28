@@ -1,0 +1,34 @@
+int shared_state[4][64];
+
+void update_rows(int rows, int coefficients[][64]) {
+    int row = 0;
+    while (row < rows) {
+        int column = 0;
+        while (column < 64) {
+            int reduction = 0;
+            int sum = 0;
+            while (reduction < rows) {
+                sum = sum +
+                    shared_state[reduction][column] *
+                    coefficients[row][reduction];
+                reduction = reduction + 1;
+            }
+            shared_state[row][column] = sum;
+            column = column + 1;
+        }
+        row = row + 1;
+    }
+}
+
+int main() {
+    int rows = getint();
+    int column = 0;
+    while (column < 64) {
+        shared_state[0][column] = column;
+        column = column + 1;
+    }
+    update_rows(rows, shared_state);
+    putint(shared_state[rows - 1][63]);
+    putch(10);
+    return 0;
+}
