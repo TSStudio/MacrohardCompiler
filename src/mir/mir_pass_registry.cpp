@@ -77,6 +77,7 @@ std::vector<std::string> optimizedPassSchedule() {
                                    "const-fold", "algebraic-simplify",
                                    "dce", "loop-canon",
                                    "local-array-init",
+                                   "recursive-base-inline",
                                    "demand-driven-affine-replay",
                                    "loop-guard-clamp",
                                    "fixed-point-loop-collapse", "const-prop",

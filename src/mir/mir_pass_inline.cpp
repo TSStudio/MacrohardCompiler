@@ -187,12 +187,35 @@ MirExprPtr substituteExpr(const MirExpr& expr, const std::unordered_map<std::str
 }
 
 bool stmtMentionsCallTo(const MirStmt& stmt, const std::string& callee) {
-  if (stmt.local.init && stmt.local.init->expr &&
-      exprMentionsCallTo(*stmt.local.init->expr, callee)) {
+  std::function<bool(const MirInit&)> initMentions =
+      [&](const MirInit& init) {
+        if (init.expr && exprMentionsCallTo(*init.expr, callee)) return true;
+        for (const MirInitPtr& child : init.children) {
+          if (initMentions(*child)) return true;
+        }
+        return false;
+      };
+  auto addressMentions = [&](const std::unique_ptr<MirAddress>& address) {
+    if (!address) return false;
+    for (const MirExprPtr& index : address->indices) {
+      if (exprMentionsCallTo(*index, callee)) return true;
+    }
+    return false;
+  };
+  if (stmt.local.init && initMentions(*stmt.local.init)) return true;
+  if (addressMentions(stmt.address) || addressMentions(stmt.sourceAddress) ||
+      addressMentions(stmt.coefficientAddress)) {
     return true;
   }
   if (stmt.expr && exprMentionsCallTo(*stmt.expr, callee)) return true;
+  if (stmt.secondaryExpr &&
+      exprMentionsCallTo(*stmt.secondaryExpr, callee)) {
+    return true;
+  }
   if (stmt.condition && exprMentionsCallTo(*stmt.condition, callee)) return true;
+  for (const MirExprPtr& operand : stmt.operands) {
+    if (exprMentionsCallTo(*operand, callee)) return true;
+  }
   if (stmt.thenStmt && stmtMentionsCallTo(*stmt.thenStmt, callee)) return true;
   if (stmt.elseStmt && stmtMentionsCallTo(*stmt.elseStmt, callee)) return true;
   if (stmt.body && stmtMentionsCallTo(*stmt.body, callee)) return true;
@@ -200,6 +223,62 @@ bool stmtMentionsCallTo(const MirStmt& stmt, const std::string& callee) {
     if (stmtMentionsCallTo(*child, callee)) return true;
   }
   return false;
+}
+
+void renameCallTarget(MirExprPtr& expr, const std::string& from,
+                      const std::string& to) {
+  if (!expr) return;
+  if (expr->kind == MirExprKind::Call && expr->callee == from) {
+    expr->callee = to;
+  }
+  if (expr->address) {
+    for (MirExprPtr& index : expr->address->indices) {
+      renameCallTarget(index, from, to);
+    }
+  }
+  for (MirExprPtr& operand : expr->operands) {
+    renameCallTarget(operand, from, to);
+  }
+}
+
+void renameCallTarget(MirInit& init, const std::string& from,
+                      const std::string& to) {
+  renameCallTarget(init.expr, from, to);
+  for (MirInitPtr& child : init.children) {
+    renameCallTarget(*child, from, to);
+  }
+}
+
+void renameCallTarget(MirStmt& stmt, const std::string& from,
+                      const std::string& to) {
+  if (stmt.local.init) renameCallTarget(*stmt.local.init, from, to);
+  if (stmt.address) {
+    for (MirExprPtr& index : stmt.address->indices) {
+      renameCallTarget(index, from, to);
+    }
+  }
+  if (stmt.sourceAddress) {
+    for (MirExprPtr& index : stmt.sourceAddress->indices) {
+      renameCallTarget(index, from, to);
+    }
+  }
+  if (stmt.coefficientAddress) {
+    for (MirExprPtr& index : stmt.coefficientAddress->indices) {
+      renameCallTarget(index, from, to);
+    }
+  }
+  renameCallTarget(stmt.expr, from, to);
+  renameCallTarget(stmt.secondaryExpr, from, to);
+  renameCallTarget(stmt.condition, from, to);
+  for (MirExprPtr& operand : stmt.operands) {
+    renameCallTarget(operand, from, to);
+  }
+  if (stmt.thenStmt) renameCallTarget(*stmt.thenStmt, from, to);
+  if (stmt.elseStmt) renameCallTarget(*stmt.elseStmt, from, to);
+  if (stmt.body) renameCallTarget(*stmt.body, from, to);
+  for (MirStmtPtr& child : stmt.statements) {
+    renameCallTarget(*child, from, to);
+  }
 }
 
 const MirStmt* unwrapSingleStmt(const MirStmt* stmt) {
@@ -213,13 +292,14 @@ struct RecursiveBaseCase {
   std::vector<ParameterInfo> params;
   MirExprPtr condition;
   MirExprPtr result;
+  bool returnsVoid = false;
 };
 
 MirExprPtr makeBinaryExpr(SourceLocation loc, const std::string& op, MirExprPtr lhs,
                           MirExprPtr rhs);
 
-bool extractGuardedReturn(const MirStmt* stmt, MirExprPtr& condition,
-                          MirExprPtr& result) {
+bool extractGuardedReturn(const MirStmt* stmt, bool returnsVoid,
+                          MirExprPtr& condition, MirExprPtr& result) {
   stmt = unwrapSingleStmt(stmt);
   while (stmt && stmt->kind == MirStmtKind::If && stmt->condition && stmt->thenStmt &&
          !stmt->elseStmt && !exprHasSideEffects(*stmt->condition)) {
@@ -229,11 +309,12 @@ bool extractGuardedReturn(const MirStmt* stmt, MirExprPtr& condition,
                     : std::move(next);
     stmt = unwrapSingleStmt(stmt->thenStmt.get());
   }
-  if (!stmt || stmt->kind != MirStmtKind::Return || !stmt->expr ||
-      exprHasSideEffects(*stmt->expr)) {
+  if (!stmt || stmt->kind != MirStmtKind::Return ||
+      (!returnsVoid && (!stmt->expr || exprHasSideEffects(*stmt->expr))) ||
+      (returnsVoid && stmt->expr)) {
     return false;
   }
-  result = cloneMirExpr(*stmt->expr);
+  if (stmt->expr) result = cloneMirExpr(*stmt->expr);
   return condition != nullptr;
 }
 
@@ -248,8 +329,9 @@ std::unordered_map<std::string, RecursiveBaseCase> collectRecursiveBaseCases(
     }
     RecursiveBaseCase base;
     base.params = function.params;
-    if (!extractGuardedReturn(function.body->statements.front().get(), base.condition,
-                              base.result)) {
+    base.returnsVoid = function.returnType.isVoid();
+    if (!extractGuardedReturn(function.body->statements.front().get(),
+                              base.returnsVoid, base.condition, base.result)) {
       continue;
     }
     result.emplace(function.name, std::move(base));
@@ -259,22 +341,27 @@ std::unordered_map<std::string, RecursiveBaseCase> collectRecursiveBaseCases(
 
 bool guardRecursiveExpr(
     MirExprPtr& expr,
-    const std::unordered_map<std::string, RecursiveBaseCase>& baseCases) {
+    const std::unordered_map<std::string, RecursiveBaseCase>& baseCases,
+    const std::unordered_map<std::string, std::string>& fastVersions,
+    std::unordered_set<std::string>& usedFastVersions) {
   if (!expr) return false;
   bool changed = false;
   if (expr->address) {
     for (MirExprPtr& index : expr->address->indices) {
-      changed |= guardRecursiveExpr(index, baseCases);
+      changed |= guardRecursiveExpr(index, baseCases, fastVersions,
+                                    usedFastVersions);
     }
   }
   for (MirExprPtr& operand : expr->operands) {
-    changed |= guardRecursiveExpr(operand, baseCases);
+    changed |= guardRecursiveExpr(operand, baseCases, fastVersions,
+                                  usedFastVersions);
   }
   if (expr->kind != MirExprKind::Call || expr->metadata["base_guarded"] == "true") {
     return changed;
   }
   auto found = baseCases.find(expr->callee);
-  if (found == baseCases.end() || found->second.params.size() != expr->operands.size()) {
+  if (found == baseCases.end() || found->second.returnsVoid ||
+      found->second.params.size() != expr->operands.size()) {
     return changed;
   }
   std::unordered_map<std::string, MirExprPtr> args;
@@ -284,6 +371,12 @@ bool guardRecursiveExpr(
   }
   MirExprPtr call = std::move(expr);
   call->metadata["base_guarded"] = "true";
+  auto fast = fastVersions.find(call->callee);
+  if (fast != fastVersions.end()) {
+    usedFastVersions.insert(call->callee);
+    call->metadata["base_original_callee"] = call->callee;
+    call->callee = fast->second;
+  }
   auto select = std::make_unique<MirExpr>();
   select->kind = MirExprKind::Select;
   select->loc = call->loc;
@@ -298,10 +391,71 @@ bool guardRecursiveExpr(
 
 bool guardRecursiveInit(
     MirInit& init,
-    const std::unordered_map<std::string, RecursiveBaseCase>& baseCases) {
-  bool changed = init.expr && guardRecursiveExpr(init.expr, baseCases);
-  for (MirInitPtr& child : init.children) changed |= guardRecursiveInit(*child, baseCases);
+    const std::unordered_map<std::string, RecursiveBaseCase>& baseCases,
+    const std::unordered_map<std::string, std::string>& fastVersions,
+    std::unordered_set<std::string>& usedFastVersions) {
+  bool changed =
+      init.expr && guardRecursiveExpr(init.expr, baseCases, fastVersions,
+                                      usedFastVersions);
+  for (MirInitPtr& child : init.children) {
+    changed |= guardRecursiveInit(*child, baseCases, fastVersions,
+                                  usedFastVersions);
+  }
   return changed;
+}
+
+MirExprPtr negateCondition(MirExprPtr condition) {
+  auto negated = std::make_unique<MirExpr>();
+  negated->kind = MirExprKind::Unary;
+  negated->loc = condition->loc;
+  negated->type = Type::intType();
+  negated->op = "!";
+  negated->operands.push_back(std::move(condition));
+  return negated;
+}
+
+bool guardDiscardedRecursiveCall(
+    MirStmt& stmt,
+    const std::unordered_map<std::string, RecursiveBaseCase>& baseCases,
+    const std::unordered_map<std::string, std::string>& fastVersions,
+    std::unordered_set<std::string>& usedFastVersions) {
+  if (stmt.kind != MirStmtKind::Eval || !stmt.expr ||
+      stmt.expr->kind != MirExprKind::Call ||
+      stmt.expr->metadata["base_guarded"] == "true") {
+    return false;
+  }
+  auto found = baseCases.find(stmt.expr->callee);
+  if (found == baseCases.end() ||
+      found->second.params.size() != stmt.expr->operands.size()) {
+    return false;
+  }
+
+  std::unordered_map<std::string, MirExprPtr> args;
+  for (std::size_t i = 0; i < stmt.expr->operands.size(); ++i) {
+    if (exprHasSideEffects(*stmt.expr->operands[i])) return false;
+    args[found->second.params[i].name] =
+        cloneMirExpr(*stmt.expr->operands[i]);
+  }
+
+  SourceLocation loc = stmt.loc;
+  MirExprPtr guard =
+      substituteExpr(*found->second.condition, args);
+  auto call = std::make_unique<MirStmt>(std::move(stmt));
+  call->expr->metadata["base_guarded"] = "true";
+  auto fast = fastVersions.find(call->expr->callee);
+  if (fast != fastVersions.end()) {
+    usedFastVersions.insert(call->expr->callee);
+    call->expr->metadata["base_original_callee"] = call->expr->callee;
+    call->expr->callee = fast->second;
+  }
+
+  stmt = MirStmt{};
+  stmt.kind = MirStmtKind::If;
+  stmt.loc = loc;
+  stmt.condition = negateCondition(std::move(guard));
+  stmt.thenStmt = std::move(call);
+  stmt.metadata["recursive_base_inline"] = "discarded-call-guard";
+  return true;
 }
 
 /**
@@ -310,21 +464,49 @@ bool guardRecursiveInit(
  */
 bool guardRecursiveStmt(
     MirStmt& stmt,
-    const std::unordered_map<std::string, RecursiveBaseCase>& baseCases) {
+    const std::unordered_map<std::string, RecursiveBaseCase>& baseCases,
+    const std::unordered_map<std::string, std::string>& fastVersions,
+    std::unordered_set<std::string>& usedFastVersions) {
+  if (guardDiscardedRecursiveCall(stmt, baseCases, fastVersions,
+                                  usedFastVersions)) {
+    return true;
+  }
   bool changed = false;
-  if (stmt.local.init) changed |= guardRecursiveInit(*stmt.local.init, baseCases);
+  if (stmt.local.init) {
+    changed |= guardRecursiveInit(*stmt.local.init, baseCases, fastVersions,
+                                  usedFastVersions);
+  }
   if (stmt.address) {
-    for (MirExprPtr& index : stmt.address->indices) changed |= guardRecursiveExpr(index, baseCases);
+    for (MirExprPtr& index : stmt.address->indices) {
+      changed |= guardRecursiveExpr(index, baseCases, fastVersions,
+                                    usedFastVersions);
+    }
   }
   // Leave return expressions untouched so the following tail-recursion pass can form backedges.
   if (stmt.expr && stmt.kind != MirStmtKind::Return) {
-    changed |= guardRecursiveExpr(stmt.expr, baseCases);
+    changed |= guardRecursiveExpr(stmt.expr, baseCases, fastVersions,
+                                  usedFastVersions);
   }
-  if (stmt.condition) changed |= guardRecursiveExpr(stmt.condition, baseCases);
-  if (stmt.thenStmt) changed |= guardRecursiveStmt(*stmt.thenStmt, baseCases);
-  if (stmt.elseStmt) changed |= guardRecursiveStmt(*stmt.elseStmt, baseCases);
-  if (stmt.body) changed |= guardRecursiveStmt(*stmt.body, baseCases);
-  for (MirStmtPtr& child : stmt.statements) changed |= guardRecursiveStmt(*child, baseCases);
+  if (stmt.condition) {
+    changed |= guardRecursiveExpr(stmt.condition, baseCases, fastVersions,
+                                  usedFastVersions);
+  }
+  if (stmt.thenStmt) {
+    changed |= guardRecursiveStmt(*stmt.thenStmt, baseCases, fastVersions,
+                                  usedFastVersions);
+  }
+  if (stmt.elseStmt) {
+    changed |= guardRecursiveStmt(*stmt.elseStmt, baseCases, fastVersions,
+                                  usedFastVersions);
+  }
+  if (stmt.body) {
+    changed |= guardRecursiveStmt(*stmt.body, baseCases, fastVersions,
+                                  usedFastVersions);
+  }
+  for (MirStmtPtr& child : stmt.statements) {
+    changed |= guardRecursiveStmt(*child, baseCases, fastVersions,
+                                  usedFastVersions);
+  }
   return changed;
 }
 
@@ -333,9 +515,79 @@ class RecursiveBaseInlinePass final : public MirPass {
   std::string name() const override { return "recursive-base-inline"; }
   bool run(MirModule& module) override {
     auto baseCases = collectRecursiveBaseCases(module);
-    bool changed = false;
+    std::unordered_set<std::string> names;
+    std::unordered_map<std::string, MirFunction*> originals;
     for (MirFunction& function : module.functions) {
-      if (function.body) changed |= guardRecursiveStmt(*function.body, baseCases);
+      names.insert(function.name);
+      originals[function.name] = &function;
+    }
+    std::unordered_map<std::string, std::string> fastVersions;
+    std::size_t nextVersion = 0;
+    for (const MirFunction& function : module.functions) {
+      if (baseCases.find(function.name) == baseCases.end()) continue;
+      std::string version;
+      do {
+        version = "__macrohard_base_fast_" +
+                  std::to_string(nextVersion++);
+      } while (!names.insert(version).second);
+      fastVersions.emplace(function.name, std::move(version));
+    }
+
+    bool changed = false;
+    std::unordered_set<std::string> usedFastVersions;
+    for (MirFunction& function : module.functions) {
+      if (function.body) {
+        changed |= guardRecursiveStmt(*function.body, baseCases, fastVersions,
+                                      usedFastVersions);
+      }
+    }
+    std::vector<MirFunction> generated;
+    for (const MirFunction& function : module.functions) {
+      const std::string& originalName = function.name;
+      if (usedFastVersions.find(originalName) == usedFastVersions.end()) {
+        continue;
+      }
+      auto original = originals.find(originalName);
+      auto fastName = fastVersions.find(originalName);
+      if (original == originals.end() || fastName == fastVersions.end() ||
+          !original->second->body ||
+          original->second->body->kind != MirStmtKind::Block ||
+          original->second->body->statements.empty()) {
+        continue;
+      }
+      bool hasOriginalCall = false;
+      for (const MirFunction& caller : module.functions) {
+        hasOriginalCall |= caller.body &&
+                           stmtMentionsCallTo(*caller.body, originalName);
+      }
+      if (!hasOriginalCall) {
+        original->second->body->statements.erase(
+            original->second->body->statements.begin());
+        original->second->metadata["recursive_base_version"] =
+            "all-calls-guarded-entry";
+        for (MirFunction& caller : module.functions) {
+          if (caller.body) {
+            renameCallTarget(*caller.body, fastName->second, originalName);
+          }
+        }
+        changed = true;
+        continue;
+      }
+      MirFunction version;
+      version.loc = original->second->loc;
+      version.name = fastName->second;
+      version.returnType = original->second->returnType;
+      version.params = original->second->params;
+      version.body = cloneMirStmt(*original->second->body);
+      version.body->statements.erase(version.body->statements.begin());
+      version.metadata = original->second->metadata;
+      version.metadata["recursive_base_version"] = "guard-proven-entry";
+      version.metadata["recursive_base_original"] = originalName;
+      generated.push_back(std::move(version));
+      changed = true;
+    }
+    for (MirFunction& version : generated) {
+      module.functions.push_back(std::move(version));
     }
     return changed;
   }

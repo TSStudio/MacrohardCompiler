@@ -1,0 +1,19 @@
+int effects;
+
+int next_depth(int depth) {
+    effects = effects + 1;
+    return depth - 1;
+}
+
+void visit_with_effect(int depth) {
+    if (depth <= 0) {
+        return;
+    }
+    visit_with_effect(next_depth(depth));
+}
+
+int main() {
+    putint(effects);
+    putch(10);
+    return 0;
+}

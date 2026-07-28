@@ -322,6 +322,16 @@ check_proof "$root_dir/cases/optimizer_compliance/local_array_init.sy" \
 check_proof "$root_dir/cases/optimizer_compliance/local_array_init.sy" \
   "$mir_dir/local_array_init.mir.xml" \
   'initializer_sunk="after_terminating_guard"'
+check_proof "$root_dir/cases/optimizer_compliance/recursive_void_base_guard.sy" \
+  "$mir_dir/recursive_void_base_guard.mir.xml" \
+  'recursive_base_inline="discarded-call-guard"'
+check_proof_absent \
+  "$root_dir/cases/optimizer_compliance/recursive_void_base_guard_reject.sy" \
+  "$mir_dir/recursive_void_base_guard_reject.mir.xml" \
+  'recursive_base_inline="discarded-call-guard"'
+check_proof "$root_dir/cases/optimizer_compliance/recursive_void_base_version.sy" \
+  "$mir_dir/recursive_void_base_version.mir.xml" \
+  'recursive_base_version="guard-proven-entry"'
 check_proof \
   "$root_dir/cases/optimizer_compliance/persistent_parallel_fusion.sy" \
   "$mir_dir/persistent_parallel_fusion.mir.xml" \
