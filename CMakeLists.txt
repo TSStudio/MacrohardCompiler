@@ -88,6 +88,7 @@ add_executable(compiler
   src/mir/mir_pass_algebra.cpp
   src/mir/mir_pass_affine_summary.cpp
   src/mir/mir_pass_aggregate_deforest.cpp
+  src/mir/mir_pass_affine_aggregate.cpp
   src/mir/mir_pass_arithmetic_recurrence.cpp
   src/mir/mir_pass_arithmetic_recurrence_collapse.cpp
   src/mir/mir_pass_arithmetic_recurrence_loops.cpp

@@ -340,6 +340,18 @@ check_proof_absent \
   "$mir_dir/vector_dot_reduction_reject.mir.xml" \
   'reduction_proof="canonical-unit-stride-wrapping-i32"'
 check_proof \
+  "$root_dir/cases/optimizer_compliance/affine_aggregate_propagation.sy" \
+  "$mir_dir/affine_aggregate_propagation.mir.xml" \
+  'affine_aggregate_propagation="partition-sum-coefficient"'
+check_proof \
+  "$root_dir/cases/optimizer_compliance/affine_aggregate_propagation.sy" \
+  "$mir_dir/affine_aggregate_propagation.mir.xml" \
+  'producer_consumer_deforestation="pure-map-additive-fold"'
+check_proof_absent \
+  "$root_dir/cases/optimizer_compliance/affine_aggregate_propagation_reject.sy" \
+  "$mir_dir/affine_aggregate_propagation_reject.mir.xml" \
+  'affine_aggregate_propagation="partition-sum-coefficient"'
+check_proof \
   "$root_dir/cases/optimizer_compliance/persistent_parallel_fusion.sy" \
   "$mir_dir/persistent_parallel_fusion.mir.xml" \
   'partitioned_parallel_fusion="partition-independent-v1"'

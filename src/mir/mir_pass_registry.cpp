@@ -5,6 +5,7 @@ namespace mc::mir_detail {
 std::vector<std::string> passRegistry() {
   return {"affine-state-cache",
           "representative-aggregate-forwarding",
+          "affine-aggregate-propagation",
           "closed-container-repartition",
           "demand-driven-affine-replay",
           "memoize-pure-recursion",
@@ -82,7 +83,8 @@ std::vector<std::string> optimizedPassSchedule() {
                                    "demand-driven-affine-replay",
                                    "loop-guard-clamp",
                                    "fixed-point-loop-collapse", "const-prop",
-                                   "cf-simplify", "dce", "loop-canon"});
+                                   "cf-simplify", "dce", "loop-canon",
+                                   "affine-aggregate-propagation"});
 
   // Hoist invariants before any transform that duplicates loop bodies. Multiple LICM rounds
   // handle chains where one invariant local depends on another newly hoisted local.
@@ -127,6 +129,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   }
   if (name == "representative-aggregate-forwarding") {
     return createRepresentativeAggregateForwardingPass();
+  }
+  if (name == "affine-aggregate-propagation") {
+    return createAffineAggregatePropagationPass();
   }
   if (name == "closed-container-repartition") {
     return createClosedContainerRepartitionPass();
