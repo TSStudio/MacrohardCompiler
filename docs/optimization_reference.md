@@ -1545,10 +1545,12 @@ MIR 生成 `partitioned-row-recurrence-block-i32`，CFG 和 MachineIR 分别保�
 `vector_partitioned_row_block_i32` 与 `VectorPartitionedRowBlockI32`。LLVM writer
 提供逐元素参考实现以验证语义；AArch64 emitter
 [`aarch64_emit_vector_row_block.cpp`](../src/backend/aarch64/aarch64_emit_vector_row_block.cpp)
-为每线程动态分配四个 accumulator 行和四个 delta 行，按八个 source rows 为一组：
-每个连续 source 向量只 load 一次，同时更新四条独立 NEON accumulator 链。发布时同步
-写回 state 和 delta，之后用 delta 完成三角修正。只使用 caller-saved向量寄存器，
-动态栈空间在伪指令结束前恢复。
+按 16 个连续列分块，为四个输出行各保留四个 NEON accumulator。累加器跨完整的
+`k` 归约留在 `v0-v7/v16-v23`，每个 source 向量只 load 一次并更新四条独立链；
+发布一行时，累加器原地转换为 delta，随后直接完成三角修正。实现刻意避开 AAPCS64
+要求保留低 64 位的 `v8-v15`，因此 worker 不需要动态栈空间，也不需要在热 `k`
+循环中反复读写 accumulator/delta 临时行。列数不是四的倍数时仍由运行时 guard
+选择原标量循环，16 列尾部则使用同一证明下的 4 列 NEON kernel。
 
 `persistent_parallel_fusion` 合规用例同时验证 state stride 64、coefficient stride 4、
 四行快路径和最终可观察输出。三组 `many_mat_cal` 在 Apple Silicon 上进行三次交错配对，
@@ -1572,6 +1574,12 @@ caller-saved clobber，导致寄存器分配器把跨操作仍活跃的值留在
 顺序 row worker 为 `4.423299s`，修复版约快 `3.29x`。三组 Apple Silicon 显式
 opt-in 测试也全部输出一致，单次配对几何收益为 `4.479906x`。因此该 pass 恢复为
 O1 默认开启。
+
+后续寄存器驻留 microkernel 在同一真实 A53 上与旧动态栈版本各运行三次，三组分别
+从 `1.291090/1.267959/1.257827s` 降至
+`1.180046/1.173676/1.175374s`，几何平均提升 `1.081483x`，且输出全部一致。
+完整分析见
+[`round_94_many_register_tile_analysis.md`](performance/local/round_94_many_register_tile_analysis.md)。
 
 ## 4. SSA CFG 优化
 

@@ -74,6 +74,13 @@ Files:
 - `official_run_23_2eea504_2026-07-28.csv`: first official validation of the repaired
   four-row partitioned recurrence kernel. All 60 cases pass; `many_mat_cal1/2/3` take
   1.55/1.58/1.52 seconds instead of crashing and are within about 1.4x of the reported leader.
+- `local/round_94_many_register_tile_analysis.md`: visibility-demand analysis for
+  `many_mat_cal` and the A53 register-resident four-row NEON microkernel. Removing hot-loop
+  accumulator stack traffic improves the three-case geometric mean by 1.081483x on the real
+  Cortex-A53 while all outputs remain unchanged.
+- `local/round_94_many_row_stack_baseline_a53.csv` and
+  `local/round_94_many_row_register_tile_a53.csv`: three-run A53 measurements used by the
+  round 94 analysis.
 - `scripts/run_a53_cases.sh`: generate Cortex-A53 assembly locally, reuse a password-authenticated
   SSH control connection, link and run selected cases on the OpenWrt A53 host, validate output,
   and write a timing CSV. The password is read only from `A53_PASSWORD`.

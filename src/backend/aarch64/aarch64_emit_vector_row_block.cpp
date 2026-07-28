@@ -3,18 +3,6 @@
 #include <array>
 
 namespace mc::aarch64_detail {
-namespace {
-
-void emitRepeatedAdd(std::ostream& out, const char* destination,
-                     const char* source, const char* increment, int count) {
-  out << "  mov " << destination << ", " << source << '\n';
-  for (int index = 0; index < count; ++index) {
-    out << "  add " << destination << ", " << destination << ", "
-        << increment << '\n';
-  }
-}
-
-}  // namespace
 
 void FunctionEmitter::emitVectorPartitionedRowBlock(
     const MachineInstruction& instruction) {
@@ -26,8 +14,8 @@ void FunctionEmitter::emitVectorPartitionedRowBlock(
                MachineValueClass::Gpr32);
   moveRegister("w12", readOperand(instruction.operands.at(3), 3),
                MachineValueClass::Gpr32);
-  // Stage columns before assigning w8/w13: both are allocatable registers, so
-  // a later operand may still reside in either one.
+  // Stage the remaining operands before assigning w8/w13 because both are
+  // allocatable and may still hold a later source operand.
   moveRegister("w15", readOperand(instruction.operands.at(4), 4),
                MachineValueClass::Gpr32);
   moveRegister("w14", readOperand(instruction.operands.at(5), 5),
@@ -38,14 +26,118 @@ void FunctionEmitter::emitVectorPartitionedRowBlock(
 
   const std::string done = localLabel("partition_row_block_done");
   const std::string outer = localLabel("partition_row_block_outer");
-  const std::string zero = localLabel("partition_row_block_zero");
-  const std::string k8Check = localLabel("partition_row_block_k8_check");
-  const std::string k8 = localLabel("partition_row_block_k8");
-  const std::string k8Columns = localLabel("partition_row_block_k8_columns");
-  const std::string k1Check = localLabel("partition_row_block_k1_check");
-  const std::string k1 = localLabel("partition_row_block_k1");
-  const std::string k1Columns = localLabel("partition_row_block_k1_columns");
-  const std::string correction = localLabel("partition_row_block_correct");
+  const std::string tile16Check =
+      localLabel("partition_row_block_tile16_check");
+  const std::string tile4Check =
+      localLabel("partition_row_block_tile4_check");
+  const std::string tile4 = localLabel("partition_row_block_tile4");
+  const std::string outerNext =
+      localLabel("partition_row_block_outer_next");
+
+  // Four output rows use caller-saved vectors only. v8-v15 are deliberately
+  // avoided because AAPCS64 requires preserving their low halves.
+  constexpr std::array<std::array<int, 4>, 4> accumulators = {{
+      {{0, 1, 2, 3}},
+      {{4, 5, 6, 7}},
+      {{16, 17, 18, 19}},
+      {{20, 21, 22, 23}},
+  }};
+  constexpr std::array<int, 4> sources = {{24, 25, 26, 27}};
+  constexpr std::array<int, 4> coefficients = {{28, 29, 30, 31}};
+
+  // Emit one column tile. Base dot products remain entirely in vector
+  // registers across the complete k reduction. The same registers are then
+  // converted in-place to row deltas as each row is published.
+  auto emitTile = [&](int vectors, const std::string& kLoop) {
+    const int tileBytes = vectors * 16;
+    for (const auto& row : accumulators) {
+      for (int lane = 0; lane < vectors; ++lane) {
+        out_ << "  movi v" << row[lane] << ".4s, #0\n";
+      }
+    }
+
+    out_ << "  add x0, x9, x3\n";
+    out_ << "  mov x4, x10\n";
+    out_ << "  add x5, x4, x15\n";
+    out_ << "  add x6, x5, x15\n";
+    out_ << "  add x7, x6, x15\n";
+    out_ << "  mov w16, wzr\n";
+    out_ << kLoop << ":\n";
+    for (int row = 0; row < 4; ++row) {
+      out_ << "  ld1 {v" << coefficients[row] << ".s}[0], [x"
+           << 4 + row << "], #4\n";
+      if (row < vectors) {
+        out_ << "  ldr q" << sources[row] << ", [x0";
+        if (row != 0) out_ << ", #" << row * 16;
+        out_ << "]\n";
+      }
+    }
+    out_ << "  add x0, x0, x14\n";
+    for (int row = 0; row < 4; ++row) {
+      for (int lane = 0; lane < vectors; ++lane) {
+        out_ << "  mla v" << accumulators[row][lane] << ".4s, v"
+             << sources[lane] << ".4s, v" << coefficients[row]
+             << ".s[0]\n";
+      }
+    }
+    out_ << "  add w16, w16, #1\n";
+    out_ << "  cmp w16, w12\n";
+    out_ << "  b.lt " << kLoop << '\n';
+
+    // x8 keeps the next tile offset while x0-x3 become output-row pointers.
+    out_ << "  add x8, x3, #" << tileBytes << '\n';
+    out_ << "  smaddl x0, w17, w14, x9\n";
+    out_ << "  add x0, x0, x3\n";
+    out_ << "  add x1, x0, x14\n";
+    out_ << "  add x2, x1, x14\n";
+    out_ << "  add x3, x2, x14\n";
+    out_ << "  add x4, x10, w17, sxtw #2\n";
+    out_ << "  add x5, x4, x15\n";
+    out_ << "  add x6, x5, x15\n";
+    out_ << "  add x7, x6, x15\n";
+
+    auto publishDelta = [&](int row) {
+      for (int lane = 0; lane < vectors; ++lane) {
+        const int offset = lane * 16;
+        out_ << "  ldr q24, [x" << row;
+        if (offset != 0) out_ << ", #" << offset;
+        out_ << "]\n";
+        out_ << "  str q" << accumulators[row][lane] << ", [x" << row;
+        if (offset != 0) out_ << ", #" << offset;
+        out_ << "]\n";
+        out_ << "  sub v" << accumulators[row][lane] << ".4s, v"
+             << accumulators[row][lane] << ".4s, v24.4s\n";
+      }
+    };
+
+    auto applyCorrection = [&](int row, int previous) {
+      out_ << "  ldr w4, [x" << 4 + row;
+      if (previous != 0) out_ << ", #" << previous * 4;
+      out_ << "]\n";
+      out_ << "  dup v28.4s, w4\n";
+      for (int lane = 0; lane < vectors; ++lane) {
+        out_ << "  mla v" << accumulators[row][lane] << ".4s, v"
+             << accumulators[previous][lane] << ".4s, v28.4s\n";
+      }
+    };
+
+    publishDelta(0);
+    applyCorrection(1, 0);
+    publishDelta(1);
+    applyCorrection(2, 0);
+    applyCorrection(2, 1);
+    publishDelta(2);
+    applyCorrection(3, 0);
+    applyCorrection(3, 1);
+    applyCorrection(3, 2);
+    for (int lane = 0; lane < vectors; ++lane) {
+      const int offset = lane * 16;
+      out_ << "  str q" << accumulators[3][lane] << ", [x3";
+      if (offset != 0) out_ << ", #" << offset;
+      out_ << "]\n";
+    }
+    out_ << "  mov x3, x8\n";
+  };
 
   out_ << "  mov w17, wzr\n";
   out_ << "  cmp w11, #4\n";
@@ -54,180 +146,42 @@ void FunctionEmitter::emitVectorPartitionedRowBlock(
   out_ << "  b.le " << done << '\n';
   out_ << "  cmp w13, #0\n";
   out_ << "  b.le " << done << '\n';
+  // Every thread chunk must contain whole 128-bit vectors. If the static
+  // partition is uneven, returning zero selects the preserved scalar loop.
+  out_ << "  tst w13, #3\n";
+  out_ << "  b.ne " << done << '\n';
   out_ << "  sxtw x14, w14\n";
   out_ << "  lsl x14, x14, #2\n";
-  out_ << "  sxtw x8, w8\n";
-  out_ << "  lsl x8, x8, #2\n";
-  out_ << "  sxtw x15, w13\n";
+  out_ << "  sxtw x15, w8\n";
   out_ << "  lsl x15, x15, #2\n";
-  out_ << "  lsl x16, x15, #3\n";
-  out_ << "  add x16, x16, #16\n";
-  out_ << "  sub sp, sp, x16\n";
-  out_ << "  sub x16, x16, #16\n";
-  out_ << "  str x8, [sp, x16]\n";
+  out_ << "  sxtw x13, w13\n";
+  out_ << "  lsl x13, x13, #2\n";
 
   out_ << outer << ":\n";
-  out_ << "  movi v0.4s, #0\n";
-  out_ << "  mov x0, sp\n";
-  out_ << "  add x1, x0, x15\n";
-  out_ << "  add x2, x1, x15\n";
-  out_ << "  add x3, x2, x15\n";
-  out_ << zero << ":\n";
-  out_ << "  str q0, [x0], #16\n";
-  out_ << "  str q0, [x1], #16\n";
-  out_ << "  str q0, [x2], #16\n";
-  out_ << "  str q0, [x3], #16\n";
-  out_ << "  mov x8, sp\n";
-  out_ << "  sub x8, x0, x8\n";
-  out_ << "  cmp x8, x15\n";
-  out_ << "  b.lt " << zero << '\n';
+  out_ << "  mov x3, xzr\n";
+  out_ << tile16Check << ":\n";
+  out_ << "  add x8, x3, #64\n";
+  out_ << "  cmp x8, x13\n";
+  out_ << "  b.gt " << tile4Check << '\n';
+  emitTile(4, localLabel("partition_row_block_k_tile16"));
+  out_ << "  b " << tile16Check << '\n';
 
-  out_ << "  lsl x8, x15, #3\n";
-  out_ << "  ldr x8, [sp, x8]\n";
-  out_ << "  mov x4, x10\n";
-  out_ << "  add x5, x4, x8\n";
-  out_ << "  add x6, x5, x8\n";
-  out_ << "  add x7, x6, x8\n";
-  out_ << "  mov w16, wzr\n";
-  out_ << k8Check << ":\n";
-  out_ << "  add w8, w16, #8\n";
-  out_ << "  cmp w8, w12\n";
-  out_ << "  b.gt " << k1Check << '\n';
+  out_ << tile4Check << ":\n";
+  out_ << "  cmp x3, x13\n";
+  out_ << "  b.ge " << outerNext << '\n';
+  out_ << tile4 << ":\n";
+  emitTile(1, localLabel("partition_row_block_k_tile4"));
+  out_ << "  cmp x3, x13\n";
+  out_ << "  b.lt " << tile4 << '\n';
 
-  const std::array<int, 8> coefficientRegisters = {
-      16, 17, 18, 19, 20, 21, 22, 23};
-  out_ << k8 << ":\n";
-  for (int reg : coefficientRegisters) {
-    out_ << "  ld1 {v" << reg << ".s}[0], [x4], #4\n";
-    out_ << "  ld1 {v" << reg << ".s}[1], [x5], #4\n";
-    out_ << "  ld1 {v" << reg << ".s}[2], [x6], #4\n";
-    out_ << "  ld1 {v" << reg << ".s}[3], [x7], #4\n";
-  }
-  out_ << "  mov x0, sp\n";
-  out_ << "  add x1, x0, x15\n";
-  out_ << "  add x2, x1, x15\n";
-  out_ << "  add x3, x2, x15\n";
-  out_ << k8Columns << ":\n";
-  out_ << "  ldr q0, [x0]\n";
-  out_ << "  ldr q1, [x1]\n";
-  out_ << "  ldr q2, [x2]\n";
-  out_ << "  ldr q3, [x3]\n";
-  out_ << "  mov x8, sp\n";
-  out_ << "  sub x8, x0, x8\n";
-  out_ << "  madd x8, x16, x14, x8\n";
-  out_ << "  add x8, x9, x8\n";
-  for (int reg : coefficientRegisters) {
-    out_ << "  ldr q24, [x8]\n";
-    out_ << "  add x8, x8, x14\n";
-    out_ << "  mla v0.4s, v24.4s, v" << reg << ".s[0]\n";
-    out_ << "  mla v1.4s, v24.4s, v" << reg << ".s[1]\n";
-    out_ << "  mla v2.4s, v24.4s, v" << reg << ".s[2]\n";
-    out_ << "  mla v3.4s, v24.4s, v" << reg << ".s[3]\n";
-  }
-  out_ << "  str q0, [x0], #16\n";
-  out_ << "  str q1, [x1], #16\n";
-  out_ << "  str q2, [x2], #16\n";
-  out_ << "  str q3, [x3], #16\n";
-  out_ << "  mov x8, sp\n";
-  out_ << "  sub x8, x0, x8\n";
-  out_ << "  cmp x8, x15\n";
-  out_ << "  b.lt " << k8Columns << '\n';
-  out_ << "  add w16, w16, #8\n";
-  out_ << "  b " << k8Check << '\n';
-
-  out_ << k1Check << ":\n";
-  out_ << "  cmp w16, w12\n";
-  out_ << "  b.ge " << correction << '\n';
-  out_ << k1 << ":\n";
-  out_ << "  ldr w8, [x4], #4\n";
-  out_ << "  dup v16.4s, w8\n";
-  out_ << "  ldr w8, [x5], #4\n";
-  out_ << "  dup v17.4s, w8\n";
-  out_ << "  ldr w8, [x6], #4\n";
-  out_ << "  dup v18.4s, w8\n";
-  out_ << "  ldr w8, [x7], #4\n";
-  out_ << "  dup v19.4s, w8\n";
-  out_ << "  mov x0, sp\n";
-  out_ << "  add x1, x0, x15\n";
-  out_ << "  add x2, x1, x15\n";
-  out_ << "  add x3, x2, x15\n";
-  out_ << k1Columns << ":\n";
-  out_ << "  ldr q0, [x0]\n";
-  out_ << "  ldr q1, [x1]\n";
-  out_ << "  ldr q2, [x2]\n";
-  out_ << "  ldr q3, [x3]\n";
-  out_ << "  mov x8, sp\n";
-  out_ << "  sub x8, x0, x8\n";
-  out_ << "  madd x8, x16, x14, x8\n";
-  out_ << "  add x8, x9, x8\n";
-  out_ << "  ldr q24, [x8]\n";
-  out_ << "  mla v0.4s, v24.4s, v16.4s\n";
-  out_ << "  mla v1.4s, v24.4s, v17.4s\n";
-  out_ << "  mla v2.4s, v24.4s, v18.4s\n";
-  out_ << "  mla v3.4s, v24.4s, v19.4s\n";
-  out_ << "  str q0, [x0], #16\n";
-  out_ << "  str q1, [x1], #16\n";
-  out_ << "  str q2, [x2], #16\n";
-  out_ << "  str q3, [x3], #16\n";
-  out_ << "  mov x8, sp\n";
-  out_ << "  sub x8, x0, x8\n";
-  out_ << "  cmp x8, x15\n";
-  out_ << "  b.lt " << k1Columns << '\n';
-  out_ << "  add w16, w16, #1\n";
-  out_ << "  cmp w16, w12\n";
-  out_ << "  b.lt " << k1 << '\n';
-
-  out_ << correction << ":\n";
-  for (int row = 0; row < 4; ++row) {
-    for (int previous = 0; previous < row; ++previous) {
-      out_ << "  lsl x8, x15, #3\n";
-      out_ << "  ldr x8, [sp, x8]\n";
-      emitRepeatedAdd(out_, "x4", "x10", "x8", row);
-      out_ << "  add w8, w17, #" << previous << '\n';
-      out_ << "  ldr w8, [x4, w8, sxtw #2]\n";
-      out_ << "  dup v16.4s, w8\n";
-      emitRepeatedAdd(out_, "x0", "sp", "x15", row);
-      emitRepeatedAdd(out_, "x1", "sp", "x15", 4 + previous);
-      out_ << "  add x2, x0, x15\n";
-      const std::string adjust =
-          localLabel("partition_row_block_adjust");
-      out_ << adjust << ":\n";
-      out_ << "  ldr q0, [x0]\n";
-      out_ << "  ldr q1, [x1], #16\n";
-      out_ << "  mla v0.4s, v1.4s, v16.4s\n";
-      out_ << "  str q0, [x0], #16\n";
-      out_ << "  cmp x0, x2\n";
-      out_ << "  b.lt " << adjust << '\n';
-    }
-
-    emitRepeatedAdd(out_, "x0", "sp", "x15", row);
-    emitRepeatedAdd(out_, "x1", "sp", "x15", 4 + row);
-    out_ << "  add w8, w17, #" << row << '\n';
-    out_ << "  smaddl x2, w8, w14, x9\n";
-    out_ << "  add x3, x0, x15\n";
-    const std::string publish =
-        localLabel("partition_row_block_publish");
-    out_ << publish << ":\n";
-    out_ << "  ldr q0, [x0], #16\n";
-    out_ << "  ldr q1, [x2]\n";
-    out_ << "  sub v1.4s, v0.4s, v1.4s\n";
-    out_ << "  str q1, [x1], #16\n";
-    out_ << "  str q0, [x2], #16\n";
-    out_ << "  cmp x0, x3\n";
-    out_ << "  b.lt " << publish << '\n';
-  }
-
+  out_ << outerNext << ":\n";
   out_ << "  add w17, w17, #4\n";
-  out_ << "  lsl x8, x15, #3\n";
-  out_ << "  ldr x8, [sp, x8]\n";
-  out_ << "  add x10, x10, x8, lsl #2\n";
+  out_ << "  add x10, x10, x15, lsl #2\n";
   out_ << "  cmp w17, w11\n";
   out_ << "  b.lt " << outer << '\n';
-  out_ << "  lsl x16, x15, #3\n";
-  out_ << "  add x16, x16, #16\n";
-  out_ << "  add sp, sp, x16\n";
   out_ << done << ":\n";
-  std::string destination = definitionRegister(instruction.definition);
+
+  const std::string destination = definitionRegister(instruction.definition);
   moveRegister(destination, "w17", MachineValueClass::Gpr32);
   commitDefinition(instruction.definition, destination);
 }
