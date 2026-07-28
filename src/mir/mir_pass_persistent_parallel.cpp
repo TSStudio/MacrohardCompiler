@@ -280,6 +280,23 @@ bool findWorkerWrites(const MirFunction& worker,
   return true;
 }
 
+const MirStmt* findReachingZeroDefinition(const MirStmt& block,
+                                          std::size_t loopPosition,
+                                          const std::string& name) {
+  if (block.kind != MirStmtKind::Block) return nullptr;
+  for (std::size_t position = loopPosition; position > 0; --position) {
+    const MirStmt& statement = *block.statements[position - 1];
+    if (statement.kind == MirStmtKind::Local &&
+        statement.local.name == name) {
+      return scalarZeroDefinition(statement, name) ? &statement : nullptr;
+    }
+    if (stmtStoresScalarName(statement, name)) {
+      return scalarZeroDefinition(statement, name) ? &statement : nullptr;
+    }
+  }
+  return nullptr;
+}
+
 bool fuseOuterLoop(MirStmtPtr& loopPtr, const MirStmt& initialization,
                    const std::unordered_map<std::string, MirFunction*>& functions,
                    const std::unordered_map<std::string, std::set<std::string>>&
@@ -299,9 +316,7 @@ bool fuseOuterLoop(MirStmtPtr& loopPtr, const MirStmt& initialization,
     return false;
   }
   const std::string outer = loopPtr->metadata["induction"];
-  if (outer.empty() ||
-      !isScalarAddressOf(initialization.address.get(), outer) ||
-      !isIntegerConstant(initialization.expr.get(), 0) ||
+  if (outer.empty() || !scalarZeroDefinition(initialization, outer) ||
       !isLoadOf(loopPtr->condition->operands[0].get(), outer) ||
       exprHasSideEffects(*loopPtr->condition->operands[1]) ||
       exprReadsName(loopPtr->condition->operands[1].get(), outer)) {
@@ -485,18 +500,18 @@ bool fuseInBlock(MirStmt& stmt,
   bool changed = false;
   if (stmt.kind == MirStmtKind::Block) {
     for (std::size_t index = 0; index < stmt.statements.size(); ++index) {
-      if (index > 0) {
-        std::size_t previous = index;
-        while (previous > 0 &&
-               stmt.statements[previous - 1]->kind == MirStmtKind::Nop) {
-          --previous;
-        }
-        if (previous > 0 &&
-            stmt.statements[previous - 1]->kind == MirStmtKind::Store) {
-          changed |= fuseOuterLoop(
-              stmt.statements[index], *stmt.statements[previous - 1],
-              functions, distinctArrayParameters, names, generated, nextWorker,
-              requirePartitionProof);
+      MirStmt& candidate = *stmt.statements[index];
+      if (candidate.kind == MirStmtKind::While) {
+        auto induction = candidate.metadata.find("induction");
+        if (induction != candidate.metadata.end()) {
+          const MirStmt* initialization =
+              findReachingZeroDefinition(stmt, index, induction->second);
+          if (initialization) {
+            changed |= fuseOuterLoop(
+                stmt.statements[index], *initialization, functions,
+                distinctArrayParameters, names, generated, nextWorker,
+                requirePartitionProof);
+          }
         }
       }
       changed |= fuseInBlock(*stmt.statements[index], functions,

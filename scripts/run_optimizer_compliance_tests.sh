@@ -275,6 +275,14 @@ check_proof \
   "$root_dir/cases/optimizer_compliance/persistent_parallel_fusion.sy" \
   "$mir_dir/persistent_parallel_fusion.mir.xml" \
   'partitioned_row_block_guard="column-count-multiple-of-four"'
+check_proof \
+  "$root_dir/cases/optimizer_compliance/persistent_parallel_fusion_separated.sy" \
+  "$mir_dir/persistent_parallel_fusion_separated.mir.xml" \
+  'partitioned_parallel_fusion="partition-independent-v1"'
+check_proof \
+  "$root_dir/cases/optimizer_compliance/persistent_parallel_fusion_separated.sy" \
+  "$mir_dir/persistent_parallel_fusion_separated.mir.xml" \
+  'partitioned_row_recurrence_block="four-row-delta-correction-v1"'
 check_proof_absent \
   "$root_dir/cases/optimizer_compliance/row_recurrence_interchange_reject.sy" \
   "$mir_dir/partitioned_parallel_fusion_reject.mir.xml" \

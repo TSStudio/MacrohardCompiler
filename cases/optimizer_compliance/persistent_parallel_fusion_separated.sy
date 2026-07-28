@@ -1,0 +1,44 @@
+int state[4][64];
+int coefficient[4][4];
+
+int main() {
+    int rows = getint();
+    int j = 0;
+    while (j < 64) {
+        state[0][j] = j;
+        j = j + 1;
+    }
+
+    int i = 0;
+    while (i < rows) {
+        int k = 0;
+        while (k < rows) {
+            coefficient[i][k] = 0;
+            k = k + 1;
+        }
+        coefficient[i][0] = 1;
+        i = i + 1;
+    }
+
+    i = 0;
+    putint(777);
+    putch(10);
+    while (i < rows) {
+        int column = 0;
+        while (column < 64) {
+            int k = 0;
+            int sum = 0;
+            while (k < rows) {
+                sum = sum + state[k][column] * coefficient[i][k];
+                k = k + 1;
+            }
+            state[i][column] = sum;
+            column = column + 1;
+        }
+        i = i + 1;
+    }
+
+    putint(state[rows - 1][63]);
+    putch(10);
+    return 0;
+}
