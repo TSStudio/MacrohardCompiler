@@ -402,6 +402,19 @@ CfgValue FunctionLowerer::lowerExpr(const MirExpr& expr) {
           "icmp sgt i32 " + count.name + ", 0", expr.loc);
       lastInstruction().operands = {count, {"i32", "0"}};
       lastInstruction().symbol = "sgt";
+
+      std::size_t activeBlock = createBlock("recurrence.active");
+      std::size_t unchangedBlock = createBlock("recurrence.unchanged");
+      std::size_t mergeBlock = createBlock("recurrence.end");
+      emitCondBranch(positive, activeBlock, unchangedBlock, expr.loc);
+
+      sealBlock(unchangedBlock);
+      current_ = unchangedBlock;
+      std::size_t unchangedExit = *current_;
+      emitBranch(mergeBlock, expr.loc);
+
+      sealBlock(activeBlock);
+      current_ = activeBlock;
       CfgValue belowThreshold = emitValue(
           "i1", "icmp",
           "icmp slt i32 " + count.name + ", " +
@@ -410,28 +423,44 @@ CfgValue FunctionLowerer::lowerExpr(const MirExpr& expr) {
       lastInstruction().operands = {
           count, {"i32", std::to_string(zeroThreshold)}};
       lastInstruction().symbol = "slt";
+      std::size_t shiftBlock = createBlock("recurrence.shift");
+      std::size_t saturatedBlock = createBlock("recurrence.saturated");
+      emitCondBranch(belowThreshold, shiftBlock, saturatedBlock, expr.loc);
 
-      // Dynamic shifts outside [0, 31] are poison in LLVM IR. Use a valid
-      // count on inactive paths, then select the recurrence's fully defined
-      // unchanged or saturated result without introducing control flow.
-      CfgValue upperClamped = emitValue(
-          "i32", "select",
-          "select i1 " + belowThreshold.name + ", i32 " + count.name +
-              ", i32 1",
-          expr.loc);
-      lastInstruction().operands = {belowThreshold, count, {"i32", "1"}};
-      CfgValue safeCount = emitValue(
-          "i32", "select",
-          "select i1 " + positive.name + ", i32 " + upperClamped.name +
-              ", i32 1",
-          expr.loc);
-      lastInstruction().operands = {positive, upperClamped, {"i32", "1"}};
+      sealBlock(saturatedBlock);
+      current_ = saturatedBlock;
+      std::size_t saturatedExit = *current_;
+      emitBranch(mergeBlock, expr.loc);
+
+      sealBlock(shiftBlock);
+      current_ = shiftBlock;
       CfgValue totalShift = emitValue(
           "i32", "mul",
-          "mul i32 " + safeCount.name + ", " + std::to_string(shift),
+          "mul i32 " + count.name + ", " + std::to_string(shift),
           expr.loc);
       lastInstruction().operands = {
-          safeCount, {"i32", std::to_string(shift)}};
+          count, {"i32", std::to_string(shift)}};
+      CfgValue nonnegative = emitValue(
+          "i1", "icmp",
+          "icmp sge i32 " + value.name + ", 0", expr.loc);
+      lastInstruction().operands = {value, {"i32", "0"}};
+      lastInstruction().symbol = "sge";
+      std::size_t nonnegativeBlock = createBlock("recurrence.nonnegative");
+      std::size_t negativeBlock = createBlock("recurrence.negative");
+      emitCondBranch(nonnegative, nonnegativeBlock, negativeBlock, expr.loc);
+
+      sealBlock(nonnegativeBlock);
+      current_ = nonnegativeBlock;
+      CfgValue fastQuotient = emitValue(
+          "i32", "ashr",
+          "ashr i32 " + value.name + ", " + totalShift.name,
+          expr.loc);
+      lastInstruction().operands = {value, totalShift};
+      std::size_t nonnegativeExit = *current_;
+      emitBranch(mergeBlock, expr.loc);
+
+      sealBlock(negativeBlock);
+      current_ = negativeBlock;
       CfgValue sign = emitValue(
           "i32", "ashr",
           "ashr i32 " + value.name + ", 31", expr.loc);
@@ -457,20 +486,20 @@ CfgValue FunctionLowerer::lowerExpr(const MirExpr& expr) {
           "ashr i32 " + adjusted.name + ", " + totalShift.name,
           expr.loc);
       lastInstruction().operands = {adjusted, totalShift};
-      CfgValue bounded = emitValue(
-          "i32", "select",
-          "select i1 " + belowThreshold.name + ", i32 " + quotient.name +
-              ", i32 0",
-          expr.loc);
-      lastInstruction().operands = {
-          belowThreshold, quotient, {"i32", "0"}};
-      CfgValue result = emitValue(
-          "i32", "select",
-          "select i1 " + positive.name + ", i32 " + bounded.name +
-              ", i32 " + value.name,
-          expr.loc);
-      lastInstruction().operands = {positive, bounded, value};
-      return result;
+      std::size_t negativeExit = *current_;
+      emitBranch(mergeBlock, expr.loc);
+
+      sealBlock(mergeBlock);
+      current_ = mergeBlock;
+      CfgPhi phi;
+      phi.loc = expr.loc;
+      phi.result = {"i32", freshValue()};
+      phi.incoming = {{{"i32", "0"}, saturatedExit},
+                      {value, unchangedExit},
+                      {fastQuotient, nonnegativeExit},
+                      {quotient, negativeExit}};
+      block(mergeBlock).phis.push_back(std::move(phi));
+      return block(mergeBlock).phis.back().result;
     }
     case MirExprKind::CountTrailingZeros: {
       if (expr.operands.size() != 1) {
