@@ -15,6 +15,9 @@ bool isGpr(MachineValueClass valueClass);
 bool is64Bit(MachineValueClass valueClass);
 int exactLog2(std::uint64_t value);
 bool isLogicalImmediate32(std::uint32_t value);
+std::uint64_t absoluteMagnitude(std::int64_t value);
+bool encodeAddSubImmediate(std::uint64_t magnitude, std::uint16_t& immediate,
+                           bool& shifted);
 
 struct SignedDivisionMagic {
   std::int32_t multiplier = 0;

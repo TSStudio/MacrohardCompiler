@@ -68,7 +68,10 @@ void FunctionEmitter::emitBinary(const MachineInstruction& instruction, const st
   std::string destination = definitionRegister(instruction.definition);
 
   const bool logical = mnemonic == "and" || mnemonic == "orr" || mnemonic == "eor";
-  if (logical && lhsOperand.kind == MachineOperandKind::IntegerImmediate &&
+  const bool commutative =
+      logical || mnemonic == "add" || mnemonic == "mul" ||
+      mnemonic == "fadd" || mnemonic == "fmul";
+  if (commutative && lhsOperand.kind == MachineOperandKind::IntegerImmediate &&
       rhsOperand.kind != MachineOperandKind::IntegerImmediate) {
     std::swap(lhsOperand, rhsOperand);
   }
@@ -79,25 +82,56 @@ void FunctionEmitter::emitBinary(const MachineInstruction& instruction, const st
     out_ << "  " << mnemonic << ' ' << destination << ", " << lhs << ", #"
          << static_cast<std::uint32_t>(rhsOperand.integer) << '\n';
   } else if (mnemonic == "mul" &&
-             rhsOperand.kind == MachineOperandKind::IntegerImmediate &&
-             (rhsOperand.integer == 3 || rhsOperand.integer == 5 ||
-              rhsOperand.integer == 9)) {
+             rhsOperand.kind == MachineOperandKind::IntegerImmediate) {
     std::string lhs = readOperand(lhsOperand, 0);
-    out_ << "  add " << destination << ", " << lhs << ", " << lhs << ", lsl #"
-         << exactLog2(static_cast<std::uint64_t>(rhsOperand.integer - 1)) << '\n';
-  } else if (mnemonic == "mul" &&
-             lhsOperand.kind == MachineOperandKind::IntegerImmediate &&
-             (lhsOperand.integer == 3 || lhsOperand.integer == 5 ||
-              lhsOperand.integer == 9)) {
-    std::string rhs = readOperand(rhsOperand, 0);
-    out_ << "  add " << destination << ", " << rhs << ", " << rhs << ", lsl #"
-         << exactLog2(static_cast<std::uint64_t>(lhsOperand.integer - 1)) << '\n';
+    const std::int64_t multiplier = rhsOperand.integer;
+    const std::uint64_t magnitude = absoluteMagnitude(multiplier);
+    const bool powerOfTwo = magnitude != 0 && (magnitude & (magnitude - 1U)) == 0;
+    const std::uint64_t plusOneBase =
+        multiplier > 1 ? static_cast<std::uint64_t>(multiplier - 1) : 0;
+    const bool powerOfTwoPlusOne =
+        plusOneBase != 0 && (plusOneBase & (plusOneBase - 1U)) == 0;
+    const int width = is64Bit(cls) ? 64 : 32;
+    if (multiplier == 0) {
+      moveRegister(destination, is64Bit(cls) ? "xzr" : "wzr", cls);
+    } else if (multiplier == 1) {
+      moveRegister(destination, lhs, cls);
+    } else if (multiplier == -1) {
+      out_ << "  neg " << destination << ", " << lhs << '\n';
+    } else if (powerOfTwo && exactLog2(magnitude) < width) {
+      const int shift = exactLog2(magnitude);
+      if (multiplier < 0) {
+        out_ << "  neg " << destination << ", " << lhs << ", lsl #" << shift << '\n';
+      } else {
+        out_ << "  lsl " << destination << ", " << lhs << ", #" << shift << '\n';
+      }
+    } else if (powerOfTwoPlusOne && exactLog2(plusOneBase) < width) {
+      out_ << "  add " << destination << ", " << lhs << ", " << lhs << ", lsl #"
+           << exactLog2(plusOneBase) << '\n';
+    } else {
+      std::string rhs = readOperand(rhsOperand, 1);
+      out_ << "  mul " << destination << ", " << lhs << ", " << rhs << '\n';
+    }
   } else if ((mnemonic == "add" || mnemonic == "sub") &&
-      rhsOperand.kind == MachineOperandKind::IntegerImmediate && rhsOperand.integer >= 0 &&
-      rhsOperand.integer <= 4095) {
+             rhsOperand.kind == MachineOperandKind::IntegerImmediate) {
+    bool subtract = mnemonic == "sub";
+    if (rhsOperand.integer < 0) subtract = !subtract;
+    std::uint16_t immediate = 0;
+    bool shifted = false;
+    if (!encodeAddSubImmediate(absoluteMagnitude(rhsOperand.integer), immediate,
+                               shifted)) {
+      std::string lhs = readOperand(lhsOperand, 0);
+      std::string rhs = readOperand(rhsOperand, 1);
+      out_ << "  " << mnemonic << ' ' << destination << ", " << lhs << ", " << rhs
+           << '\n';
+      commitDefinition(instruction.definition, destination);
+      return;
+    }
     std::string lhs = readOperand(lhsOperand, 0);
-    out_ << "  " << mnemonic << ' ' << destination << ", " << lhs << ", #"
-         << rhsOperand.integer << '\n';
+    out_ << "  " << (subtract ? "sub" : "add") << ' ' << destination << ", " << lhs
+         << ", #" << immediate;
+    if (shifted) out_ << ", lsl #12";
+    out_ << '\n';
   } else {
     std::string lhs = readOperand(lhsOperand, 0);
     std::string rhs = readOperand(rhsOperand, 1);
@@ -227,11 +261,19 @@ std::string FunctionEmitter::invertedFloatCondition(const std::string& predicate
 void FunctionEmitter::emitCompare(const MachineInstruction& instruction, bool floating) {
   std::string lhs = readOperand(instruction.operands.at(0), 0);
   const MachineOperand& rhsOperand = instruction.operands.at(1);
-  std::string rhs = !floating && rhsOperand.kind == MachineOperandKind::IntegerImmediate &&
-                            rhsOperand.integer >= 0 && rhsOperand.integer <= 4095
-                        ? "#" + std::to_string(rhsOperand.integer)
-                        : readOperand(rhsOperand, 1);
-  out_ << "  " << (floating ? "fcmp " : "cmp ") << lhs << ", " << rhs << '\n';
+  std::uint16_t immediate = 0;
+  bool shifted = false;
+  if (!floating && rhsOperand.kind == MachineOperandKind::IntegerImmediate &&
+      encodeAddSubImmediate(absoluteMagnitude(rhsOperand.integer), immediate,
+                            shifted)) {
+    out_ << "  " << (rhsOperand.integer < 0 ? "cmn " : "cmp ") << lhs << ", #"
+         << immediate;
+    if (shifted) out_ << ", lsl #12";
+    out_ << '\n';
+  } else {
+    std::string rhs = readOperand(rhsOperand, 1);
+    out_ << "  " << (floating ? "fcmp " : "cmp ") << lhs << ", " << rhs << '\n';
+  }
   std::string destination = definitionRegister(instruction.definition);
   out_ << "  cset " << destination << ", "
        << (floating ? floatCondition(instruction.predicate)
@@ -260,11 +302,19 @@ void FunctionEmitter::emitSelect(const MachineInstruction& instruction) {
   } else {
     std::string lhs = readOperand(instruction.operands.at(0), 0);
     const MachineOperand& rhsOperand = instruction.operands.at(1);
-    std::string rhs = rhsOperand.kind == MachineOperandKind::IntegerImmediate &&
-                              rhsOperand.integer >= 0 && rhsOperand.integer <= 4095
-                          ? "#" + std::to_string(rhsOperand.integer)
-                          : readOperand(rhsOperand, 1);
-    out_ << "  cmp " << lhs << ", " << rhs << '\n';
+    std::uint16_t immediate = 0;
+    bool shifted = false;
+    if (rhsOperand.kind == MachineOperandKind::IntegerImmediate &&
+        encodeAddSubImmediate(absoluteMagnitude(rhsOperand.integer), immediate,
+                              shifted)) {
+      out_ << "  " << (rhsOperand.integer < 0 ? "cmn " : "cmp ") << lhs << ", #"
+           << immediate;
+      if (shifted) out_ << ", lsl #12";
+      out_ << '\n';
+    } else {
+      std::string rhs = readOperand(rhsOperand, 1);
+      out_ << "  cmp " << lhs << ", " << rhs << '\n';
+    }
   }
   std::string trueValue = readOperand(instruction.operands.at(valueOffset), 1);
   std::string falseValue = readOperand(instruction.operands.at(valueOffset + 1), 2);

@@ -33,13 +33,21 @@ void FunctionEmitter::emitTerminator(const MachineTerminator& terminator, int bl
     case MachineTerminatorKind::CompareBranch: {
       std::string lhs = readOperand(terminator.compareOperands.at(0), 0);
       const MachineOperand& rhsOperand = terminator.compareOperands.at(1);
-      std::string rhs = !terminator.floatingCompare &&
-                                rhsOperand.kind == MachineOperandKind::IntegerImmediate &&
-                                rhsOperand.integer >= 0 && rhsOperand.integer <= 4095
-                            ? "#" + std::to_string(rhsOperand.integer)
-                            : readOperand(rhsOperand, 1);
-      out_ << "  " << (terminator.floatingCompare ? "fcmp " : "cmp ") << lhs << ", "
-           << rhs << '\n';
+      std::uint16_t immediate = 0;
+      bool shifted = false;
+      if (!terminator.floatingCompare &&
+          rhsOperand.kind == MachineOperandKind::IntegerImmediate &&
+          encodeAddSubImmediate(absoluteMagnitude(rhsOperand.integer), immediate,
+                                shifted)) {
+        out_ << "  " << (rhsOperand.integer < 0 ? "cmn " : "cmp ") << lhs << ", #"
+             << immediate;
+        if (shifted) out_ << ", lsl #12";
+        out_ << '\n';
+      } else {
+        std::string rhs = readOperand(rhsOperand, 1);
+        out_ << "  " << (terminator.floatingCompare ? "fcmp " : "cmp ") << lhs
+             << ", " << rhs << '\n';
+      }
       std::string condition = terminator.floatingCompare
                                   ? floatCondition(terminator.predicate)
                                   : intCondition(terminator.predicate);

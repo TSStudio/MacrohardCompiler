@@ -151,8 +151,14 @@ void FunctionEmitter::emitInstruction(const MachineInstruction& instruction) {
       }
       std::string lhs = readOperand(instruction.operands.at(0), 0);
       std::string rhs = readOperand(instruction.operands.at(1), 1);
-      std::string addend = readOperand(instruction.operands.at(2), 3);
       std::string destination = definitionRegister(instruction.definition);
+      if (addendOperand.kind == MachineOperandKind::IntegerImmediate &&
+          addendOperand.integer == 0) {
+        out_ << "  mul " << destination << ", " << lhs << ", " << rhs << '\n';
+        commitDefinition(instruction.definition, destination);
+        return;
+      }
+      std::string addend = readOperand(addendOperand, 3);
       out_ << "  madd " << destination << ", " << lhs << ", " << rhs << ", " << addend
            << '\n';
       commitDefinition(instruction.definition, destination);
@@ -161,8 +167,15 @@ void FunctionEmitter::emitInstruction(const MachineInstruction& instruction) {
     case MachineOpcode::MulSub32: {
       std::string lhs = readOperand(instruction.operands.at(0), 0);
       std::string rhs = readOperand(instruction.operands.at(1), 1);
-      std::string minuend = readOperand(instruction.operands.at(2), 3);
       std::string destination = definitionRegister(instruction.definition);
+      const MachineOperand& minuendOperand = instruction.operands.at(2);
+      if (minuendOperand.kind == MachineOperandKind::IntegerImmediate &&
+          minuendOperand.integer == 0) {
+        out_ << "  mneg " << destination << ", " << lhs << ", " << rhs << '\n';
+        commitDefinition(instruction.definition, destination);
+        return;
+      }
+      std::string minuend = readOperand(minuendOperand, 3);
       out_ << "  msub " << destination << ", " << lhs << ", " << rhs << ", " << minuend
            << '\n';
       commitDefinition(instruction.definition, destination);
@@ -207,8 +220,7 @@ void FunctionEmitter::emitInstruction(const MachineInstruction& instruction) {
     case MachineOpcode::PrepareSignedDivReciprocal: {
       moveRegister("x15", readOperand(instruction.operands.at(0), 0),
                    MachineValueClass::Gpr64);
-      out_ << "  mov x14, #1\n";
-      out_ << "  lsl x14, x14, #32\n";
+      emitLoadInteger("x14", std::uint64_t{1} << 32U, true);
       out_ << "  udiv x14, x14, x15\n";
       std::string destination = definitionRegister(instruction.definition);
       moveRegister(destination, "x14", MachineValueClass::Gpr64);

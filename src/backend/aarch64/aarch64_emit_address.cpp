@@ -9,25 +9,37 @@ namespace mc::aarch64_detail {
 
 void FunctionEmitter::emitLoadInteger(const std::string& destination, std::uint64_t value, bool wide) {
   if (!wide) value &= 0xffffffffULL;
-  int chunkCount = wide ? 4 : 2;
-  int first = -1;
+  const int chunkCount = wide ? 4 : 2;
+  int nonzeroChunks = 0;
+  int nononesChunks = 0;
   for (int chunk = 0; chunk < chunkCount; ++chunk) {
-    if (((value >> (chunk * 16)) & 0xffffULL) != 0) {
-      first = chunk;
-      break;
-    }
+    const std::uint64_t part = (value >> (chunk * 16)) & 0xffffULL;
+    nonzeroChunks += part != 0;
+    nononesChunks += part != 0xffffULL;
   }
-  if (first < 0) {
+  if (nonzeroChunks == 0) {
     out_ << "  mov " << destination << ", " << (wide ? "xzr" : "wzr") << '\n';
     return;
   }
-  out_ << "  movz " << destination << ", #" << ((value >> (first * 16)) & 0xffffULL);
+
+  const bool useMovn = nononesChunks < nonzeroChunks;
+  int first = 0;
+  while (first < chunkCount) {
+    const std::uint64_t part = (value >> (first * 16)) & 0xffffULL;
+    if ((useMovn && part != 0xffffULL) || (!useMovn && part != 0)) break;
+    ++first;
+  }
+  if (first == chunkCount) first = 0;
+
+  const std::uint64_t firstPart = (value >> (first * 16)) & 0xffffULL;
+  out_ << "  " << (useMovn ? "movn " : "movz ") << destination << ", #"
+       << (useMovn ? ((~firstPart) & 0xffffULL) : firstPart);
   if (first != 0) out_ << ", lsl #" << first * 16;
   out_ << '\n';
   for (int chunk = 0; chunk < chunkCount; ++chunk) {
     if (chunk == first) continue;
-    std::uint64_t part = (value >> (chunk * 16)) & 0xffffULL;
-    if (part == 0) continue;
+    const std::uint64_t part = (value >> (chunk * 16)) & 0xffffULL;
+    if ((!useMovn && part == 0) || (useMovn && part == 0xffffULL)) continue;
     out_ << "  movk " << destination << ", #" << part;
     if (chunk != 0) out_ << ", lsl #" << chunk * 16;
     out_ << '\n';
@@ -37,11 +49,19 @@ void FunctionEmitter::emitLoadInteger(const std::string& destination, std::uint6
 void FunctionEmitter::emitMoveImmediate(const std::string& destination, MachineValueClass valueClass,
                        std::int64_t integer, std::uint64_t bits) {
   if (valueClass == MachineValueClass::Fpr32) {
-    emitLoadInteger("w16", static_cast<std::uint32_t>(bits), false);
-    out_ << "  fmov " << destination << ", w16\n";
+    if (static_cast<std::uint32_t>(bits) == 0) {
+      out_ << "  fmov " << destination << ", wzr\n";
+    } else {
+      emitLoadInteger("w16", static_cast<std::uint32_t>(bits), false);
+      out_ << "  fmov " << destination << ", w16\n";
+    }
   } else if (valueClass == MachineValueClass::Fpr64) {
-    emitLoadInteger("x16", bits, true);
-    out_ << "  fmov " << destination << ", x16\n";
+    if (bits == 0) {
+      out_ << "  fmov " << destination << ", xzr\n";
+    } else {
+      emitLoadInteger("x16", bits, true);
+      out_ << "  fmov " << destination << ", x16\n";
+    }
   } else {
     emitLoadInteger(destination, static_cast<std::uint64_t>(integer),
                     valueClass == MachineValueClass::Gpr64);
@@ -66,11 +86,26 @@ void FunctionEmitter::emitAddOffset(const std::string& destination, const std::s
     if (destination != base) out_ << "  mov " << destination << ", " << base << '\n';
     return;
   }
-  bool subtract = offset < 0;
-  std::uint64_t magnitude = static_cast<std::uint64_t>(subtract ? -offset : offset);
-  if (magnitude <= 4095) {
+  const bool subtract = offset < 0;
+  const std::uint64_t magnitude = absoluteMagnitude(offset);
+  std::uint16_t immediate = 0;
+  bool shifted = false;
+  if (encodeAddSubImmediate(magnitude, immediate, shifted)) {
     out_ << "  " << (subtract ? "sub" : "add") << ' ' << destination << ", " << base
-         << ", #" << magnitude << '\n';
+         << ", #" << immediate;
+    if (shifted) out_ << ", lsl #12";
+    out_ << '\n';
+    return;
+  }
+  const std::uint64_t high = magnitude >> 12U;
+  const std::uint64_t low = magnitude & 0xfffU;
+  if (high != 0 && high <= 4095) {
+    out_ << "  " << (subtract ? "sub" : "add") << ' ' << destination << ", " << base
+         << ", #" << high << ", lsl #12\n";
+    if (low != 0) {
+      out_ << "  " << (subtract ? "sub" : "add") << ' ' << destination << ", "
+           << destination << ", #" << low << '\n';
+    }
     return;
   }
   emitLoadInteger("x15", magnitude, true);

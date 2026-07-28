@@ -47,6 +47,26 @@ bool isLogicalImmediate32(std::uint32_t value) {
   return false;
 }
 
+std::uint64_t absoluteMagnitude(std::int64_t value) {
+  return value < 0 ? static_cast<std::uint64_t>(-(value + 1)) + 1U
+                   : static_cast<std::uint64_t>(value);
+}
+
+bool encodeAddSubImmediate(std::uint64_t magnitude, std::uint16_t& immediate,
+                           bool& shifted) {
+  if (magnitude <= 4095) {
+    immediate = static_cast<std::uint16_t>(magnitude);
+    shifted = false;
+    return true;
+  }
+  if ((magnitude & 0xfffU) == 0 && (magnitude >> 12U) <= 4095) {
+    immediate = static_cast<std::uint16_t>(magnitude >> 12U);
+    shifted = true;
+    return true;
+  }
+  return false;
+}
+
 SignedDivisionMagic signedDivisionMagic(std::int32_t divisor) {
   std::uint32_t absolute = divisor < 0
                                ? static_cast<std::uint32_t>(-static_cast<std::int64_t>(divisor))
