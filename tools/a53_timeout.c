@@ -1,3 +1,5 @@
+#ifdef MACROHARD_A53_TIMEOUT_STANDALONE
+
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -52,3 +54,5 @@ int main(int argc, char** argv) {
   if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
   return 2;
 }
+
+#endif

@@ -67,7 +67,8 @@ else
   scp -q -o ControlPath="$control" "$root_dir/tools/a53_timeout.c" \
     "$target:$remote_root/"
   ssh -o ControlPath="$control" "$target" \
-    "cd '$remote_root' && gcc -O2 a53_timeout.c -o a53_timeout"
+    "cd '$remote_root' && gcc -O2 -DMACROHARD_A53_TIMEOUT_STANDALONE=1 \
+     a53_timeout.c -o a53_timeout"
   timeout_runner="'$remote_root/a53_timeout'"
 fi
 
