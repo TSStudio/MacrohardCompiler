@@ -1,0 +1,4 @@
+case,status,run_seconds,wall_seconds,measurement,output_match,cache_hit
+performance/crypto-1,passed,0.035600,0.442064,program_timer,true,false
+performance/crypto-2,passed,0.025371,0.456410,program_timer,true,false
+performance/crypto-3,passed,0.014915,0.434727,program_timer,true,false
