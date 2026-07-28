@@ -525,8 +525,6 @@ terminator 和源码位置。LLVM IR 使用标准 `.ll` 文本，不包装为 XM
 - `cf-simplify`
 - `dce`
 - `copy-store-back`
-- `observable-storage-contract`
-- `terminal-matrix-aggregate`
 - `inline-simple`
 - `inline-tail-recursive`
 - `recursive-base-inline`

@@ -454,12 +454,6 @@ SSA 构造使用 sealed-block 方法：
 | `dead-global-store` | [`mir_pass_dead_global_store.cpp`](../src/mir/mir_pass_dead_global_store.cpp) | 闭世界收集全局数组的 load、取地址、capture 和复合内存操作；仅当对象从未被观察且所有 store 的地址和值均无副作用时，删除全部 store 和对象声明 |
 | `local-array-init` | [`mir_pass_local_init.cpp`](../src/mir/mir_pass_local_init.cpp) | 先按对象 use/escape 证明终止 guard 不观察数组，再下沉零初始化；随后以覆盖前缀和 canonical unit-loop 证明首次读取前完整写入，删除死初始化。未知索引、逃逸、call、复杂控制流或覆盖缺口均拒绝 |
 | `copy-store-back` | [`mir_pass_memory.cpp:76`](../src/mir/mir_pass_memory.cpp#L76) | [`eliminateCopyStoreBackInBlock`](../src/mir/mir_pass_memory.cpp#L33) 验证中间无别名 store/call 后消除回写并 forward load |
-| `append-only-aggregate` | [`mir_pass_aggregate_deforest.cpp:454`](../src/mir/mir_pass_aggregate_deforest.cpp#L454) | 从 prepend、key 查找和最终 sum consumer 建立闭世界 use policy；模块级审计拒绝任何节点身份或次序观察，再将重复 payload 以 i32 回绕加法并入代表节点 |
-| `closed-hash-range-widen` | [`mir_pass_hash_widen.cpp:524`](../src/mir/mir_pass_hash_widen.cpp#L524) | 枚举 helper 的全部调用点，证明 hash local 只作同一 bucket 下标，并逐函数审计 bucket、key、link 与 prepend；容量允许时把有符号余数换成 power-of-two mask |
-| `sparse-affine-array-demand` | [`mir_pass_sparse_array_transform.cpp`](../src/mir/mir_pass_sparse_array_transform.cpp) | [`proveAffineCopyTransfer`](../src/mir/mir_pass_sparse_array_proof.cpp) 按循环、地址和 def-use 角色证明 mixed-radix copy transfer；[`findSparseArrayDemandProof`](../src/mir/mir_pass_sparse_array_proof.cpp) 做闭世界数组使用审计；转换生成普通 MIR resolver 和带成本守卫的顺序回退 |
-| `observable-storage-contract` | [`mir_pass_observable_storage.cpp`](../src/mir/mir_pass_observable_storage.cpp) | 闭世界证明常量初始化、正向三维 stencil sweep 和有限切片观察；按词典序 reaching definition 将三维对象改写为两平面 ring，并为真正可观察的二维切片生成快照 |
-| `terminal-matrix-aggregate` | [`mir_pass_terminal_matrix.cpp`](../src/mir/mir_pass_terminal_matrix.cpp) | 从完整 use chain 证明条件点积矩阵只被行 minimum 广播、原地轴交换取负和最终求和观察；反向传播最终 aggregate，把 2D 物化改为 1D 行摘要 |
-| `affine-recurrence-summary` | [`mir_pass_affine_summary.cpp`](../src/mir/mir_pass_affine_summary.cpp) | 证明单状态 tail recurrence 的返回值为 `accumulator + offset` 或 accumulator 无关常量；生成迭代 resolver、有界路径压缩和 acquire/release 单字摘要表 |
 | `axis-swapped-shadow` | [`mir_pass_shadow_layout.cpp`](../src/mir/mir_pass_shadow_layout.cpp) | 闭世界证明 concrete 2D global 不逃逸、无未知 alias，识别同一热循环的行流和轴交换流；对深层单跨步 reduction 使用矩阵规模盈利门槛，并与 `row-update-interchange` 协作，在连续行更新结束后一次性同步转置 shadow |
 | `loop-canon` | [`mir_pass_loop_canon.cpp:106`](../src/mir/mir_pass_loop_canon.cpp#L106) | [`tryMarkLoopCanon`](../src/mir/mir_pass_loop_canon.cpp#L34) 识别 init/header/latch，写入 induction、lower、upper、step、bound-op metadata |
 | `loop-guard-clamp` | [`mir_pass_loop_canon.cpp`](../src/mir/mir_pass_loop_canon.cpp) | `matchMonotonicGuard` 将前置 continue guard 规范成 exclusive lower/upper；证明边界循环不变、无 call/escaping control 后，对称地抬高 lower 或压低 upper |
@@ -903,179 +897,17 @@ A[idx] = tmp;
 
 当源地址结构相同且下标无副作用时，将中间 copy 改为 `B[idx2] = tmp`，并删除恢复 store。这样减少一次 load 和一次 store，也给后续 forwarding 更清楚的数据流。
 
-### 3.15.1 `sparse-affine-array-demand`
+### 3.15.1 严格复审后退役的整算法 matcher
 
-**目的：** 当一个大数组只经过可逆定位的 copy transfer，最终却只读取很少的元素时，
-从每个最终需求反向追踪其初始来源，避免物化整个数组的中间版本。这是通用的
-demand-driven array evaluation，不读取函数名、变量名、源码路径、输入值或固定 statement
-数量。
+2026-07 的复审删除了 `sparse-affine-array-demand`、`observable-storage-contract`、
+`terminal-matrix-aggregate`、`append-only-aggregate`、`closed-hash-range-widen` 和
+`affine-recurrence-summary`。这些设计没有读取测试名或输入，但实现依赖唯一调用、固定
+维数、固定参数数量或完整多阶段算法顺序，无法满足本项目当前采用的严格泛化标准。
 
-证明分三层：
-
-1. [`proveAffineCopyTransfer`](../src/mir/mir_pass_sparse_array_proof.cpp) 要求被调用函数只有一个
-   数组对象角色；其余参数为纯 i32 scalar。它按语义角色寻找两个零起点、单位步长的
-   canonical loop、inner reset、可选 continue guard、唯一 copy store 和两个 latch。
-2. store 目标必须为 mixed-radix 单射
-   `inner * outer_extent + outer`，其中 `0 <= outer < outer_extent`。source 可以是由 scalar
-   参数、纯 prologue local 和两个 induction 构成的任意纯一维下标表达式。该限制使目标
-   索引可唯一反解为 `(outer, inner)`。
-3. [`findSparseArrayDemandProof`](../src/mir/mir_pass_sparse_array_proof.cpp) 要求数组为
-   zero-initialized 一维 i32 global，并证明它只有三类闭世界使用：逐点初始化循环、唯一的
-   transfer 调用循环、只读消费循环。初始化可含纯 local 和条件覆盖 store，并被汇总成
-   `value(index)` 的 `Select` 表达式。任何其他函数访问、区间外观察、未知 call、冲突 store、
-   非稳定 bound 或具有副作用的下标都会拒绝变换。
-
-转换由 [`makeResolver`](../src/mir/mir_pass_sparse_array_transform.cpp) 生成普通 MIR helper。
-给定最终索引 `x`，它用 `% outer_extent` 和 `/ outer_extent` 反解可能写入 `x` 的
-`(outer, inner)`，检查原 guard 和循环域，然后把 `x` 改为该 store 的 source index。
-helper 以严格递减的词典序写入位置为 ranking function，持续追踪同一次 transfer 中更早的
-定义，因此必然终止。多个 transfer 调用按原调用顺序的逆序重放 resolver，最后直接计算
-`value(x)`；不引入专用 MIR opcode，也不硬编码结果。
-
-变换保留原路径作为 fallback。快速路径只在初始化、调用数和最终需求数均非负、调用数和
-需求数不超过 4096，且 `calls * demands <= initialization / 8` 时启用。原调用循环仍以
-`x=-1` 执行 resolver 的纯 scalar prologue，从而保留原本每次调用的 scalar 求值行为。
-此外，在跳过初始化之前用独立 induction 验证每次 transfer 的 mixed-radix 域：
-正的 `outer_extent`、`inner_extent` 必须满足
-`inner_extent <= INT_MAX / outer_extent`。这证明原目标线性化不发生 i32 回绕，逆映射仍为
-单射；任一次失败立即清除快速路径标志，随后从未改变的数组状态执行完整顺序版本。
-
-泛化正例
-[`sparse_affine_array_demand_generalized.sy`](../cases/optimizer_compliance/sparse_affine_array_demand_generalized.sy)
-改变了函数名、标识符、数组规模、参数顺序、guard 和初始化表达式；反例
-[`sparse_affine_array_demand_reject.sy`](../cases/optimizer_compliance/sparse_affine_array_demand_reject.sy)
-只增加一次额外可观察数组读取，证明器必须拒绝。静态审计另外禁止该 pass 使用
-`statements.size()==N` 或 `statements[N]`。
-
-### 3.15.1.1 `observable-storage-contract`
-
-**问题模型：** 一个大三维对象若先被统一初始化，随后只按固定词典序做局部 stencil
-更新，而程序最后只输出少数二维切片，那么“保存所有已经不会再被读取的平面”不属于可观察
-语义。该 pass 保留每一次算术更新及其顺序，只收缩承载这些值的物理存储。
-
-[`findSweepProof`](../src/mir/mir_pass_observable_storage.cpp) 从对象使用而不是源码位置出发：
-
-1. 全局必须是非 const 三维 i32；初始化是三个零起点 canonical loop，唯一 store 的三个
-   下标分别是 induction，写入一个无副作用 scalar 常量；
-2. 随后的 sweep 也是三个 canonical loop，lower 为 1，exclusive upper 为对应初始化
-   bound 减 1；唯一目标是当前 `(i,j,k)`，表达式纯且不含 call；
-3. 每个目标对象 load 必须可分解为 `(i+di,j+dj,k+dk)`，且每个偏移位于
-   `[-1,+1]`。按 `(di,dj,dk)` 的词典序，负偏移来自已计算状态，零或正偏移仍等于初始化
-   常量；
-4. sweep 前不能存在其他观察，sweep 后只能以 `putarray(length, &A[p][q][0])` 读取有限
-   切片。任意逃逸、额外 store、未知调用或无法归一化的 demand 均使证明失败。
-
-[`materializeSweep`](../src/mir/mir_pass_observable_storage.cpp) 在完成全部预验证后才改写模块。
-已计算 load/store 的第一维映射为 `i & 1`，形成 `[2][D1][D2]` ring；尚未计算的邻居直接
-使用初始化常量。初始化循环相应缩成两个平面。每个不同的 `(p,q)` demand 分配一个
-`[D2]` snapshot，并在对应 outer iteration 结束时复制当前 ring row；初始边界切片直接
-以初始化常量建立。原三维 global 只有在所有访问均成功改写后才删除。
-
-合规正例
-[`observable_storage_contract.sy`](../cases/optimizer_compliance/observable_storage_contract.sy)
-使用不同名字、`9^3` 容量和初始化常量 2；反例
-[`observable_storage_contract_reject.sy`](../cases/optimizer_compliance/observable_storage_contract_reject.sy)
-仅把初始化改成坐标相关表达式，必须保持原对象。两者共同验证触发依据是数据流证明，而非
-样例指纹。
-
-### 3.15.1.2 `terminal-matrix-aggregate`
-
-**问题模型：** 若二维中间矩阵的元素身份从未对外可见，后续操作只把每行广播成
-`m_i`、按 `C[i][j] = -C[j][i]` 的源顺序原地改写，再对全部元素做 i32 加法规约，则无需
-保存完整矩阵。
-
-原地轴交换取负后的元素按位置分三类：
-
-```text
-j < i:  C'[i][j] =  m_i
-j = i:  C'[i][i] = -m_i
-j > i:  C'[i][j] = -m_j
-```
-
-因此每个 `m_q` 的总系数为 `q - 1 - q = -1`，最终可观察值精确等于
-`-sum(m_q)`；所有加减仍使用语言规定的 i32 回绕。
-
-[`findTerminalChain`](../src/mir/mir_pass_terminal_matrix.cpp) 先临时调用通用轴交换条件点积
-识别器，再按对象 def-use 寻找语义角色，不读取函数名和标识符：
-
-1. producer 必须是完整 transpose 关系证明得到的 `conditional-dot-row-i32`，输出方阵的
-   一整行；
-2. minimum 阶段必须以 `INT_MAX` 为 signed minimum identity，逐行完整规约并广播；
-3. 下一阶段必须是同域、同对象的源顺序原地 axis-negation；
-4. 最终阶段必须从既有 scalar accumulator 做完整 i32 加法规约；
-5. 模块中该对象除此之外没有任何 load、store 或跨函数观察。
-
-证明失败时恢复变换前克隆，不保留轴交换行核或部分改写。
-[`materializeTerminalChain`](../src/mir/mir_pass_terminal_matrix.cpp) 新建一维 row-minimum
-对象，让 producer 每行只写一个摘要，并把最终双层循环改成单层 `sum -= row_min[i]`；
-原二维 global 随后删除。该 pass 在完全展开前和后端向量化前各运行一次，既保留小常量域
-的结构，也能消费前序变换暴露的模式。
-
-AArch64 的
-[`emitVectorConditionalDotRow`](../src/backend/aarch64/aarch64_emit_vector_conditional.cpp)
-复用 32 列 k-outer NEON kernel，以 `sminv` 横向规约每个四元素 accumulator，并最终只写
-一个 scalar minimum。每列内部的 row/reduction 累加顺序与源程序一致。LLVM 调试路径有
-等价的普通 CFG helper，仍可独立用 clang 检查。
-
-合规正例
-[`terminal_matrix_aggregate.sy`](../cases/optimizer_compliance/terminal_matrix_aggregate.sy)
-使用改名的 5x5 对象和非平凡值，并覆盖四 lane SIMD 后的 scalar tail；反例
-[`terminal_matrix_aggregate_reject.sy`](../cases/optimizer_compliance/terminal_matrix_aggregate_reject.sy)
-只额外输出一个矩阵元素，因此必须保留二维物化。
-
-### 3.15.2 `append-only-aggregate`
-
-**问题模型：** 某些 append-only 多值映射为同一 key 建立 payload 链，而唯一消费者最终只做
-i32 加法规约。此时中间节点的身份和顺序若不可观察，链本身只是 aggregate 的冗余表示。
-
-实现先按 def-use 识别 `link[new] = old_head; head = new` 或等价 splice，再确定 payload
-数组。随后该文件后半部对整个模块分类每个 link/value load 和 store：允许初始化、prepend、
-沿链游标推进、key 查找以及从零开始的加法 reduction；未知 call、数组形参逃逸、返回节点
-编号、非加法 consumer 或其他地址关系全部拒绝。证明完成后，重复 key 不再分配 payload
-节点，而在代表节点执行普通 i32 回绕加法。首次 key 仍走原插入路径，因此查找、缺失结果和
-外部状态保持不变。
-
-### 3.15.3 `closed-hash-range-widen`
-
-该 pass 解决“小运行时模数把大量 key 挤进极少 bucket”的表示问题，但触发条件完全来自
-闭世界字典语义，不读取测试输入：
-
-1. helper 必须返回 key 参数 `% scalar`，其他形参不得参与返回；全部调用都直接初始化一个
-   hash local，mutable modulus 必须只有一次直接赋值，且在同一 owner 的所有客户端调用前完成；
-2. hash local 的每一次使用必须是同一个一维 bucket 的唯一 index；
-3. bucket 在整个模块中的所有访问必须属于这些客户端并使用各自 hash local，显式数组
-   initializer、旁路访问和未知函数观察都会拒绝；
-4. 客户端必须具有 `key[cursor] == argument`、`cursor = link[cursor]` 的冲突消解，
-   至少一个客户端还要证明 coherent prepend。
-
-这些条件说明 bucket 编号只是不可观察的内部 partition；任意确定性 key-to-bucket 映射都保持
-映射抽象语义。变换选取不超过真实 bucket 容量的最大二次幂，把 `%` 改写为 `& (count-1)`，
-既扩大分布范围又允许 AArch64 直接使用 `and`。若 bucket 布局可观察，pass 保持原代码。
-
-### 3.15.4 `affine-recurrence-summary`
-
-该 pass 对一状态 tail recursion 建立两类证书：
-`result(state, accumulator) = accumulator + offset(state, configuration)`，或
-`result(state, accumulator) = constant(state, configuration)`。证明器要求每条递归边对
-accumulator 保持可证明的 affine 更新；分支和 state 更新不得读取 accumulator；base return
-只能是上述 affine 或 constant 形式。其他只读 mutable scalar global 成为 configuration
-key。它们必须在唯一调用 owner 中恰好写一次，而且该写位于 owner 的全部目标调用之前；
-函数写其他 global、额外状态、未知 call 和有副作用表达式都会拒绝。这个条件使
-configuration 在全部缓存调用期间稳定，不需要按调用清空缓存。
-
-实现使用统一的 16M-entry 资源预算。每个 state 只有一个原子 i32 摘要字：`0` 表示尚未
-缓存；正数 `offset + 1` 表示 affine 摘要；负数的最高位表示 accumulator 无关的非负常量，
-其余 31 位保存常量值。递归调用改成参数更新加 `continue`，resolver 不再消耗调用栈。
-每次 miss 最多记录 256 个 `(state, accumulator)`，求得终点后逆序写回；超过容量仍继续
-正确计算，只是不再记录更深路径。
-
-发布方用 `stlr` 写完整摘要，查询方用 `ldar` 获取，因此不会出现 kind 已可见而 value
-尚未可见的撕裂状态，也不需要 packed tag 的独占读改写。编码不是正确性前提：负摘要、
-过大的 affine offset 等不可表示结果仍按原递推求值，只跳过缓存发布。多个线程可能重复
-计算同一 state，但证明保证其摘要唯一，发布相同编码是幂等的。函数标注
-`stable-read-atomic-cache` 后，并行分析只把这个已证明的内部缓存效应视为可重复调用，
-未知副作用调用仍会拒绝。固定容量和原子协议不读取函数名、输入值或测试身份。该 pass
-在 O1 默认启用。
+未来可重新实现其中的通用组成部分，例如 affine inverse mapping、N 维 rolling buffer、
+MemorySSA aggregate forwarding 和调用图 effect summary；它们必须独立形成可复用分析，
+并通过插入透明语句、重排独立语句、增加 invariant 参数、改变等价循环写法和构造 alias
+反例的变形测试。矩阵计算属于常见工程范式，但“常见”不能替代 dependence 和 alias 证明。
 
 ### 3.15.5 `axis-swapped-shadow`
 
@@ -2369,11 +2201,6 @@ loop-canon              5 次
 清除旧 canonical 和 parallel metadata，再重新分析剩余循环，因此重复 invocation 不会
 沿用已经失效的循环结论。
 
-`sparse-affine-array-demand` 位于 `copy-store-back` 和第一轮后续循环变换之间：
-前者先删除无效的 copy-store-back，使 transfer 成为显式单向 copy；`loop-canon` 随后提供
-归纳变量证明。该 pass 生成 resolver 后，后续 scalar cleanup、LICM、CFG SCCP 和后端
-地址模式仍可继续优化普通 MIR/SSA，不需要专用 lowering。
-
 注意，`inline-simple` 自己最多迭代 4 轮，因此虽然 pipeline 只调用它一次，它内部已经能处理一部分“内联后又出现新的可内联调用”的情况。
 
 #### 10.1.2 SSA CFG
@@ -2507,10 +2334,7 @@ instruction selection
 
 ```text
 Phase A: 一次性高层复杂度和递归 idiom
-  affine-recurrence-summary
   memoize-pure-recursion
-  append-only-aggregate
-  closed-hash-range-widen
   repeat-reduction
   repeat-modular-add
   bitwise-loop-idiom
@@ -2538,8 +2362,6 @@ Phase B: 标量与控制流 fixed point，最多 3 轮
 Phase C: 内存局部模式清理
   copy-store-back
   local-array-init
-  sparse-affine-array-demand
-  observable-storage-contract
   const-fold
   algebraic-simplify
   dce
@@ -2565,7 +2387,6 @@ Phase D: 循环规范化和先外提后复制
   loop-canon                       # 重新分析剩余循环
 
 Phase E: 高收益循环 idiom 与常量循环
-  terminal-matrix-aggregate        # opt-in 调度槽；O1 preset 不选中
   arithmetic-recurrence-collapse
   loop-unroll                      # 共享每函数 growth budget
   const-prop
@@ -2586,7 +2407,6 @@ Phase F: 内存提升和 SIMD
   row-recurrence-interchange
   annihilator-recurrence-skip
   vector-noalias-propagation
-  terminal-matrix-aggregate         # opt-in 的第二个调度槽
   axis-swap-conditional-row         # 独立行物化版本默认关闭
   axis-swap-conditional-dot
   unroll-and-jam
@@ -2611,11 +2431,9 @@ Phase G: 最终清理和分析
   partitioned-row-recurrence-block  # 四行 delta correction，真实 A53 已验证
 ```
 
-`terminal-matrix-aggregate` 保留为可显式启用的实验 pass，但不属于 O1
-默认流水线。该变换的 32 列寄存器分块会让每个分块以矩阵行跨度重新扫描
-整个输入；Apple Silicon 的大缓存能够掩盖这一模式，而 Cortex-A53 上会
-反复替换工作集。官方 A53 数据显示，`matmul1/2/3` 在启用该变换后分别为
-5.85/5.70/7.25 秒，显著慢于此前约 2.7 秒的连续行点积版本，因此默认关闭。
+2026-07 的严格合规复审删除了若干依赖完整算法轮廓的实验 pass；删除清单和原因见
+`optimization_compliance.md`。矩阵类优化仍允许基于 affine dependence、alias、
+reduction 和目标成本模型实现，但不得以固定阶段链替代语义证明。
 
 不存在脱离目标程序分布、编译时间和代码尺寸约束的绝对最优顺序。这里最重要的策略不是“多跑所有 Pass”，而是：
 

@@ -170,29 +170,6 @@ check_asm_absent "$root_dir/cases/optimizer_compliance/constant_global_modular_p
 check_proof "$root_dir/cases/optimizer_compliance/memo_invocation_scope.sy" \
   "$mir_dir/memo_invocation_scope.mir.xml" \
   'memo_cache_scope="dynamic_outermost_invocation"'
-check_proof "$root_dir/cases/optimizer_compliance/affine_recurrence_summary.sy" \
-  "$mir_dir/affine_recurrence_summary.mir.xml" \
-  'affine_summary="iterative-path-compression-v1"'
-check_proof "$root_dir/cases/optimizer_compliance/observable_storage_contract.sy" \
-  "$mir_dir/observable_storage_contract.mir.xml" \
-  'observable_storage_contract="constant-init-lexicographic-ring"'
-check_proof_absent \
-  "$root_dir/cases/optimizer_compliance/observable_storage_contract_reject.sy" \
-  "$mir_dir/observable_storage_contract_reject.mir.xml" \
-  'observable_storage_contract='
-check_proof "$root_dir/cases/optimizer_compliance/affine_recurrence_summary.sy" \
-  "$mir_dir/affine_recurrence_summary.mir.xml" \
-  'affine_summary_publication="single-word-release-encoded"'
-check_proof "$root_dir/cases/optimizer_compliance/affine_recurrence_summary.sy" \
-  "$mir_dir/affine_recurrence_summary.mir.xml" \
-  'affine_summary_global_keys="write-once-before-calls"'
-check_asm_present "$root_dir/cases/optimizer_compliance/affine_recurrence_summary.sy" \
-  "$mir_dir/affine_recurrence_summary.s" \
-  'ldar|stlr'
-check_proof_absent \
-  "$root_dir/cases/optimizer_compliance/affine_recurrence_summary_reject.sy" \
-  "$mir_dir/affine_recurrence_summary_reject.mir.xml" \
-  'affine_summary="iterative-path-compression-v1"'
 check_proof "$root_dir/cases/optimizer_compliance/general_modular_reduction.sy" \
   "$mir_dir/general_modular_reduction.mir.xml" \
   'parallel_version="nonnegative_modular_reduction"'
@@ -279,45 +256,6 @@ check_proof "$root_dir/cases/optimizer_compliance/fixed_point_loop.sy" \
 check_proof "$root_dir/cases/optimizer_compliance/transpose_conditional_dot.sy" \
   "$mir_dir/transpose_conditional_dot.mir.xml" \
   'axis_swap_relation="proven_complete_no_intervening_write"'
-check_proof \
-  "$root_dir/cases/optimizer_compliance/sparse_affine_array_demand_generalized.sy" \
-  "$mir_dir/sparse_affine_array_demand_generalized.mir.xml" \
-  'sparse_array_demand="versioned"'
-check_proof \
-  "$root_dir/cases/optimizer_compliance/sparse_affine_array_demand_generalized.sy" \
-  "$mir_dir/sparse_affine_array_demand_generalized.mir.xml" \
-  'sparse_affine_resolver="mixed_radix_copy"'
-check_proof \
-  "$root_dir/cases/optimizer_compliance/sparse_affine_array_demand_generalized.sy" \
-  "$mir_dir/sparse_affine_array_demand_generalized.mir.xml" \
-  'sparse_array_validation="mixed_radix_no_overflow"'
-check_proof_absent \
-  "$root_dir/cases/optimizer_compliance/sparse_affine_array_demand_reject.sy" \
-  "$mir_dir/sparse_affine_array_demand_reject.mir.xml" \
-  'sparse_array_demand="versioned"'
-check_proof_opt_in \
-  "$root_dir/cases/optimizer_compliance/terminal_matrix_aggregate.sy" \
-  "$mir_dir/terminal_matrix_aggregate.mir.xml" \
-  "terminal-matrix-aggregate" \
-  'terminal_matrix_aggregate="broadcast-axis-negation-sum-to-row-min"'
-check_proof_opt_in \
-  "$root_dir/cases/optimizer_compliance/terminal_matrix_aggregate.sy" \
-  "$mir_dir/terminal_matrix_aggregate.mir.xml" \
-  "terminal-matrix-aggregate" \
-  'mode="conditional-dot-row-min-i32"'
-check_proof_absent_opt_in \
-  "$root_dir/cases/optimizer_compliance/terminal_matrix_aggregate_reject.sy" \
-  "$mir_dir/terminal_matrix_aggregate_reject.mir.xml" \
-  "terminal-matrix-aggregate" \
-  'terminal_matrix_aggregate='
-check_proof \
-  "$root_dir/cases/optimizer_compliance/closed_hash_range_generalized.sy" \
-  "$mir_dir/closed_hash_range_generalized.mir.xml" \
-  'closed_hash_range="2048"'
-check_proof_absent \
-  "$root_dir/cases/optimizer_compliance/closed_hash_range_reject.sy" \
-  "$mir_dir/closed_hash_range_reject.mir.xml" \
-  'closed_hash_range='
 check_proof "$root_dir/cases/optimizer_compliance/local_array_init.sy" \
   "$mir_dir/local_array_init.mir.xml" \
   'dead_zero_initializer="complete_write_before_read"'

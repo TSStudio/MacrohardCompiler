@@ -14,6 +14,12 @@
 - 投机转换必须有运行时 guard；guard 不成立时执行未经替换的原程序。
 - 固定阈值只能表达代码尺寸、寄存器压力、缓存预算或 ISA 限制，并且对所有程序一致。
 
+矩阵乘、转置、stencil、分块、packing 和 affine layout conversion 是常见工程计算范式，
+可以拥有专门的 profitability model 和 lowering。但识别必须建立在循环域、affine
+address、dependence、alias、reaching definition 和 reduction 语义上，并容忍变量改名、
+透明语句、独立语句重排、额外 invariant 参数和等价 canonical form。完整复刻某个程序的
+多阶段算法顺序，不因其中包含矩阵而成为合规优化。
+
 允许的名称使用只有两类：
 
 1. 当前函数名用于识别自递归边，这是调用图语义，不与字符串字面量比较。
@@ -137,14 +143,8 @@ double 初始被乘数，因此使用更严格的 `被乘数 <= INT32_MAX/2`。g
 | `cf-simplify` / `dce` | 常量控制流、可达性、use 和副作用。 |
 | `local-array-init` | 仅处理静态一维局部数组的递归全零初始化。下沉要求声明到终止 guard 间只有同组声明/Nop，且 guard 条件和退出分支都不读取或逃逸对象；删除要求直接 store 或 canonical unit-step loop 在任何读取前连续覆盖全部元素。未知下标、非单位步长、call、复杂控制流、覆盖缺口和先读后写一律拒绝。小型必要清零只在 StackObject、常量字节数且 4 字节整除时改写为零寄存器 store。 |
 | `copy-store-back` | 同一标量/地址的数据流与中间无 clobber 证明。 |
-| `append-only-aggregate` | 闭世界审计 append-only 链的 link/value 数组：只允许 prepend、按 key 查找和最终加法规约。重复 key 的新节点不再物化，而以语言规定的 i32 回绕加法更新代表节点；任何节点身份、遍历次序或 payload 的额外观察都会拒绝。 |
-| `closed-hash-range-widen` | 证明 `% modulus` helper 的 key 参数及全部调用均直接形成 bucket 下标；其他参数必须与返回无关。mutable modulus 还必须恰好一次赋值，并在同一 owner 的所有字典调用前完成。bucket 的模块级所有访问都使用对应 hash 结果，并且 key 比较、链推进和 prepend 保持完整字典语义。只有隐式零初始化的一维 bucket 可改用不超过容量的最大二次幂 mask；不读取函数名、输入值或固定源码形状。 |
-| `sparse-affine-array-demand` | 对闭世界一维 i32 数组证明逐点初始化、唯一 mixed-radix 单射 copy transfer 和稀疏只读消费。目标地址由循环域唯一反解，按严格递减词典序追踪 reaching definition，再逆序组合调用；额外数组观察、冲突写、未知调用、非稳定 bound 或副作用表达式均拒绝。快速路径受统一 `calls * demands <= initialization / 8`、4096 上限和逐调用 `inner_extent <= INT_MAX / outer_extent` 无回绕验证保护，并在改变数组前决定是否执行完整顺序 fallback。实现不读取 statement 数量、固定位置、函数/变量名、源码路径或运行时输入模式。 |
-| `observable-storage-contract` | 对闭世界三维 i32 全局证明：先由零起点矩形循环写入同一 scalar 常量，随后由正向词典序 sweep 唯一更新，每次更新只读取当前点三个轴上偏移为 `-1/0/+1` 的纯表达式，循环后只通过 `putarray` 观察有限个二维切片。按词典序判断每个读取来自“已更新 ring plane”还是“尚未更新的初始化常量”，把原三维对象收缩为两个平面，并只为实际观察的切片保留快照。动态初始化、额外 load/store、对象逃逸、未知 call、非 canonical loop、越界 affine offset 或 sweep 中副作用均拒绝；不读取标识符、固定维度、statement 数量或测试输入。 |
-| `terminal-matrix-aggregate` | 闭世界证明二维 i32 中间矩阵只经历四阶段：条件点积行生产、每行 signed minimum 广播、按源顺序原地轴交换取负、最终 i32 加法规约。由原地写入顺序推出最终标量恒为各行 minimum 之和的相反数；条件点积保持每列原始 reduction 顺序，只把 2D 结果收缩为 1D 行摘要。要求完整轴交换关系、方阵同域、minimum 初值为 `INT_MAX`，且矩阵无任何额外读取、写入、逃逸或未知调用。正例改名并使用 5x5 数据以覆盖 SIMD 标量尾部；反例只增加一个最终矩阵元素观察，证明器必须完全拒绝。 |
 | `axis-swapped-shadow` | 对 concrete 二维全局数组做闭世界 escape/alias/call 审计。一般要求热 canonical loop 同时存在行连续流和至少两个轴交换读取流；对至少有两层外循环、两个维度均不小于 256 的深层 reduction，也允许一个轴交换流。函数入口完成一次全量同步，普通 store 同步镜像；若先前 `row-update-interchange` 已把整行更新改成连续 VectorAxpy，则保留该 NEON 更新，并在整行最终完成后以 O(N) 循环同步 shadow，避免在 reduction 内反复镜像。 |
 | `memory-cell-promote` synchronized replicas | 仅消费 `axis-swapped-shadow` 已产生的 `mirrored-store` 证明；要求原对象和镜像 store 写入结构相同的值，并分别证明循环内其余物理访问不别名。所有逻辑副本在循环内映射到同一标量，latch 前逐一写回；缺少镜像 metadata、值不一致、未知 call/alias 或中途可观察副本时拒绝。 |
-| `affine-recurrence-summary` | 对无副作用、单一递归状态和一个 accumulator 的自递归函数证明每条递归边保持 affine accumulator 更新，终点只能返回 `accumulator + constant` 或与 accumulator 无关的纯常量。所有 mutable scalar 配置必须在唯一 owner 中、所有调用之前恰好写一次。变换生成迭代 resolver 和有界反向路径压缩；单个 i32 原子字同时编码 kind 与可表示的非负摘要，release store 发布、acquire load 查询。不可编码的负值或过大 offset 只跳过缓存，不改变返回值；正例包含负常量回退。状态越界、额外状态、后续配置写、未知 call、依赖 accumulator 的控制流或非 affine 更新均拒绝。固定表和路径容量是统一资源预算，不读取函数名、程序参数值或测试输入。正例 `affine_recurrence_summary.sy` 改名并包含 constant/affine 两种出口；反例 `affine_recurrence_summary_reject.sy` 仅增加调用间配置改写，证明器必须拒绝。 |
 | `axis-swap-conditional-dot` | 第 3.1 节的完整转置、无 clobber、连续地址和整数奇偶归约证明。 |
 | `loop-canon` | 初始化、条件和 latch update 的归纳变量关系，仅写分析 metadata。 |
 | `loop-guard-clamp` | 对 strict increasing unit-step loop，将前置 continue guard 规范成 exclusive lower/upper。只在边界与 loop bound 无副作用、循环内不变，且其余 body 无 call 或 escaping control 时抬高 lower/压低 upper；饱和处理 inclusive `INT_MAX`。upper clamp 后恢复原 induction 退出值，只有全函数扫描证明该值死亡时才省略。 |
@@ -176,6 +176,28 @@ double 初始被乘数，因此使用更严格的 `被乘数 <= INT32_MAX/2`。g
 部分 loop/vector idiom 会要求循环体只包含若干语义角色。这是为了证明不存在未处理的
 副作用，不是用于识别测试身份。角色按 opcode、def-use、地址和控制流匹配，不按源码
 行号、标识符拼写或文件来源匹配。
+
+### 3.1 2026-07 严格复审结论
+
+对 `702a8ca92977fde468a0ea218bcb23ab2603844c` 至
+`133311f` 的新增优化进行了逐文件复审。以下实现已从 registry、构建和源码中删除：
+
+- `affine-recurrence-summary`
+- `append-only-aggregate`
+- `closed-hash-range-widen`
+- `sparse-affine-array-demand`
+- `observable-storage-contract`
+- `terminal-matrix-aggregate`
+
+删除原因不是已经发现函数名或输入指纹，而是当前证明依赖固定参数数量、唯一调用、
+固定维数、固定阶段顺序或过窄的数据结构协议，无法满足“等价改写后仍由同一语义条件
+识别”的严格标准。它们不能通过 `--mir-opt` 重新启用。未来若重建，必须拆成可独立复用的
+effect summary、MemorySSA、affine dependence、layout、aggregate forwarding 等分析，
+并配套透明语句、独立重排、额外参数、alias、负值和未知调用的变形测试。
+
+同次复审修正了数组形参别名：不同参数名不再自动视为不同对象。分区并行只接受所有
+闭世界调用点均证明互异的数组参数对；memory-cell promotion 只把明确的全局/局部存储
+对象视为独立，未证明的形参保守地可能别名。
 
 ### 3.1 明确拒绝的窄模式
 

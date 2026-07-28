@@ -3,7 +3,7 @@
 namespace mc::mir_detail {
 
 std::vector<std::string> passRegistry() {
-  return {"affine-recurrence-summary", "memoize-pure-recursion",
+  return {"memoize-pure-recursion",
           "repeat-reduction",    "repeat-modular-add",
           "bitwise-loop-idiom",
           "arithmetic-recurrence", "arithmetic-recurrence-collapse",
@@ -19,10 +19,6 @@ std::vector<std::string> passRegistry() {
           "cf-simplify",            "dce",                  "dead-global-store",
           "local-array-init",
           "copy-store-back",
-          "append-only-aggregate",
-          "closed-hash-range-widen",
-          "sparse-affine-array-demand", "observable-storage-contract",
-          "terminal-matrix-aggregate",
           "axis-swapped-shadow",
           "loop-canon",             "loop-guard-clamp",
           "fixed-point-loop-collapse", "pure-call-licm",
@@ -55,9 +51,7 @@ void appendScalarCleanup(std::vector<std::string>& schedule) {
 
 std::vector<std::string> optimizedPassSchedule() {
   std::vector<std::string> schedule = {
-      "affine-recurrence-summary",
-      "memoize-pure-recursion", "append-only-aggregate",
-      "closed-hash-range-widen",
+      "memoize-pure-recursion",
       "repeat-reduction",     "repeat-modular-add",
       "bitwise-loop-idiom",
       "arithmetic-recurrence", "inline-modular-multiply-fastpath",
@@ -76,8 +70,6 @@ std::vector<std::string> optimizedPassSchedule() {
                                    "const-fold", "algebraic-simplify",
                                    "dce", "loop-canon",
                                    "local-array-init",
-                                   "sparse-affine-array-demand",
-                                   "observable-storage-contract",
                                    "loop-guard-clamp",
                                    "fixed-point-loop-collapse", "const-prop",
                                    "cf-simplify", "dce", "loop-canon"});
@@ -88,8 +80,7 @@ std::vector<std::string> optimizedPassSchedule() {
                                    "licm-lite", "licm-lite", "const-prop", "const-fold",
                                    "algebraic-simplify", "cf-simplify", "dce", "loop-canon"});
 
-  schedule.insert(schedule.end(), {"terminal-matrix-aggregate",
-                                   "arithmetic-recurrence-collapse",
+  schedule.insert(schedule.end(), {"arithmetic-recurrence-collapse",
                                    "loop-unroll", "const-prop",
                                    "const-fold", "algebraic-simplify", "cf-simplify", "dce",
                                    "loop-canon", "row-update-interchange",
@@ -99,7 +90,6 @@ std::vector<std::string> optimizedPassSchedule() {
                                    "row-recurrence-interchange",
                                    "annihilator-recurrence-skip",
                                    "vector-noalias-propagation",
-                                   "terminal-matrix-aggregate",
                                    "axis-swap-conditional-row",
                                    "axis-swap-conditional-dot", "unroll-and-jam",
                                    "ordered-recurrence-unroll",
@@ -118,9 +108,6 @@ std::vector<std::string> optimizedPassSchedule() {
 }
 
 std::unique_ptr<MirPass> makePass(const std::string& name) {
-  if (name == "affine-recurrence-summary") {
-    return createAffineRecurrenceSummaryPass();
-  }
   if (name == "memoize-pure-recursion") {
     return createMemoizePureRecursionPass();
   }
@@ -191,18 +178,6 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   if (name == "copy-store-back") {
     return createCopyStoreBackPass();
   }
-  if (name == "append-only-aggregate") {
-    return createAppendOnlyAggregatePass();
-  }
-  if (name == "closed-hash-range-widen") {
-    return createClosedHashRangeWidenPass();
-  }
-  if (name == "sparse-affine-array-demand") {
-    return createSparseAffineArrayDemandPass();
-  }
-  if (name == "observable-storage-contract") {
-    return createObservableStorageContractPass();
-  }
   if (name == "axis-swapped-shadow") {
     return createAxisSwappedShadowPass();
   }
@@ -263,9 +238,6 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   if (name == "axis-swap-conditional-row") {
     return createAxisSwapConditionalRowPass();
   }
-  if (name == "terminal-matrix-aggregate") {
-    return createTerminalMatrixAggregatePass();
-  }
   if (name == "ordered-recurrence-unroll") {
     return createOrderedRecurrenceUnrollPass();
   }
@@ -319,7 +291,6 @@ std::set<std::string> presetPasses(int level) {
   result.erase("parallel-modular-versioning");
   result.erase("inline-modular-multiply-fastpath");
   result.erase("axis-swap-conditional-row");
-  result.erase("terminal-matrix-aggregate");
   return result;
 }
 

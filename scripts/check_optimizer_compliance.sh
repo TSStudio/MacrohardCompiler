@@ -34,6 +34,8 @@ reject 'optimizer contains a public benchmark identifier' \
   'knapsack|huffman|many_mat_cal|matmul|conv2d|transpose|shuffle|(^|[^a-z])fft([^a-z]|$)|(^|[^a-z])crc[0-9]*([^a-z]|$)|(^|[^a-z])crypto([^a-z]|$)|01_mm|03_sort|h-[0-9]'
 reject 'optimizer reintroduces the retired narrow even-run matcher' \
   'collapse-even-runs|collapseEvenTailBackedge|matchHalvingAssignment|collapsed_even_run'
+reject 'optimizer reintroduces a retired whole-algorithm matcher' \
+  'affine-recurrence-summary|append-only-aggregate|closed-hash-range-widen|sparse-affine-array-demand|observable-storage-contract|terminal-matrix-aggregate'
 
 source_path_references=$(rg -n -i 'source_?path' "${optimizer_files[@]}" || true)
 unexpected_source_path_references=$(printf '%s\n' "$source_path_references" | \
@@ -61,8 +63,7 @@ fixed_statement_shape_fingerprints=$(rg -n \
   'statements[.]size[(][)][[:space:]]*[!=]=|statements\[[0-9]+\]' \
   src/mir/mir_pass_row_recurrence_interchange.cpp \
   src/mir/mir_pass_recurrence.cpp \
-  src/mir/mir_pass_sparse_array_proof.cpp \
-  src/mir/mir_pass_sparse_array_transform.cpp || true)
+  src/mir/mir_pass_partition_rows.cpp || true)
 if [[ -n "$fixed_statement_shape_fingerprints" ]]; then
   printf '%s\n%s\n' \
     'compliance error: semantic loop optimization uses a fixed statement shape' \
