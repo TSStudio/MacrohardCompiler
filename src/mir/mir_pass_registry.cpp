@@ -29,7 +29,8 @@ std::vector<std::string> passRegistry() {
           "licm-lite",
           "loop-unroll",            "memory-cell-promote",
           "row-update-interchange",
-          "vectorize-muladd",       "vectorize-axpy",       "vectorize-affine",
+          "vectorize-muladd",       "vectorize-axpy",
+          "vectorize-dot-reduction", "vectorize-affine",
           "vectorize-divadd",
           "vectorize-fill",         "row-recurrence-interchange",
           "annihilator-recurrence-skip",
@@ -95,7 +96,8 @@ std::vector<std::string> optimizedPassSchedule() {
                                    "loop-canon", "row-update-interchange",
                                    "axis-swapped-shadow",
                                    "memory-cell-promote", "vectorize-muladd",
-                                   "vectorize-axpy", "vectorize-divadd", "vectorize-fill",
+                                   "vectorize-axpy", "vectorize-dot-reduction",
+                                   "vectorize-divadd", "vectorize-fill",
                                    "row-recurrence-interchange",
                                    "annihilator-recurrence-skip",
                                    "vector-noalias-propagation",
@@ -240,6 +242,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   }
   if (name == "vectorize-axpy") {
     return createVectorizeAxpyPass();
+  }
+  if (name == "vectorize-dot-reduction") {
+    return createVectorizeDotReductionPass();
   }
   if (name == "vectorize-affine") {
     return createVectorizeAffinePass();

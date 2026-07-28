@@ -111,6 +111,7 @@ bool isMemoryBarrier(const MachineInstruction& instruction) {
          instruction.opcode == MachineOpcode::AtomicStoreRelease32 ||
          instruction.opcode == MachineOpcode::AtomicOrRelease32 ||
          instruction.opcode == MachineOpcode::VectorMulAddI32 ||
+         instruction.opcode == MachineOpcode::VectorDotI32 ||
          instruction.opcode == MachineOpcode::VectorConditionalDotI32 ||
          instruction.opcode == MachineOpcode::VectorConditionalDotRowI32 ||
          instruction.opcode == MachineOpcode::VectorDotRowI32 ||

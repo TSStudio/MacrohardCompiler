@@ -55,6 +55,9 @@ void FunctionEmitter::emitInstruction(const MachineInstruction& instruction) {
     case MachineOpcode::VectorMulAddI32:
       emitVectorMulAdd(instruction);
       return;
+    case MachineOpcode::VectorDotI32:
+      emitVectorDot(instruction);
+      return;
     case MachineOpcode::VectorConditionalDotI32:
       emitVectorConditionalDot(instruction);
       return;

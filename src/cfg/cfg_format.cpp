@@ -69,6 +69,13 @@ std::string formatCfgInstruction(const CfgInstruction& instruction) {
         << instruction.operands.at(2).name << ", ptr "
         << instruction.operands.at(3).name << ", i32 "
         << instruction.operands.at(4).name << ')';
+  } else if (instruction.opcode == "vector_dot_i32") {
+    out << "call i32 @__macrohard.vector.dot.i32(ptr "
+        << instruction.operands.at(0).name << ", ptr "
+        << instruction.operands.at(1).name << ", i32 "
+        << instruction.operands.at(2).name << ", i32 "
+        << instruction.operands.at(3).name << ", i1 "
+        << (instruction.symbol == "-" ? "true" : "false") << ')';
   } else if (instruction.opcode == "vector_conditional_dot_row_i32") {
     out << "call i32 @__macrohard.vector.conditional.dot.row.i32(ptr "
         << instruction.operands.at(0).name << ", ptr "

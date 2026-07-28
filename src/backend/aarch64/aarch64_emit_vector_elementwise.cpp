@@ -83,7 +83,8 @@ void FunctionEmitter::emitVectorAxpy(const MachineInstruction& instruction, bool
   std::string zero = localLabel("axpy_zero");
   std::string safe = localLabel("axpy_safe");
   std::string scalar = localLabel("axpy_scalar");
-  std::string vectorLoop = localLabel("axpy_vector");
+  std::string vector16 = localLabel("axpy_vector16");
+  std::string vector4 = localLabel("axpy_vector4");
   std::string tail = localLabel("axpy_tail");
   std::string done = localLabel("axpy_done");
   out_ << "  cmp w12, #0\n";
@@ -104,9 +105,44 @@ void FunctionEmitter::emitVectorAxpy(const MachineInstruction& instruction, bool
     out_ << "  dup v18.4s, v20.s[0]\n";
   else
     out_ << "  dup v18.4s, w11\n";
+  out_ << "  cmp w12, #16\n";
+  out_ << "  b.lt " << vector4 << '\n';
+  out_ << vector16 << ":\n";
+  out_ << "  ldp q16, q17, [x9]\n";
+  out_ << "  ldp q23, q24, [x10], #32\n";
+  out_ << "  ldp q21, q22, [x9, #32]\n";
+  if (floating) {
+    out_ << "  fmul v23.4s, v23.4s, v18.4s\n";
+    out_ << "  fmul v24.4s, v24.4s, v18.4s\n";
+  } else {
+    out_ << "  " << (instruction.predicate == "-" ? "mls" : "mla")
+         << " v16.4s, v23.4s, v18.4s\n";
+    out_ << "  " << (instruction.predicate == "-" ? "mls" : "mla")
+         << " v17.4s, v24.4s, v18.4s\n";
+  }
+  out_ << "  ldp q25, q26, [x10], #32\n";
+  if (floating) {
+    out_ << "  fmul v25.4s, v25.4s, v18.4s\n";
+    out_ << "  fmul v26.4s, v26.4s, v18.4s\n";
+    const char* operation = instruction.predicate == "-" ? "fsub" : "fadd";
+    out_ << "  " << operation << " v16.4s, v16.4s, v23.4s\n";
+    out_ << "  " << operation << " v17.4s, v17.4s, v24.4s\n";
+    out_ << "  " << operation << " v21.4s, v21.4s, v25.4s\n";
+    out_ << "  " << operation << " v22.4s, v22.4s, v26.4s\n";
+  } else {
+    out_ << "  " << (instruction.predicate == "-" ? "mls" : "mla")
+         << " v21.4s, v25.4s, v18.4s\n";
+    out_ << "  " << (instruction.predicate == "-" ? "mls" : "mla")
+         << " v22.4s, v26.4s, v18.4s\n";
+  }
+  out_ << "  stp q16, q17, [x9], #32\n";
+  out_ << "  stp q21, q22, [x9], #32\n";
+  out_ << "  sub w12, w12, #16\n";
+  out_ << "  cmp w12, #16\n";
+  out_ << "  b.ge " << vector16 << '\n';
+  out_ << vector4 << ":\n";
   out_ << "  cmp w12, #4\n";
   out_ << "  b.lt " << tail << '\n';
-  out_ << vectorLoop << ":\n";
   out_ << "  ldr q16, [x9]\n";
   out_ << "  ldr q17, [x10], #16\n";
   if (floating) {
@@ -119,8 +155,7 @@ void FunctionEmitter::emitVectorAxpy(const MachineInstruction& instruction, bool
   }
   out_ << "  str q16, [x9], #16\n";
   out_ << "  sub w12, w12, #4\n";
-  out_ << "  cmp w12, #4\n";
-  out_ << "  b.ge " << vectorLoop << '\n';
+  out_ << "  b " << vector4 << '\n';
   out_ << tail << ":\n";
   out_ << "  cbz w12, " << done << '\n';
   out_ << scalar << ":\n";

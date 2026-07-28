@@ -1,0 +1,17 @@
+int strided_dot(int n, int lhs[], int rhs[]) {
+    int index = 0;
+    int sum = 0;
+    while (index < n) {
+        sum = sum + lhs[index] * rhs[index * 2];
+        index = index + 1;
+    }
+    return sum;
+}
+
+int main() {
+    int lhs[3] = {1, 2, 3};
+    int rhs[6] = {4, 0, 5, 0, 6, 0};
+    putint(strided_dot(3, lhs, rhs));
+    putch(10);
+    return 0;
+}

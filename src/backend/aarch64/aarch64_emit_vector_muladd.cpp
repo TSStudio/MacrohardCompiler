@@ -80,6 +80,87 @@ void FunctionEmitter::emitVectorMulAdd(const MachineInstruction& instruction) {
   commitDefinition(instruction.definition, destination);
 }
 
+void FunctionEmitter::emitVectorDot(const MachineInstruction& instruction) {
+  const char* working[] = {"x9", "x10", "w11", "w12"};
+  for (std::size_t i = 0; i < 4; ++i) {
+    std::string source =
+        readOperand(instruction.operands.at(i), static_cast<int>(i));
+    if (source != working[i]) {
+      out_ << "  mov " << working[i] << ", " << source << '\n';
+    }
+  }
+
+  std::string vector16 = localLabel("dot_vector16");
+  std::string vector8 = localLabel("dot_vector8");
+  std::string vector4 = localLabel("dot_vector4");
+  std::string reduce = localLabel("dot_reduce");
+  std::string scalar = localLabel("dot_scalar");
+  std::string done = localLabel("dot_done");
+
+  out_ << "  cmp w12, #0\n";
+  out_ << "  b.le " << done << '\n';
+  out_ << "  movi v16.4s, #0\n";
+  out_ << "  movi v17.4s, #0\n";
+  out_ << "  movi v18.4s, #0\n";
+  out_ << "  movi v19.4s, #0\n";
+  out_ << "  cmp w12, #16\n";
+  out_ << "  b.lt " << vector8 << '\n';
+  out_ << vector16 << ":\n";
+  out_ << "  ldp q20, q21, [x9], #32\n";
+  out_ << "  ldp q22, q23, [x10], #32\n";
+  out_ << "  mul v20.4s, v20.4s, v22.4s\n";
+  out_ << "  mul v21.4s, v21.4s, v23.4s\n";
+  out_ << "  ldp q24, q25, [x9], #32\n";
+  out_ << "  add v16.4s, v16.4s, v20.4s\n";
+  out_ << "  add v17.4s, v17.4s, v21.4s\n";
+  out_ << "  ldp q26, q27, [x10], #32\n";
+  out_ << "  mul v24.4s, v24.4s, v26.4s\n";
+  out_ << "  mul v25.4s, v25.4s, v27.4s\n";
+  out_ << "  add v18.4s, v18.4s, v24.4s\n";
+  out_ << "  add v19.4s, v19.4s, v25.4s\n";
+  out_ << "  sub w12, w12, #16\n";
+  out_ << "  cmp w12, #16\n";
+  out_ << "  b.ge " << vector16 << '\n';
+  out_ << vector8 << ":\n";
+  out_ << "  cmp w12, #8\n";
+  out_ << "  b.lt " << vector4 << '\n';
+  out_ << "  ldp q20, q21, [x9], #32\n";
+  out_ << "  ldp q22, q23, [x10], #32\n";
+  out_ << "  mul v20.4s, v20.4s, v22.4s\n";
+  out_ << "  mul v21.4s, v21.4s, v23.4s\n";
+  out_ << "  add v16.4s, v16.4s, v20.4s\n";
+  out_ << "  add v17.4s, v17.4s, v21.4s\n";
+  out_ << "  sub w12, w12, #8\n";
+  out_ << vector4 << ":\n";
+  out_ << "  cmp w12, #4\n";
+  out_ << "  b.lt " << reduce << '\n';
+  out_ << "  ldr q20, [x9], #16\n";
+  out_ << "  ldr q22, [x10], #16\n";
+  out_ << "  mul v20.4s, v20.4s, v22.4s\n";
+  out_ << "  add v18.4s, v18.4s, v20.4s\n";
+  out_ << "  sub w12, w12, #4\n";
+  out_ << reduce << ":\n";
+  out_ << "  add v16.4s, v16.4s, v17.4s\n";
+  out_ << "  add v18.4s, v18.4s, v19.4s\n";
+  out_ << "  add v16.4s, v16.4s, v18.4s\n";
+  out_ << "  addv s16, v16.4s\n";
+  out_ << "  mov w13, v16.s[0]\n";
+  out_ << "  " << (instruction.predicate == "-" ? "sub" : "add")
+       << " w11, w11, w13\n";
+  out_ << "  cbz w12, " << done << '\n';
+  out_ << scalar << ":\n";
+  out_ << "  ldr w14, [x9], #4\n";
+  out_ << "  ldr w15, [x10], #4\n";
+  out_ << "  " << (instruction.predicate == "-" ? "msub" : "madd")
+       << " w11, w14, w15, w11\n";
+  out_ << "  subs w12, w12, #1\n";
+  out_ << "  b.ne " << scalar << '\n';
+  out_ << done << ":\n";
+  std::string destination = definitionRegister(instruction.definition);
+  moveRegister(destination, "w11", MachineValueClass::Gpr32);
+  commitDefinition(instruction.definition, destination);
+}
+
 void FunctionEmitter::emitVectorConditionalDot(const MachineInstruction& instruction) {
   const char* working[] = {"x9", "x10", "x11", "x12", "w13"};
   for (std::size_t i = 0; i < instruction.operands.size(); ++i) {

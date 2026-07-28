@@ -135,6 +135,7 @@ class FunctionEmitter {
   void emitAtomicOrRelease(const MachineInstruction& instruction);
 
   void emitVectorMulAdd(const MachineInstruction& instruction);
+  void emitVectorDot(const MachineInstruction& instruction);
   void emitVectorConditionalDot(const MachineInstruction& instruction);
   void emitVectorConditionalDotRow(const MachineInstruction& instruction);
   void emitVectorFill(const MachineInstruction& instruction);

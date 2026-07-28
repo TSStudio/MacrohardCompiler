@@ -311,6 +311,111 @@ class VectorizeAxpyPass final : public MirPass {
   }
 };
 
+bool tryVectorizeDotReduction(MirStmtPtr& loop) {
+  if (!loop || loop->kind != MirStmtKind::While || !loop->condition ||
+      !loop->body || loop->body->kind != MirStmtKind::Block ||
+      loop->body->statements.size() != 2 ||
+      loop->metadata["canonical"] != "true" ||
+      loop->metadata["lower"] != "0" || loop->metadata["step"] != "1" ||
+      loop->metadata["bound_op"] != "<" ||
+      loop->condition->kind != MirExprKind::Binary ||
+      loop->condition->op != "<" ||
+      loop->condition->operands.size() != 2) {
+    return false;
+  }
+  const std::string induction = loop->metadata["induction"];
+  MirStmt& reduction = *loop->body->statements[0];
+  MirStmt& update = *loop->body->statements[1];
+  std::string step;
+  if (induction.empty() ||
+      !isLoadOf(loop->condition->operands[0].get(), induction) ||
+      exprHasSideEffects(*loop->condition->operands[1]) ||
+      reduction.kind != MirStmtKind::Store || !reduction.address ||
+      !reduction.expr || !isScalarAddressOf(reduction.address.get(),
+                                             reduction.address->name) ||
+      reduction.address->name == induction ||
+      update.kind != MirStmtKind::Store ||
+      !isScalarAddressOf(update.address.get(), induction) ||
+      !matchStepExpr(update.expr.get(), induction, step) || step != "1") {
+    return false;
+  }
+
+  const MirExpr* expression = reduction.expr.get();
+  if (expression->kind != MirExprKind::Binary ||
+      (expression->op != "+" && expression->op != "-") ||
+      expression->operands.size() != 2 ||
+      expression->type.scalar != ScalarKind::Int ||
+      !expression->type.dims.empty()) {
+    return false;
+  }
+  const std::string accumulator = reduction.address->name;
+  const MirExpr* product = nullptr;
+  if (expression->op == "-") {
+    if (!isLoadOf(expression->operands[0].get(), accumulator)) return false;
+    product = expression->operands[1].get();
+  } else {
+    for (int side = 0; side < 2; ++side) {
+      if (isLoadOf(expression->operands[side].get(), accumulator)) {
+        product = expression->operands[1 - side].get();
+        break;
+      }
+    }
+  }
+  if (!product || product->kind != MirExprKind::Binary ||
+      product->op != "*" || product->operands.size() != 2) {
+    return false;
+  }
+  const MirAddress* lhs = loadedVectorAddress(product->operands[0].get());
+  const MirAddress* rhs = loadedVectorAddress(product->operands[1].get());
+  if (!lhs || !rhs || !continuousVectorAddress(*lhs, induction) ||
+      !continuousVectorAddress(*rhs, induction) ||
+      lhs->type.scalar != ScalarKind::Int ||
+      rhs->type.scalar != ScalarKind::Int) {
+    return false;
+  }
+
+  MirStmtPtr vector = std::make_unique<MirStmt>();
+  vector->kind = MirStmtKind::VectorMulAdd;
+  vector->loc = loop->loc;
+  vector->address = vectorBaseAddress(*lhs);
+  vector->sourceAddress = vectorBaseAddress(*rhs);
+  vector->expr = cloneMirExpr(*loop->condition->operands[1]);
+  vector->metadata = loop->metadata;
+  vector->metadata["mode"] = "dot-reduction-i32";
+  vector->metadata["operation"] = expression->op;
+  vector->metadata["reduction"] = accumulator;
+  vector->metadata["induction"] = induction;
+  vector->metadata["vector_width"] = "16";
+  vector->metadata["reduction_proof"] =
+      "canonical-unit-stride-wrapping-i32";
+  loop = std::move(vector);
+  return true;
+}
+
+bool vectorizeDotReductionStmt(MirStmtPtr& stmt) {
+  if (!stmt) return false;
+  bool changed = false;
+  if (stmt->thenStmt) changed |= vectorizeDotReductionStmt(stmt->thenStmt);
+  if (stmt->elseStmt) changed |= vectorizeDotReductionStmt(stmt->elseStmt);
+  if (stmt->body) changed |= vectorizeDotReductionStmt(stmt->body);
+  for (MirStmtPtr& child : stmt->statements) {
+    changed |= vectorizeDotReductionStmt(child);
+  }
+  return tryVectorizeDotReduction(stmt) || changed;
+}
+
+class VectorizeDotReductionPass final : public MirPass {
+ public:
+  std::string name() const override { return "vectorize-dot-reduction"; }
+  bool run(MirModule& module) override {
+    bool changed = false;
+    for (MirFunction& function : module.functions) {
+      changed |= vectorizeDotReductionStmt(function.body);
+    }
+    return changed;
+  }
+};
+
 bool addressHasTwoScalarIndices(const MirAddress& address, const std::string& first,
                                 const std::string& second) {
   return address.indices.size() == 2 &&
@@ -322,5 +427,6 @@ bool addressHasTwoScalarIndices(const MirAddress& address, const std::string& fi
 MC_DEFINE_MIR_PASS_FACTORY(VectorizeMulAddPass)
 MC_DEFINE_MIR_PASS_FACTORY(VectorizeAffinePass)
 MC_DEFINE_MIR_PASS_FACTORY(VectorizeAxpyPass)
+MC_DEFINE_MIR_PASS_FACTORY(VectorizeDotReductionPass)
 
 }  // namespace mc::mir_detail

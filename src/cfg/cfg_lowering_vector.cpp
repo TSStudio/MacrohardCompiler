@@ -7,10 +7,62 @@
 
 namespace mc::cfg_detail {
 void FunctionLowerer::lowerVectorMulAdd(const MirStmt& stmt) {
-  if (!stmt.address || !stmt.sourceAddress || !stmt.coefficientAddress || !stmt.expr) {
+  auto mode = stmt.metadata.find("mode");
+  if (mode != stmt.metadata.end() && mode->second == "dot-reduction-i32") {
+    if (!stmt.address || !stmt.sourceAddress || !stmt.expr) {
+      throw std::runtime_error("incomplete vector dot-reduction MIR statement");
+    }
+    auto reductionName = stmt.metadata.find("reduction");
+    auto operation = stmt.metadata.find("operation");
+    auto induction = stmt.metadata.find("induction");
+    if (reductionName == stmt.metadata.end() ||
+        operation == stmt.metadata.end() ||
+        induction == stmt.metadata.end() ||
+        (operation->second != "+" && operation->second != "-")) {
+      throw std::runtime_error("invalid vector dot-reduction metadata");
+    }
+    const Binding* reduction = lookup(reductionName->second);
+    const Binding* inductionBinding = lookup(induction->second);
+    if (!reduction || reduction->storage != BindingStorage::ScalarSsa ||
+        !inductionBinding ||
+        inductionBinding->storage != BindingStorage::ScalarSsa) {
+      throw std::runtime_error(
+          "vector dot-reduction operands are not SSA scalars");
+    }
+    AddressResult lhs = lowerAddress(*stmt.address);
+    AddressResult rhs = lowerAddress(*stmt.sourceAddress);
+    CfgValue initial =
+        readVariable(reduction->variable, "i32", *current_, stmt.loc);
+    CfgValue count = castTo(lowerExpr(*stmt.expr), "i32", stmt.loc);
+    const std::string subtract =
+        operation->second == "-" ? "true" : "false";
+    CfgValue result = emitValue(
+        "i32", "vector_dot_i32",
+        "call i32 @__macrohard.vector.dot.i32(ptr " + lhs.pointer.name +
+            ", ptr " + rhs.pointer.name + ", i32 " + initial.name +
+            ", i32 " + count.name + ", i1 " + subtract + ")",
+        stmt.loc);
+    lastInstruction().operands = {lhs.pointer, rhs.pointer, initial, count};
+    lastInstruction().symbol = operation->second;
+    writeVariable(reduction->variable, *current_, std::move(result));
+
+    CfgValue executes = emitValue(
+        "i1", "icmp", "icmp sgt i32 " + count.name + ", 0", stmt.loc);
+    lastInstruction().symbol = "sgt";
+    lastInstruction().operands = {count, CfgValue{"i32", "0"}};
+    CfgValue finalInduction = emitValue(
+        "i32", "select",
+        "select i1 " + executes.name + ", i32 " + count.name + ", i32 0",
+        stmt.loc);
+    lastInstruction().operands = {executes, count, CfgValue{"i32", "0"}};
+    writeVariable(inductionBinding->variable, *current_,
+                  std::move(finalInduction));
+    return;
+  }
+  if (!stmt.address || !stmt.sourceAddress || !stmt.coefficientAddress ||
+      !stmt.expr) {
     throw std::runtime_error("incomplete vector mul-add MIR statement");
   }
-  auto mode = stmt.metadata.find("mode");
   if (mode != stmt.metadata.end() &&
       mode->second == "conditional-dot-row-min-i32") {
     if (!stmt.condition || !stmt.secondaryExpr || stmt.operands.size() != 2) {

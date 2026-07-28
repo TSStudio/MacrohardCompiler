@@ -332,6 +332,13 @@ check_proof_absent \
 check_proof "$root_dir/cases/optimizer_compliance/recursive_void_base_version.sy" \
   "$mir_dir/recursive_void_base_version.mir.xml" \
   'recursive_base_version="guard-proven-entry"'
+check_proof "$root_dir/cases/optimizer_compliance/vector_dot_reduction.sy" \
+  "$mir_dir/vector_dot_reduction.mir.xml" \
+  'reduction_proof="canonical-unit-stride-wrapping-i32"'
+check_proof_absent \
+  "$root_dir/cases/optimizer_compliance/vector_dot_reduction_reject.sy" \
+  "$mir_dir/vector_dot_reduction_reject.mir.xml" \
+  'reduction_proof="canonical-unit-stride-wrapping-i32"'
 check_proof \
   "$root_dir/cases/optimizer_compliance/persistent_parallel_fusion.sy" \
   "$mir_dir/persistent_parallel_fusion.mir.xml" \

@@ -167,6 +167,7 @@ AllocationGraph buildGraph(const MachineFunction& function) {
       int definition = instruction.definition;
       if (instruction.opcode == MachineOpcode::Call ||
           instruction.opcode == MachineOpcode::ParallelFor ||
+          instruction.opcode == MachineOpcode::VectorDotI32 ||
           instruction.opcode == MachineOpcode::VectorConditionalDotI32 ||
           instruction.opcode == MachineOpcode::VectorConditionalDotRowI32 ||
           instruction.opcode == MachineOpcode::VectorPartitionedRowBlockI32) {

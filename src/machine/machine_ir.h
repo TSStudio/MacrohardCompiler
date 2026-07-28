@@ -100,6 +100,7 @@ enum class MachineOpcode {
   AtomicStoreRelease32,
   AtomicOrRelease32,
   VectorMulAddI32,
+  VectorDotI32,
   VectorConditionalDotI32,
   VectorConditionalDotRowI32,
   VectorDotRowI32,

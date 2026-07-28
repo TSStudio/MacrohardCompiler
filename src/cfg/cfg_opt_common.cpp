@@ -68,6 +68,7 @@ bool isPure(const CfgInstruction& instruction) {
          instruction.opcode != "memset" &&
          instruction.opcode != "parallel_for" &&
          instruction.opcode != "vector_muladd_i32" &&
+         instruction.opcode != "vector_dot_i32" &&
          instruction.opcode != "vector_dot_row_i32" &&
          instruction.opcode != "vector_partitioned_row_block_i32" &&
          instruction.opcode != "vector_fill2_i32" &&

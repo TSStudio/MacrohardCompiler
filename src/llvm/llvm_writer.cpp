@@ -38,6 +38,7 @@ void writeLlvmIr(std::ostream& out, const CfgModule& module) {
   if (!module.declarations.empty()) out << '\n';
 
   bool usesVectorMulAdd = false;
+  bool usesVectorDot = false;
   bool usesVectorConditionalDot = false;
   bool usesVectorConditionalDotRow = false;
   bool usesVectorConditionalDotRowMin = false;
@@ -56,6 +57,7 @@ void writeLlvmIr(std::ostream& out, const CfgModule& module) {
     for (const auto& block : function.blocks) {
       for (const CfgInstruction& instruction : block->instructions) {
         usesVectorMulAdd |= instruction.opcode == "vector_muladd_i32";
+        usesVectorDot |= instruction.opcode == "vector_dot_i32";
         usesVectorConditionalDot |=
             instruction.opcode == "vector_conditional_dot_i32";
         usesVectorConditionalDotRow |=
@@ -106,6 +108,32 @@ void writeLlvmIr(std::ostream& out, const CfgModule& module) {
            "  br label %loop\n"
            "exit:\n"
            "  ret i32 %i\n"
+           "}\n\n";
+  }
+  if (usesVectorDot) {
+    out << "define internal i32 @__macrohard.vector.dot.i32("
+           "ptr %lhs, ptr %rhs, i32 %initial, i32 %count, i1 %subtract) {\n"
+           "entry:\n"
+           "  br label %loop\n"
+           "loop:\n"
+           "  %i = phi i32 [ 0, %entry ], [ %next, %body ]\n"
+           "  %sum = phi i32 [ 0, %entry ], [ %sum.next, %body ]\n"
+           "  %cond = icmp slt i32 %i, %count\n"
+           "  br i1 %cond, label %body, label %exit\n"
+           "body:\n"
+           "  %lp = getelementptr i32, ptr %lhs, i32 %i\n"
+           "  %rp = getelementptr i32, ptr %rhs, i32 %i\n"
+           "  %lv = load i32, ptr %lp\n"
+           "  %rv = load i32, ptr %rp\n"
+           "  %product = mul i32 %lv, %rv\n"
+           "  %sum.next = add i32 %sum, %product\n"
+           "  %next = add i32 %i, 1\n"
+           "  br label %loop\n"
+           "exit:\n"
+           "  %added = add i32 %initial, %sum\n"
+           "  %subtracted = sub i32 %initial, %sum\n"
+           "  %result = select i1 %subtract, i32 %subtracted, i32 %added\n"
+           "  ret i32 %result\n"
            "}\n\n";
   }
   if (usesVectorConditionalDot) {

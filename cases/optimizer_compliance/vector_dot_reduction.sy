@@ -1,0 +1,17 @@
+int dot_with_initial(int n, int lhs[], int rhs[], int initial) {
+    int index = 0;
+    int sum = initial;
+    while (index < n) {
+        sum = sum + lhs[index] * rhs[index];
+        index = index + 1;
+    }
+    return sum;
+}
+
+int main() {
+    int lhs[4] = {1, 2, 3, 4};
+    int rhs[4] = {5, 6, 7, 8};
+    putint(dot_with_initial(4, lhs, rhs, 10));
+    putch(10);
+    return 0;
+}
