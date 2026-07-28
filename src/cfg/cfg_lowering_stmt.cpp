@@ -1,18 +1,58 @@
 #include "cfg_lowering_internal.h"
 
+#include <sstream>
 #include <stdexcept>
 #include <utility>
 
 #include "cfg_lowering_utils.h"
 
 namespace mc::cfg_detail {
+namespace {
+
+std::vector<std::pair<std::size_t, std::size_t>> zeroInitializationRanges(
+    const MirDecl& decl) {
+  auto found = decl.metadata.find("zero_init_ranges");
+  if (found == decl.metadata.end()) {
+    return {{0, elementCount(decl.type)}};
+  }
+  std::vector<std::pair<std::size_t, std::size_t>> result;
+  std::istringstream input(found->second);
+  std::string range;
+  while (std::getline(input, range, ',')) {
+    std::size_t separator = range.find(':');
+    if (separator == std::string::npos) {
+      throw std::runtime_error("invalid MIR zero initialization range");
+    }
+    std::size_t begin = static_cast<std::size_t>(
+        std::stoull(range.substr(0, separator)));
+    std::size_t end = static_cast<std::size_t>(
+        std::stoull(range.substr(separator + 1)));
+    if (begin >= end || end > elementCount(decl.type)) {
+      throw std::runtime_error("out-of-bounds MIR zero initialization range");
+    }
+    result.emplace_back(begin, end);
+  }
+  return result;
+}
+
+}  // namespace
+
 void FunctionLowerer::initializeArray(const Binding& binding, const MirDecl& decl) {
   owner_.requireMemset();
-  emitVoid("memset", "call void @llvm.memset.p0.i64(ptr " + binding.pointer.name +
-                         ", i8 0, i64 " + std::to_string(byteSize(decl.type)) + ", i1 false)",
-           decl.loc);
-  lastInstruction().operands = {binding.pointer};
-  lastInstruction().immediate = static_cast<std::int64_t>(byteSize(decl.type));
+  for (const auto& [begin, end] : zeroInitializationRanges(decl)) {
+    CfgValue pointer = binding.pointer;
+    if (begin != 0) {
+      pointer = elementPointer(binding, {{"i32", std::to_string(begin)}},
+                               decl.loc);
+    }
+    const std::size_t bytes = (end - begin) * 4;
+    emitVoid("memset", "call void @llvm.memset.p0.i64(ptr " + pointer.name +
+                           ", i8 0, i64 " + std::to_string(bytes) +
+                           ", i1 false)",
+             decl.loc);
+    lastInstruction().operands = {pointer};
+    lastInstruction().immediate = static_cast<std::int64_t>(bytes);
+  }
   std::vector<const MirExpr*> slots = initializerSlots(decl);
   Type elementType = scalarTypeOf(decl.type);
   std::string llvmElement = llvmScalarType(elementType.scalar);

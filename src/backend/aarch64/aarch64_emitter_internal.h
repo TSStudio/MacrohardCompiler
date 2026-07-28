@@ -130,6 +130,7 @@ class FunctionEmitter {
   void emitSelect(const MachineInstruction& instruction);
   void emitLoadStore(const MachineInstruction& instruction, bool load,
                      bool floating, bool wide);
+  void emitZeroMemoryRange(const MachineInstruction& instruction);
   void emitAtomicLoadAcquire(const MachineInstruction& instruction);
   void emitAtomicStoreRelease(const MachineInstruction& instruction);
   void emitAtomicOrRelease(const MachineInstruction& instruction);

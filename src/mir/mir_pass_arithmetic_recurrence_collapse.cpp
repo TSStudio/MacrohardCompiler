@@ -6,6 +6,13 @@ namespace {
 
 using recurrence_detail::ArithmeticRecurrenceKind;
 using recurrence_detail::ArithmeticRecurrenceProof;
+
+struct PowerOfTwoDigitSummary {
+  std::size_t valueParameter = 0;
+  std::size_t countParameter = 0;
+  int shift = 0;
+};
+
 MirExprPtr makeSelect(SourceLocation loc, MirExprPtr condition,
                       MirExprPtr thenExpr, MirExprPtr elseExpr) {
   auto result = std::make_unique<MirExpr>();
@@ -64,6 +71,268 @@ MirStmtPtr buildPowerOfTwoDivisionClosedForm(
   return replacement;
 }
 
+bool provablyNonnegative(const MirExpr& expr) {
+  if (isScalarConst(expr)) return intValue(expr) >= 0;
+  if (expr.metadata.count("nonnegative") != 0 &&
+      expr.metadata.at("nonnegative") == "true") {
+    return true;
+  }
+  if (expr.kind == MirExprKind::Unary && expr.op == "!") return true;
+  if (expr.kind != MirExprKind::Binary || expr.operands.size() != 2) {
+    return false;
+  }
+  if (expr.op == "==" || expr.op == "!=" || expr.op == "<" ||
+      expr.op == "<=" || expr.op == ">" || expr.op == ">=" ||
+      expr.op == "&&" || expr.op == "||") {
+    return true;
+  }
+  if (expr.op == "&" && isScalarConst(*expr.operands[1])) {
+    const std::int64_t mask = intValue(*expr.operands[1]);
+    return mask >= 0 && mask <= std::numeric_limits<std::int32_t>::max();
+  }
+  if (expr.op == "%" && isScalarConst(*expr.operands[1]) &&
+      intValue(*expr.operands[1]) > 0) {
+    return provablyNonnegative(*expr.operands[0]);
+  }
+  return false;
+}
+
+const std::string* scalarParameterName(const MirExpr* expr,
+                                       const MirFunction& function,
+                                       std::size_t& parameter) {
+  const std::string* name = scalarLoadName(expr);
+  if (!name) return nullptr;
+  for (std::size_t index = 0; index < function.params.size(); ++index) {
+    if (function.params[index].name == *name &&
+        function.params[index].type.isScalar() &&
+        function.params[index].type.scalar == ScalarKind::Int) {
+      parameter = index;
+      return name;
+    }
+  }
+  return nullptr;
+}
+
+void collectSummaryStatements(const MirStmt& statement,
+                              std::vector<const MirStmt*>& statements) {
+  statements.push_back(&statement);
+  if (statement.thenStmt) {
+    collectSummaryStatements(*statement.thenStmt, statements);
+  }
+  if (statement.elseStmt) {
+    collectSummaryStatements(*statement.elseStmt, statements);
+  }
+  if (statement.body) collectSummaryStatements(*statement.body, statements);
+  for (const MirStmtPtr& child : statement.statements) {
+    collectSummaryStatements(*child, statements);
+  }
+}
+
+bool summarizePowerOfTwoDigitHelper(const MirFunction& function,
+                                    PowerOfTwoDigitSummary& summary) {
+  if (!function.body || !function.returnType.isScalar() ||
+      function.returnType.scalar != ScalarKind::Int ||
+      function.params.empty() || stmtHasCall(*function.body) ||
+      stmtHasBreakOrContinue(*function.body)) {
+    return false;
+  }
+  for (const ParameterInfo& parameter : function.params) {
+    if (!parameter.type.isScalar()) return false;
+  }
+
+  std::vector<const MirStmt*> statements;
+  collectSummaryStatements(*function.body, statements);
+  const MirExpr* recurrence = nullptr;
+  const MirExpr* returned = nullptr;
+  std::string state;
+  for (const MirStmt* statement : statements) {
+    switch (statement->kind) {
+      case MirStmtKind::Nop:
+      case MirStmtKind::Block:
+        break;
+      case MirStmtKind::Local:
+        if (!statement->local.type.isScalar() ||
+            (statement->local.init && statement->local.init->expr &&
+             exprHasSideEffects(*statement->local.init->expr))) {
+          return false;
+        }
+        break;
+      case MirStmtKind::Store:
+        if (!statement->address || !statement->address->indices.empty() ||
+            !statement->expr) {
+          return false;
+        }
+        if (statement->expr->kind == MirExprKind::ArithmeticRecurrence) {
+          if (recurrence) return false;
+          recurrence = statement->expr.get();
+          state = statement->address->name;
+        } else if (statement->metadata.count("recurrence_role") == 0 ||
+                   statement->metadata.at("recurrence_role") !=
+                       "induction-exit") {
+          return false;
+        }
+        break;
+      case MirStmtKind::Return:
+        if (!statement->expr || returned) return false;
+        returned = statement->expr.get();
+        break;
+      default:
+        return false;
+    }
+  }
+
+  if (!recurrence || !returned ||
+      recurrence->op != "signed-divide-power-of-two" ||
+      recurrence->operands.size() != 2 ||
+      returned->kind != MirExprKind::Binary || returned->op != "%" ||
+      returned->operands.size() != 2 ||
+      !scalarLoadName(returned->operands[0].get()) ||
+      *scalarLoadName(returned->operands[0].get()) != state ||
+      !isScalarConst(*returned->operands[1])) {
+    return false;
+  }
+
+  std::int64_t parsedShift = 0;
+  if (!parseExactInt(recurrence->value, parsedShift) || parsedShift < 1 ||
+      parsedShift > 30) {
+    return false;
+  }
+  const std::int64_t divisor = std::int64_t{1} << parsedShift;
+  if (intValue(*returned->operands[1]) != divisor) return false;
+
+  std::size_t valueParameter = 0;
+  std::size_t countParameter = 0;
+  const std::string* valueName =
+      scalarParameterName(recurrence->operands[0].get(), function,
+                          valueParameter);
+  const std::string* countName =
+      scalarParameterName(recurrence->operands[1].get(), function,
+                          countParameter);
+  if (!valueName || !countName || *valueName != state) return false;
+
+  summary.valueParameter = valueParameter;
+  summary.countParameter = countParameter;
+  summary.shift = static_cast<int>(parsedShift);
+  return true;
+}
+
+bool rewriteDigitCalls(
+    MirExprPtr& expression,
+    const std::unordered_map<std::string, PowerOfTwoDigitSummary>& summaries,
+    bool permitReplacement) {
+  if (!expression) return false;
+  bool changed = false;
+  if (expression->address) {
+    for (MirExprPtr& index : expression->address->indices) {
+      changed |= rewriteDigitCalls(index, summaries, permitReplacement);
+    }
+  }
+  for (MirExprPtr& operand : expression->operands) {
+    changed |= rewriteDigitCalls(operand, summaries, permitReplacement);
+  }
+  if (!permitReplacement || expression->kind != MirExprKind::Call) {
+    return changed;
+  }
+
+  auto found = summaries.find(expression->callee);
+  if (found == summaries.end()) return changed;
+  const PowerOfTwoDigitSummary& summary = found->second;
+  if (summary.valueParameter >= expression->operands.size() ||
+      summary.countParameter >= expression->operands.size()) {
+    return changed;
+  }
+  const MirExpr& value = *expression->operands[summary.valueParameter];
+  const MirExpr& count = *expression->operands[summary.countParameter];
+  if (exprHasSideEffects(value) || exprHasSideEffects(count)) return changed;
+
+  SourceLocation loc = expression->loc;
+  auto quotient = std::make_unique<MirExpr>();
+  quotient->kind = MirExprKind::ArithmeticRecurrence;
+  quotient->loc = loc;
+  quotient->type = Type::intType();
+  quotient->op = "signed-divide-power-of-two";
+  quotient->value = std::to_string(summary.shift);
+  quotient->metadata["proof_kind"] =
+      "pure_power_of_two_digit_helper_summary";
+  quotient->operands.push_back(cloneMirExpr(value));
+  quotient->operands.push_back(cloneMirExpr(count));
+
+  const std::int64_t divisor = std::int64_t{1} << summary.shift;
+  MirExprPtr result;
+  if (provablyNonnegative(value)) {
+    result = makeBinaryExpr(loc, "&", std::move(quotient),
+                            makeIntConst(loc, divisor - 1));
+    result->metadata["power_of_two_digit_lowering"] =
+        "nonnegative-shift-mask";
+  } else {
+    result = makeBinaryExpr(loc, "%", std::move(quotient),
+                            makeIntConst(loc, divisor));
+    result->metadata["power_of_two_digit_lowering"] =
+        "signed-truncating";
+  }
+  expression = std::move(result);
+  return true;
+}
+
+bool rewriteDigitCalls(
+    MirInit& initializer,
+    const std::unordered_map<std::string, PowerOfTwoDigitSummary>& summaries,
+    bool permitReplacement) {
+  bool changed =
+      rewriteDigitCalls(initializer.expr, summaries, permitReplacement);
+  for (MirInitPtr& child : initializer.children) {
+    changed |= rewriteDigitCalls(*child, summaries, permitReplacement);
+  }
+  return changed;
+}
+
+bool rewriteDigitCalls(
+    MirStmt& statement,
+    const std::unordered_map<std::string, PowerOfTwoDigitSummary>& summaries,
+    bool insideLoop = false) {
+  bool changed = false;
+  const bool permitReplacement = !insideLoop;
+  if (statement.local.init) {
+    changed |= rewriteDigitCalls(*statement.local.init, summaries,
+                                 permitReplacement);
+  }
+  auto rewriteAddress = [&](std::unique_ptr<MirAddress>& address) {
+    if (!address) return;
+    for (MirExprPtr& index : address->indices) {
+      changed |= rewriteDigitCalls(index, summaries, permitReplacement);
+    }
+  };
+  rewriteAddress(statement.address);
+  rewriteAddress(statement.sourceAddress);
+  rewriteAddress(statement.coefficientAddress);
+  const bool nestedInsideLoop =
+      insideLoop || statement.kind == MirStmtKind::While;
+  changed |= rewriteDigitCalls(statement.expr, summaries, permitReplacement);
+  changed |=
+      rewriteDigitCalls(statement.secondaryExpr, summaries, permitReplacement);
+  changed |= rewriteDigitCalls(statement.condition, summaries,
+                               !nestedInsideLoop);
+  for (MirExprPtr& operand : statement.operands) {
+    changed |= rewriteDigitCalls(operand, summaries, permitReplacement);
+  }
+  if (statement.thenStmt) {
+    changed |= rewriteDigitCalls(*statement.thenStmt, summaries,
+                                 nestedInsideLoop);
+  }
+  if (statement.elseStmt) {
+    changed |= rewriteDigitCalls(*statement.elseStmt, summaries,
+                                 nestedInsideLoop);
+  }
+  if (statement.body) {
+    changed |= rewriteDigitCalls(*statement.body, summaries,
+                                 nestedInsideLoop);
+  }
+  for (MirStmtPtr& child : statement.statements) {
+    changed |= rewriteDigitCalls(*child, summaries, nestedInsideLoop);
+  }
+  return changed;
+}
+
 bool collapseInStmt(MirFunction& function, MirStmt& stmt);
 
 bool collapseInBlock(MirFunction& function, MirStmt& block) {
@@ -115,6 +384,20 @@ class ArithmeticRecurrenceCollapsePass final : public MirPass {
     for (MirFunction& function : module.functions) {
       if (function.body) {
         changed |= collapseInStmt(function, *function.body);
+      }
+    }
+    std::unordered_map<std::string, PowerOfTwoDigitSummary> summaries;
+    for (const MirFunction& function : module.functions) {
+      PowerOfTwoDigitSummary summary;
+      if (summarizePowerOfTwoDigitHelper(function, summary)) {
+        summaries.emplace(function.name, summary);
+      }
+    }
+    if (!summaries.empty()) {
+      for (MirFunction& function : module.functions) {
+        if (function.body) {
+          changed |= rewriteDigitCalls(*function.body, summaries);
+        }
       }
     }
     return changed;

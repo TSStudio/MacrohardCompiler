@@ -96,6 +96,7 @@ enum class MachineOpcode {
   Store64,
   StoreFloat32,
   StoreFloat64,
+  ZeroMemoryRange,
   AtomicLoadAcquire32,
   AtomicStoreRelease32,
   AtomicOrRelease32,

@@ -287,6 +287,372 @@ bool removeDeadZeroInitializer(MirStmt& block, std::size_t localIndex) {
   return true;
 }
 
+using IntegerConstants = std::unordered_map<std::string, std::int64_t>;
+
+bool evaluateInteger(const MirExpr& expr, const IntegerConstants& constants,
+                     const IntegerConstants& bindings,
+                     std::int64_t& result) {
+  if (isScalarConst(expr)) {
+    result = intValue(expr);
+    return true;
+  }
+  if (expr.kind == MirExprKind::Load && expr.address &&
+      expr.address->indices.empty()) {
+    auto local = bindings.find(expr.address->name);
+    if (local != bindings.end()) {
+      result = local->second;
+      return true;
+    }
+    auto global = constants.find(expr.address->name);
+    if (global != constants.end()) {
+      result = global->second;
+      return true;
+    }
+    return false;
+  }
+  if (expr.kind == MirExprKind::Unary && expr.operands.size() == 1) {
+    std::int64_t operand = 0;
+    if (!evaluateInteger(*expr.operands[0], constants, bindings, operand)) {
+      return false;
+    }
+    if (expr.op == "+") {
+      result = operand;
+      return true;
+    }
+    if (expr.op == "-") {
+      if (operand == std::numeric_limits<std::int64_t>::min()) return false;
+      result = -operand;
+      return true;
+    }
+    return false;
+  }
+  if (expr.kind != MirExprKind::Binary || expr.operands.size() != 2) {
+    return false;
+  }
+  std::int64_t lhs = 0;
+  std::int64_t rhs = 0;
+  if (!evaluateInteger(*expr.operands[0], constants, bindings, lhs) ||
+      !evaluateInteger(*expr.operands[1], constants, bindings, rhs)) {
+    return false;
+  }
+  if (expr.op == "+") {
+    const __int128 value = static_cast<__int128>(lhs) + rhs;
+    if (value < std::numeric_limits<std::int64_t>::min() ||
+        value > std::numeric_limits<std::int64_t>::max()) {
+      return false;
+    }
+    result = static_cast<std::int64_t>(value);
+    return true;
+  }
+  if (expr.op == "-") {
+    const __int128 value = static_cast<__int128>(lhs) - rhs;
+    if (value < std::numeric_limits<std::int64_t>::min() ||
+        value > std::numeric_limits<std::int64_t>::max()) {
+      return false;
+    }
+    result = static_cast<std::int64_t>(value);
+    return true;
+  }
+  if (expr.op == "*") {
+    const __int128 value = static_cast<__int128>(lhs) * rhs;
+    if (value < std::numeric_limits<std::int64_t>::min() ||
+        value > std::numeric_limits<std::int64_t>::max()) {
+      return false;
+    }
+    result = static_cast<std::int64_t>(value);
+    return true;
+  }
+  if (expr.op == "/" && rhs != 0) {
+    if (lhs == std::numeric_limits<std::int64_t>::min() && rhs == -1) {
+      return false;
+    }
+    result = lhs / rhs;
+    return true;
+  }
+  if (expr.op == "%" && rhs != 0) {
+    if (lhs == std::numeric_limits<std::int64_t>::min() && rhs == -1) {
+      return false;
+    }
+    result = lhs % rhs;
+    return true;
+  }
+  return false;
+}
+
+class InitialValueDemand {
+ public:
+  InitialValueDemand(std::string object, std::size_t size,
+                     const IntegerConstants& constants)
+      : object_(std::move(object)),
+        constants_(constants),
+        required_(size, false) {}
+
+  void analyze(const MirStmt& statement, std::vector<bool>& written) {
+    switch (statement.kind) {
+      case MirStmtKind::Nop:
+      case MirStmtKind::Break:
+      case MirStmtKind::Continue:
+        return;
+      case MirStmtKind::Local:
+        analyzeInitializer(statement.local.init.get(), written);
+        return;
+      case MirStmtKind::Store:
+        analyzeAddressIndices(statement.address.get(), written);
+        analyzeExpression(statement.expr.get(), written);
+        if (statement.address && statement.address->name == object_) {
+          markWritten(*statement.address, written);
+        }
+        return;
+      case MirStmtKind::Eval:
+      case MirStmtKind::Return:
+        analyzeExpression(statement.expr.get(), written);
+        return;
+      case MirStmtKind::If:
+        analyzeExpression(statement.condition.get(), written);
+        analyzeIf(statement, written);
+        return;
+      case MirStmtKind::While:
+        analyzeLoop(statement, written);
+        return;
+      case MirStmtKind::Block:
+        for (const MirStmtPtr& child : statement.statements) {
+          analyze(*child, written);
+        }
+        return;
+      case MirStmtKind::VectorMulAdd:
+      case MirStmtKind::VectorFill:
+      case MirStmtKind::VectorAxpy:
+      case MirStmtKind::VectorDivAdd:
+      case MirStmtKind::ParallelFor:
+        analyzeSpecialStatement(statement, written);
+        return;
+    }
+  }
+
+  const std::vector<bool>& required() const { return required_; }
+
+ private:
+  std::string object_;
+  const IntegerConstants& constants_;
+  IntegerConstants bindings_;
+  std::vector<bool> required_;
+
+  void requireUnknown(const std::vector<bool>& written) {
+    for (std::size_t index = 0; index < required_.size(); ++index) {
+      if (!written[index]) required_[index] = true;
+    }
+  }
+
+  bool indexOf(const MirAddress& address, std::size_t& index) const {
+    if (address.indices.size() != 1) return false;
+    std::int64_t value = 0;
+    if (!evaluateInteger(*address.indices[0], constants_, bindings_, value) ||
+        value < 0 ||
+        static_cast<std::uint64_t>(value) >= required_.size()) {
+      return false;
+    }
+    index = static_cast<std::size_t>(value);
+    return true;
+  }
+
+  void requireLoad(const MirAddress& address,
+                   const std::vector<bool>& written) {
+    std::size_t index = 0;
+    if (!indexOf(address, index)) {
+      requireUnknown(written);
+      return;
+    }
+    if (!written[index]) required_[index] = true;
+  }
+
+  void markWritten(const MirAddress& address, std::vector<bool>& written) {
+    std::size_t index = 0;
+    if (indexOf(address, index)) written[index] = true;
+  }
+
+  void analyzeAddressIndices(const MirAddress* address,
+                             std::vector<bool>& written) {
+    if (!address) return;
+    for (const MirExprPtr& index : address->indices) {
+      analyzeExpression(index.get(), written);
+    }
+  }
+
+  void analyzeExpression(const MirExpr* expression,
+                         std::vector<bool>& written) {
+    if (!expression) return;
+    analyzeAddressIndices(expression->address.get(), written);
+    for (const MirExprPtr& operand : expression->operands) {
+      analyzeExpression(operand.get(), written);
+    }
+    if (!expression->address || expression->address->name != object_) return;
+    if (expression->kind == MirExprKind::Load) {
+      requireLoad(*expression->address, written);
+    } else if (expression->kind == MirExprKind::Address) {
+      requireUnknown(written);
+    }
+  }
+
+  void analyzeInitializer(const MirInit* initializer,
+                          std::vector<bool>& written) {
+    if (!initializer) return;
+    analyzeExpression(initializer->expr.get(), written);
+    for (const MirInitPtr& child : initializer->children) {
+      analyzeInitializer(child.get(), written);
+    }
+  }
+
+  void analyzeIf(const MirStmt& statement, std::vector<bool>& written) {
+    std::vector<bool> thenWritten = written;
+    std::vector<bool> elseWritten = written;
+    if (statement.thenStmt) analyze(*statement.thenStmt, thenWritten);
+    if (statement.elseStmt) analyze(*statement.elseStmt, elseWritten);
+    for (std::size_t index = 0; index < written.size(); ++index) {
+      written[index] = thenWritten[index] && elseWritten[index];
+    }
+  }
+
+  bool exactLoopRange(const MirStmt& loop, std::int64_t& lower,
+                      std::int64_t& upper, std::int64_t& step,
+                      std::string& induction) const {
+    if (loop.metadata.count("canonical") == 0 ||
+        loop.metadata.at("canonical") != "true" ||
+        loop.metadata.count("bound_op") == 0 ||
+        loop.metadata.at("bound_op") != "<" ||
+        loop.metadata.count("lower") == 0 ||
+        loop.metadata.count("upper") == 0 ||
+        loop.metadata.count("step") == 0 ||
+        loop.metadata.count("induction") == 0 ||
+        stmtHasBreakOrContinue(*loop.body)) {
+      return false;
+    }
+    auto parseBound = [&](const std::string& text, std::int64_t& value) {
+      if (parseExactInt(text, value)) return true;
+      auto found = constants_.find(text);
+      if (found == constants_.end()) return false;
+      value = found->second;
+      return true;
+    };
+    if (!parseBound(loop.metadata.at("lower"), lower) ||
+        !parseBound(loop.metadata.at("upper"), upper) ||
+        !parseExactInt(loop.metadata.at("step"), step) || step <= 0 ||
+        lower > upper ||
+        (static_cast<__int128>(upper) - lower) / step > 4096) {
+      return false;
+    }
+    induction = loop.metadata.at("induction");
+    return true;
+  }
+
+  void analyzeLoop(const MirStmt& loop, std::vector<bool>& written) {
+    analyzeExpression(loop.condition.get(), written);
+    if (!loop.body) return;
+    std::int64_t lower = 0;
+    std::int64_t upper = 0;
+    std::int64_t step = 0;
+    std::string induction;
+    if (exactLoopRange(loop, lower, upper, step, induction)) {
+      auto previous = bindings_.find(induction);
+      const bool hadPrevious = previous != bindings_.end();
+      const std::int64_t previousValue =
+          hadPrevious ? previous->second : std::int64_t{0};
+      for (std::int64_t value = lower; value < upper; value += step) {
+        bindings_[induction] = value;
+        analyze(*loop.body, written);
+      }
+      if (hadPrevious) {
+        bindings_[induction] = previousValue;
+      } else {
+        bindings_.erase(induction);
+      }
+      return;
+    }
+
+    std::vector<bool> bodyWritten = written;
+    analyze(*loop.body, bodyWritten);
+  }
+
+  void analyzeSpecialStatement(const MirStmt& statement,
+                               std::vector<bool>& written) {
+    analyzeAddressIndices(statement.address.get(), written);
+    analyzeAddressIndices(statement.sourceAddress.get(), written);
+    analyzeAddressIndices(statement.coefficientAddress.get(), written);
+    analyzeExpression(statement.expr.get(), written);
+    analyzeExpression(statement.secondaryExpr.get(), written);
+    analyzeExpression(statement.condition.get(), written);
+    for (const MirExprPtr& operand : statement.operands) {
+      analyzeExpression(operand.get(), written);
+    }
+    if ((statement.address && statement.address->name == object_) ||
+        (statement.sourceAddress &&
+         statement.sourceAddress->name == object_) ||
+        (statement.coefficientAddress &&
+         statement.coefficientAddress->name == object_)) {
+      requireUnknown(written);
+    }
+    for (const ParameterInfo& capture : statement.captures) {
+      if (capture.name == object_) requireUnknown(written);
+    }
+  }
+};
+
+std::string encodeRequiredRanges(const std::vector<bool>& required) {
+  std::string result;
+  for (std::size_t begin = 0; begin < required.size();) {
+    if (!required[begin]) {
+      ++begin;
+      continue;
+    }
+    std::size_t end = begin + 1;
+    while (end < required.size() && required[end]) ++end;
+    if (!result.empty()) result += ",";
+    result += std::to_string(begin) + ":" + std::to_string(end);
+    begin = end;
+  }
+  return result;
+}
+
+bool narrowZeroInitializer(MirStmt& block, std::size_t localIndex,
+                           const IntegerConstants& constants) {
+  MirStmt& local = *block.statements[localIndex];
+  if (local.kind != MirStmtKind::Local || !local.local.type.isArray() ||
+      local.local.type.dims.size() != 1 || local.local.type.dims[0] <= 0 ||
+      local.local.type.dims[0] > 65536 || !local.local.init ||
+      !zeroInitializer(*local.local.init)) {
+    return false;
+  }
+
+  const std::size_t size =
+      static_cast<std::size_t>(local.local.type.dims.front());
+  InitialValueDemand demand(local.local.name, size, constants);
+  std::vector<bool> written(size, false);
+  for (std::size_t index = localIndex + 1; index < block.statements.size();
+       ++index) {
+    demand.analyze(*block.statements[index], written);
+  }
+  const std::vector<bool>& required = demand.required();
+  const std::size_t requiredCount =
+      static_cast<std::size_t>(std::count(required.begin(), required.end(),
+                                          true));
+  if (requiredCount == size) return false;
+  if (requiredCount == 0) {
+    local.local.init.reset();
+    local.local.metadata["dead_zero_initializer"] =
+        "no_read_before_definite_write";
+    return true;
+  }
+
+  const std::string ranges = encodeRequiredRanges(required);
+  const std::size_t rangeCount =
+      static_cast<std::size_t>(std::count(ranges.begin(), ranges.end(), ',')) +
+      1;
+  if (rangeCount > 8) return false;
+  local.local.metadata["zero_init_ranges"] = ranges;
+  local.local.metadata["zero_init_elided_elements"] =
+      std::to_string(size - requiredCount);
+  return true;
+}
+
 bool sinkAcrossEarlyExit(MirStmt& block) {
   if (block.kind != MirStmtKind::Block) return false;
   bool changed = false;
@@ -356,19 +722,23 @@ bool sinkAcrossEarlyExit(MirStmt& block) {
   return changed;
 }
 
-bool optimizeBlock(MirStmt& block) {
+bool optimizeBlock(MirStmt& block, const IntegerConstants& constants) {
   bool changed = false;
   if (block.kind == MirStmtKind::Block) {
     changed |= sinkAcrossEarlyExit(block);
     for (std::size_t index = 0; index < block.statements.size(); ++index) {
-      changed |= removeDeadZeroInitializer(block, index);
+      if (!removeDeadZeroInitializer(block, index)) {
+        changed |= narrowZeroInitializer(block, index, constants);
+      } else {
+        changed = true;
+      }
     }
   }
-  if (block.thenStmt) changed |= optimizeBlock(*block.thenStmt);
-  if (block.elseStmt) changed |= optimizeBlock(*block.elseStmt);
-  if (block.body) changed |= optimizeBlock(*block.body);
+  if (block.thenStmt) changed |= optimizeBlock(*block.thenStmt, constants);
+  if (block.elseStmt) changed |= optimizeBlock(*block.elseStmt, constants);
+  if (block.body) changed |= optimizeBlock(*block.body, constants);
   for (MirStmtPtr& child : block.statements) {
-    changed |= optimizeBlock(*child);
+    changed |= optimizeBlock(*child, constants);
   }
   return changed;
 }
@@ -379,8 +749,19 @@ class LocalArrayInitPass final : public MirPass {
 
   bool run(MirModule& module) override {
     bool changed = false;
+    IntegerConstants constants;
+    for (const MirDecl& global : module.globals) {
+      if (global.isConst && global.type.isScalar() &&
+          global.type.scalar == ScalarKind::Int && global.init &&
+          global.init->kind == MirInitKind::Expr && global.init->expr &&
+          isScalarConst(*global.init->expr)) {
+        constants.emplace(global.name, intValue(*global.init->expr));
+      }
+    }
     for (MirFunction& function : module.functions) {
-      if (function.body) changed |= optimizeBlock(*function.body);
+      if (function.body) {
+        changed |= optimizeBlock(*function.body, constants);
+      }
     }
     return changed;
   }

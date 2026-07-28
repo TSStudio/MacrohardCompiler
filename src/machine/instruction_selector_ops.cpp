@@ -101,6 +101,14 @@ void FunctionSelector::selectInstruction(const CfgInstruction& instruction, int 
         instruction.immediate % 4 == 0 &&
         address.index.kind == MachineOperandKind::Invalid &&
         address.base.kind == MachineOperandKind::StackObject) {
+      if (instruction.immediate >= 64) {
+        MachineInstruction& zeroRange =
+            append(blockId, MachineOpcode::ZeroMemoryRange, -1,
+                   instruction.loc);
+        zeroRange.address = {address.base, address.offset};
+        zeroRange.immediate = instruction.immediate;
+        return;
+      }
       MachineOperand zero;
       zero.kind = MachineOperandKind::IntegerImmediate;
       zero.valueClass = MachineValueClass::Gpr64;

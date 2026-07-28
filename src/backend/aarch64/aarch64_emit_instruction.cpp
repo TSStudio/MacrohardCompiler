@@ -491,6 +491,8 @@ void FunctionEmitter::emitInstruction(const MachineInstruction& instruction) {
       return emitLoadStore(instruction, false, true, false);
     case MachineOpcode::StoreFloat64:
       return emitLoadStore(instruction, false, true, true);
+    case MachineOpcode::ZeroMemoryRange:
+      return emitZeroMemoryRange(instruction);
     case MachineOpcode::Call:
       return emitCall(instruction);
   }

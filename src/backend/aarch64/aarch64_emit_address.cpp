@@ -283,6 +283,41 @@ bool FunctionEmitter::emitLoadStorePair(const MachineInstruction& first,
   return true;
 }
 
+void FunctionEmitter::emitZeroMemoryRange(
+    const MachineInstruction& instruction) {
+  if (instruction.immediate <= 0 || instruction.immediate % 4 != 0) {
+    throw std::runtime_error("invalid fixed zero-memory range");
+  }
+  out_ << "  movi v16.2d, #0\n";
+  std::int64_t offset = 0;
+  for (; offset + 32 <= instruction.immediate; offset += 32) {
+    MachineAddress address = instruction.address;
+    address.offset += offset;
+    MemoryReference reference = pairMemoryReference(address, 16);
+    out_ << "  stp q16, q16, " << reference.text << '\n';
+  }
+  if (offset + 16 <= instruction.immediate) {
+    MachineAddress address = instruction.address;
+    address.offset += offset;
+    MemoryReference reference = memoryReference(address, 16);
+    out_ << "  str q16, " << reference.text << '\n';
+    offset += 16;
+  }
+  if (offset + 8 <= instruction.immediate) {
+    MachineAddress address = instruction.address;
+    address.offset += offset;
+    MemoryReference reference = memoryReference(address, 8);
+    out_ << "  str xzr, " << reference.text << '\n';
+    offset += 8;
+  }
+  if (offset + 4 <= instruction.immediate) {
+    MachineAddress address = instruction.address;
+    address.offset += offset;
+    MemoryReference reference = memoryReference(address, 4);
+    out_ << "  str wzr, " << reference.text << '\n';
+  }
+}
+
 FunctionEmitter::MemoryReference FunctionEmitter::spillReference(int virtualRegister) {
   const MachineRegisterLocation& location =
       function_.allocation.at(static_cast<std::size_t>(virtualRegister));

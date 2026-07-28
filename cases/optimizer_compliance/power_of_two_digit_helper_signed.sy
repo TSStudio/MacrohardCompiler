@@ -1,0 +1,22 @@
+const int radix = 16;
+
+int digit_at(int value, int position) {
+  int index = 0;
+  while (index < position) {
+    value = value / radix;
+    index = index + 1;
+  }
+  return value % radix;
+}
+
+int main() {
+  putint(digit_at(-17, 0));
+  putch(32);
+  putint(digit_at(-17, 1));
+  putch(32);
+  putint(digit_at(-17, 2));
+  putch(32);
+  putint(digit_at(31, 1));
+  putch(10);
+  return 0;
+}

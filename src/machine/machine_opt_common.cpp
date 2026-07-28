@@ -99,7 +99,8 @@ bool isStore(const MachineInstruction& instruction) {
   return instruction.opcode == MachineOpcode::Store32 ||
          instruction.opcode == MachineOpcode::Store64 ||
          instruction.opcode == MachineOpcode::StoreFloat32 ||
-         instruction.opcode == MachineOpcode::StoreFloat64;
+         instruction.opcode == MachineOpcode::StoreFloat64 ||
+         instruction.opcode == MachineOpcode::ZeroMemoryRange;
 }
 
 bool isMemoryBarrier(const MachineInstruction& instruction) {
@@ -107,6 +108,7 @@ bool isMemoryBarrier(const MachineInstruction& instruction) {
          instruction.opcode == MachineOpcode::ParameterStack ||
          instruction.opcode == MachineOpcode::Call ||
          instruction.opcode == MachineOpcode::ParallelFor ||
+         instruction.opcode == MachineOpcode::ZeroMemoryRange ||
          instruction.opcode == MachineOpcode::AtomicLoadAcquire32 ||
          instruction.opcode == MachineOpcode::AtomicStoreRelease32 ||
          instruction.opcode == MachineOpcode::AtomicOrRelease32 ||

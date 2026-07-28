@@ -322,6 +322,18 @@ check_proof "$root_dir/cases/optimizer_compliance/local_array_init.sy" \
 check_proof "$root_dir/cases/optimizer_compliance/local_array_init.sy" \
   "$mir_dir/local_array_init.mir.xml" \
   'initializer_sunk="after_terminating_guard"'
+check_proof \
+  "$root_dir/cases/optimizer_compliance/local_array_init_ranges.sy" \
+  "$mir_dir/local_array_init_ranges.mir.xml" \
+  'zero_init_ranges="2:3"'
+check_proof \
+  "$root_dir/cases/optimizer_compliance/power_of_two_digit_helper_signed.sy" \
+  "$mir_dir/power_of_two_digit_helper_signed.mir.xml" \
+  'power_of_two_digit_lowering="signed-truncating"'
+check_proof \
+  "$root_dir/cases/optimizer_compliance/power_of_two_digit_helper_signed.sy" \
+  "$mir_dir/power_of_two_digit_helper_signed.mir.xml" \
+  'power_of_two_digit_lowering="nonnegative-shift-mask"'
 check_proof "$root_dir/cases/optimizer_compliance/recursive_void_base_guard.sy" \
   "$mir_dir/recursive_void_base_guard.mir.xml" \
   'recursive_base_inline="discarded-call-guard"'
