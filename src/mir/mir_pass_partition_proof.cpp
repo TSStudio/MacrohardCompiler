@@ -64,74 +64,132 @@ bool recordSharedWrites(const MirStmt& statement,
   return true;
 }
 
-bool validateExprAccesses(const MirExpr* expression, const PartitionMap& positions,
-                          const std::string& partition);
+bool validateExprAccesses(
+    const MirExpr* expression, const PartitionMap& positions,
+    const std::set<std::string>& parameterArrays,
+    const std::set<std::string>& distinctParameterPairs,
+    const std::string& partition);
 
-bool validateAddressAccesses(const MirAddress* address,
-                             const PartitionMap& positions,
-                             const std::string& partition) {
+bool validateAddressAccesses(
+    const MirAddress* address, const PartitionMap& positions,
+    const std::set<std::string>& parameterArrays,
+    const std::set<std::string>& distinctParameterPairs,
+    const std::string& partition) {
   if (!address) return true;
   auto position = positions.find(address->name);
   if (position != positions.end() &&
       !partitionedAddress(*address, partition, position->second)) {
     return false;
   }
+  if (parameterArrays.find(address->name) != parameterArrays.end()) {
+    for (const auto& write : positions) {
+      if (write.first != address->name &&
+          parameterArrays.find(write.first) != parameterArrays.end() &&
+          distinctParameterPairs.find(
+              parallelAliasPair(write.first, address->name)) ==
+              distinctParameterPairs.end()) {
+        return false;
+      }
+    }
+  }
   for (const MirExprPtr& index : address->indices) {
-    if (!validateExprAccesses(index.get(), positions, partition)) return false;
+    if (!validateExprAccesses(index.get(), positions, parameterArrays,
+                              distinctParameterPairs, partition)) {
+      return false;
+    }
   }
   return true;
 }
 
-bool validateExprAccesses(const MirExpr* expression, const PartitionMap& positions,
-                          const std::string& partition) {
+bool validateExprAccesses(
+    const MirExpr* expression, const PartitionMap& positions,
+    const std::set<std::string>& parameterArrays,
+    const std::set<std::string>& distinctParameterPairs,
+    const std::string& partition) {
   if (!expression) return true;
-  if (!validateAddressAccesses(expression->address.get(), positions, partition)) {
+  if (!validateAddressAccesses(expression->address.get(), positions,
+                               parameterArrays, distinctParameterPairs,
+                               partition)) {
     return false;
   }
   for (const MirExprPtr& operand : expression->operands) {
-    if (!validateExprAccesses(operand.get(), positions, partition)) return false;
+    if (!validateExprAccesses(operand.get(), positions, parameterArrays,
+                              distinctParameterPairs, partition)) {
+      return false;
+    }
   }
   return true;
 }
 
-bool validateInitAccesses(const MirInit* init, const PartitionMap& positions,
-                          const std::string& partition) {
+bool validateInitAccesses(
+    const MirInit* init, const PartitionMap& positions,
+    const std::set<std::string>& parameterArrays,
+    const std::set<std::string>& distinctParameterPairs,
+    const std::string& partition) {
   if (!init) return true;
-  if (!validateExprAccesses(init->expr.get(), positions, partition)) return false;
+  if (!validateExprAccesses(init->expr.get(), positions, parameterArrays,
+                            distinctParameterPairs, partition)) {
+    return false;
+  }
   for (const MirInitPtr& child : init->children) {
-    if (!validateInitAccesses(child.get(), positions, partition)) return false;
+    if (!validateInitAccesses(child.get(), positions, parameterArrays,
+                              distinctParameterPairs, partition)) {
+      return false;
+    }
   }
   return true;
 }
 
-bool validateStmtAccesses(const MirStmt& statement, const PartitionMap& positions,
-                          const std::string& partition) {
-  if (!validateInitAccesses(statement.local.init.get(), positions, partition) ||
-      !validateAddressAccesses(statement.address.get(), positions, partition) ||
-      !validateAddressAccesses(statement.sourceAddress.get(), positions, partition) ||
-      !validateAddressAccesses(statement.coefficientAddress.get(), positions, partition) ||
-      !validateExprAccesses(statement.expr.get(), positions, partition) ||
-      !validateExprAccesses(statement.secondaryExpr.get(), positions, partition) ||
-      !validateExprAccesses(statement.condition.get(), positions, partition)) {
+bool validateStmtAccesses(
+    const MirStmt& statement, const PartitionMap& positions,
+    const std::set<std::string>& parameterArrays,
+    const std::set<std::string>& distinctParameterPairs,
+    const std::string& partition) {
+  if (!validateInitAccesses(statement.local.init.get(), positions,
+                            parameterArrays, distinctParameterPairs, partition) ||
+      !validateAddressAccesses(statement.address.get(), positions,
+                               parameterArrays, distinctParameterPairs,
+                               partition) ||
+      !validateAddressAccesses(statement.sourceAddress.get(), positions,
+                               parameterArrays, distinctParameterPairs,
+                               partition) ||
+      !validateAddressAccesses(statement.coefficientAddress.get(), positions,
+                               parameterArrays, distinctParameterPairs,
+                               partition) ||
+      !validateExprAccesses(statement.expr.get(), positions, parameterArrays,
+                            distinctParameterPairs, partition) ||
+      !validateExprAccesses(statement.secondaryExpr.get(), positions,
+                            parameterArrays, distinctParameterPairs, partition) ||
+      !validateExprAccesses(statement.condition.get(), positions,
+                            parameterArrays, distinctParameterPairs, partition)) {
     return false;
   }
   for (const MirExprPtr& operand : statement.operands) {
-    if (!validateExprAccesses(operand.get(), positions, partition)) return false;
+    if (!validateExprAccesses(operand.get(), positions, parameterArrays,
+                              distinctParameterPairs, partition)) {
+      return false;
+    }
   }
   if (statement.thenStmt &&
-      !validateStmtAccesses(*statement.thenStmt, positions, partition)) {
+      !validateStmtAccesses(*statement.thenStmt, positions, parameterArrays,
+                            distinctParameterPairs, partition)) {
     return false;
   }
   if (statement.elseStmt &&
-      !validateStmtAccesses(*statement.elseStmt, positions, partition)) {
+      !validateStmtAccesses(*statement.elseStmt, positions, parameterArrays,
+                            distinctParameterPairs, partition)) {
     return false;
   }
   if (statement.body &&
-      !validateStmtAccesses(*statement.body, positions, partition)) {
+      !validateStmtAccesses(*statement.body, positions, parameterArrays,
+                            distinctParameterPairs, partition)) {
     return false;
   }
   for (const MirStmtPtr& child : statement.statements) {
-    if (!validateStmtAccesses(*child, positions, partition)) return false;
+    if (!validateStmtAccesses(*child, positions, parameterArrays,
+                              distinctParameterPairs, partition)) {
+      return false;
+    }
   }
   return true;
 }
@@ -139,12 +197,15 @@ bool validateStmtAccesses(const MirStmt& statement, const PartitionMap& position
 }  // namespace
 
 bool provePartitionPreservingWorker(const MirFunction& worker,
-                                    const std::string& partition) {
+                                    const std::string& partition,
+                                    const std::set<std::string>& distinctParameterPairs) {
   if (!worker.body || partition.empty() || stmtHasCall(*worker.body)) return false;
 
   std::set<std::string> privateNames;
+  std::set<std::string> parameterArrays;
   for (const ParameterInfo& parameter : worker.params) {
     if (parameter.type.isScalar()) privateNames.insert(parameter.name);
+    if (parameter.type.isArray()) parameterArrays.insert(parameter.name);
   }
   collectDeclaredNames(*worker.body, privateNames);
 
@@ -153,7 +214,8 @@ bool provePartitionPreservingWorker(const MirFunction& worker,
       positions.empty()) {
     return false;
   }
-  return validateStmtAccesses(*worker.body, positions, partition);
+  return validateStmtAccesses(*worker.body, positions, parameterArrays,
+                              distinctParameterPairs, partition);
 }
 
 }  // namespace mc::mir_detail

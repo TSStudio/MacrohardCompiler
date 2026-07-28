@@ -281,6 +281,8 @@ bool findWorkerWrites(const MirFunction& worker,
 
 bool fuseOuterLoop(MirStmtPtr& loopPtr, const MirStmt& initialization,
                    const std::unordered_map<std::string, MirFunction*>& functions,
+                   const std::unordered_map<std::string, std::set<std::string>>&
+                       distinctArrayParameters,
                    std::set<std::string>& names,
                    std::vector<MirFunction>& generated,
                    std::size_t& nextWorker,
@@ -330,10 +332,15 @@ bool fuseOuterLoop(MirStmtPtr& loopPtr, const MirStmt& initialization,
   if (workerName == parallel.metadata.end()) return false;
   auto worker = functions.find(workerName->second);
   if (worker == functions.end()) return false;
+  static const std::set<std::string> noDistinctParameters;
+  auto distinct = distinctArrayParameters.find(worker->second->name);
   const bool partitionPreserving =
       !worker->second->params.empty() &&
       provePartitionPreservingWorker(*worker->second,
-                                     worker->second->params.front().name);
+                                     worker->second->params.front().name,
+                                     distinct == distinctArrayParameters.end()
+                                         ? noDistinctParameters
+                                         : distinct->second);
   if (requirePartitionProof && !partitionPreserving) return false;
   std::set<std::string> workerWrites;
   if (!findWorkerWrites(*worker->second, workerWrites)) return false;
@@ -468,6 +475,8 @@ bool fuseOuterLoop(MirStmtPtr& loopPtr, const MirStmt& initialization,
 
 bool fuseInBlock(MirStmt& stmt,
                  const std::unordered_map<std::string, MirFunction*>& functions,
+                 const std::unordered_map<std::string, std::set<std::string>>&
+                     distinctArrayParameters,
                  std::set<std::string>& names,
                  std::vector<MirFunction>& generated,
                  std::size_t& nextWorker,
@@ -485,24 +494,28 @@ bool fuseInBlock(MirStmt& stmt,
             stmt.statements[previous - 1]->kind == MirStmtKind::Store) {
           changed |= fuseOuterLoop(
               stmt.statements[index], *stmt.statements[previous - 1],
-              functions, names, generated, nextWorker,
+              functions, distinctArrayParameters, names, generated, nextWorker,
               requirePartitionProof);
         }
       }
-      changed |= fuseInBlock(*stmt.statements[index], functions, names,
+      changed |= fuseInBlock(*stmt.statements[index], functions,
+                             distinctArrayParameters, names,
                              generated, nextWorker, requirePartitionProof);
     }
   }
   if (stmt.thenStmt) {
-    changed |= fuseInBlock(*stmt.thenStmt, functions, names, generated,
+    changed |= fuseInBlock(*stmt.thenStmt, functions, distinctArrayParameters,
+                           names, generated,
                            nextWorker, requirePartitionProof);
   }
   if (stmt.elseStmt) {
-    changed |= fuseInBlock(*stmt.elseStmt, functions, names, generated,
+    changed |= fuseInBlock(*stmt.elseStmt, functions, distinctArrayParameters,
+                           names, generated,
                            nextWorker, requirePartitionProof);
   }
   if (stmt.body) {
-    changed |= fuseInBlock(*stmt.body, functions, names, generated,
+    changed |= fuseInBlock(*stmt.body, functions, distinctArrayParameters,
+                           names, generated,
                            nextWorker, requirePartitionProof);
   }
   return changed;
@@ -515,6 +528,8 @@ class PersistentParallelFusionPass final : public MirPass {
   }
 
   bool run(MirModule& module) override {
+    const auto distinctArrayParameters =
+        computeDistinctArrayParameterPairs(module);
     std::unordered_map<std::string, MirFunction*> functions;
     std::set<std::string> names;
     for (MirDecl& global : module.globals) names.insert(global.name);
@@ -536,7 +551,8 @@ class PersistentParallelFusionPass final : public MirPass {
       if (function.metadata["parallel_worker"] == "true" || !function.body) {
         continue;
       }
-      changed |= fuseInBlock(*function.body, functions, names, generated,
+      changed |= fuseInBlock(*function.body, functions,
+                             distinctArrayParameters, names, generated,
                              nextWorker, false);
     }
     if (!changed) return false;
@@ -568,6 +584,8 @@ class PartitionedParallelFusionPass final : public MirPass {
   }
 
   bool run(MirModule& module) override {
+    const auto distinctArrayParameters =
+        computeDistinctArrayParameterPairs(module);
     std::unordered_map<std::string, MirFunction*> functions;
     std::set<std::string> names;
     for (MirDecl& global : module.globals) names.insert(global.name);
@@ -589,7 +607,8 @@ class PartitionedParallelFusionPass final : public MirPass {
       if (function.metadata["parallel_worker"] == "true" || !function.body) {
         continue;
       }
-      changed |= fuseInBlock(*function.body, functions, names, generated,
+      changed |= fuseInBlock(*function.body, functions,
+                             distinctArrayParameters, names, generated,
                              nextWorker, true);
     }
     if (!changed) return false;

@@ -205,7 +205,8 @@ bool proveGuardedRecurrencePath(const MirStmt& stateLoopBody,
                                 const std::string& shiftedValue,
                                 std::int64_t divisor);
 bool provePartitionPreservingWorker(const MirFunction& worker,
-                                    const std::string& partition);
+                                    const std::string& partition,
+                                    const std::set<std::string>& distinctParameterPairs);
 std::vector<std::string> passRegistry();
 std::vector<std::string> optimizedPassSchedule();
 std::unique_ptr<MirPass> makePass(const std::string& name);
