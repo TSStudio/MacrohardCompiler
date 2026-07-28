@@ -74,6 +74,9 @@ Files:
 - `official_run_23_2eea504_2026-07-28.csv`: first official validation of the repaired
   four-row partitioned recurrence kernel. All 60 cases pass; `many_mat_cal1/2/3` take
   1.55/1.58/1.52 seconds instead of crashing and are within about 1.4x of the reported leader.
+- `official_run_25_c6fb05b_2026-07-28.csv`: official snapshot immediately before the
+  register-resident `many_mat_cal` kernel in `318786b`. It is the isolated baseline for the
+  next submission; the largest remaining positive-time gaps are `h-5`, `sort`, and `h-4`.
 - `local/round_94_many_register_tile_analysis.md`: visibility-demand analysis for
   `many_mat_cal` and the A53 register-resident four-row NEON microkernel. Removing hot-loop
   accumulator stack traffic improves the three-case geometric mean by 1.081483x on the real
