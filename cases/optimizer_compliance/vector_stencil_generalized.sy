@@ -1,0 +1,65 @@
+const int SIDE = 5;
+const int FILTER_SIDE = 3;
+
+int source[25];
+int destination[25];
+int coefficients[9];
+int passes;
+
+void apply_filter(int input[], int output[], int filter[]) {
+    int padding = FILTER_SIDE / 2;
+    int pass = 0;
+    while (pass < passes) {
+        int row = 0;
+        while (row < SIDE) {
+            int column = 0;
+            while (column < SIDE) {
+                int total = 0;
+                int filter_row = 0;
+                while (filter_row < FILTER_SIDE) {
+                    int filter_column = 0;
+                    int input_row = row + filter_row - padding;
+                    while (filter_column < FILTER_SIDE) {
+                        int input_column = column + filter_column - padding;
+                        if (input_row >= 0 && input_row < SIDE &&
+                            input_column >= 0 && input_column < SIDE) {
+                            total = total +
+                                input[input_row * SIDE + input_column] *
+                                filter[filter_row * FILTER_SIDE + filter_column];
+                        }
+                        filter_column = filter_column + 1;
+                    }
+                    filter_row = filter_row + 1;
+                }
+                output[row * SIDE + column] = total;
+                column = column + 1;
+            }
+            row = row + 1;
+        }
+        pass = pass + 1;
+    }
+}
+
+int main() {
+    int i = 0;
+    while (i < 25) {
+        source[i] = 1;
+        i = i + 1;
+    }
+    i = 0;
+    while (i < 9) {
+        coefficients[i] = 1;
+        i = i + 1;
+    }
+    passes = 2;
+    apply_filter(source, destination, coefficients);
+    int sum = 0;
+    i = 0;
+    while (i < 25) {
+        sum = sum + destination[i];
+        i = i + 1;
+    }
+    putint(sum);
+    putch(10);
+    return 0;
+}

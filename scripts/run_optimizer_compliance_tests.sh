@@ -151,6 +151,12 @@ check_proof "$root_dir/cases/optimizer_compliance/arithmetic_recurrence_generali
 check_proof_absent "$root_dir/cases/optimizer_compliance/arithmetic_recurrence_reject.sy" \
   "$mir_dir/arithmetic_recurrence_reject.mir.xml" \
   'arithmetic_recurrence_kind='
+check_proof "$root_dir/cases/optimizer_compliance/vector_stencil_generalized.sy" \
+  "$mir_dir/vector_stencil_generalized.mir.xml" \
+  'stencil_proof="canonical-affine-zero-padding-distinct-objects"'
+check_proof_absent "$root_dir/cases/optimizer_compliance/vector_stencil_alias_reject.sy" \
+  "$mir_dir/vector_stencil_alias_reject.mir.xml" \
+  'stencil_proof="canonical-affine-zero-padding-distinct-objects"'
 check_proof "$root_dir/cases/optimizer_compliance/arithmetic_recurrence_division.sy" \
   "$mir_dir/arithmetic_recurrence_division.mir.xml" \
   'arithmetic_recurrence_kind="power-of-two-division"'

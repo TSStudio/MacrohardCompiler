@@ -145,6 +145,7 @@ class FunctionEmitter {
   void emitVectorDotRowRegisterBlock(const MachineInstruction& instruction);
   void emitVectorDotRowA53(const MachineInstruction& instruction);
   void emitVectorDotRow(const MachineInstruction& instruction);
+  void emitVectorStencil2D(const MachineInstruction& instruction);
   void emitVectorPartitionedRowBlock(
       const MachineInstruction& instruction);
   void emitVectorDivAdd(const MachineInstruction& instruction);

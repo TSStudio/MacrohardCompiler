@@ -8,6 +8,37 @@
 namespace mc::cfg_detail {
 void FunctionLowerer::lowerVectorMulAdd(const MirStmt& stmt) {
   auto mode = stmt.metadata.find("mode");
+  if (mode != stmt.metadata.end() &&
+      mode->second == "stencil2d-zero-pad-i32") {
+    if (!stmt.address || !stmt.sourceAddress || !stmt.coefficientAddress ||
+        !stmt.expr || !stmt.secondaryExpr || stmt.operands.size() != 3) {
+      throw std::runtime_error("incomplete zero-padded stencil MIR statement");
+    }
+    AddressResult destination = lowerAddress(*stmt.address);
+    AddressResult source = lowerAddress(*stmt.sourceAddress);
+    AddressResult kernel = lowerAddress(*stmt.coefficientAddress);
+    CfgValue rows = castTo(lowerExpr(*stmt.expr), "i32", stmt.loc);
+    CfgValue columns =
+        castTo(lowerExpr(*stmt.secondaryExpr), "i32", stmt.loc);
+    CfgValue kernelSize =
+        castTo(lowerExpr(*stmt.operands[0]), "i32", stmt.loc);
+    CfgValue padding =
+        castTo(lowerExpr(*stmt.operands[1]), "i32", stmt.loc);
+    CfgValue repetitions =
+        castTo(lowerExpr(*stmt.operands[2]), "i32", stmt.loc);
+    emitValue(
+        "i32", "vector_stencil2d_i32",
+        "call i32 @__macrohard.vector.stencil2d.i32(ptr " +
+            destination.pointer.name + ", ptr " + source.pointer.name +
+            ", ptr " + kernel.pointer.name + ", i32 " + rows.name +
+            ", i32 " + columns.name + ", i32 " + kernelSize.name +
+            ", i32 " + padding.name + ", i32 " + repetitions.name + ")",
+        stmt.loc);
+    lastInstruction().operands = {
+        destination.pointer, source.pointer, kernel.pointer, rows,
+        columns, kernelSize, padding, repetitions};
+    return;
+  }
   if (mode != stmt.metadata.end() && mode->second == "dot-reduction-i32") {
     if (!stmt.address || !stmt.sourceAddress || !stmt.expr) {
       throw std::runtime_error("incomplete vector dot-reduction MIR statement");

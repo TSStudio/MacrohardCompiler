@@ -24,6 +24,7 @@ add_executable(compiler
   src/backend/aarch64/aarch64_emit_vector_conditional.cpp
   src/backend/aarch64/aarch64_emit_vector_dot.cpp
   src/backend/aarch64/aarch64_emit_vector_row_block.cpp
+  src/backend/aarch64/aarch64_emit_vector_stencil.cpp
   src/backend/aarch64/aarch64_emit_vector_elementwise.cpp
   src/backend/aarch64/aarch64_emit_vector_misc.cpp
   src/backend/aarch64/aarch64_emit_vector_muladd.cpp
@@ -137,6 +138,7 @@ add_executable(compiler
   src/mir/mir_pass_sparse_array_proof.cpp
   src/mir/mir_pass_sparse_array_transform.cpp
   src/mir/mir_pass_registry.cpp
+  src/mir/mir_pass_stencil.cpp
   src/mir/mir_pass_tail_inline.cpp
   src/mir/mir_pass_unroll_jam.cpp
   src/mir/mir_pass_vector_basic.cpp

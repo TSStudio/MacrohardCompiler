@@ -31,7 +31,8 @@ std::vector<std::string> passRegistry() {
           "loop-unroll",            "memory-cell-promote",
           "row-update-interchange",
           "vectorize-muladd",       "vectorize-axpy",
-          "vectorize-dot-reduction", "vectorize-affine",
+          "vectorize-dot-reduction", "vectorize-stencil",
+          "vectorize-affine",
           "vectorize-divadd",
           "vectorize-fill",         "row-recurrence-interchange",
           "annihilator-recurrence-skip",
@@ -84,7 +85,8 @@ std::vector<std::string> optimizedPassSchedule() {
                                    "loop-guard-clamp",
                                    "fixed-point-loop-collapse", "const-prop",
                                    "cf-simplify", "dce", "loop-canon",
-                                   "affine-aggregate-propagation"});
+                                   "affine-aggregate-propagation",
+                                   "vectorize-stencil"});
 
   // Hoist invariants before any transform that duplicates loop bodies. Multiple LICM rounds
   // handle chains where one invariant local depends on another newly hoisted local.
@@ -250,6 +252,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   }
   if (name == "vectorize-dot-reduction") {
     return createVectorizeDotReductionPass();
+  }
+  if (name == "vectorize-stencil") {
+    return createVectorizeStencilPass();
   }
   if (name == "vectorize-affine") {
     return createVectorizeAffinePass();
