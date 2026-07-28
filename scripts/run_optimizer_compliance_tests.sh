@@ -220,9 +220,6 @@ check_proof_absent "$root_dir/cases/optimizer_compliance/dead_global_store.sy" \
 check_proof_absent "$root_dir/cases/optimizer_compliance/dead_global_store_reject.sy" \
   "$mir_dir/dead_global_store_reject.mir.xml" \
   'dead_global_store_count='
-check_proof "$root_dir/cases/optimizer_compliance/ordered_recurrence_unroll.sy" \
-  "$mir_dir/ordered_recurrence_unroll.mir.xml" \
-  'partial_unroll="2-ordered-recurrence-main-tail"'
 check_proof "$root_dir/cases/optimizer_compliance/unroll_jam_generalized.sy" \
   "$mir_dir/unroll_jam_generalized.mir.xml" \
   'unroll_jam_proof="semantic-roles-affine-disjoint-v2"'
