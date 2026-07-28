@@ -73,8 +73,16 @@ void FunctionSelector::selectBlock(const CfgBlock& cfgBlock) {
     }
   }
   std::unordered_map<const CfgInstruction*, const CfgInstruction*> fusedMultiplyAdds;
+  std::unordered_map<const CfgInstruction*, const CfgInstruction*> fusedShiftAdds;
   std::unordered_set<const CfgInstruction*> fusedMultiplySubtracts;
   std::unordered_set<const CfgInstruction*> fusedMultiplies;
+  std::unordered_set<const CfgInstruction*> fusedShifts;
+  std::unordered_map<std::string, const CfgInstruction*> blockDefinitions;
+  for (const CfgInstruction& instruction : cfgBlock.instructions) {
+    if (instruction.resultValue.valid()) {
+      blockDefinitions[instruction.resultValue.name] = &instruction;
+    }
+  }
   std::unordered_map<const CfgInstruction*, const CfgInstruction*> fusedSelectComparisons;
   std::unordered_set<const CfgInstruction*> comparisonsUsedBySelect;
   for (const CfgInstruction& select : cfgBlock.instructions) {
@@ -92,28 +100,44 @@ void FunctionSelector::selectBlock(const CfgBlock& cfgBlock) {
     fusedSelectComparisons[&select] = &*comparison;
     comparisonsUsedBySelect.insert(&*comparison);
   }
-  for (std::size_t i = 1; i < cfgBlock.instructions.size(); ++i) {
-    const CfgInstruction& multiply = cfgBlock.instructions[i - 1];
-    const CfgInstruction& add = cfgBlock.instructions[i];
-    if (multiply.operands.size() != 2 || add.operands.size() != 2) continue;
+  for (const CfgInstruction& add : cfgBlock.instructions) {
+    if (add.operands.size() != 2) continue;
+    const CfgInstruction* producer = nullptr;
+    for (const CfgValue& operandValue : add.operands) {
+      auto found = blockDefinitions.find(operandValue.name);
+      if (found != blockDefinitions.end() && found->second != &add) {
+        producer = found->second;
+        break;
+      }
+    }
+    if (!producer || producer->operands.size() != 2) continue;
     bool addPattern = add.opcode == "add" &&
-                      (add.operands[0].name == multiply.resultValue.name ||
-                       add.operands[1].name == multiply.resultValue.name);
+                      (add.operands[0].name == producer->resultValue.name ||
+                       add.operands[1].name == producer->resultValue.name);
     bool subtractPattern =
-        add.opcode == "sub" && add.operands[1].name == multiply.resultValue.name;
-    if (multiply.opcode != "mul" || multiply.resultValue.type != "i32" ||
-        (!addPattern && !subtractPattern) || add.resultValue.type != "i32" ||
-        cfgUseCount(multiply.resultValue.name) != 1) {
+        add.opcode == "sub" && add.operands[1].name == producer->resultValue.name;
+    if ((!addPattern && !subtractPattern) || add.resultValue.type != "i32" ||
+        cfgUseCount(producer->resultValue.name) != 1) {
       continue;
     }
-    fusedMultiplyAdds[&add] = &multiply;
-    if (subtractPattern) fusedMultiplySubtracts.insert(&add);
-    fusedMultiplies.insert(&multiply);
+    if (producer->opcode == "mul" && producer->resultValue.type == "i32") {
+      fusedMultiplyAdds[&add] = producer;
+      if (subtractPattern) fusedMultiplySubtracts.insert(&add);
+      fusedMultiplies.insert(producer);
+    } else if (producer->opcode == "shl" && addPattern &&
+               isIntegerConstant(producer->operands[1])) {
+      const std::int64_t shift = integerConstant(producer->operands[1]);
+      if (shift >= 0 && shift < 32) {
+        fusedShiftAdds[&add] = producer;
+        fusedShifts.insert(producer);
+      }
+    }
   }
   for (const CfgInstruction& instruction : cfgBlock.instructions) {
     if (&instruction == fusedComparison || &instruction == fusedBitTest) continue;
     if (comparisonsUsedBySelect.find(&instruction) != comparisonsUsedBySelect.end()) continue;
     if (fusedMultiplies.find(&instruction) != fusedMultiplies.end()) continue;
+    if (fusedShifts.find(&instruction) != fusedShifts.end()) continue;
     auto selectComparison = fusedSelectComparisons.find(&instruction);
     if (selectComparison != fusedSelectComparisons.end()) {
       selectSelect(instruction, selectComparison->second, blockId);
@@ -123,6 +147,22 @@ void FunctionSelector::selectBlock(const CfgBlock& cfgBlock) {
     if (fused != fusedMultiplyAdds.end()) {
       selectMulAdd(*fused->second, instruction, blockId,
                    fusedMultiplySubtracts.find(&instruction) != fusedMultiplySubtracts.end());
+      continue;
+    }
+    auto shifted = fusedShiftAdds.find(&instruction);
+    if (shifted != fusedShiftAdds.end()) {
+      const CfgInstruction& shift = *shifted->second;
+      const CfgValue& base = instruction.operands[0].name == shift.resultValue.name
+                                 ? instruction.operands[1]
+                                 : instruction.operands[0];
+      MachineInstruction& selected =
+          append(blockId, MachineOpcode::AddShift32, definitionFor(instruction),
+                 instruction.loc);
+      selected.operands = {operand(base, blockId, true, instruction.loc),
+                           operand(shift.operands[0], blockId, true, instruction.loc)};
+      selected.immediate = integerConstant(shift.operands[1]);
+      noteUse(selected.operands[0]);
+      noteUse(selected.operands[1]);
       continue;
     }
     selectInstruction(instruction, blockId);

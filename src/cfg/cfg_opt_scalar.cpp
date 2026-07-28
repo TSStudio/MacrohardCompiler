@@ -1,9 +1,63 @@
 #include "cfg_optimization_internal.h"
 
 namespace mc::cfg_opt_detail {
+bool reassociateConstantAdds(CfgFunction& function) {
+  std::unordered_map<std::string, std::size_t> uses;
+  for (const auto& block : function.blocks) {
+    for (const CfgPhi& phi : block->phis) {
+      for (const CfgPhiIncoming& incoming : phi.incoming) countValue(incoming.value, uses);
+    }
+    for (const CfgInstruction& instruction : block->instructions) {
+      for (const CfgValue& operand : instruction.operands) countValue(operand, uses);
+    }
+    countValue(block->terminator.condition, uses);
+    countValue(block->terminator.returnValue, uses);
+  }
+
+  bool changed = false;
+  for (auto& block : function.blocks) {
+    std::unordered_map<std::string, CfgInstruction*> definitions;
+    for (CfgInstruction& instruction : block->instructions) {
+      if (instruction.opcode == "add" && instruction.resultValue.type == "i32" &&
+          instruction.operands.size() == 2) {
+        int constantIndex = isConstant(instruction.operands[1]) ? 1
+                            : isConstant(instruction.operands[0]) ? 0
+                                                                  : -1;
+        if (constantIndex >= 0) {
+          const CfgValue& chained = instruction.operands[1 - constantIndex];
+          auto found = definitions.find(chained.name);
+          if (found != definitions.end() && uses[chained.name] == 1) {
+            CfgInstruction& producer = *found->second;
+            if (producer.opcode == "add" && producer.resultValue.type == "i32" &&
+                producer.operands.size() == 2) {
+              int producerConstantIndex =
+                  isConstant(producer.operands[1]) ? 1
+                  : isConstant(producer.operands[0]) ? 0
+                                                     : -1;
+              if (producerConstantIndex < 0) continue;
+              const std::uint32_t lhs = static_cast<std::uint32_t>(
+                  intConstant(producer.operands[producerConstantIndex]));
+              const std::uint32_t rhs = static_cast<std::uint32_t>(
+                  intConstant(instruction.operands[constantIndex]));
+              instruction.operands = {
+                  producer.operands[1 - producerConstantIndex],
+                  {"i32", std::to_string(static_cast<std::int32_t>(lhs + rhs))}};
+              changed = true;
+            }
+          }
+        }
+      }
+      if (instruction.resultValue.valid()) {
+        definitions[instruction.resultValue.name] = &instruction;
+      }
+    }
+  }
+  return changed;
+}
+
 bool runAlgebraicSimplify(CfgFunction& function) {
   std::unordered_map<std::string, CfgValue> replacements;
-  bool changed = false;
+  bool changed = reassociateConstantAdds(function);
   for (auto& block : function.blocks) {
     for (CfgInstruction& instruction : block->instructions) {
       if (instruction.opcode != "select" || instruction.resultValue.type != "i32" ||

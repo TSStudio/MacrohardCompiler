@@ -1,0 +1,19 @@
+int generator_state = 3;
+
+int advance_generator() {
+  generator_state = generator_state * 5 + 1;
+  return generator_state;
+}
+
+int main() {
+  int limit = getint();
+  int values[32];
+  int index = 0;
+  while (index < limit) {
+    values[index] = advance_generator();
+    index = index + 1;
+  }
+  putint(values[0] + values[limit - 1] + generator_state);
+  putch(10);
+  return 0;
+}

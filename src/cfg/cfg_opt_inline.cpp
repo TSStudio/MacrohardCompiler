@@ -314,7 +314,7 @@ bool runHotConstantArgumentInlining(CfgModule& module) {
                           [](const CfgValue& operand) { return isConstant(operand); });
           if ((!hasConstantArgument && !candidate->second.tinyClosedRegion) ||
               callGraphReaches(instruction.symbol, caller.name, calls) ||
-              inlinedInstructions + candidate->second.cost > 900 || inlinedSites >= 4) {
+              inlinedInstructions + candidate->second.cost > 900 || inlinedSites >= 16) {
             continue;
           }
           const std::size_t callId = caller.blocks.size();

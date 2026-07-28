@@ -117,6 +117,15 @@ void FunctionEmitter::emitInstruction(const MachineInstruction& instruction) {
     }
     case MachineOpcode::Add32:
       return emitBinary(instruction, "add");
+    case MachineOpcode::AddShift32: {
+      std::string base = readOperand(instruction.operands.at(0), 0);
+      std::string index = readOperand(instruction.operands.at(1), 1);
+      std::string destination = definitionRegister(instruction.definition);
+      out_ << "  add " << destination << ", " << base << ", " << index
+           << ", lsl #" << instruction.immediate << '\n';
+      commitDefinition(instruction.definition, destination);
+      return;
+    }
     case MachineOpcode::Sub32:
       return emitBinary(instruction, "sub");
     case MachineOpcode::Mul32:
@@ -133,6 +142,21 @@ void FunctionEmitter::emitInstruction(const MachineInstruction& instruction) {
       } else if (second.kind == MachineOperandKind::IntegerImmediate) {
         multiplier = &second;
         variable = &first;
+      }
+      if (multiplier && multiplier->integer != 0 &&
+          sameOperand(*variable, addendOperand)) {
+        const std::uint64_t magnitude = absoluteMagnitude(multiplier->integer);
+        const bool powerOfTwo = (magnitude & (magnitude - 1U)) == 0;
+        const int shift = powerOfTwo ? exactLog2(magnitude) : 32;
+        if (shift < 32) {
+          std::string source = readOperand(*variable, 0);
+          std::string destination = definitionRegister(instruction.definition);
+          out_ << "  " << (multiplier->integer > 0 ? "add " : "sub ")
+               << destination << ", " << source << ", " << source << ", lsl #"
+               << shift << '\n';
+          commitDefinition(instruction.definition, destination);
+          return;
+        }
       }
       if (multiplier && addendOperand.kind == MachineOperandKind::IntegerImmediate &&
           (multiplier->integer == 3 || multiplier->integer == 5 ||
@@ -195,9 +219,30 @@ void FunctionEmitter::emitInstruction(const MachineInstruction& instruction) {
                       : static_cast<std::uint32_t>(divisor);
       if (instruction.predicate == "exact-power-of-two" &&
           absolute != 0 && (absolute & (absolute - 1U)) == 0) {
-        out_ << "  asr w14, " << dividend << ", #" << exactLog2(absolute) << '\n';
-        if (divisor < 0) out_ << "  neg w14, w14\n";
-        moveRegister(destination, "w14", MachineValueClass::Gpr32);
+        out_ << "  asr " << destination << ", " << dividend << ", #"
+             << exactLog2(absolute) << '\n';
+        if (divisor < 0) {
+          out_ << "  neg " << destination << ", " << destination << '\n';
+        }
+        commitDefinition(instruction.definition, destination);
+        return;
+      }
+      if (destination != dividend && absolute != 0 &&
+          (absolute & (absolute - 1U)) == 0) {
+        const int shift = exactLog2(absolute);
+        if (shift == 1) {
+          out_ << "  add " << destination << ", " << dividend << ", " << dividend
+               << ", lsr #31\n";
+        } else {
+          out_ << "  asr " << destination << ", " << dividend << ", #31\n";
+          out_ << "  add " << destination << ", " << dividend << ", "
+               << destination << ", lsr #" << (32 - shift) << '\n';
+        }
+        out_ << "  asr " << destination << ", " << destination << ", #" << shift
+             << '\n';
+        if (divisor < 0) {
+          out_ << "  neg " << destination << ", " << destination << '\n';
+        }
         commitDefinition(instruction.definition, destination);
         return;
       }

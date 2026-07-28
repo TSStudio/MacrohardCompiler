@@ -54,6 +54,7 @@ enum class MachineOpcode {
   FrameAddress,
   GlobalAddress,
   Add32,
+  AddShift32,
   Sub32,
   Mul32,
   MulAdd32,

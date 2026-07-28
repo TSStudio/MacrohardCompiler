@@ -1304,18 +1304,29 @@ metadata，不自行猜测 alias。
 
 ### 3.25 `partial-unroll`
 
-**目的：** 对 A53 上整数除法占主导的循环做 guarded factor-4 展开。
+**目的：** 为未被向量化或并行化的 canonical unit-step 循环建立通用 main/tail
+展开，减少 A53 稳态回边并扩大局部调度窗口。
 
-**限制：** canonical、无嵌套循环、无 call、无 break/continue、body cost 不超过 96，且包含整数除法并只有一次归纳变量更新。
+**共同合法性：** 只接受 `iv < upper`、单位正步长、非负精确 lower、唯一 induction
+更新、无 break/continue、无副作用 condition 且 body cost 不超过 96 的循环。upper
+必须是常量或循环内不写、也不是可变全局的标量。主循环条件改为
+`iv <= upper-factor`，入口 guard 与原始 tail 保证任意运行时 trip count 均正确。
 
-**变换：** 运行时除数使用四份 body 的主循环和原始标量尾循环，减少稳态 guard 并扩大
-独立 `sdiv` 调度窗口；短路主条件只在 `iv < upper` 时计算 `upper-iv`，且要求非负初值，
-因此差值不会溢出。常量除数已经使用 magic-number lowering，继续采用第 2、3、4 份前
-逐次 guard 的旧形态，避免额外尾循环建址成本。
+**成本策略：**
 
-**取舍：** 增加约 25% 的相关函数代码体积，换取减少约四分之三的循环回边和更大的调度窗口。当前 factor-4 是在新后端上重新测量后启用的版本。
+- 运行时整数除法循环按 4 展开；
+- 含有必须保序 call 的流式循环按 8 展开，调用和 store 仍严格保持源码迭代顺序；
+- 无 indexed memory 的廉价纯标量循环按 4 展开；
+- 含嵌套循环但无 call/division 的串行循环按 2 展开，限制代码增长。
 
-**识别示例：** `for (i=0; i<n; i++) sum += a[i] / divisor;` 被 guarded 地展开四份，尾部不足四次时逐份检查条件。
+`parallel-mark` 先于本 pass 运行。自身或子树中已有 `parallel_candidate=true` 的循环完全
+留给 parallel outline，不因预先展开破坏分块识别。展开后只重复
+fold/algebraic/CF/DCE；不再次 canonicalize，避免清除并行分析 metadata。每个改写后的
+循环带 `partial_unroll` metadata，同一循环不会再次从 4 倍膨胀到 16 倍。
+
+**A53 验证：** 2026-07-28 的三组 crypto 配对测试中，加入纯标量 factor-4、串行嵌套
+factor-2 和展开后 CFG 清理后，Macrohard/Clang 几何时间比从 1.801x 降到 1.674x；
+三次运行取最小值，首轮冷却 5 秒、每次执行间冷却 1 秒，三组输出均正确。
 
 ### 3.25.1 `guarded-recurrence-batching`（O1 默认启用）
 
@@ -1651,6 +1662,10 @@ incoming。这里“稀疏”指只传播可执行边和值，而不是在所有
 处理常见整数恒等式，并额外消除 `select i1 c, 1, 0`、`zext i1` 后再与 0 比较的布尔往返。
 `select c, zext d, 0 != 0` 规范为 `c && d`，替换完成后统一重写 operands、phi 和 terminator。
 
+同一基本块内还会重关联单用途的 i32 常量加法链：
+`(x + c1) + c2 -> x + (c1+c2 mod 2^32)`。该规则按 SSA def-use 工作，不依赖相邻位置；
+展开后的四次 `iv=iv+1` 因而收敛成一次 `iv=iv+4`，中间 definition 由 DCE 删除。
+
 **识别示例：** `%y = add %x, 0` 变为 `%x`；`icmp ne (zext (icmp slt a,b)), 0` 恢复为原始比较结果；嵌套布尔 guard 不再产生连续 `cset/csel/cmp` 往返。
 
 ### 4.7 remainder-test simplify
@@ -1807,12 +1822,15 @@ predicate，不生成中间 i1 值。Emitter 分别按比较 predicate 和结果
 
 ### 5.5 multiply-add/subtract 融合
 
-同块相邻、use count 安全的：
+同一基本块内、use count 安全的：
 
 - `a*b + c` -> `madd`；
 - `c - a*b` -> `msub`。
+- `(a << k) + c` -> `add c, a, lsl #k`，其中 `0 <= k < 32`。
 
-被融合 multiply 不再单独发射。对 3、5、9 倍再加小立即数的模式，emitter 可能选择 shifted-add 加立即数，避免加载乘数。
+selector 以 SSA definition map 查找 producer，不要求 producer 与 consumer 在 CFG
+序列中相邻；中间纯指令不妨碍融合。被融合 multiply/shift 不再单独发射。对 3、5、9
+倍再加小立即数的模式，emitter 也可能选择 shifted-add 加立即数，避免加载乘数。
 
 **识别示例：** `y=a*b+c` 选择为 `madd wY,wA,wB,wC`，`y=c-a*b` 选择为 `msub`。
 
@@ -2272,7 +2290,9 @@ instruction selection
   unroll 之前，只展开经固定内存单元提升证明的条件 replacement recurrence。
 - `row-recurrence-interchange` 在 vector idiom 形成后交换经闭世界 no-alias 证明的
   row/reduction 维，使后续 `parallel-mark` 能一次性分区完整输出行。
-- `parallel-mark` 位于最后，只分析最终剩余循环，不让 metadata 因后续改写失效。
+- `parallel-mark` 位于普通 `partial-unroll` 前，先保留可并行候选子树；partial unroll
+  只消费确认串行的循环。其后的标量 cleanup 不再运行 `loop-canon`，避免清除并行
+  metadata。
 - 每次 `const-prop` 后继续运行 fold/algebraic/control-flow cleanup，及时消费新常量；大型
   循环改写后再次清理和 canonicalize。
 - CFG 使用最多 4 轮 fixed point，能够消费 SCCP、LICM、strength reduction、CSE 和 DCE 互相创造的机会。

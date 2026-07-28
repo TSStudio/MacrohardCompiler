@@ -302,5 +302,8 @@ check_proof_absent \
 check_llvm_absent "$root_dir/cases/optimizer_compliance/constant_argument_region_inline.sy" \
   "$mir_dir/constant_argument_region_inline.ll" \
   'call i32 @advance_window'
+check_proof "$root_dir/cases/optimizer_compliance/ordered_state_stream_unroll.sy" \
+  "$mir_dir/ordered_state_stream_unroll.mir.xml" \
+  'partial_unroll="8-ordered-call-main-tail"'
 
 exit "$status"

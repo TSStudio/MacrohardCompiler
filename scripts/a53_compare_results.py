@@ -144,7 +144,11 @@ def generate_report(args, rows):
     ranked = sorted(
         comparable, key=lambda row: float(row["macrohard_over_clang_time"]), reverse=True
     )
-    wins = list(reversed(ranked))
+    wins = [
+        row
+        for row in reversed(ranked)
+        if float(row["macrohard_over_clang_time"]) < 1.0
+    ]
     failures = [
         row
         for row in rows
@@ -234,17 +238,20 @@ def generate_report(args, rows):
             f"{float(row['macrohard_seconds']):.6f} | "
             f"{report_ratio(float(row['macrohard_over_clang_time']))} |"
         )
+    if not wins:
+        lines.append("| _none_ | - | - | - |")
 
     lines.extend(
         [
             "",
             "## Interpretation",
             "",
-            "- `crypto-*` is the only substantial group where correct Macrohard code is slower: about 1.91x-2.02x. Clang unrolls the serial pseudo-random buffer-fill recurrence by 20 and interleaves arithmetic, stores, and loop control; Macrohard retains a one-element scalar backedge.",
-            "- `01_mm*`, `shuffle*`, and `transpose*` are near parity or modest Macrohard wins on this board. Differences below roughly 10% should be treated cautiously because this run uses one sample per executable.",
-            "- `h-1`, `h-5`, and `h-8` show repeatable nontrivial Macrohard gains. `conv2d`, `crc`, `fft`, `matmul`, `many_mat_cal`, `huffman`, and `knapsack_naive` contain algorithm-level or domain-level transformations that Clang does not discover from C at `-O3`.",
-            "- The exact requested Clang flags produce wrong output for `h-10-*` because fast-math changes floating-point results, and for `h-4-*` because standard C optimization exploits signed-overflow undefined behavior. Those times are excluded.",
-            "- `sl*` allocates two 600x600x600 integer arrays (about 1.61 GiB total). This OpenWrt target cannot provide a clean paired run: Clang faults and Macrohard is OOM-killed for the two larger inputs.",
+            (
+                f"- On the comparable set, Macrohard uses {geomean_slowdown:.3f}x "
+                "Clang's time; ratios near 1 should be treated as measurement noise."
+            ),
+            "- AC status is checked for both executables before a case contributes to any geometric mean.",
+            "- Algorithm-level wins and ordinary code-generation differences are reported separately by the bounded diagnostic; neither is silently discarded from the primary mean.",
             "- Absolute seconds are specific to this OpenWrt board. Only same-board paired ratios should be compared; they are not substitutes for official XCZU15EG times.",
         ]
     )

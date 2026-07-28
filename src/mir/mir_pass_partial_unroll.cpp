@@ -2,15 +2,16 @@
 
 namespace mc::mir_detail {
 
-bool partiallyUnrollStmt(MirStmt& stmt);
+bool partiallyUnrollStmt(MirStmt& stmt, const std::set<std::string>& globalScalars);
 
-bool partiallyUnrollChildren(MirStmt& stmt) {
+bool partiallyUnrollChildren(MirStmt& stmt,
+                             const std::set<std::string>& globalScalars) {
   bool changed = false;
-  if (stmt.thenStmt) changed |= partiallyUnrollStmt(*stmt.thenStmt);
-  if (stmt.elseStmt) changed |= partiallyUnrollStmt(*stmt.elseStmt);
-  if (stmt.body) changed |= partiallyUnrollStmt(*stmt.body);
+  if (stmt.thenStmt) changed |= partiallyUnrollStmt(*stmt.thenStmt, globalScalars);
+  if (stmt.elseStmt) changed |= partiallyUnrollStmt(*stmt.elseStmt, globalScalars);
+  if (stmt.body) changed |= partiallyUnrollStmt(*stmt.body, globalScalars);
   for (MirStmtPtr& child : stmt.statements) {
-    changed |= partiallyUnrollStmt(*child);
+    changed |= partiallyUnrollStmt(*child, globalScalars);
   }
   return changed;
 }
@@ -99,8 +100,56 @@ bool stmtContainsLoop(const MirStmt& stmt) {
   return false;
 }
 
-bool tryMainTailUnrollDivisionLoop(MirStmt& stmt) {
-  if (stmtContainsLoop(*stmt.body) || !stmtContainsIntegerDivision(*stmt.body) ||
+bool exprHasIndexedMemoryAccess(const MirExpr* expr) {
+  if (!expr) return false;
+  if (expr->address && !expr->address->indices.empty()) return true;
+  if (expr->address) {
+    for (const MirExprPtr& index : expr->address->indices) {
+      if (exprHasIndexedMemoryAccess(index.get())) return true;
+    }
+  }
+  for (const MirExprPtr& operand : expr->operands) {
+    if (exprHasIndexedMemoryAccess(operand.get())) return true;
+  }
+  return false;
+}
+
+bool stmtHasIndexedMemoryAccess(const MirStmt& stmt) {
+  if ((stmt.address && !stmt.address->indices.empty()) ||
+      (stmt.sourceAddress && !stmt.sourceAddress->indices.empty()) ||
+      (stmt.coefficientAddress && !stmt.coefficientAddress->indices.empty()) ||
+      exprHasIndexedMemoryAccess(stmt.expr.get()) ||
+      exprHasIndexedMemoryAccess(stmt.secondaryExpr.get()) ||
+      exprHasIndexedMemoryAccess(stmt.condition.get()) ||
+      (stmt.local.init && stmt.local.init->expr &&
+       exprHasIndexedMemoryAccess(stmt.local.init->expr.get()))) {
+    return true;
+  }
+  if (stmt.thenStmt && stmtHasIndexedMemoryAccess(*stmt.thenStmt)) return true;
+  if (stmt.elseStmt && stmtHasIndexedMemoryAccess(*stmt.elseStmt)) return true;
+  if (stmt.body && stmtHasIndexedMemoryAccess(*stmt.body)) return true;
+  for (const MirStmtPtr& child : stmt.statements) {
+    if (stmtHasIndexedMemoryAccess(*child)) return true;
+  }
+  return false;
+}
+
+bool stmtContainsParallelCandidate(const MirStmt& stmt) {
+  auto candidate = stmt.metadata.find("parallel_candidate");
+  if (candidate != stmt.metadata.end() && candidate->second == "true") return true;
+  if (stmt.thenStmt && stmtContainsParallelCandidate(*stmt.thenStmt)) return true;
+  if (stmt.elseStmt && stmtContainsParallelCandidate(*stmt.elseStmt)) return true;
+  if (stmt.body && stmtContainsParallelCandidate(*stmt.body)) return true;
+  for (const MirStmtPtr& child : stmt.statements) {
+    if (stmtContainsParallelCandidate(*child)) return true;
+  }
+  return false;
+}
+
+bool tryMainTailUnrollLoop(MirStmt& stmt, std::size_t factor,
+                           const std::string& reason,
+                           bool allowNestedLoops = false) {
+  if ((!allowNestedLoops && stmtContainsLoop(*stmt.body)) || factor < 2 ||
       stmt.metadata["bound_op"] != "<" || stmt.metadata["step"] != "1" ||
       !stmt.condition || stmt.condition->kind != MirExprKind::Binary ||
       stmt.condition->op != "<" || stmt.condition->operands.size() != 2) {
@@ -113,41 +162,64 @@ bool tryMainTailUnrollDivisionLoop(MirStmt& stmt) {
 
   auto mainLoop = std::make_unique<MirStmt>(std::move(stmt));
   MirStmtPtr tailLoop = cloneMirStmt(*mainLoop);
-  MirStmtPtr first = std::move(mainLoop->body);
-  MirStmtPtr second = cloneMirStmt(*first);
-  MirStmtPtr third = cloneMirStmt(*first);
-  MirStmtPtr fourth = cloneMirStmt(*first);
-  first->metadata["partial_unroll_iteration"] = "0";
-  second->metadata["partial_unroll_iteration"] = "1";
-  third->metadata["partial_unroll_iteration"] = "2";
-  fourth->metadata["partial_unroll_iteration"] = "3";
+  MirStmtPtr sourceBody = std::move(mainLoop->body);
+  MirStmtPtr bodyTemplate = cloneMirStmt(*sourceBody);
   mainLoop->body = std::make_unique<MirStmt>();
   mainLoop->body->kind = MirStmtKind::Block;
   mainLoop->body->loc = mainLoop->loc;
-  mainLoop->body->statements.push_back(std::move(first));
-  mainLoop->body->statements.push_back(std::move(second));
-  mainLoop->body->statements.push_back(std::move(third));
-  mainLoop->body->statements.push_back(std::move(fourth));
+  for (std::size_t iteration = 0; iteration < factor; ++iteration) {
+    MirStmtPtr body =
+        iteration == 0 ? std::move(sourceBody) : cloneMirStmt(*bodyTemplate);
+    body->metadata["partial_unroll_iteration"] = std::to_string(iteration);
+    mainLoop->body->statements.push_back(std::move(body));
+  }
 
-  MirExprPtr originalCondition = cloneMirExpr(*mainLoop->condition);
-  MirExprPtr remaining = makeBinaryExpr(
-      mainLoop->loc, "-", cloneMirExpr(*mainLoop->condition->operands[1]),
-      makeScalarLoad(mainLoop->loc, induction, Type::intType()));
-  MirExprPtr fourAvailable = makeBinaryExpr(
-      mainLoop->loc, ">=", std::move(remaining), makeIntConst(mainLoop->loc, 4));
-  mainLoop->condition = makeBinaryExpr(mainLoop->loc, "&&", std::move(originalCondition),
-                                       std::move(fourAvailable));
-  mainLoop->metadata["partial_unroll"] = "4-division-main";
-  tailLoop->metadata["partial_unroll"] = "4-division-tail";
+  MirExprPtr upper = cloneMirExpr(*mainLoop->condition->operands[1]);
+  MirExprPtr mainUpper = makeBinaryExpr(
+      mainLoop->loc, "-", cloneMirExpr(*upper),
+      makeIntConst(mainLoop->loc, static_cast<std::int64_t>(factor)));
+  mainLoop->condition = makeBinaryExpr(
+      mainLoop->loc, "<=", makeScalarLoad(mainLoop->loc, induction, Type::intType()),
+      std::move(mainUpper));
+  const std::string label = std::to_string(factor) + "-" + reason;
+  mainLoop->metadata["partial_unroll"] = label + "-main";
+  tailLoop->metadata["partial_unroll"] = label + "-tail";
+
+  auto guardedMain = std::make_unique<MirStmt>();
+  guardedMain->kind = MirStmtKind::If;
+  guardedMain->loc = mainLoop->loc;
+  guardedMain->condition = makeBinaryExpr(
+      mainLoop->loc, ">=", std::move(upper),
+      makeIntConst(mainLoop->loc, static_cast<std::int64_t>(factor)));
+  guardedMain->thenStmt = std::move(mainLoop);
+  guardedMain->metadata["partial_unroll"] = label + "-entry-guard";
 
   MirStmt replacement;
   replacement.kind = MirStmtKind::Block;
-  replacement.loc = mainLoop->loc;
-  replacement.metadata["partial_unroll"] = "4-division-main-tail";
-  replacement.statements.push_back(std::move(mainLoop));
+  replacement.loc = tailLoop->loc;
+  replacement.metadata["partial_unroll"] = label + "-main-tail";
+  replacement.statements.push_back(std::move(guardedMain));
   replacement.statements.push_back(std::move(tailLoop));
   stmt = std::move(replacement);
   return true;
+}
+
+bool hasStableLocalUpperBound(const MirStmt& loop,
+                              const std::set<std::string>& globalScalars) {
+  if (!loop.condition || loop.condition->kind != MirExprKind::Binary ||
+      loop.condition->operands.size() != 2) {
+    return false;
+  }
+  const MirExpr* upper = loop.condition->operands[1].get();
+  if (isScalarConst(*upper)) return true;
+  const std::string* upperName = scalarLoadName(upper);
+  if (!upperName || globalScalars.find(*upperName) != globalScalars.end()) {
+    return false;
+  }
+  std::set<std::string> reads;
+  std::set<std::string> writes;
+  collectStmtReadsWrites(*loop.body, reads, writes);
+  return writes.find(*upperName) == writes.end();
 }
 
 MirStmtPtr makePartialUnrollGuard(const MirStmt& loop) {
@@ -318,8 +390,8 @@ bool tryMainTailUnrollOrderedRecurrenceLoop(
   return true;
 }
 
-bool tryGuardedPartialUnrollDivisionLoop(MirStmt& stmt) {
-  if (stmtContainsLoop(*stmt.body) || !stmtContainsIntegerDivision(*stmt.body) ||
+bool tryGuardedPartialUnrollFourWay(MirStmt& stmt) {
+  if (stmtContainsLoop(*stmt.body) ||
       (stmt.metadata["canonical"] == "true" && stmt.metadata["step"] != "1")) {
     return false;
   }
@@ -341,7 +413,7 @@ bool tryGuardedPartialUnrollDivisionLoop(MirStmt& stmt) {
   stmt.body->statements.push_back(std::move(third));
   stmt.body->statements.push_back(makePartialUnrollGuard(stmt));
   stmt.body->statements.push_back(std::move(fourth));
-  stmt.metadata["partial_unroll"] = "4-division";
+  stmt.metadata["partial_unroll"] = "4-guarded";
   return true;
 }
 
@@ -403,12 +475,18 @@ class OrderedRecurrenceUnrollPass final : public MirPass {
   }
 };
 
-bool partiallyUnrollStmt(MirStmt& stmt) {
-  bool changed = partiallyUnrollChildren(stmt);
+bool partiallyUnrollStmt(MirStmt& stmt,
+                         const std::set<std::string>& globalScalars) {
+  auto parallelCandidate = stmt.metadata.find("parallel_candidate");
+  if (parallelCandidate != stmt.metadata.end() &&
+      parallelCandidate->second == "true") {
+    return false;
+  }
+  bool changed = partiallyUnrollChildren(stmt, globalScalars);
   if (stmt.kind != MirStmtKind::While || !stmt.body ||
       stmt.body->kind != MirStmtKind::Block || stmt.metadata["canonical"] != "true" ||
       !stmt.metadata["partial_unroll"].empty() || stmtHasBreakOrContinue(*stmt.body) ||
-      stmtHasCall(*stmt.body) || statementCost(*stmt.body) > 96) {
+      statementCost(*stmt.body) > 96) {
     return changed;
   }
   const std::string induction = stmt.metadata["induction"];
@@ -416,11 +494,25 @@ bool partiallyUnrollStmt(MirStmt& stmt) {
       exprHasSideEffects(*stmt.condition)) {
     return changed;
   }
-  if (stmtContainsRuntimeIntegerDivision(*stmt.body)) {
-    return tryMainTailUnrollDivisionLoop(stmt) || changed;
+  if (stmtContainsRuntimeIntegerDivision(*stmt.body) &&
+      hasStableLocalUpperBound(stmt, globalScalars)) {
+    return tryMainTailUnrollLoop(stmt, 4, "division") || changed;
   }
-  if (stmtContainsIntegerDivision(*stmt.body)) {
-    return tryGuardedPartialUnrollDivisionLoop(stmt) || changed;
+  if (stmtHasCall(*stmt.body) && hasStableLocalUpperBound(stmt, globalScalars)) {
+    return tryMainTailUnrollLoop(stmt, 8, "ordered-call") || changed;
+  }
+  if (stmtContainsIntegerDivision(*stmt.body) || stmtHasCall(*stmt.body)) {
+    return tryGuardedPartialUnrollFourWay(stmt) || changed;
+  }
+  if (stmtContainsLoop(*stmt.body) &&
+      !stmtContainsParallelCandidate(*stmt.body) &&
+      hasStableLocalUpperBound(stmt, globalScalars)) {
+    return tryMainTailUnrollLoop(stmt, 2, "nested-scalar", true) || changed;
+  }
+  if (statementCost(*stmt.body) <= 24 &&
+      !stmtHasIndexedMemoryAccess(*stmt.body) &&
+      hasStableLocalUpperBound(stmt, globalScalars)) {
+    return tryMainTailUnrollLoop(stmt, 4, "scalar") || changed;
   }
   return changed;
 }
@@ -430,8 +522,14 @@ class PartialUnrollPass final : public MirPass {
   std::string name() const override { return "partial-unroll"; }
   bool run(MirModule& module) override {
     bool changed = false;
+    std::set<std::string> globalScalars;
+    for (const MirDecl& global : module.globals) {
+      if (global.type.isScalar()) globalScalars.insert(global.name);
+    }
     for (MirFunction& function : module.functions) {
-      if (function.body) changed |= partiallyUnrollStmt(*function.body);
+      if (function.body) {
+        changed |= partiallyUnrollStmt(*function.body, globalScalars);
+      }
     }
     return changed;
   }

@@ -54,6 +54,7 @@ bool isSinkable(const MachineInstruction& instruction) {
     case MachineOpcode::FrameAddress:
     case MachineOpcode::GlobalAddress:
     case MachineOpcode::Add32:
+    case MachineOpcode::AddShift32:
     case MachineOpcode::Sub32:
     case MachineOpcode::Mul32:
     case MachineOpcode::MulAdd32:
@@ -174,6 +175,7 @@ A53IssueClass issueClass(const MachineInstruction& instruction) {
     case MachineOpcode::FrameAddress:
     case MachineOpcode::GlobalAddress:
     case MachineOpcode::Add32:
+    case MachineOpcode::AddShift32:
     case MachineOpcode::Sub32:
     case MachineOpcode::And32:
     case MachineOpcode::Or32:
