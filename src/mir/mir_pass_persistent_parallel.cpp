@@ -235,6 +235,7 @@ MirFunction makePersistentWorker(
   worker.metadata["persistent_parallel_worker"] =
       barrier ? "ordered-outer-barrier-v1"
               : "partition-independent-v1";
+  worker.metadata["persistent_outer_lower"] = "proven-zero";
 
   const std::string outer =
       freshName(names, "__macrohard_persistent_outer");
