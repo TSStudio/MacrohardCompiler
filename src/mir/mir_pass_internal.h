@@ -193,6 +193,14 @@ void guardModularReductionStores(MirStmtPtr& stmt,
                                  std::set<std::string>& usedNames,
                                  std::size_t& nextTemporary,
                                  bool useConditionalSubtract);
+bool strengthReduceSignedModularStores(MirStmtPtr& stmt,
+                                       const std::string& reduction,
+                                       std::int64_t modulus,
+                                       std::set<std::string>& usedNames,
+                                       std::size_t& nextTemporary);
+bool strengthReduceSignedModularReductions(
+    MirStmtPtr& stmt, std::set<std::string>& usedNames,
+    std::size_t& nextTemporary);
 MirExprPtr makeCapturedValue(SourceLocation loc, const ParameterInfo& capture);
 void collectParallelNamesExpr(const MirExpr* expr,
                               std::set<std::string>& names);

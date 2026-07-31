@@ -192,9 +192,7 @@ void guardModularReductionStores(MirStmtPtr& stmt, const std::string& reduction,
         makeBinaryExpr(loc, "<", makeScalarLoad(loc, reduction, Type::intType()),
                        makeIntConst(loc, 0)),
         makeBinaryExpr(
-            loc, "||", makeBinaryExpr(loc, "<",
-                                       makeScalarLoad(loc, temporary, Type::intType()),
-                                       makeIntConst(loc, 0)),
+            loc, "||", makeBinaryExpr(loc, "<", makeScalarLoad(loc, temporary, Type::intType()), makeIntConst(loc, 0)),
             makeBinaryExpr(loc, ">=", makeScalarLoad(loc, temporary, Type::intType()),
                            makeIntConst(loc, modulus))));
     auto guarded = std::make_unique<MirStmt>();
@@ -224,6 +222,132 @@ void guardModularReductionStores(MirStmtPtr& stmt, const std::string& reduction,
     guardModularReductionStores(child, reduction, modulus, usedNames, nextTemporary,
                                 useConditionalSubtract);
   }
+}
+
+bool strengthReduceSignedModularStores(MirStmtPtr& stmt,
+                                       const std::string& reduction,
+                                       std::int64_t modulus,
+                                       std::set<std::string>& usedNames,
+                                       std::size_t& nextTemporary) {
+    if (!stmt) return false;
+    MirExprPtr contribution = modularReductionContribution(*stmt, reduction, modulus);
+    if (contribution) {
+        std::int64_t contributionLower = 0;
+        std::int64_t contributionUpper = 0;
+        if (!integerExpressionRange(*contribution, contributionLower,
+                                    contributionUpper)) {
+            return false;
+        }
+
+        // C signed remainder keeps the dividend's sign.  When the old remainder is
+        // in (-M, M), a range-bounded contribution permits replacing division with
+        // one correction in either direction without canonicalizing negative values.
+        const std::int64_t sumLower = -modulus + 1 + contributionLower;
+        const std::int64_t sumUpper = modulus - 1 + contributionUpper;
+        if (sumLower < std::numeric_limits<std::int32_t>::min() ||
+            sumUpper > std::numeric_limits<std::int32_t>::max() ||
+            sumLower <= -2 * modulus || sumUpper >= 2 * modulus) {
+            return false;
+        }
+
+        auto freshName = [&](const std::string& stem) {
+            std::string name;
+            do {
+                name = stem + std::to_string(nextTemporary++);
+            } while (usedNames.find(name) != usedNames.end());
+            usedNames.insert(name);
+            return name;
+        };
+        const SourceLocation loc = stmt->loc;
+        const std::string contributionName =
+            freshName("__macrohard_modular_contribution_");
+        const std::string sumName = freshName("__macrohard_modular_sum_");
+
+        MirStmtPtr original = std::move(stmt);
+        MirExprPtr sumValue = makeScalarLoad(loc, sumName, Type::intType());
+        auto lowerCorrection = std::make_unique<MirExpr>();
+        lowerCorrection->kind = MirExprKind::Select;
+        lowerCorrection->loc = loc;
+        lowerCorrection->type = Type::intType();
+        lowerCorrection->metadata["modular_add"] = "signed_lower_correction";
+        lowerCorrection->operands.push_back(makeBinaryExpr(
+            loc, "<=", cloneMirExpr(*sumValue), makeIntConst(loc, -modulus)));
+        lowerCorrection->operands.push_back(makeBinaryExpr(
+            loc, "+", cloneMirExpr(*sumValue), makeIntConst(loc, modulus)));
+        lowerCorrection->operands.push_back(cloneMirExpr(*sumValue));
+
+        auto reduced = std::make_unique<MirExpr>();
+        reduced->kind = MirExprKind::Select;
+        reduced->loc = loc;
+        reduced->type = Type::intType();
+        reduced->metadata["modular_add"] = "signed_range_correction";
+        reduced->metadata["contribution_range"] =
+            std::to_string(contributionLower) + ":" +
+            std::to_string(contributionUpper);
+        reduced->operands.push_back(makeBinaryExpr(
+            loc, ">=", cloneMirExpr(*sumValue), makeIntConst(loc, modulus)));
+        reduced->operands.push_back(makeBinaryExpr(
+            loc, "-", cloneMirExpr(*sumValue), makeIntConst(loc, modulus)));
+        reduced->operands.push_back(std::move(lowerCorrection));
+        original->expr = std::move(reduced);
+        original->metadata["modular_add_strength_reduced"] =
+            "signed_single_correction";
+
+        auto block = std::make_unique<MirStmt>();
+        block->kind = MirStmtKind::Block;
+        block->loc = loc;
+        block->metadata["modular_add_strength_reduced"] =
+            "signed_single_correction";
+        block->statements.push_back(makeInitializedScalarLocal(
+            loc, contributionName, Type::intType(), std::move(contribution)));
+        block->statements.push_back(makeInitializedScalarLocal(
+            loc, sumName, Type::intType(),
+            makeBinaryExpr(
+                loc, "+",
+                makeScalarLoad(loc, reduction, Type::intType()),
+                makeScalarLoad(loc, contributionName, Type::intType()))));
+        block->statements.push_back(std::move(original));
+        stmt = std::move(block);
+        return true;
+    }
+
+    bool changed = false;
+    changed |= strengthReduceSignedModularStores(
+        stmt->thenStmt, reduction, modulus, usedNames, nextTemporary);
+    changed |= strengthReduceSignedModularStores(
+        stmt->elseStmt, reduction, modulus, usedNames, nextTemporary);
+    changed |= strengthReduceSignedModularStores(
+        stmt->body, reduction, modulus, usedNames, nextTemporary);
+    for (MirStmtPtr& child : stmt->statements) {
+        changed |= strengthReduceSignedModularStores(
+            child, reduction, modulus, usedNames, nextTemporary);
+    }
+    return changed;
+}
+
+bool strengthReduceSignedModularReductions(
+    MirStmtPtr& stmt, std::set<std::string>& usedNames,
+    std::size_t& nextTemporary) {
+    if (!stmt) return false;
+    std::string reduction;
+    std::int64_t modulus = 0;
+    if (matchNonnegativeModularReduction(*stmt, reduction, modulus)) {
+        return strengthReduceSignedModularStores(
+            stmt, reduction, modulus, usedNames, nextTemporary);
+    }
+
+    bool changed = false;
+    changed |= strengthReduceSignedModularReductions(
+        stmt->thenStmt, usedNames, nextTemporary);
+    changed |= strengthReduceSignedModularReductions(
+        stmt->elseStmt, usedNames, nextTemporary);
+    changed |= strengthReduceSignedModularReductions(
+        stmt->body, usedNames, nextTemporary);
+    for (MirStmtPtr& child : stmt->statements) {
+        changed |= strengthReduceSignedModularReductions(
+            child, usedNames, nextTemporary);
+    }
+    return changed;
 }
 
 void collectParallelScalars(const MirStmt& stmt, ParallelScalarUse& scalars) {
@@ -421,6 +545,5 @@ bool affineInductionIndex(const MirExpr& expr, const std::string& induction,
   offset = expr.op == "+" ? lhsOffset + rhsOffset : lhsOffset - rhsOffset;
   return coefficient >= -1 && coefficient <= 1;
 }
-
 
 }  // namespace mc::mir_detail
