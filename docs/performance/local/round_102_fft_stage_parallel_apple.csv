@@ -1,0 +1,4 @@
+case,status,run_seconds,wall_seconds,measurement,output_match,cache_hit
+performance/fft0,passed,0.017989,0.646228,program_timer,true,false
+performance/fft1,passed,0.049803,0.480217,program_timer,true,false
+performance/fft2,passed,0.000205,0.404522,program_timer,true,false

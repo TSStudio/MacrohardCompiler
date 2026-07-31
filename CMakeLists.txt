@@ -117,6 +117,9 @@ add_executable(compiler
   src/mir/mir_pass_modular_multiply_recursive.cpp
   src/mir/mir_pass_modular_multiply_loop.cpp
   src/mir/mir_pass_modular_multiply_inline.cpp
+  src/mir/mir_pass_nonnegative_range.cpp
+  src/mir/mir_pass_recursive_modular_range.cpp
+  src/mir/mir_pass_stage_recurrence_cache.cpp
   src/mir/mir_pass_parallel_access.cpp
   src/mir/mir_pass_parallel_alias.cpp
   src/mir/mir_pass_parallel_calls.cpp

@@ -12,19 +12,19 @@
 namespace mc::mir_detail {
 
 struct ParallelAccess {
-  const MirAddress* address = nullptr;
-  bool write = false;
+    const MirAddress* address = nullptr;
+    bool write = false;
 };
 
 struct ParallelScalarUse {
-  std::set<std::string> reads;
-  std::set<std::string> writes;
-  std::unordered_map<std::string, std::string> reductions;
-  std::unordered_map<std::string, std::int64_t> reductionModuli;
-  std::unordered_map<std::string, bool> nonnegativeModularContribution;
-  std::unordered_map<std::string, std::size_t> storeCounts;
-  std::unordered_map<std::string, std::size_t> reductionCounts;
-  bool invalidReduction = false;
+    std::set<std::string> reads;
+    std::set<std::string> writes;
+    std::unordered_map<std::string, std::string> reductions;
+    std::unordered_map<std::string, std::int64_t> reductionModuli;
+    std::unordered_map<std::string, bool> nonnegativeModularContribution;
+    std::unordered_map<std::string, std::size_t> storeCounts;
+    std::unordered_map<std::string, std::size_t> reductionCounts;
+    bool invalidReduction = false;
 };
 
 bool isScalarConst(const MirExpr& expr);
@@ -204,6 +204,9 @@ bool strengthReduceSignedModularStores(MirStmtPtr& stmt,
 bool strengthReduceSignedModularReductions(
     MirStmtPtr& stmt, std::set<std::string>& usedNames,
     std::size_t& nextTemporary);
+bool strengthReduceBoundedRemainders(MirStmtPtr& stmt,
+                                     std::set<std::string>& usedNames,
+                                     std::size_t& nextTemporary);
 MirExprPtr makeCapturedValue(SourceLocation loc, const ParameterInfo& capture);
 void collectParallelNamesExpr(const MirExpr* expr,
                               std::set<std::string>& names);
@@ -249,7 +252,11 @@ MC_DECLARE_MIR_PASS_FACTORY(InlineTailRecursivePass);
 MC_DECLARE_MIR_PASS_FACTORY(NonzeroPropPass);
 MC_DECLARE_MIR_PASS_FACTORY(ArithmeticRecurrencePass);
 MC_DECLARE_MIR_PASS_FACTORY(ArithmeticRecurrenceCollapsePass);
+MC_DECLARE_MIR_PASS_FACTORY(NonnegativeRangePropPass);
 MC_DECLARE_MIR_PASS_FACTORY(InlineModularMultiplyFastPathPass);
+MC_DECLARE_MIR_PASS_FACTORY(RecursiveModularRangePass);
+MC_DECLARE_MIR_PASS_FACTORY(StageRecurrenceCachePass);
+MC_DECLARE_MIR_PASS_FACTORY(PartitionableRecurrencePass);
 MC_DECLARE_MIR_PASS_FACTORY(RepeatReductionPass);
 MC_DECLARE_MIR_PASS_FACTORY(RepeatModularAddPass);
 MC_DECLARE_MIR_PASS_FACTORY(LoopCanonPass);

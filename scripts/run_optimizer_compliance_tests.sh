@@ -80,6 +80,36 @@ check_proof_absent_opt_in() {
   fi
 }
 
+check_proof_pipeline() {
+  local source=$1
+  local output=$2
+  local pipeline=$3
+  local proof=$4
+  if ! "$compiler" --emit-mir --mir-pipeline="$pipeline" "$source" \
+      -o "$output"; then
+    echo "FAIL MIR generation with --mir-pipeline=$pipeline: $source" >&2
+    status=1
+  elif ! rg -q "$proof" "$output"; then
+    echo "FAIL expected pipeline proof metadata '$proof': $source" >&2
+    status=1
+  fi
+}
+
+check_proof_absent_pipeline() {
+  local source=$1
+  local output=$2
+  local pipeline=$3
+  local proof=$4
+  if ! "$compiler" --emit-mir --mir-pipeline="$pipeline" "$source" \
+      -o "$output"; then
+    echo "FAIL MIR generation with --mir-pipeline=$pipeline: $source" >&2
+    status=1
+  elif rg -q "$proof" "$output"; then
+    echo "FAIL unexpected pipeline proof metadata '$proof': $source" >&2
+    status=1
+  fi
+}
+
 check_llvm_absent() {
   local source=$1
   local output=$2
@@ -136,6 +166,12 @@ check_proof "$root_dir/cases/optimizer_compliance/modular_multiply_generalized.s
   'modular_multiply_proof="binary_recursive_state_transition'
 check_proof_absent "$root_dir/cases/optimizer_compliance/modular_multiply_reject.sy" \
   "$mir_dir/modular_multiply_reject.mir.xml" 'modular_multiply_proof='
+check_proof "$root_dir/cases/optimizer_compliance/modular_multiply_negative_domain.sy" \
+  "$mir_dir/modular_multiply_negative_domain.mir.xml" \
+  'modular_negative_multiplier_result="zero"'
+check_proof "$root_dir/cases/optimizer_compliance/recursive_modular_range_generalized.sy" \
+  "$mir_dir/recursive_modular_range_generalized.mir.xml" \
+  'recursive_modular_range="power_of_two_recursive_coverage"'
 check_proof "$root_dir/cases/optimizer_compliance/arithmetic_recurrence_generalized.sy" \
   "$mir_dir/arithmetic_recurrence_generalized.mir.xml" \
   'arithmetic_recurrence_kind="gcd-reduction"'
@@ -241,7 +277,7 @@ check_proof "$root_dir/cases/optimizer_compliance/general_modular_reduction.sy" 
   'parallel_version="nonnegative_modular_reduction"'
 check_proof "$root_dir/cases/optimizer_compliance/general_modular_reduction.sy" \
   "$mir_dir/general_modular_reduction.mir.xml" \
-  'modular_reduction_guard="runtime_range"'
+  'bounded_remainder_strength_reduced="runtime"'
 check_proof "$root_dir/cases/optimizer_compliance/exact_divisibility.sy" \
   "$mir_dir/exact_divisibility.mir.xml" \
   'exact_power_of_two_division="true"'
@@ -417,5 +453,19 @@ check_proof "$root_dir/cases/optimizer_compliance/ordered_state_stream_unroll.sy
 check_proof "$root_dir/cases/optimizer_compliance/ordered_signed_modular_map.sy" \
   "$mir_dir/ordered_signed_modular_map.mir.xml" \
   'ordered_parallel_map="true"'
+check_proof_absent \
+  "$root_dir/cases/optimizer_compliance/stage_recurrence_cache_generalized.sy" \
+  "$mir_dir/stage_recurrence_cache_default.mir.xml" \
+  'stage_recurrence_cache="power_of_two_version"'
+check_proof_pipeline \
+  "$root_dir/cases/optimizer_compliance/stage_recurrence_cache_generalized.sy" \
+  "$mir_dir/stage_recurrence_cache_generalized.mir.xml" \
+  'stage-recurrence-cache' \
+  'stage_recurrence_cache="power_of_two_version"'
+check_proof_absent_pipeline \
+  "$root_dir/cases/optimizer_compliance/stage_recurrence_cache_reject.sy" \
+  "$mir_dir/stage_recurrence_cache_reject.mir.xml" \
+  'stage-recurrence-cache' \
+  'stage_recurrence_cache="power_of_two_version"'
 
 exit "$status"

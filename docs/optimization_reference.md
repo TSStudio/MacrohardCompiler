@@ -461,6 +461,10 @@ SSA 构造使用 sealed-block 方法：
 | `pure-call-licm` | [`mir_pass_licm.cpp:103`](../src/mir/mir_pass_licm.cpp#L103) | [`guardPureCallsInStmt`](../src/mir/mir_pass_licm.cpp#L25) 只外提闭世界纯函数，并为可能零次执行的 loop 生成 guard |
 | `licm-lite` | [`mir_pass_licm.cpp:123`](../src/mir/mir_pass_licm.cpp#L123) | 依赖 loop write set、无 call、无未知 memory read；默认重复三次以外提依赖链 |
 | `arithmetic-recurrence-collapse` | [`mir_pass_arithmetic_recurrence_collapse.cpp`](../src/mir/mir_pass_arithmetic_recurrence_collapse.cpp) | 消费 `ArithmeticRecurrenceProof`，在原循环位置局部改写已证明的递推；首个 consumer 将重复有符号 2 次幂除法闭合，不约束函数尾部或值来源 |
+| `nonnegative-range-prop` | [`mir_pass_nonnegative_range.cpp`](../src/mir/mir_pass_nonnegative_range.cpp) | 在结构化控制流中传播保守整数区间；只读常量、比较 guard、模结果及已证明的模乘结果可建立非负事实，分支合并取事实交集，未知 call/store 清除受影响事实 |
+| `recursive-modular-range` | [`mir_pass_recursive_modular_range.cpp`](../src/mir/mir_pass_recursive_modular_range.cpp) | 对递归覆盖的蝶形类循环生成带运行时 domain guard 的版本；只有幂次覆盖、正模数、目标元素均处于 `[0,M)` 时，才把模加减化为一次条件修正，其他输入执行原有符号余数路径 |
+| `stage-recurrence-cache` | [`mir_pass_stage_recurrence_cache.cpp`](../src/mir/mir_pass_stage_recurrence_cache.cpp) | 显式实验；按零起点单位步长、唯一 scalar recurrence、循环不变 key 和循环后状态死亡证明物化 recurrence table。真实 A53 串行配对为约 `0.82x`，不在 O1 默认管线 |
+| `partitionable-recurrence` | [`mir_pass_stage_recurrence_cache.cpp`](../src/mir/mir_pass_stage_recurrence_cache.cpp) | 显式实验；证明非负模乘 recurrence 后，为静态分块 worker 用二进制模幂恢复块首状态，不建立 root table。2/4 路与高低阈值 A53 矩阵均无稳定净收益，默认关闭 |
 | `loop-unroll` | [`mir_pass_loop_unroll.cpp:134`](../src/mir/mir_pass_loop_unroll.cpp#L134) | [`constantTripCount`](../src/mir/mir_pass_loop_unroll.cpp#L24) 精确求 trip；[`unrollLoopsInBlock`](../src/mir/mir_pass_loop_unroll.cpp#L103) 受全函数代码量预算约束 |
 | `memory-cell-promote` | [`mir_pass_memory.cpp:419`](../src/mir/mir_pass_memory.cpp#L419) | [`memoryAddressesCannotAlias`](../src/mir/mir_pass_memory.cpp#L170) 与 [`validateCellPromotionStmt`](../src/mir/mir_pass_memory.cpp#L246) 证明固定 cell 可标量化，退出前写回 |
 

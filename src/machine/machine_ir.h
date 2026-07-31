@@ -12,39 +12,39 @@
 namespace mc {
 
 enum class AArch64Target {
-  CortexA53Linux,
-  AppleSilicon,
+    CortexA53Linux,
+    AppleSilicon,
 };
 
 enum class MachineValueClass {
-  Gpr32,
-  Gpr64,
-  Fpr32,
-  Fpr64,
+    Gpr32,
+    Gpr64,
+    Fpr32,
+    Fpr64,
 };
 
 enum class MachineOperandKind {
-  Invalid,
-  VirtualRegister,
-  IntegerImmediate,
-  FloatImmediate,
-  Symbol,
-  StackObject,
+    Invalid,
+    VirtualRegister,
+    IntegerImmediate,
+    FloatImmediate,
+    Symbol,
+    StackObject,
 };
 
 struct MachineOperand {
-  MachineOperandKind kind = MachineOperandKind::Invalid;
-  MachineValueClass valueClass = MachineValueClass::Gpr32;
-  int virtualRegister = -1;
-  std::int64_t integer = 0;
-  std::uint64_t bits = 0;
-  std::string symbol;
-  int stackObject = -1;
+    MachineOperandKind kind = MachineOperandKind::Invalid;
+    MachineValueClass valueClass = MachineValueClass::Gpr32;
+    int virtualRegister = -1;
+    std::int64_t integer = 0;
+    std::uint64_t bits = 0;
+    std::string symbol;
+    int stackObject = -1;
 };
 
 struct MachineAddress {
-  MachineOperand base;
-  std::int64_t offset = 0;
+    MachineOperand base;
+    std::int64_t offset = 0;
 };
 
 enum class MachineOpcode {
@@ -127,115 +127,116 @@ enum class MachineOpcode {
 };
 
 struct MachineInstruction {
-  SourceLocation loc;
-  MachineOpcode opcode = MachineOpcode::Copy;
-  // Ordinary MachineIR operations have at most one explicit definition.
-  // Multi-register and writeback sequences remain atomic emitter pseudo-ops.
-  int definition = -1;
-  std::vector<MachineOperand> operands;
-  MachineAddress address;
-  std::string symbol;
-  std::string predicate;
-  std::int64_t immediate = 0;
-  int abiRegister = -1;
+    SourceLocation loc;
+    MachineOpcode opcode = MachineOpcode::Copy;
+    // Ordinary MachineIR operations have at most one explicit definition.
+    // Multi-register and writeback sequences remain atomic emitter pseudo-ops.
+    int definition = -1;
+    std::vector<MachineOperand> operands;
+    MachineAddress address;
+    std::string symbol;
+    std::string predicate;
+    std::int64_t immediate = 0;
+    int abiRegister = -1;
 };
 
 enum class MachineTerminatorKind {
-  Branch,
-  CondBranch,
-  CompareBranch,
-  TestBitBranch,
-  Return,
-  Unreachable,
+    Branch,
+    CondBranch,
+    CompareBranch,
+    TestBitBranch,
+    Return,
+    Unreachable,
 };
 
 struct MachineTerminator {
-  MachineTerminatorKind kind = MachineTerminatorKind::Unreachable;
-  SourceLocation loc;
-  MachineOperand condition;
-  std::vector<MachineOperand> compareOperands;
-  std::string predicate;
-  bool floatingCompare = false;
-  int bitIndex = 0;
-  MachineOperand returnValue;
-  int target = -1;
-  int trueTarget = -1;
-  int falseTarget = -1;
+    MachineTerminatorKind kind = MachineTerminatorKind::Unreachable;
+    SourceLocation loc;
+    MachineOperand condition;
+    std::vector<MachineOperand> compareOperands;
+    std::string predicate;
+    bool floatingCompare = false;
+    int bitIndex = 0;
+    MachineOperand returnValue;
+    int target = -1;
+    int trueTarget = -1;
+    int falseTarget = -1;
 };
 
 struct MachineBlock {
-  int id = -1;
-  std::string name;
-  std::vector<int> successors;
-  std::vector<MachineInstruction> instructions;
-  MachineTerminator terminator;
+    int id = -1;
+    std::string name;
+    std::vector<int> successors;
+    std::vector<MachineInstruction> instructions;
+    MachineTerminator terminator;
 };
 
 struct MachineStackObject {
-  std::size_t size = 0;
-  std::size_t alignment = 1;
-  std::size_t offset = 0;
+    std::size_t size = 0;
+    std::size_t alignment = 1;
+    std::size_t offset = 0;
 };
 
 struct MachineRegisterLocation {
-  bool spilled = false;
-  int physicalRegister = -1;
-  int spillSlot = -1;
+    bool spilled = false;
+    int physicalRegister = -1;
+    int spillSlot = -1;
 };
 
 struct MachineFunction {
-  SourceLocation loc;
-  std::string name;
-  MachineValueClass returnClass = MachineValueClass::Gpr32;
-  bool returnsVoid = false;
-  bool callerSavedAllocation = false;
-  std::vector<MachineValueClass> virtualRegisters;
-  std::vector<double> spillWeights;
-  std::vector<MachineStackObject> stackObjects;
-  std::vector<MachineBlock> blocks;
-  std::vector<MachineRegisterLocation> allocation;
-  std::vector<std::size_t> spillOffsets;
-  std::vector<int> usedGprColors;
-  std::vector<int> usedFprColors;
-  std::vector<std::size_t> gprSaveOffsets;
-  std::vector<std::size_t> fprSaveOffsets;
-  std::size_t outgoingStackSize = 0;
-  std::size_t frameSize = 0;
+    SourceLocation loc;
+    std::string name;
+    MachineValueClass returnClass = MachineValueClass::Gpr32;
+    bool returnsVoid = false;
+    bool callerSavedAllocation = false;
+    std::vector<MachineValueClass> virtualRegisters;
+    std::vector<double> spillWeights;
+    std::vector<MachineStackObject> stackObjects;
+    std::vector<MachineBlock> blocks;
+    std::vector<MachineRegisterLocation> allocation;
+    std::vector<std::size_t> spillOffsets;
+    std::vector<int> usedGprColors;
+    std::vector<int> usedFprColors;
+    std::vector<std::size_t> gprSaveOffsets;
+    std::vector<std::size_t> fprSaveOffsets;
+    std::size_t outgoingStackSize = 0;
+    std::size_t frameSize = 0;
 };
 
 struct MachineGlobal {
-  std::string name;
-  Type type;
-  bool isConst = false;
-  std::size_t elementCount = 0;
-  bool zeroInitialized = false;
-  std::vector<std::uint32_t> initializer;
+    std::string name;
+    Type type;
+    bool isConst = false;
+    std::size_t elementCount = 0;
+    bool zeroInitialized = false;
+    std::vector<std::uint32_t> initializer;
 };
 
 struct MachineString {
-  std::string name;
-  std::string bytes;
+    std::string name;
+    std::string bytes;
 };
 
 struct MachineParallelRegion {
-  std::string name;
-  std::string worker;
-  std::vector<MachineValueClass> captureClasses;
-  std::string reductionOp;
-  std::int64_t reductionModulus = 0;
-  std::int64_t minTrip = 1;
-  int strideCapture = -1;
-  int cyclicStrideCapture = -1;
-  bool persistent = false;
+    std::string name;
+    std::string worker;
+    std::vector<MachineValueClass> captureClasses;
+    std::string reductionOp;
+    std::int64_t reductionModulus = 0;
+    std::int64_t minTrip = 1;
+    int strideCapture = -1;
+    int cyclicStrideCapture = -1;
+    int threadCount = 4;
+    bool persistent = false;
 };
 
 struct MachineModule {
-  AArch64Target target = AArch64Target::CortexA53Linux;
-  std::string sourcePath;
-  std::vector<MachineGlobal> globals;
-  std::vector<MachineString> strings;
-  std::vector<MachineParallelRegion> parallelRegions;
-  std::vector<MachineFunction> functions;
+    AArch64Target target = AArch64Target::CortexA53Linux;
+    std::string sourcePath;
+    std::vector<MachineGlobal> globals;
+    std::vector<MachineString> strings;
+    std::vector<MachineParallelRegion> parallelRegions;
+    std::vector<MachineFunction> functions;
 };
 
 MachineModule selectAArch64Instructions(const CfgModule& cfg, AArch64Target target);
