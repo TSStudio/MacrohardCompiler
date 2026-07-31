@@ -27,6 +27,25 @@ public:
     }
 };
 
+bool markConditionalModularAdds(MirStmtPtr& stmt) {
+    if (!stmt) return false;
+    bool changed = false;
+    if (stmt->kind == MirStmtKind::While &&
+        stmt->metadata["parallel_candidate"] == "true" &&
+        stmt->metadata["parallel_reduction_op"] == "mod+") {
+        changed |=
+            stmt->metadata["parallel_modular_conditional_subtract"] != "true";
+        stmt->metadata["parallel_modular_conditional_subtract"] = "true";
+    }
+    changed |= markConditionalModularAdds(stmt->thenStmt);
+    changed |= markConditionalModularAdds(stmt->elseStmt);
+    changed |= markConditionalModularAdds(stmt->body);
+    for (MirStmtPtr& child : stmt->statements) {
+        changed |= markConditionalModularAdds(child);
+    }
+    return changed;
+}
+
 class ModularAddStrengthReducePass final : public MirPass {
 public:
     std::string name() const override { return "modular-add-strength-reduce"; }
@@ -35,6 +54,7 @@ public:
         bool changed = false;
         for (MirFunction& function : module.functions) {
             if (!function.body) continue;
+            changed |= markConditionalModularAdds(function.body);
             std::set<std::string> usedNames;
             collectFunctionLocalNames(*function.body, usedNames);
             for (const ParameterInfo& parameter : function.params) {

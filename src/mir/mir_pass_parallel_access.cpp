@@ -420,6 +420,7 @@ bool strengthReduceDirectRemainder(MirStmtPtr& stmt,
     const bool staticallyBounded =
         integerExpressionRange(*(*target)->operands[0], lower, upper) &&
         lower > -2 * modulus && upper < 2 * modulus;
+    if (!staticallyBounded) return false;
 
     std::string temporary;
     do {
@@ -430,31 +431,8 @@ bool strengthReduceDirectRemainder(MirStmtPtr& stmt,
 
     const SourceLocation loc = (*target)->loc;
     MirExprPtr dividend = std::move((*target)->operands[0]);
-    MirExprPtr divisorExpr = std::move((*target)->operands[1]);
     MirExprPtr corrected =
         boundedRemainderCorrection(loc, temporary, modulus);
-    if (!staticallyBounded) {
-        MirExprPtr original = makeBinaryExpr(
-            loc, "%", makeScalarLoad(loc, temporary, Type::intType()),
-            std::move(divisorExpr));
-        auto guarded = std::make_unique<MirExpr>();
-        guarded->kind = MirExprKind::Select;
-        guarded->loc = loc;
-        guarded->type = Type::intType();
-        guarded->metadata["bounded_remainder"] =
-            "runtime_signed_single_correction";
-        guarded->operands.push_back(makeBinaryExpr(
-            loc, "&&",
-            makeBinaryExpr(
-                loc, ">", makeScalarLoad(loc, temporary, Type::intType()),
-                makeIntConst(loc, -2 * modulus)),
-            makeBinaryExpr(
-                loc, "<", makeScalarLoad(loc, temporary, Type::intType()),
-                makeIntConst(loc, 2 * modulus))));
-        guarded->operands.push_back(std::move(corrected));
-        guarded->operands.push_back(std::move(original));
-        corrected = std::move(guarded);
-    }
     *target = std::move(corrected);
     (*target)->metadata["bounded_remainder_modulus"] =
         std::to_string(modulus);
@@ -463,8 +441,7 @@ bool strengthReduceDirectRemainder(MirStmtPtr& stmt,
     auto block = std::make_unique<MirStmt>();
     block->kind = MirStmtKind::Block;
     block->loc = loc;
-    block->metadata["bounded_remainder_strength_reduced"] =
-        staticallyBounded ? "static" : "runtime";
+    block->metadata["bounded_remainder_strength_reduced"] = "static";
     block->statements.push_back(makeInitializedScalarLocal(
         loc, temporary, Type::intType(), std::move(dividend)));
     block->statements.push_back(std::move(original));

@@ -275,7 +275,7 @@ check_proof_absent \
 check_proof "$root_dir/cases/optimizer_compliance/general_modular_reduction.sy" \
   "$mir_dir/general_modular_reduction.mir.xml" \
   'parallel_version="nonnegative_modular_reduction"'
-check_proof "$root_dir/cases/optimizer_compliance/general_modular_reduction.sy" \
+check_proof_absent "$root_dir/cases/optimizer_compliance/general_modular_reduction.sy" \
   "$mir_dir/general_modular_reduction.mir.xml" \
   'bounded_remainder_strength_reduced="runtime"'
 check_proof "$root_dir/cases/optimizer_compliance/exact_divisibility.sy" \

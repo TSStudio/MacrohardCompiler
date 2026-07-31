@@ -494,7 +494,7 @@ SSA 构造使用 sealed-block 方法：
 |---|---|---|
 | `parallel-mark` | [`mir_pass_parallel_mark.cpp:5`](../src/mir/mir_pass_parallel_mark.cpp#L5) | driver 调用 access、scalar、alias 和 pure-call 分析；只写 candidate/private/reduction metadata |
 | `parallel-modular-versioning` | [`mir_pass_parallel_mark.cpp:135`](../src/mir/mir_pass_parallel_mark.cpp#L135) | 实验 pass；为无法静态证明贡献非负的模归约增加运行时 range guard |
-| `modular-add-strength-reduce` | [`mir_pass_parallel_mark.cpp:48`](../src/mir/mir_pass_parallel_mark.cpp#L48) | 将已证明范围内 `% M` 改成条件减，越界风险存在时不改 |
+| `modular-add-strength-reduce` | [`mir_pass_parallel_mark.cpp:48`](../src/mir/mir_pass_parallel_mark.cpp#L48) | 恢复并行非负模加的条件减 metadata；普通 signed `% M` 仅在静态证明 dividend 位于 `(-2M,2M)` 时改成双向单次校正，未知范围不生成 runtime guard |
 | `parallel-ordered-map` | [`mir_pass_parallel_ordered.cpp`](../src/mir/mir_pass_parallel_ordered.cpp) | 对无法交换次序的 signed 模归约并行计算纯 contribution，写入按迭代序号排列的共享批缓冲，再由主线程严格按源顺序执行双向校正 |
 | `parallel-cyclic-schedule` | [`mir_pass_parallel_mark.cpp:102`](../src/mir/mir_pass_parallel_mark.cpp#L102) | 仅为负载不均而迭代间独立的 candidate 标记按运行时线程数 cyclic stride |
 | `parallel-outline` | [`mir_pass_parallel_worker.cpp:5`](../src/mir/mir_pass_parallel_worker.cpp#L5) | 实际核心 [`outlineParallelLoop`](../src/mir/mir_pass_parallel_outline.cpp#L5) 构造 worker、capture、reduction 和顺序 fallback |
@@ -1230,7 +1230,9 @@ if (loop_condition) {
 **识别条件：** canonical loop 必须从 0 开始、步长为 1、条件为 `i<count`；body
 只能包含 `dst[dstBase+i] = src[srcBase+i]` 和唯一 latch。两个 base 及 count
 只能由常量和本循环不写入的标量 load 组成。数组 load、取地址、call 和其他内存相关
-表达式均拒绝，以免循环写入改变后续迭代的 bound 或 base。
+表达式均拒绝，以免循环写入改变后续迭代的 bound 或 base。若 count 是小于 32 的
+编译期常量，则保留标量循环，因为运行时 overlap 检查在 A53 上会超过短拷贝本身的
+成本。
 
 **变换：** 生成带 `vector_copy="forward-i32-runtime-overlap-v1"` 证明的
 `VectorMulAdd` 复合节点。AArch64 emitter 在运行时比较两个半开地址区间：

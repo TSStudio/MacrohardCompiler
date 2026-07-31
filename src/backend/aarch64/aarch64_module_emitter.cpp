@@ -330,8 +330,8 @@ void writeParallelThunks(std::ostream& out, const MachineModule& module) {
                 << cyclicStrideRegister << ", eq\n";
         }
         out << "  bl " << worker << '\n';
-        out << "  b " << result << '\n';
         if (region.threadCount < kParallelThreadCount) {
+            out << "  b " << result << '\n';
             out << inactive << ":\n";
             out << "  mov w0, #" << (region.reductionOp == "&" ? -1 : 0) << '\n';
         }
