@@ -6,6 +6,7 @@ root_dir=$(cd "$(dirname "$0")/.." && pwd)
 compiler=${COMPILER:-"$root_dir/build/compiler"}
 runtime=${RUNTIME:-"$root_dir/build/libsysy_runtime.a"}
 pass=${MIR_PASS:-}
+disable_profile=${MIR_DISABLE_PROFILE:-}
 pass_mode=${MIR_PASS_MODE:-preset}
 case_filter=${CASE_FILTER:-}
 common_disable=${COMMON_MIR_DISABLE:-}
@@ -17,8 +18,8 @@ label=${BENCHMARK_LABEL:-"paired_${pass}"}
 result_csv=${RESULT_CSV:-"$root_dir/docs/performance/local/${label}.csv"}
 work_root="$root_dir/build/mir-pass-paired/$label"
 
-if [[ -z "$pass" ]]; then
-  echo "error: MIR_PASS is required" >&2
+if [[ -z "$pass" && -z "$disable_profile" ]]; then
+  echo "error: MIR_PASS or MIR_DISABLE_PROFILE is required" >&2
   exit 2
 fi
 if [[ "$pass_mode" != preset && "$pass_mode" != opt-in ]]; then
@@ -33,9 +34,20 @@ if [[ $repetitions -lt 1 ]]; then
   echo "error: RUN_REPETITIONS must be positive" >&2
   exit 2
 fi
-if ! "$compiler" --list-mir-passes -O1 | awk -F, -v pass="$pass" '$1 == pass { found = 1 } END { exit !found }'; then
+known_passes=$("$compiler" --list-mir-passes -O1 | cut -d, -f1)
+if [[ -n "$pass" ]] &&
+   ! grep -Fxq "$pass" <<<"$known_passes"; then
   echo "error: unknown O1 MIR pass: $pass" >&2
   exit 2
+fi
+if [[ -n "$disable_profile" ]]; then
+  IFS=, read -r -a profile_passes <<<"$disable_profile"
+  for profile_pass in "${profile_passes[@]}"; do
+    if ! grep -Fxq "$profile_pass" <<<"$known_passes"; then
+      echo "error: unknown O1 MIR pass in MIR_DISABLE_PROFILE: $profile_pass" >&2
+      exit 2
+    fi
+  done
 fi
 
 mkdir -p "$(dirname "$result_csv")" "$work_root"
@@ -63,7 +75,10 @@ compile_variant() {
   local stderr_file=$5
   local -a args=(-S "$source" -O1 --target=apple-silicon)
   local disabled=$common_disable
-  if [[ "$pass_mode" == opt-in && "$variant" == enabled ]]; then
+  if [[ -n "$disable_profile" && "$variant" == disabled ]]; then
+    if [[ -n "$disabled" ]]; then disabled+=","; fi
+    disabled+="$disable_profile"
+  elif [[ "$pass_mode" == opt-in && "$variant" == enabled ]]; then
     args+=("--mir-opt=$pass")
   elif [[ "$pass_mode" == preset && "$variant" == disabled ]]; then
     if [[ -n "$disabled" ]]; then disabled+=","; fi

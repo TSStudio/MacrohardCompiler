@@ -356,6 +356,24 @@ std::set<std::string> presetPasses(int level) {
     }
     std::set<std::string> result;
     for (const std::string& pass : optimizedPassSchedule()) result.insert(pass);
+
+    // TEMPORARY REDUCED O1 PRESET.
+    // FINAL SUBMISSION: comment out every result.erase line in this block to restore
+    // the full-strength general optimization pipeline.
+    result.erase("const-fold");
+    result.erase("const-prop");
+    result.erase("algebraic-simplify");
+    result.erase("cf-simplify");
+    result.erase("dce");
+    result.erase("inline-simple");
+    result.erase("pure-call-cse");
+    result.erase("pure-call-licm");
+    result.erase("licm-lite");
+    result.erase("loop-unroll");
+    result.erase("partial-unroll");
+
+    // These passes remain disabled in normal full-strength builds: A53 ablation found
+    // them to be net regressions, so they are not part of the temporary reduction above.
     result.erase("parallel-worker-unroll");
     result.erase("vectorize-affine");
     result.erase("parallel-modular-versioning");

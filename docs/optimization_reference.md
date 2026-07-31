@@ -136,9 +136,9 @@ IR 不变。工厂宏在 [`mir_pass_support.h:20-21`](../src/mir/mir_pass_suppor
 
 O1 的模板在
 [`mir_pass_registry.cpp:44-91`](../src/mir/mir_pass_registry.cpp#L44-L91)，默认集合在
-[`mir_pass_registry.cpp:248-260`](../src/mir/mir_pass_registry.cpp#L248-L260)。当前注册
-56 个可枚举名称（含一个兼容别名），O1 默认启用 49 个；由于 cleanup、LICM 和 loop-canon 有界重复，默认管线
-共有 88 次 invocation。运行
+[`mir_pass_registry.cpp:353-385`](../src/mir/mir_pass_registry.cpp#L353-L385)。当前注册
+70 个可枚举名称（含兼容别名），临时降档的 O1 默认启用 51 个，默认管线共有
+58 次 invocation；恢复 11 个通用 pass 后，完整模板共有 113 次 invocation。运行
 `build/compiler --list-mir-pipeline -O1` 得到的输出是判断真实顺序的最终依据。
 
 ### 0.5 sealed-block SSA 是怎样构造的
@@ -311,7 +311,7 @@ XML 只作为 AST、MacroIR 和 CFG 的调试输出格式。正常编译过程�
 | 级别 | 行为 |
 |---|---|
 | `-O0` | 不运行 MacroIR 和 CFG 优化，也不运行 O1 MachineIR 优化及 A53 调度；仍执行正确代码生成所必需的 SSA 构造、指令选择、寄存器分配、spill 和 ABI lowering。|
-| `-O1` | 开启当前生产环境中的全部语义优化、循环优化、SSA 优化、MachineIR 优化和 A53 调度。|
+| `-O1` | 使用当前生产环境的 MacroIR、SSA、MachineIR 和 A53 调度预设；部分通用 MacroIR 变换保留为显式 opt-in。|
 
 MIR Pass 可以用下面的选项单独控制：
 
@@ -325,6 +325,12 @@ build/compiler --emit-mir input.sy -O1 \
 选择规则是：先取优化级别的预设，再加入 `--mir-opt`，最后应用 `--mir-disable`；禁用
 一个 pass 会移除它在默认序列中的全部 invocation。默认 O1 使用分阶段的固定顺序，
 其中标量清理、LICM 和循环规范化会有界重复。
+
+当前生产预设把 `const-fold`、`const-prop`、`algebraic-simplify`、`cf-simplify`、
+`dce`、`inline-simple`、`pure-call-cse`、`pure-call-licm`、`licm-lite`、
+`loop-unroll` 和 `partial-unroll` 保留为显式 opt-in。它们仍位于模板序列的原位置，
+因此 `--mir-opt=const-fold,const-prop,...` 会恢复该 pass 的全部预定 invocation，
+无需复制一份自定义 pipeline。
 
 需要精确实验顺序或重复次数时使用：
 

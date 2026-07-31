@@ -5,6 +5,7 @@ set -u
 root_dir=$(cd "$(dirname "$0")/.." && pwd)
 compiler="$root_dir/build/compiler"
 mir_dir="$root_dir/build/optimizer-compliance-mir"
+full_strength_opts='const-fold,const-prop,algebraic-simplify,cf-simplify,dce,inline-simple,pure-call-cse,pure-call-licm,licm-lite,loop-unroll,partial-unroll'
 
 TEST_SUITES=optimizer_compliance COMPILER_OPT_LEVEL=1 RUN_TIMEOUT=${RUN_TIMEOUT:-10} \
   RUN_JOBS=1 "$root_dir/scripts/run_apple_asm_tests.sh"
@@ -15,7 +16,8 @@ check_proof() {
   local source=$1
   local output=$2
   local proof=$3
-  if ! "$compiler" --emit-mir -O1 "$source" -o "$output"; then
+  if ! "$compiler" --emit-mir -O1 --mir-opt="$full_strength_opts" "$source" \
+      -o "$output"; then
     echo "FAIL MIR generation: $source" >&2
     status=1
   elif ! rg -q "$proof" "$output"; then
@@ -28,7 +30,8 @@ check_proof_absent() {
   local source=$1
   local output=$2
   local proof=$3
-  if ! "$compiler" --emit-mir -O1 "$source" -o "$output"; then
+  if ! "$compiler" --emit-mir -O1 --mir-opt="$full_strength_opts" "$source" \
+      -o "$output"; then
     echo "FAIL MIR generation: $source" >&2
     status=1
   elif rg -q "$proof" "$output"; then
@@ -42,8 +45,8 @@ check_proof_with_disable() {
   local output=$2
   local disabled=$3
   local proof=$4
-  if ! "$compiler" --emit-mir -O1 --mir-disable="$disabled" "$source" \
-      -o "$output"; then
+  if ! "$compiler" --emit-mir -O1 --mir-opt="$full_strength_opts" \
+      --mir-disable="$disabled" "$source" -o "$output"; then
     echo "FAIL MIR generation with --mir-disable=$disabled: $source" >&2
     status=1
   elif ! rg -q "$proof" "$output"; then
@@ -57,8 +60,8 @@ check_proof_absent_with_disable() {
   local output=$2
   local disabled=$3
   local proof=$4
-  if ! "$compiler" --emit-mir -O1 --mir-disable="$disabled" "$source" \
-      -o "$output"; then
+  if ! "$compiler" --emit-mir -O1 --mir-opt="$full_strength_opts" \
+      --mir-disable="$disabled" "$source" -o "$output"; then
     echo "FAIL MIR generation with --mir-disable=$disabled: $source" >&2
     status=1
   elif rg -q "$proof" "$output"; then
@@ -72,7 +75,8 @@ check_proof_opt_in() {
   local output=$2
   local pass=$3
   local proof=$4
-  if ! "$compiler" --emit-mir -O1 --mir-opt="$pass" "$source" -o "$output"; then
+  if ! "$compiler" --emit-mir -O1 \
+      --mir-opt="$full_strength_opts,$pass" "$source" -o "$output"; then
     echo "FAIL MIR generation with --mir-opt=$pass: $source" >&2
     status=1
   elif ! rg -q "$proof" "$output"; then
@@ -86,7 +90,8 @@ check_proof_absent_opt_in() {
   local output=$2
   local pass=$3
   local proof=$4
-  if ! "$compiler" --emit-mir -O1 --mir-opt="$pass" "$source" -o "$output"; then
+  if ! "$compiler" --emit-mir -O1 \
+      --mir-opt="$full_strength_opts,$pass" "$source" -o "$output"; then
     echo "FAIL MIR generation with --mir-opt=$pass: $source" >&2
     status=1
   elif rg -q "$proof" "$output"; then
@@ -129,7 +134,8 @@ check_llvm_absent() {
   local source=$1
   local output=$2
   local forbidden=$3
-  if ! "$compiler" --emit-llvm -O1 "$source" -o "$output"; then
+  if ! "$compiler" --emit-llvm -O1 --mir-opt="$full_strength_opts" "$source" \
+      -o "$output"; then
     echo "FAIL LLVM generation: $source" >&2
     status=1
   elif rg -q "$forbidden" "$output"; then
@@ -142,7 +148,8 @@ check_asm_absent() {
   local source=$1
   local output=$2
   local forbidden=$3
-  if ! "$compiler" -S -O1 "$source" -o "$output"; then
+  if ! "$compiler" -S -O1 --mir-opt="$full_strength_opts" "$source" \
+      -o "$output"; then
     echo "FAIL A53 assembly generation: $source" >&2
     status=1
   elif rg -q "$forbidden" "$output"; then
@@ -155,7 +162,8 @@ check_asm_present() {
   local source=$1
   local output=$2
   local required=$3
-  if ! "$compiler" -S -O1 "$source" -o "$output"; then
+  if ! "$compiler" -S -O1 --mir-opt="$full_strength_opts" "$source" \
+      -o "$output"; then
     echo "FAIL A53 assembly generation: $source" >&2
     status=1
   elif ! rg -q "$required" "$output"; then

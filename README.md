@@ -92,8 +92,9 @@ build/compiler -S input.sy -O1 -o input.s
 build/compiler -S input.sy -O1 --target=apple-silicon -o input.s
 ```
 
-优化级别只有两个：默认 `-O0` 关闭全部优化，`-O1` 打开全部 Structured MIR 和
-SSA CFG 优化。`--emit-mir` 额外支持按 pass 名称开启或关闭，便于调试。
+优化级别只有两个：默认 `-O0` 关闭全部优化，`-O1` 使用生产环境的 Structured MIR、
+SSA CFG、MachineIR 和 A53 优化预设。部分通用 MIR pass 保留为显式 opt-in，可用
+`--mir-opt` 恢复；`--emit-mir` 也支持按 pass 名称关闭，便于调试和消融。
 
 ## 本地运行验证
 
