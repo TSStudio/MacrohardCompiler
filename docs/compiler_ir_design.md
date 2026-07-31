@@ -518,7 +518,7 @@ terminator 和源码位置。LLVM IR 使用标准 `.ll` 文本，不包装为 XM
 - `bitwise-loop-idiom`
 - `arithmetic-recurrence`（GCD、powmod、checksum、polynomial hash、modular multiply
   的通用状态转移证明；旧名 `modular-multiply-idiom` 为兼容别名）
-- `inline-modular-multiply-fastpath`（默认关闭）
+- `inline-modular-multiply-fastpath`（O1 默认启用；完整范围 guard，失败时保留原调用）
 - `const-fold`
 - `algebraic-simplify`
 - `const-prop`
@@ -538,6 +538,7 @@ terminator 和源码位置。LLVM IR 使用标准 `.ll` 文本，不包装为 XM
 - `licm-lite`
 - `memory-cell-promote`
 - `row-update-interchange`
+- `vectorize-copy`
 - `vectorize-muladd`
 - `vectorize-axpy`
 - `vectorize-affine`（默认关闭）

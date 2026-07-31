@@ -70,6 +70,7 @@ bool isPure(const CfgInstruction& instruction) {
          instruction.opcode != "vector_muladd_i32" &&
          instruction.opcode != "vector_dot_i32" &&
          instruction.opcode != "vector_dot_row_i32" &&
+         instruction.opcode != "vector_copy_i32" &&
          instruction.opcode != "vector_stencil2d_i32" &&
          instruction.opcode != "vector_partitioned_row_block_i32" &&
          instruction.opcode != "vector_fill2_i32" &&

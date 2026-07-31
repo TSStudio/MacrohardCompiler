@@ -1,0 +1,38 @@
+int copy_forward(int destination[], int destination_base,
+                 int source[], int source_base, int count) {
+  int i = 0;
+  while (i < count) {
+    destination[destination_base + i] = source[source_base + i];
+    i = i + 1;
+  }
+  return i;
+}
+
+int main() {
+  int source[16] = {
+      1, 2, 3, 4, 5, 6, 7, 8,
+      9, 10, 11, 12, 13, 14, 15, 16
+  };
+  int destination[16] = {};
+
+  int copied = copy_forward(destination, 2, source, 1, 10);
+  putint(destination[2]);
+  putch(32);
+  putint(destination[11]);
+  putch(32);
+  putint(copied);
+  putch(10);
+
+  int overlapped = copy_forward(source, 1, source, 0, 5);
+  putint(source[0]);
+  putch(32);
+  putint(source[1]);
+  putch(32);
+  putint(source[5]);
+  putch(32);
+  putint(source[6]);
+  putch(32);
+  putint(overlapped);
+  putch(10);
+  return 0;
+}

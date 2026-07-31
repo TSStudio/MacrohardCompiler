@@ -157,6 +157,13 @@ check_proof "$root_dir/cases/optimizer_compliance/vector_stencil_generalized.sy"
 check_proof_absent "$root_dir/cases/optimizer_compliance/vector_stencil_alias_reject.sy" \
   "$mir_dir/vector_stencil_alias_reject.mir.xml" \
   'stencil_proof="canonical-affine-zero-padding-distinct-objects"'
+check_proof "$root_dir/cases/optimizer_compliance/vector_copy_generalized.sy" \
+  "$mir_dir/vector_copy_generalized.mir.xml" \
+  'vector_copy="forward-i32-runtime-overlap-v1"'
+check_proof_absent \
+  "$root_dir/cases/optimizer_compliance/vector_copy_variant_base_reject.sy" \
+  "$mir_dir/vector_copy_variant_base_reject.mir.xml" \
+  'vector_copy="forward-i32-runtime-overlap-v1"'
 check_proof "$root_dir/cases/optimizer_compliance/arithmetic_recurrence_division.sy" \
   "$mir_dir/arithmetic_recurrence_division.mir.xml" \
   'arithmetic_recurrence_kind="power-of-two-division"'

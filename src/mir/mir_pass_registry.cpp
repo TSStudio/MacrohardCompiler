@@ -31,7 +31,7 @@ std::vector<std::string> passRegistry() {
           "loop-unroll",            "memory-cell-promote",
           "row-update-interchange",
           "vectorize-muladd",       "vectorize-axpy",
-          "vectorize-dot-reduction", "vectorize-stencil",
+          "vectorize-dot-reduction", "vectorize-copy", "vectorize-stencil",
           "vectorize-affine",
           "vectorize-divadd",
           "vectorize-fill",         "row-recurrence-interchange",
@@ -99,7 +99,8 @@ std::vector<std::string> optimizedPassSchedule() {
                                    "const-fold", "algebraic-simplify", "cf-simplify", "dce",
                                    "loop-canon", "row-update-interchange",
                                    "axis-swapped-shadow",
-                                   "memory-cell-promote", "vectorize-muladd",
+                                   "memory-cell-promote", "vectorize-copy",
+                                   "vectorize-muladd",
                                    "vectorize-axpy", "vectorize-dot-reduction",
                                    "vectorize-divadd", "vectorize-fill",
                                    "row-recurrence-interchange",
@@ -253,6 +254,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   if (name == "vectorize-dot-reduction") {
     return createVectorizeDotReductionPass();
   }
+  if (name == "vectorize-copy") {
+    return createVectorizeCopyPass();
+  }
   if (name == "vectorize-stencil") {
     return createVectorizeStencilPass();
   }
@@ -328,7 +332,6 @@ std::set<std::string> presetPasses(int level) {
   result.erase("parallel-worker-unroll");
   result.erase("vectorize-affine");
   result.erase("parallel-modular-versioning");
-  result.erase("inline-modular-multiply-fastpath");
   result.erase("axis-swap-conditional-row");
   return result;
 }

@@ -136,7 +136,7 @@ double 初始被乘数，因此使用更严格的 `被乘数 <= INT32_MAX/2`。g
 | `repeat-modular-add` | 常量正增量/模数的完整 stepping 循环；i64 摘要受首步无溢出 guard 保护，否则执行原循环。 |
 | `bitwise-loop-idiom` | 第 2.1 节的数据流证明和非负 guard。 |
 | `arithmetic-recurrence` | 第 2.2 节的通用 state、transition、measure、invariant、effect-boundary 证书；覆盖 GCD、powmod、checksum、polynomial hash 和两种 modular multiply，不读取 statement 数量。旧名称 `modular-multiply-idiom` 仅为 CLI 别名。 |
-| `inline-modular-multiply-fastpath` | 只消费 `arithmetic-recurrence` 中 modular-multiply 证书已证明的参数角色和 const scalar 模数；调用实参无副作用，快速路径由完整范围 guard 保护，失败时调用原函数。当前因稳定收益不足默认关闭。 |
+| `inline-modular-multiply-fastpath` | O1 默认启用。只消费 `arithmetic-recurrence` 中 modular-multiply 证书已证明的参数角色和 const scalar 模数；调用实参无副作用，快速路径由完整范围 guard 保护，失败时调用原函数。fallback 标记为已保护，避免后续 base-case pass 再次展开而造成代码膨胀。 |
 | `inline-tail-recursive` / `tail-recursion` | 自递归尾位置、参数替换和通用代码增长预算；内联复制保留 backedge 语义 metadata。 |
 | `guarded-recurrence-batching` | `ArithmeticRecurrenceProof` 的通用 guarded exact-shift consumer。扫描已证明 tail backedge 的并行状态转移，不读取函数名、参数数量或固定位置；接受任意 `2^s` 精确除法/算术右移、`% 2^s` 或等价 low-bit mask guard、零个或多个互相独立的 `state += invariant_delta` / `state -= invariant_delta`，其余状态必须恒等。批次数为 `floor(ctz(value)/s)`；另从 `function_loop`/`tail_call_inline` 入口证明每轮被跳过的路径只含由非零可整除事实决定的 base guard。零值执行原 backedge；guard/divisor 不一致、非二次幂、delta 读取演化状态、入口副作用、未知路径条件或可能在 run 中间成立的退出均拒绝。旧的单一 `/2 + count+1` matcher 与名称已删除，并由静态审计禁止恢复。 |
 | `recursive-base-inline` | 可证明的无递归基例表达式；不匹配函数名字面量。 |
@@ -150,6 +150,7 @@ double 初始被乘数，因此使用更严格的 `被乘数 <= INT32_MAX/2`。g
 | `axis-swapped-shadow` | 对 concrete 二维全局数组做闭世界 escape/alias/call 审计。一般要求热 canonical loop 同时存在行连续流和至少两个轴交换读取流；对至少有两层外循环、两个维度均不小于 256 的深层 reduction，也允许一个轴交换流。函数入口完成一次全量同步，普通 store 同步镜像；若先前 `row-update-interchange` 已把整行更新改成连续 VectorAxpy，则保留该 NEON 更新，并在整行最终完成后以 O(N) 循环同步 shadow，避免在 reduction 内反复镜像。 |
 | `memory-cell-promote` synchronized replicas | 仅消费 `axis-swapped-shadow` 已产生的 `mirrored-store` 证明；要求原对象和镜像 store 写入结构相同的值，并分别证明循环内其余物理访问不别名。所有逻辑副本在循环内映射到同一标量，latch 前逐一写回；缺少镜像 metadata、值不一致、未知 call/alias 或中途可观察副本时拒绝。 |
 | `axis-swap-conditional-dot` | 第 3.1 节的完整转置、无 clobber、连续地址和整数奇偶归约证明。 |
+| `vectorize-copy` | 只匹配 canonical `i=0; i<count; i++` 中唯一的连续 i32 `dst[base+i]=src[base+i]` 与 latch。基址和 count 必须仅由常量及本循环不写入的标量 load 构成；数组 load、取地址和 call 均拒绝。后端运行时证明两段内存不重叠才使用 NEON，任何重叠都执行严格的标量前向循环，因此保留 `a[i+1]=a[i]` 的级联语义。 |
 | `loop-canon` | 初始化、条件和 latch update 的归纳变量关系，仅写分析 metadata。 |
 | `loop-guard-clamp` | 对 strict increasing unit-step loop，将前置 continue guard 规范成 exclusive lower/upper。只在边界与 loop bound 无副作用、循环内不变，且其余 body 无 call 或 escaping control 时抬高 lower/压低 upper；饱和处理 inclusive `INT_MAX`。upper clamp 后恢复原 induction 退出值，只有全函数扫描证明该值死亡时才省略。 |
 | `fixed-point-loop-collapse` | O1 默认启用。只处理静态长 trip-count 且计数器在循环后死亡的确定性循环。闭世界调用图汇总所有持久写入，拒绝外部调用、递归和数组形参别名；复杂状态在运行时逐标量、逐数组元素比较连续两轮的完整状态，只有证明达到固定点才跳过余下迭代，否则从第二轮状态继续原循环。 |

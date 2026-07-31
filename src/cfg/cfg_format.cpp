@@ -122,6 +122,11 @@ std::string formatCfgInstruction(const CfgInstruction& instruction) {
         << instruction.operands.at(5).name << ", i32 "
         << instruction.operands.at(6).name << ", i32 "
         << instruction.operands.at(7).name << ')';
+  } else if (instruction.opcode == "vector_copy_i32") {
+    out << "call i32 @__macrohard.vector.copy.i32(ptr "
+        << instruction.operands.at(0).name << ", ptr "
+        << instruction.operands.at(1).name << ", i32 "
+        << instruction.operands.at(2).name << ')';
   } else if (instruction.opcode == "vector_fill2_i32") {
     out << "call i32 @__macrohard.vector.fill2.i32(ptr " << instruction.operands.at(0).name
         << ", ptr " << instruction.operands.at(1).name << ", i32 "

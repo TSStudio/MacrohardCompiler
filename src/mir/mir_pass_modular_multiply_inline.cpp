@@ -73,6 +73,7 @@ bool inlineModularMultiplyExpr(
   fast->operands.push_back(std::move(modulus));
   MirExprPtr fallback = std::move(expr);
   fallback->metadata["modular_fastpath_inlined"] = "true";
+  fallback->metadata["base_guarded"] = "true";
   auto select = std::make_unique<MirExpr>();
   select->kind = MirExprKind::Select;
   select->loc = loc;

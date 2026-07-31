@@ -9,6 +9,23 @@ namespace mc::cfg_detail {
 void FunctionLowerer::lowerVectorMulAdd(const MirStmt& stmt) {
   auto mode = stmt.metadata.find("mode");
   if (mode != stmt.metadata.end() &&
+      mode->second == "copy-forward-i32") {
+    if (!stmt.address || !stmt.sourceAddress || !stmt.expr) {
+      throw std::runtime_error("incomplete forward-copy MIR statement");
+    }
+    AddressResult destination = lowerAddress(*stmt.address);
+    AddressResult source = lowerAddress(*stmt.sourceAddress);
+    CfgValue count = castTo(lowerExpr(*stmt.expr), "i32", stmt.loc);
+    emitValue("i32", "vector_copy_i32",
+              "call i32 @__macrohard.vector.copy.i32(ptr " +
+                  destination.pointer.name + ", ptr " + source.pointer.name +
+                  ", i32 " + count.name + ")",
+              stmt.loc);
+    lastInstruction().operands = {
+        destination.pointer, source.pointer, count};
+    return;
+  }
+  if (mode != stmt.metadata.end() &&
       mode->second == "stencil2d-zero-pad-i32") {
     if (!stmt.address || !stmt.sourceAddress || !stmt.coefficientAddress ||
         !stmt.expr || !stmt.secondaryExpr || stmt.operands.size() != 3) {

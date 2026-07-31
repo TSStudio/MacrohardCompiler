@@ -1,0 +1,4 @@
+case,status,compile_seconds,run_seconds,exit_code,output_match
+fft0,AC,0.10,0.031535,0,true
+fft1,AC,0.10,0.054772,0,true
+fft2,AC,0.10,0.000212,0,true

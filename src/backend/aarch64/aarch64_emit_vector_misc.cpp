@@ -117,6 +117,76 @@ void FunctionEmitter::emitVectorIotaFill(const MachineInstruction& instruction) 
   commitDefinition(instruction.definition, destination);
 }
 
+void FunctionEmitter::emitVectorCopyI32(
+    const MachineInstruction& instruction) {
+  if (instruction.operands.size() != 3) {
+    throw std::runtime_error("invalid vector copy operand count");
+  }
+  moveRegister("x9", readOperand(instruction.operands[0], 0),
+               MachineValueClass::Gpr64);
+  moveRegister("x10", readOperand(instruction.operands[1], 1),
+               MachineValueClass::Gpr64);
+  moveRegister("w11", readOperand(instruction.operands[2], 2),
+               MachineValueClass::Gpr32);
+
+  const std::string vector = localLabel("copy_vector");
+  const std::string vectorLoop = localLabel("copy_vector_loop");
+  const std::string vector4 = localLabel("copy_vector4");
+  const std::string scalar = localLabel("copy_scalar");
+  const std::string scalarLoop = localLabel("copy_scalar_loop");
+  const std::string zero = localLabel("copy_zero");
+  const std::string done = localLabel("copy_done");
+
+  out_ << "  cmp w11, #0\n";
+  out_ << "  b.le " << zero << '\n';
+  out_ << "  mov w16, w11\n";
+  out_ << "  cmp x9, x10\n";
+  out_ << "  b.eq " << done << '\n';
+  out_ << "  uxtw x12, w11\n";
+  out_ << "  lsl x12, x12, #2\n";
+  out_ << "  add x14, x9, x12\n";
+  out_ << "  add x15, x10, x12\n";
+  out_ << "  cmp x14, x10\n";
+  out_ << "  b.ls " << vector << '\n';
+  out_ << "  cmp x15, x9\n";
+  out_ << "  b.ls " << vector << '\n';
+  out_ << "  b " << scalar << '\n';
+
+  out_ << vector << ":\n";
+  out_ << "  cmp w11, #8\n";
+  out_ << "  b.lt " << vector4 << '\n';
+  out_ << vectorLoop << ":\n";
+  out_ << "  ldp q16, q17, [x10], #32\n";
+  out_ << "  stp q16, q17, [x9], #32\n";
+  out_ << "  sub w11, w11, #8\n";
+  out_ << "  cmp w11, #8\n";
+  out_ << "  b.ge " << vectorLoop << '\n';
+  out_ << vector4 << ":\n";
+  out_ << "  cmp w11, #4\n";
+  out_ << "  b.lt " << scalar << '\n';
+  out_ << "  ldr q16, [x10], #16\n";
+  out_ << "  str q16, [x9], #16\n";
+  out_ << "  sub w11, w11, #4\n";
+
+  out_ << scalar << ":\n";
+  out_ << "  cbz w11, " << done << '\n';
+  out_ << scalarLoop << ":\n";
+  out_ << "  ldr w14, [x10], #4\n";
+  out_ << "  str w14, [x9], #4\n";
+  out_ << "  subs w11, w11, #1\n";
+  out_ << "  b.ne " << scalarLoop << '\n';
+  out_ << "  b " << done << '\n';
+  out_ << zero << ":\n";
+  out_ << "  mov w16, wzr\n";
+  out_ << done << ":\n";
+  if (instruction.definition >= 0) {
+    std::string destination =
+        definitionRegister(instruction.definition);
+    moveRegister(destination, "w16", MachineValueClass::Gpr32);
+    commitDefinition(instruction.definition, destination);
+  }
+}
+
 void FunctionEmitter::emitCountTrailingZeros(const MachineInstruction& instruction) {
   std::string source = readOperand(instruction.operands.at(0), 0);
   std::string destination = definitionRegister(instruction.definition);

@@ -70,6 +70,9 @@ void FunctionEmitter::emitInstruction(const MachineInstruction& instruction) {
     case MachineOpcode::VectorStencil2DI32:
       emitVectorStencil2D(instruction);
       return;
+    case MachineOpcode::VectorCopyI32:
+      emitVectorCopyI32(instruction);
+      return;
     case MachineOpcode::VectorPartitionedRowBlockI32:
       emitVectorPartitionedRowBlock(instruction);
       return;

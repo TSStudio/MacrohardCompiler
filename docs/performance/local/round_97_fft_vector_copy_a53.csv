@@ -1,0 +1,4 @@
+case,status,run_seconds,exit_code,output_match,repetitions
+fft0,AC,0.404906,0,true,3
+fft1,AC,0.859231,0,true,3
+fft2,AC,0.002624,0,true,3

@@ -407,11 +407,11 @@ SSA 构造使用 sealed-block 方法：
 
 ## 3. Structured MacroIR Pass
 
-当前可枚举的 MIR Pass 名称共 58 个，其中
+当前可枚举的 MIR Pass 中，
 `modular-multiply-idiom` 是 `arithmetic-recurrence` 的兼容别名。`-O1` 启用通过
 正确性证明和本地消融门槛的 canonical pass；
 `parallel-worker-unroll`、`vectorize-affine`、
-`parallel-modular-versioning`、`inline-modular-multiply-fastpath` 和
+`parallel-modular-versioning` 和
 `axis-swap-conditional-row` 保留为显式可选实验，
 默认关闭。命令行可逐项启用、禁用或使用 `--mir-pipeline` 重排并重复执行。
 本节按理论上更理想的处理顺序介绍各项优化；当前代码中的真实顺序单独列在 10.1，
@@ -431,7 +431,7 @@ SSA 构造使用 sealed-block 方法：
 | `repeat-modular-add` | [`mir_pass_modular_add.cpp:109`](../src/mir/mir_pass_modular_add.cpp#L109) | [`tryFoldRepeatedModularAdd`](../src/mir/mir_pass_modular_add.cpp#L5) 同时验证 induction、正增量、正模数和归约形状 |
 | `bitwise-loop-idiom` | [`mir_pass_integer_idioms.cpp:409`](../src/mir/mir_pass_integer_idioms.cpp#L409) | [`versionBitwiseLoopIdiom`](../src/mir/mir_pass_integer_idioms.cpp#L235) 匹配逐 bit 运算并生成有范围保护的等价快路径 |
 | `arithmetic-recurrence` | [`mir_pass_modular_multiply.cpp`](../src/mir/mir_pass_modular_multiply.cpp) | 通用证书及 metadata 在 [`mir_pass_arithmetic_recurrence.cpp`](../src/mir/mir_pass_arithmetic_recurrence.cpp)，GCD/powmod/checksum/polynomial hash 证明见 [`mir_pass_arithmetic_recurrence_loops.cpp`](../src/mir/mir_pass_arithmetic_recurrence_loops.cpp)；模乘递归/循环证明及唯一 guarded 改写仍位于 modular-multiply 文件组。`modular-multiply-idiom` 仅为 CLI 兼容别名 |
-| `inline-modular-multiply-fastpath` | [`mir_pass_modular_multiply_inline.cpp:121`](../src/mir/mir_pass_modular_multiply_inline.cpp#L121) | 实验 pass；只消费前一 pass 写下的参数角色和证明 metadata |
+| `inline-modular-multiply-fastpath` | [`mir_pass_modular_multiply_inline.cpp:121`](../src/mir/mir_pass_modular_multiply_inline.cpp#L121) | O1 默认启用；只消费前一 pass 写下的参数角色和证明 metadata，以完整范围 guard 选择宽乘快速路径，失败时保留未再次展开的原调用 |
 | `inline-tail-recursive` | [`mir_pass_tail_inline.cpp:92`](../src/mir/mir_pass_tail_inline.cpp#L92) | 验证小型尾递归函数、无逃逸控制流、参数替换安全后在调用点展开 |
 | `recursive-base-inline` | [`mir_pass_inline.cpp:326`](../src/mir/mir_pass_inline.cpp#L326) | [`extractGuardedReturn`](../src/mir/mir_pass_inline.cpp#L220) 提取 base-case guard，递归分支仍保留原调用 |
 | `pure-call-cse` | [`mir_pass_pure_call.cpp`](../src/mir/mir_pass_pure_call.cpp) | 闭世界纯度 fixed point、表达式结构等价和 scalar 输入共同决定候选；传递调用图摘要证明 memory-only 调用不写可变标量全局时，局部可用性可安全跨越该调用 |
@@ -469,6 +469,7 @@ SSA 构造使用 sealed-block 方法：
 | Pass | 实现入口 | 关键证明与改写 |
 |---|---|---|
 | `vectorize-muladd` | [`mir_pass_vector_basic.cpp:111`](../src/mir/mir_pass_vector_basic.cpp#L111) | 匹配 canonical 连续地址和整数 mul-add reduction，生成 `MirStmtKind::VectorMulAdd` |
+| `vectorize-copy` | [`mir_pass_vector_copy.cpp`](../src/mir/mir_pass_vector_copy.cpp) | 匹配单位步长连续 i32 前向拷贝；运行时证明不重叠时生成 8-lane NEON copy，重叠时执行原方向的标量循环 |
 | `row-update-interchange` | [`mir_pass_vector_rows.cpp:220`](../src/mir/mir_pass_vector_rows.cpp#L220) | 证明目标行、系数和源行不重叠后交换 `j/k`，保持每个元素的 k 顺序 |
 | `vectorize-axpy` | [`mir_pass_vector_basic.cpp:304`](../src/mir/mir_pass_vector_basic.cpp#L304) | 匹配连续 i32/f32 `dst += coeff*src`；检查方向和 overlap，生成 `VectorAxpy` |
 | `vectorize-affine` | [`mir_pass_vector_basic.cpp:282`](../src/mir/mir_pass_vector_basic.cpp#L282) | 实验 pass；两个连续 source 的线性组合，需要完整 no-overlap guard |
@@ -1215,6 +1216,37 @@ if (loop_condition) {
 **变换：** 生成 `VectorMulAdd`，记录三个基址、count、vector width=4 和 runtime alias guard。AArch64 后端生成 NEON 主循环与标量尾部。
 
 **识别示例：** `for (i=0; i<n; i++) dst[i] = dst[i] * coefficient + src[i];` 生成每次处理 4 个 i32 元素的 NEON 主循环。
+
+### 3.23a `vectorize-copy`
+
+**目的：** 加速编译器可见的连续 i32 前向拷贝循环，而不假设源和目的形参具有
+`restrict` 语义。
+
+**识别条件：** canonical loop 必须从 0 开始、步长为 1、条件为 `i<count`；body
+只能包含 `dst[dstBase+i] = src[srcBase+i]` 和唯一 latch。两个 base 及 count
+只能由常量和本循环不写入的标量 load 组成。数组 load、取地址、call 和其他内存相关
+表达式均拒绝，以免循环写入改变后续迭代的 bound 或 base。
+
+**变换：** 生成带 `vector_copy="forward-i32-runtime-overlap-v1"` 证明的
+`VectorMulAdd` 复合节点。AArch64 emitter 在运行时比较两个半开地址区间：
+不重叠时每轮用 `ldp/stp q16,q17` 搬运 8 个元素，并处理 4 元素及标量尾部；
+相同指针直接返回；其余重叠情况执行逐元素标量前向拷贝。最后恢复源循环可观察的
+induction 值 `max(count, 0)`。
+
+**正确性边界：** 重叠 fallback 不是 libc `memmove`。例如
+`a[i+1]=a[i]` 必须让后续迭代读取前一轮刚写入的值，因此仍严格按源码从低地址执行。
+合规用例同时覆盖非重叠 NEON 路径、重叠级联、循环后 induction 可见性，以及
+`a[a[0]+i]` 这类运行中基址可变循环的拒绝路径。
+
+**识别示例：**
+
+```c
+i = 0;
+while (i < n) {
+  destination[destinationBase + i] = source[sourceBase + i];
+  i = i + 1;
+}
+```
 
 ### 3.24 `row-update-interchange`
 
@@ -2432,7 +2464,7 @@ Phase A: 一次性高层复杂度和递归 idiom
   repeat-modular-add
   bitwise-loop-idiom
   arithmetic-recurrence            # 旧 CLI 名 modular-multiply-idiom 为别名
-  inline-modular-multiply-fastpath  # 默认关闭
+  inline-modular-multiply-fastpath  # O1 默认启用；证书 + 运行时范围 guard
   inline-tail-recursive
   recursive-base-inline
   pure-call-cse
@@ -2493,6 +2525,7 @@ Phase E: 高收益循环 idiom 与常量循环
 Phase F: 内存提升和 SIMD
   axis-swapped-shadow              # 闭世界二维对象的同步转置影子
   memory-cell-promote              # 每循环建议最多 1~2 个并做压力检查
+  vectorize-copy                   # 连续 i32 前向拷贝；重叠时保持标量源码顺序
   vectorize-muladd
   row-update-interchange           # 三角行更新交换为连续 k-outer AXPY
   vectorize-axpy

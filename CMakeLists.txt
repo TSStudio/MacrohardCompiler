@@ -142,6 +142,7 @@ add_executable(compiler
   src/mir/mir_pass_tail_inline.cpp
   src/mir/mir_pass_unroll_jam.cpp
   src/mir/mir_pass_vector_basic.cpp
+  src/mir/mir_pass_vector_copy.cpp
   src/mir/mir_pass_vector_fill.cpp
   src/mir/mir_pass_vector_rows.cpp
   src/mir/mir_pass_wrapping_affine.cpp
