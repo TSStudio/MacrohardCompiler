@@ -163,7 +163,7 @@ bool matchAdditiveFold(MirFunction& function, AdditiveFold& result) {
       }
       const std::string candidate = statement->address->name;
       MirExprPtr index = makeScalarLoad(statement->loc, induction,
-                                       Type::intType());
+                                        Type::intType());
       if (sawReduction ||
           !matchAdditiveUpdate(*statement, candidate, array, *index)) {
         sawReduction = false;
@@ -738,6 +738,7 @@ bool optimizeBlock(
         instantiateSummaryExpr(*fold.extent, *fold.function, *foldCall);
 
     std::size_t partitionIndex = foldIndex;
+    std::size_t mapIndex = foldIndex;
     while (partitionIndex > 0) {
       --partitionIndex;
       MirStmt& candidate = *block.statements[partitionIndex];
@@ -779,12 +780,12 @@ bool optimizeBlock(
           findFoldCall(*block.statements[foldIndex], folds);
       foldArray =
           foldCall ? arrayArgument(*foldCall, fold.arrayParameter) : nullptr;
+      mapIndex = partitionIndex;
       changed = true;
       break;
     }
     if (!foldCall) continue;
 
-    std::size_t mapIndex = partitionIndex;
     while (mapIndex > 0) {
       --mapIndex;
       MirStmt& candidate = *block.statements[mapIndex];

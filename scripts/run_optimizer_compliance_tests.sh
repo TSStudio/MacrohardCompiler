@@ -52,6 +52,21 @@ check_proof_with_disable() {
   fi
 }
 
+check_proof_absent_with_disable() {
+  local source=$1
+  local output=$2
+  local disabled=$3
+  local proof=$4
+  if ! "$compiler" --emit-mir -O1 --mir-disable="$disabled" "$source" \
+      -o "$output"; then
+    echo "FAIL MIR generation with --mir-disable=$disabled: $source" >&2
+    status=1
+  elif rg -q "$proof" "$output"; then
+    echo "FAIL unexpected proof metadata '$proof' with disabled '$disabled': $source" >&2
+    status=1
+  fi
+}
+
 check_proof_opt_in() {
   local source=$1
   local output=$2
@@ -412,6 +427,11 @@ check_proof_absent \
   "$root_dir/cases/optimizer_compliance/affine_aggregate_propagation_reject.sy" \
   "$mir_dir/affine_aggregate_propagation_reject.mir.xml" \
   'affine_aggregate_propagation="partition-sum-coefficient"'
+check_proof_absent_with_disable \
+  "$root_dir/cases/optimizer_compliance/affine_aggregate_propagation_barrier.sy" \
+  "$mir_dir/affine_aggregate_propagation_barrier.mir.xml" \
+  'inline-simple' \
+  'producer_consumer_deforestation="pure-map-additive-fold"'
 check_proof \
   "$root_dir/cases/optimizer_compliance/persistent_parallel_fusion.sy" \
   "$mir_dir/persistent_parallel_fusion.mir.xml" \

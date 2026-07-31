@@ -1,0 +1,49 @@
+int linear_index(int row, int column, int width) {
+  return row * width + column;
+}
+
+void map_values(int data[], int count) {
+  int i = 0;
+  while (i < count) {
+    data[i] = data[i] * 2 + 1;
+    i = i + 1;
+  }
+}
+
+void update_rows(int data[], int rows, int columns) {
+  int row = 0;
+  while (row < rows) {
+    int sum = 0;
+    int column = 0;
+    while (column < columns) {
+      sum = sum + data[linear_index(row, column, columns)];
+      column = column + 1;
+    }
+    column = 0;
+    while (column < columns) {
+      int index = linear_index(row, column, columns);
+      data[index] = data[index] - sum;
+      column = column + 1;
+    }
+    row = row + 1;
+  }
+}
+
+int fold_values(int data[], int count) {
+  int sum = 0;
+  int i = 0;
+  while (i < count) {
+    sum = sum + data[i];
+    i = i + 1;
+  }
+  return sum;
+}
+
+int main() {
+  int data[6] = {1, 2, 3, 4, 5, 6};
+  map_values(data, 6);
+  update_rows(data, 2, 3);
+  putint(fold_values(data, 6));
+  putch(10);
+  return 0;
+}
