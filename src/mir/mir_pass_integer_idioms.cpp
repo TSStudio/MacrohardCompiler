@@ -307,7 +307,11 @@ MirExprPtr makeBinaryExpr(SourceLocation loc, const std::string& op, MirExprPtr 
   auto expr = std::make_unique<MirExpr>();
   expr->kind = MirExprKind::Binary;
   expr->loc = loc;
-  expr->type = Type::intType();
+  const bool comparison =
+      op == "==" || op == "!=" || op == "<" || op == ">" || op == "<=" ||
+      op == ">=" || op == "&&" || op == "||";
+  expr->type = comparison ? Type::intType()
+                          : commonNumericType(lhs->type, rhs->type);
   expr->op = op;
   expr->operands.push_back(std::move(lhs));
   expr->operands.push_back(std::move(rhs));

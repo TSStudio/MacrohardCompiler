@@ -298,6 +298,9 @@ bool strengthReduceSignedModularStores(MirStmtPtr& stmt,
         block->loc = loc;
         block->metadata["modular_add_strength_reduced"] =
             "signed_single_correction";
+        block->metadata["modular_reduction"] = reduction;
+        block->metadata["modular_contribution"] = contributionName;
+        block->metadata["modular_modulus"] = std::to_string(modulus);
         block->statements.push_back(makeInitializedScalarLocal(
             loc, contributionName, Type::intType(), std::move(contribution)));
         block->statements.push_back(makeInitializedScalarLocal(

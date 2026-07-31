@@ -283,6 +283,7 @@ MC_DECLARE_MIR_PASS_FACTORY(ParallelMarkPass);
 MC_DECLARE_MIR_PASS_FACTORY(ModularAddStrengthReducePass);
 MC_DECLARE_MIR_PASS_FACTORY(ParallelCyclicSchedulePass);
 MC_DECLARE_MIR_PASS_FACTORY(ParallelModularVersioningPass);
+MC_DECLARE_MIR_PASS_FACTORY(ParallelOrderedMapPass);
 MC_DECLARE_MIR_PASS_FACTORY(ParallelOutlinePass);
 MC_DECLARE_MIR_PASS_FACTORY(PersistentParallelFusionPass);
 MC_DECLARE_MIR_PASS_FACTORY(PartitionedParallelFusionPass);

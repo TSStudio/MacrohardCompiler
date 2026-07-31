@@ -1,0 +1,522 @@
+#include "mir_pass_support.h"
+#include "parallel_config.h"
+
+namespace mc::mir_detail {
+
+namespace {
+
+constexpr std::int64_t kOrderedEntryBytes = sizeof(std::int32_t);
+static_assert(kOrderedMapBytesPerThread % kOrderedEntryBytes == 0);
+constexpr std::int64_t kOrderedEntriesPerThread =
+    kOrderedMapBytesPerThread / kOrderedEntryBytes;
+constexpr std::int64_t kOrderedBatchEntries =
+    kOrderedEntriesPerThread * kParallelThreadCount;
+
+MirExprPtr makeSelect(SourceLocation loc, Type type, MirExprPtr condition,
+                      MirExprPtr thenValue, MirExprPtr elseValue) {
+    auto result = std::make_unique<MirExpr>();
+    result->kind = MirExprKind::Select;
+    result->loc = loc;
+    result->type = std::move(type);
+    result->operands.push_back(std::move(condition));
+    result->operands.push_back(std::move(thenValue));
+    result->operands.push_back(std::move(elseValue));
+    return result;
+}
+
+std::unique_ptr<MirAddress> indexedAddress(SourceLocation loc,
+                                           const std::string& name,
+                                           MirExprPtr index) {
+    auto address = std::make_unique<MirAddress>();
+    address->loc = loc;
+    address->name = name;
+    address->type = Type::intType();
+    address->indices.push_back(std::move(index));
+    return address;
+}
+
+MirExprPtr indexedLoad(SourceLocation loc, const std::string& name,
+                       MirExprPtr index) {
+    auto load = std::make_unique<MirExpr>();
+    load->kind = MirExprKind::Load;
+    load->loc = loc;
+    load->type = Type::intType();
+    load->address = indexedAddress(loc, name, std::move(index));
+    return load;
+}
+
+MirStmtPtr indexedStore(SourceLocation loc, const std::string& name,
+                        MirExprPtr index, MirExprPtr value) {
+    auto store = std::make_unique<MirStmt>();
+    store->kind = MirStmtKind::Store;
+    store->loc = loc;
+    store->address = indexedAddress(loc, name, std::move(index));
+    store->expr = std::move(value);
+    return store;
+}
+
+MirStmt* orderedReductionBlock(MirStmt* stmt, const std::string& reduction,
+                               std::int64_t modulus) {
+    if (!stmt) return nullptr;
+    if (stmt->kind == MirStmtKind::Block &&
+        stmt->metadata["modular_add_strength_reduced"] ==
+            "signed_single_correction" &&
+        stmt->metadata["modular_reduction"] == reduction &&
+        parseInt(stmt->metadata["modular_modulus"]) == modulus) {
+        return stmt;
+    }
+    if (MirStmt* found =
+            orderedReductionBlock(stmt->thenStmt.get(), reduction, modulus)) {
+        return found;
+    }
+    if (MirStmt* found =
+            orderedReductionBlock(stmt->elseStmt.get(), reduction, modulus)) {
+        return found;
+    }
+    if (MirStmt* found =
+            orderedReductionBlock(stmt->body.get(), reduction, modulus)) {
+        return found;
+    }
+    for (MirStmtPtr& child : stmt->statements) {
+        if (MirStmt* found =
+                orderedReductionBlock(child.get(), reduction, modulus)) {
+            return found;
+        }
+    }
+    return nullptr;
+}
+
+bool replaceContributionInitializer(MirStmt& block,
+                                    const std::string& contribution,
+                                    MirExprPtr value) {
+    for (MirStmtPtr& statement : block.statements) {
+        if (statement->kind == MirStmtKind::Local &&
+            statement->local.name == contribution && statement->local.init &&
+            statement->local.init->expr) {
+            statement->local.init->expr = std::move(value);
+            return true;
+        }
+    }
+    return false;
+}
+
+bool replaceWorkerReduction(MirStmt& block, const std::string& contribution,
+                            const std::string& buffer,
+                            const std::string& ordinal) {
+    MirStmtPtr declaration;
+    for (MirStmtPtr& statement : block.statements) {
+        if (statement->kind == MirStmtKind::Local &&
+            statement->local.name == contribution && statement->local.init &&
+            statement->local.init->expr) {
+            declaration = std::move(statement);
+            break;
+        }
+    }
+    if (!declaration) return false;
+    const SourceLocation loc = block.loc;
+    block.statements.clear();
+    block.statements.push_back(std::move(declaration));
+    block.statements.push_back(indexedStore(
+        loc, buffer, makeScalarLoad(loc, ordinal, Type::intType()),
+        makeScalarLoad(loc, contribution, Type::intType())));
+    block.metadata["ordered_parallel_map"] = "contribution_store";
+    return true;
+}
+
+MirExprPtr wide(SourceLocation loc, MirExprPtr value) {
+    return makeCastExpr(loc, "sext", Type::int64Type(), std::move(value));
+}
+
+MirStmtPtr makeIncrement(SourceLocation loc, const std::string& name) {
+    return makeScalarStore(
+        loc, name, Type::intType(),
+        makeBinaryExpr(loc, "+", makeScalarLoad(loc, name, Type::intType()),
+                       makeIntConst(loc, 1)));
+}
+
+struct OrderedLoop {
+    std::string induction;
+    std::string stride;
+    std::string reduction;
+    std::string contribution;
+    std::int64_t modulus = 0;
+    MirStmt* reductionBlock = nullptr;
+};
+
+bool matchOrderedLoop(MirStmt& loop, OrderedLoop& match) {
+    if (loop.kind != MirStmtKind::While ||
+        loop.metadata["parallel_reason"] !=
+            "signed_modular_stride_not_composable" ||
+        loop.metadata["parallel_reduction_op"] != "mod+" ||
+        loop.metadata["canonical"] != "true" || loop.metadata["step"] == "1" ||
+        !loop.condition || loop.condition->kind != MirExprKind::Binary ||
+        loop.condition->op != "<" || loop.condition->operands.size() != 2 ||
+        !loop.body || exprHasSideEffects(*loop.condition->operands[1])) {
+        return false;
+    }
+    std::set<std::string> reductions =
+        splitParallelNames(loop.metadata["parallel_reductions"]);
+    if (reductions.size() != 1) return false;
+    match.induction = loop.metadata["induction"];
+    match.stride = loop.metadata["step"];
+    match.reduction = *reductions.begin();
+    match.modulus = parseInt(loop.metadata["parallel_reduction_modulus"]);
+    if (match.induction.empty() || match.stride.empty() ||
+        match.modulus <= 0 ||
+        match.modulus > std::numeric_limits<std::int32_t>::max() / 2) {
+        return false;
+    }
+    match.reductionBlock =
+        orderedReductionBlock(loop.body.get(), match.reduction, match.modulus);
+    if (!match.reductionBlock) return false;
+    match.contribution =
+        match.reductionBlock->metadata["modular_contribution"];
+    return !match.contribution.empty();
+}
+
+std::string freshName(const std::set<std::string>& reserved,
+                      std::string candidate) {
+    while (reserved.find(candidate) != reserved.end()) candidate += '_';
+    return candidate;
+}
+
+bool transformOrderedLoop(
+    MirStmtPtr& loop, MirFunction& function,
+    const std::unordered_map<std::string, Type>& types,
+    const std::set<std::string>& globals, const std::string& buffer,
+    std::vector<MirFunction>& workers, std::size_t& nextWorker) {
+    if (!loop) return false;
+    OrderedLoop match;
+    if (!matchOrderedLoop(*loop, match)) return false;
+
+    auto strideType = types.find(match.stride);
+    auto reductionType = types.find(match.reduction);
+    if (strideType == types.end() || reductionType == types.end() ||
+        strideType->second.scalar != ScalarKind::Int ||
+        !strideType->second.dims.empty() ||
+        reductionType->second.scalar != ScalarKind::Int ||
+        !reductionType->second.dims.empty()) {
+        return false;
+    }
+
+    std::set<std::string> declared;
+    collectDeclaredNames(*loop->body, declared);
+    std::set<std::string> used;
+    collectParallelNamesStmt(*loop->body, used);
+    collectParallelNamesExpr(loop->condition->operands[1].get(), used);
+    std::set<std::string> privateNames =
+        splitParallelNames(loop->metadata["parallel_private"]);
+    std::vector<ParameterInfo> captures;
+    for (const std::string& name : used) {
+        if (name == match.induction || name == match.reduction ||
+            globals.find(name) != globals.end() ||
+            privateNames.find(name) != privateNames.end() ||
+            declared.find(name) != declared.end()) {
+            continue;
+        }
+        auto found = types.find(name);
+        if (found == types.end()) return false;
+        captures.push_back({name, found->second});
+    }
+    std::sort(captures.begin(), captures.end(),
+              [](const ParameterInfo& lhs, const ParameterInfo& rhs) {
+                  return lhs.name < rhs.name;
+              });
+
+    int strideCapture = -1;
+    for (std::size_t index = 0; index < captures.size(); ++index) {
+        if (captures[index].name == match.stride) {
+            strideCapture = static_cast<int>(index);
+            break;
+        }
+    }
+    if (strideCapture < 0 || captures.size() + 3 > 8) return false;
+
+    std::string workerName =
+        "__macrohard_ordered_map_worker_" + std::to_string(nextWorker++);
+    const std::string endName =
+        freshName(used, "__macrohard_ordered_map_end");
+    used.insert(endName);
+    const std::string originName =
+        freshName(used, "__macrohard_ordered_map_origin");
+    used.insert(originName);
+    const std::string ordinalName =
+        freshName(used, "__macrohard_ordered_map_ordinal");
+
+    MirFunction worker;
+    worker.loc = loop->loc;
+    worker.name = workerName;
+    worker.returnType = Type::intType();
+    worker.params.push_back({match.induction, Type::intType()});
+    worker.params.push_back({endName, Type::intType()});
+    worker.params.insert(worker.params.end(), captures.begin(), captures.end());
+    worker.params.push_back({originName, Type::intType()});
+    worker.metadata["parallel_worker"] = "true";
+    worker.metadata["ordered_parallel_map"] = "signed_modular_contribution";
+
+    auto workerBody = std::make_unique<MirStmt>();
+    workerBody->kind = MirStmtKind::Block;
+    workerBody->loc = loop->loc;
+    for (const std::string& name : privateNames) {
+        if (declared.find(name) != declared.end()) continue;
+        auto found = types.find(name);
+        if (found == types.end() || found->second.isArray()) return false;
+        workerBody->statements.push_back(
+            makeUninitializedLocal(loop->loc, name, found->second));
+    }
+    workerBody->statements.push_back(makeInitializedScalarLocal(
+        loop->loc, ordinalName, Type::intType(),
+        makeBinaryExpr(
+            loop->loc, "/",
+            makeBinaryExpr(
+                loop->loc, "-",
+                makeScalarLoad(loop->loc, match.induction, Type::intType()),
+                makeScalarLoad(loop->loc, originName, Type::intType())),
+            makeScalarLoad(loop->loc, match.stride, Type::intType()))));
+
+    MirStmtPtr workerLoop = cloneMirStmt(*loop);
+    workerLoop->condition->operands[1] =
+        makeScalarLoad(loop->loc, endName, Type::intType());
+    workerLoop->metadata["parallel_candidate"] = "false";
+    workerLoop->metadata["parallel_worker_loop"] = "true";
+    MirStmt* workerReduction = orderedReductionBlock(
+        workerLoop->body.get(), match.reduction, match.modulus);
+    if (!workerReduction ||
+        !replaceWorkerReduction(*workerReduction, match.contribution, buffer,
+                                ordinalName) ||
+        workerLoop->body->kind != MirStmtKind::Block) {
+        return false;
+    }
+    workerLoop->body->statements.push_back(
+        makeIncrement(loop->loc, ordinalName));
+    workerBody->statements.push_back(std::move(workerLoop));
+    auto workerReturn = std::make_unique<MirStmt>();
+    workerReturn->kind = MirStmtKind::Return;
+    workerReturn->loc = loop->loc;
+    workerReturn->expr = makeIntConst(loop->loc, 0);
+    workerBody->statements.push_back(std::move(workerReturn));
+    worker.body = std::move(workerBody);
+
+    const SourceLocation loc = loop->loc;
+    const std::string batchOrigin =
+        freshName(used, "__macrohard_ordered_batch_origin");
+    used.insert(batchOrigin);
+    const std::string batchEnd =
+        freshName(used, "__macrohard_ordered_batch_end");
+    used.insert(batchEnd);
+    const std::string batchCandidate =
+        freshName(used, "__macrohard_ordered_batch_candidate");
+    used.insert(batchCandidate);
+    const std::string batchCount =
+        freshName(used, "__macrohard_ordered_batch_count");
+    used.insert(batchCount);
+    const std::string consumeIndex =
+        freshName(used, "__macrohard_ordered_consume_index");
+
+    MirStmtPtr reductionTemplate = cloneMirStmt(*match.reductionBlock);
+    if (!replaceContributionInitializer(
+            *reductionTemplate, match.contribution,
+            indexedLoad(loc, buffer,
+                        makeScalarLoad(loc, consumeIndex, Type::intType())))) {
+        return false;
+    }
+
+    auto batchBody = std::make_unique<MirStmt>();
+    batchBody->kind = MirStmtKind::Block;
+    batchBody->loc = loc;
+    batchBody->statements.push_back(makeInitializedScalarLocal(
+        loc, batchOrigin, Type::intType(),
+        makeScalarLoad(loc, match.induction, Type::intType())));
+    batchBody->statements.push_back(makeInitializedScalarLocal(
+        loc, batchCandidate, Type::int64Type(),
+        makeBinaryExpr(
+            loc, "+",
+            wide(loc, makeScalarLoad(loc, batchOrigin, Type::intType())),
+            makeBinaryExpr(
+                loc, "*",
+                wide(loc, makeScalarLoad(loc, match.stride, Type::intType())),
+                makeInt64Const(loc, kOrderedBatchEntries)))));
+    MirExprPtr upper64 = wide(loc, cloneMirExpr(*loop->condition->operands[1]));
+    batchBody->statements.push_back(makeInitializedScalarLocal(
+        loc, batchEnd, Type::intType(),
+        makeSelect(
+            loc, Type::intType(),
+            makeBinaryExpr(
+                loc, "<",
+                makeScalarLoad(loc, batchCandidate, Type::int64Type()),
+                cloneMirExpr(*upper64)),
+            makeCastExpr(
+                loc, "trunc", Type::intType(),
+                makeScalarLoad(loc, batchCandidate, Type::int64Type())),
+            cloneMirExpr(*loop->condition->operands[1]))));
+
+    MirExprPtr countNumerator = makeBinaryExpr(
+        loc, "-",
+        wide(loc, makeScalarLoad(loc, batchEnd, Type::intType())),
+        wide(loc, makeScalarLoad(loc, batchOrigin, Type::intType())));
+    countNumerator = makeBinaryExpr(
+        loc, "+", std::move(countNumerator),
+        makeBinaryExpr(
+            loc, "-",
+            wide(loc, makeScalarLoad(loc, match.stride, Type::intType())),
+            makeInt64Const(loc, 1)));
+    MirExprPtr count64 = makeBinaryExpr(
+        loc, "/", std::move(countNumerator),
+        wide(loc, makeScalarLoad(loc, match.stride, Type::intType())));
+    batchBody->statements.push_back(makeInitializedScalarLocal(
+        loc, batchCount, Type::intType(),
+        makeCastExpr(loc, "trunc", Type::intType(), std::move(count64))));
+
+    auto parallel = std::make_unique<MirStmt>();
+    parallel->kind = MirStmtKind::ParallelFor;
+    parallel->loc = loc;
+    parallel->expr =
+        makeScalarLoad(loc, batchOrigin, Type::intType());
+    parallel->secondaryExpr =
+        makeScalarLoad(loc, batchEnd, Type::intType());
+    parallel->captures = captures;
+    for (const ParameterInfo& capture : captures) {
+        parallel->operands.push_back(makeCapturedValue(loc, capture));
+    }
+    parallel->captures.push_back({originName, Type::intType()});
+    parallel->operands.push_back(
+        makeScalarLoad(loc, batchOrigin, Type::intType()));
+    parallel->metadata["worker"] = workerName;
+    parallel->metadata["induction"] = match.induction;
+    parallel->metadata["parallel_min_trip"] =
+        std::to_string(parallelTripThreshold(*loop));
+    parallel->metadata["parallel_stride_capture"] =
+        std::to_string(strideCapture);
+    parallel->metadata["parallel_outlined"] = "true";
+    parallel->metadata["ordered_parallel_map"] = "contribution_buffer";
+    batchBody->statements.push_back(std::move(parallel));
+
+    batchBody->statements.push_back(makeInitializedScalarLocal(
+        loc, consumeIndex, Type::intType(), makeIntConst(loc, 0)));
+    auto consume = std::make_unique<MirStmt>();
+    consume->kind = MirStmtKind::While;
+    consume->loc = loc;
+    consume->condition = makeBinaryExpr(
+        loc, "<", makeScalarLoad(loc, consumeIndex, Type::intType()),
+        makeScalarLoad(loc, batchCount, Type::intType()));
+    consume->body = std::make_unique<MirStmt>();
+    consume->body->kind = MirStmtKind::Block;
+    consume->body->loc = loc;
+    consume->body->statements.push_back(std::move(reductionTemplate));
+    consume->body->statements.push_back(makeIncrement(loc, consumeIndex));
+    consume->metadata["ordered_parallel_consumer"] = "true";
+    batchBody->statements.push_back(std::move(consume));
+
+    auto batchLoop = cloneMirStmt(*loop);
+    batchLoop->body = std::move(batchBody);
+    batchLoop->metadata["parallel_candidate"] = "false";
+    batchLoop->metadata["parallel_reason"] = "ordered_buffer_outer";
+    batchLoop->metadata["ordered_parallel_map"] = "batched";
+
+    MirStmtPtr fallback = cloneMirStmt(*loop);
+    fallback->metadata["parallel_candidate"] = "false";
+    fallback->metadata["parallel_reason"] = "ordered_buffer_fallback";
+    auto version = std::make_unique<MirStmt>();
+    version->kind = MirStmtKind::If;
+    version->loc = loc;
+    version->condition = makeBinaryExpr(
+        loc, "&&",
+        makeBinaryExpr(
+            loc, ">",
+            makeScalarLoad(loc, match.stride, Type::intType()),
+            makeIntConst(loc, 0)),
+        makeBinaryExpr(
+            loc, "&&",
+            makeBinaryExpr(
+                loc, ">",
+                makeScalarLoad(loc, match.reduction, Type::intType()),
+                makeIntConst(loc, -match.modulus)),
+            makeBinaryExpr(
+                loc, "<",
+                makeScalarLoad(loc, match.reduction, Type::intType()),
+                makeIntConst(loc, match.modulus))));
+    version->thenStmt = std::move(batchLoop);
+    version->elseStmt = std::move(fallback);
+    version->metadata["parallel_version"] = "ordered_signed_modular_map";
+    loop = std::move(version);
+
+    workers.push_back(std::move(worker));
+    function.metadata["contains_parallel"] = "true";
+    function.metadata["ordered_parallel_map"] = "true";
+    return true;
+}
+
+bool transformChildren(
+    MirStmtPtr& stmt, MirFunction& function,
+    const std::unordered_map<std::string, Type>& types,
+    const std::set<std::string>& globals, const std::string& buffer,
+    std::vector<MirFunction>& workers, std::size_t& nextWorker) {
+    if (!stmt) return false;
+    if (transformOrderedLoop(stmt, function, types, globals, buffer, workers,
+                             nextWorker)) {
+        return true;
+    }
+    bool changed = false;
+    changed |= transformChildren(stmt->thenStmt, function, types, globals, buffer,
+                                 workers, nextWorker);
+    changed |= transformChildren(stmt->elseStmt, function, types, globals, buffer,
+                                 workers, nextWorker);
+    changed |= transformChildren(stmt->body, function, types, globals, buffer,
+                                 workers, nextWorker);
+    for (MirStmtPtr& child : stmt->statements) {
+        changed |= transformChildren(child, function, types, globals, buffer,
+                                     workers, nextWorker);
+    }
+    return changed;
+}
+
+}  // namespace
+
+class ParallelOrderedMapPass final : public MirPass {
+public:
+    std::string name() const override { return "parallel-ordered-map"; }
+
+    bool run(MirModule& module) override {
+        std::set<std::string> globals;
+        std::unordered_map<std::string, Type> globalTypes;
+        for (const MirDecl& global : module.globals) {
+            globals.insert(global.name);
+            globalTypes[global.name] = global.type;
+        }
+        std::string buffer = "__macrohard_ordered_map_buffer";
+        while (globals.find(buffer) != globals.end()) buffer += '_';
+
+        std::vector<MirFunction> workers;
+        std::size_t nextWorker = 0;
+        bool changed = false;
+        const std::size_t sourceFunctions = module.functions.size();
+        for (std::size_t index = 0; index < sourceFunctions; ++index) {
+            MirFunction& function = module.functions[index];
+            std::unordered_map<std::string, Type> types = globalTypes;
+            for (const ParameterInfo& parameter : function.params) {
+                types[parameter.name] = parameter.type;
+            }
+            if (function.body) collectFunctionTypes(*function.body, types);
+            changed |= transformChildren(function.body, function, types, globals,
+                                         buffer, workers, nextWorker);
+        }
+        if (!changed) return false;
+
+        MirDecl storage;
+        storage.name = buffer;
+        storage.type = Type::intType();
+        storage.type.dims = {kOrderedBatchEntries};
+        storage.metadata["internal"] = "ordered_parallel_map_buffer";
+        module.globals.push_back(std::move(storage));
+        for (MirFunction& worker : workers) {
+            module.functions.push_back(std::move(worker));
+        }
+        module.metadata["ordered_parallel_map_entries"] =
+            std::to_string(kOrderedBatchEntries);
+        return true;
+    }
+};
+
+MC_DEFINE_MIR_PASS_FACTORY(ParallelOrderedMapPass)
+
+}  // namespace mc::mir_detail

@@ -121,6 +121,7 @@ add_executable(compiler
   src/mir/mir_pass_parallel_alias.cpp
   src/mir/mir_pass_parallel_calls.cpp
   src/mir/mir_pass_parallel_mark.cpp
+  src/mir/mir_pass_parallel_ordered.cpp
   src/mir/mir_pass_parallel_outline.cpp
   src/mir/mir_pass_persistent_parallel.cpp
   src/mir/mir_pass_partition_proof.cpp

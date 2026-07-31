@@ -43,6 +43,7 @@ std::vector<std::string> passRegistry() {
           "partial-unroll",
           "parallel-mark",          "parallel-modular-versioning",
           "modular-add-strength-reduce",
+          "parallel-ordered-map",
           "parallel-cyclic-schedule",
           "parallel-outline",       "persistent-parallel-fusion",
           "partitioned-parallel-fusion",
@@ -116,6 +117,7 @@ std::vector<std::string> optimizedPassSchedule() {
                                    "partial-unroll", "const-fold",
                                    "algebraic-simplify", "cf-simplify", "dce",
                                    "parallel-modular-versioning",
+                                   "parallel-ordered-map",
                                    "parallel-cyclic-schedule",
                                    "parallel-outline",
                                    "partitioned-parallel-fusion",
@@ -301,6 +303,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
   }
   if (name == "parallel-cyclic-schedule") {
     return createParallelCyclicSchedulePass();
+  }
+  if (name == "parallel-ordered-map") {
+    return createParallelOrderedMapPass();
   }
   if (name == "parallel-outline") {
     return createParallelOutlinePass();

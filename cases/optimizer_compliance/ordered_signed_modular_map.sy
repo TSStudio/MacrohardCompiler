@@ -1,0 +1,27 @@
+int contribution(int value) {
+    return value % 7 - 3;
+}
+
+int reduce(int start, int end, int step) {
+    int sum = 0;
+    int value = start;
+    while (value < end) {
+        sum = (sum + contribution(value)) % 10;
+        value = value + step;
+    }
+    return sum;
+}
+
+int main() {
+    int start = getint();
+    int end = getint();
+    int step = getint();
+    putint(reduce(start, end, step));
+    putch(10);
+    start = getint();
+    end = getint();
+    step = getint();
+    putint(reduce(start, end, step));
+    putch(10);
+    return 0;
+}

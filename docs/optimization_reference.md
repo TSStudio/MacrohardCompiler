@@ -491,6 +491,7 @@ SSA 构造使用 sealed-block 方法：
 | `parallel-mark` | [`mir_pass_parallel_mark.cpp:5`](../src/mir/mir_pass_parallel_mark.cpp#L5) | driver 调用 access、scalar、alias 和 pure-call 分析；只写 candidate/private/reduction metadata |
 | `parallel-modular-versioning` | [`mir_pass_parallel_mark.cpp:135`](../src/mir/mir_pass_parallel_mark.cpp#L135) | 实验 pass；为无法静态证明贡献非负的模归约增加运行时 range guard |
 | `modular-add-strength-reduce` | [`mir_pass_parallel_mark.cpp:48`](../src/mir/mir_pass_parallel_mark.cpp#L48) | 将已证明范围内 `% M` 改成条件减，越界风险存在时不改 |
+| `parallel-ordered-map` | [`mir_pass_parallel_ordered.cpp`](../src/mir/mir_pass_parallel_ordered.cpp) | 对无法交换次序的 signed 模归约并行计算纯 contribution，写入按迭代序号排列的共享批缓冲，再由主线程严格按源顺序执行双向校正 |
 | `parallel-cyclic-schedule` | [`mir_pass_parallel_mark.cpp:102`](../src/mir/mir_pass_parallel_mark.cpp#L102) | 仅为负载不均而迭代间独立的 candidate 标记按运行时线程数 cyclic stride |
 | `parallel-outline` | [`mir_pass_parallel_worker.cpp:5`](../src/mir/mir_pass_parallel_worker.cpp#L5) | 实际核心 [`outlineParallelLoop`](../src/mir/mir_pass_parallel_outline.cpp#L5) 构造 worker、capture、reduction 和顺序 fallback |
 | `persistent-parallel-fusion` | [`mir_pass_persistent_parallel.cpp`](../src/mir/mir_pass_persistent_parallel.cpp) | 显式 opt-in；以语义角色证明顺序 outer recurrence 内只有一个已 outline、无归约 inner region，生成单次 dispatch、逐轮静态 inner 分块和 acquire/release barrier。A53 官方结果表明高频 barrier 负收益，因此不在 O1 默认管线中 |
@@ -2549,6 +2550,12 @@ Phase G: 最终清理和分析
   parallel-mark
   parallel-modular-versioning      # 默认关闭
   modular-add-strength-reduce
+  partial-unroll
+  const-fold
+  algebraic-simplify
+  cf-simplify
+  dce
+  parallel-ordered-map
   parallel-cyclic-schedule
   parallel-outline
   partitioned-parallel-fusion

@@ -414,5 +414,8 @@ check_llvm_absent "$root_dir/cases/optimizer_compliance/constant_argument_region
 check_proof "$root_dir/cases/optimizer_compliance/ordered_state_stream_unroll.sy" \
   "$mir_dir/ordered_state_stream_unroll.mir.xml" \
   'partial_unroll="8-ordered-call-main-tail"'
+check_proof "$root_dir/cases/optimizer_compliance/ordered_signed_modular_map.sy" \
+  "$mir_dir/ordered_signed_modular_map.mir.xml" \
+  'ordered_parallel_map="true"'
 
 exit "$status"
