@@ -36,6 +36,9 @@ std::int64_t intValue(const MirExpr& expr);
 std::string formatFloat(double value);
 MirExprPtr makeConst(SourceLocation loc, Type type, const std::string& value);
 MirExprPtr makeIntConst(SourceLocation loc, std::int64_t value);
+MirExprPtr makeInt64Const(SourceLocation loc, std::int64_t value);
+MirExprPtr makeCastExpr(SourceLocation loc, const std::string& op, Type type,
+                        MirExprPtr operand);
 MirExprPtr makeTypedConst(SourceLocation loc, const Type& type, double value);
 bool isZero(const MirExpr& expr);
 bool isOne(const MirExpr& expr);

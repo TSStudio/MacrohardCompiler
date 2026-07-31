@@ -374,8 +374,22 @@ void FunctionEmitter::emitInstruction(const MachineInstruction& instruction) {
       return emitBinary(instruction, "orr");
     case MachineOpcode::Add64:
       return emitBinary(instruction, "add");
+    case MachineOpcode::Sub64:
+        return emitBinary(instruction, "sub");
     case MachineOpcode::Mul64:
       return emitBinary(instruction, "mul");
+    case MachineOpcode::SignedDiv64:
+        return emitBinary(instruction, "sdiv");
+    case MachineOpcode::And64:
+        return emitBinary(instruction, "and");
+    case MachineOpcode::Or64:
+        return emitBinary(instruction, "orr");
+    case MachineOpcode::Xor64:
+        return emitBinary(instruction, "eor");
+    case MachineOpcode::ShiftLeft64:
+        return emitBinary(instruction, "lsl");
+    case MachineOpcode::ShiftRightArithmetic64:
+        return emitBinary(instruction, "asr");
     case MachineOpcode::SignedRem64: {
       std::string lhs = readOperand(instruction.operands.at(0), 0);
       std::string destination = definitionRegister(instruction.definition);
@@ -430,6 +444,18 @@ void FunctionEmitter::emitInstruction(const MachineInstruction& instruction) {
       out_ << "  sxtw " << destination << ", " << source << '\n';
       commitDefinition(instruction.definition, destination);
       return;
+    }
+    case MachineOpcode::ZeroExtend32To64: {
+        std::string source = readOperand(instruction.operands.front(), 0);
+        if (!source.empty() && source.front() == 'x') source.front() = 'w';
+        std::string destination = definitionRegister(instruction.definition);
+        std::string destination32 = destination;
+        if (!destination32.empty() && destination32.front() == 'x') {
+            destination32.front() = 'w';
+        }
+        moveRegister(destination32, source, MachineValueClass::Gpr32);
+        commitDefinition(instruction.definition, destination);
+        return;
     }
     case MachineOpcode::Truncate64To32: {
       std::string source = readOperand(instruction.operands.front(), 0);

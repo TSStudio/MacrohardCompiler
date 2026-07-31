@@ -64,10 +64,17 @@ bool isSinkable(const MachineInstruction& instruction) {
     case MachineOpcode::Xor32:
     case MachineOpcode::ShiftLeft32:
     case MachineOpcode::Add64:
+    case MachineOpcode::Sub64:
     case MachineOpcode::Mul64:
+    case MachineOpcode::And64:
+    case MachineOpcode::Or64:
+    case MachineOpcode::Xor64:
+    case MachineOpcode::ShiftLeft64:
+    case MachineOpcode::ShiftRightArithmetic64:
     case MachineOpcode::AddShift64:
     case MachineOpcode::MulAddImmediate64:
     case MachineOpcode::SignExtend32To64:
+    case MachineOpcode::ZeroExtend32To64:
     case MachineOpcode::Truncate64To32:
     case MachineOpcode::IntCompare32:
     case MachineOpcode::Select32:
@@ -164,6 +171,7 @@ A53IssueClass issueClass(const MachineInstruction& instruction) {
     case MachineOpcode::SignedRem32:
     case MachineOpcode::Mul64:
     case MachineOpcode::SignedRem64:
+    case MachineOpcode::SignedDiv64:
     case MachineOpcode::MulAddImmediate64:
       return A53IssueClass::MultiplyDivide;
     case MachineOpcode::FloatAdd32:
@@ -187,9 +195,16 @@ A53IssueClass issueClass(const MachineInstruction& instruction) {
     case MachineOpcode::Xor32:
     case MachineOpcode::ShiftLeft32:
     case MachineOpcode::Add64:
+    case MachineOpcode::Sub64:
     case MachineOpcode::AddShift64:
     case MachineOpcode::SignExtend32To64:
+    case MachineOpcode::ZeroExtend32To64:
     case MachineOpcode::Truncate64To32:
+    case MachineOpcode::And64:
+    case MachineOpcode::Or64:
+    case MachineOpcode::Xor64:
+    case MachineOpcode::ShiftLeft64:
+    case MachineOpcode::ShiftRightArithmetic64:
     case MachineOpcode::IntCompare32:
     case MachineOpcode::Select32:
       return A53IssueClass::SimpleInteger;
@@ -204,6 +219,7 @@ int instructionLatency(const MachineInstruction& instruction) {
     case MachineOpcode::SignedDiv32:
     case MachineOpcode::SignedRem32:
     case MachineOpcode::SignedRem64:
+    case MachineOpcode::SignedDiv64:
     case MachineOpcode::FloatDiv32:
       return 8;
     case MachineOpcode::Mul32:

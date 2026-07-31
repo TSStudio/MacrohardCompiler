@@ -21,11 +21,11 @@ std::size_t valueSize(MachineValueClass valueClass) {
 }
 
 std::size_t typeSize(const Type& type) {
-  std::size_t size = 4;
-  for (std::int64_t dim : type.dims) {
-    if (dim < 0) throw std::runtime_error("unsized object in instruction selection");
-    size *= static_cast<std::size_t>(dim);
-  }
+    std::size_t size = type.scalar == ScalarKind::Int64 ? 8 : 4;
+    for (std::int64_t dim : type.dims) {
+        if (dim < 0) throw std::runtime_error("unsized object in instruction selection");
+        size *= static_cast<std::size_t>(dim);
+    }
   return size;
 }
 

@@ -7,11 +7,12 @@
 namespace mc {
 
 enum class ScalarKind {
-  Invalid,
-  Void,
-  Int,
-  Float,
-  String,
+    Invalid,
+    Void,
+    Int,
+    Int64,
+    Float,
+    String,
 };
 
 struct Type {
@@ -21,6 +22,7 @@ struct Type {
   static Type invalid();
   static Type voidType();
   static Type intType();
+  static Type int64Type();
   static Type floatType();
   static Type stringType();
 
@@ -53,4 +55,3 @@ Type commonNumericType(const Type& lhs, const Type& rhs);
 std::string scalarKindName(ScalarKind kind);
 
 }  // namespace mc
-

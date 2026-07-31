@@ -365,18 +365,31 @@ void FunctionSelector::selectInstruction(const CfgInstruction& instruction, int 
     return;
   }
   if (instruction.opcode == "select") return selectSelect(instruction, nullptr, blockId);
-  if (instruction.opcode == "add") return selectSimple(instruction, blockId, MachineOpcode::Add32);
-  if (instruction.opcode == "sub") return selectSimple(instruction, blockId, MachineOpcode::Sub32);
+  if (instruction.opcode == "add") {
+      return selectSimple(instruction, blockId,
+                          instruction.resultValue.type == "i64"
+                              ? MachineOpcode::Add64
+                              : MachineOpcode::Add32);
+  }
+  if (instruction.opcode == "sub") {
+      return selectSimple(instruction, blockId,
+                          instruction.resultValue.type == "i64"
+                              ? MachineOpcode::Sub64
+                              : MachineOpcode::Sub32);
+  }
   if (instruction.opcode == "mul") {
     return selectSimple(instruction, blockId,
                         instruction.resultValue.type == "i64" ? MachineOpcode::Mul64
                                                               : MachineOpcode::Mul32);
   }
   if (instruction.opcode == "sdiv") {
-    selectSimple(instruction, blockId, MachineOpcode::SignedDiv32);
-    if (instruction.flag) {
-      block(blockId).instructions.back().predicate = "exact-power-of-two";
-    }
+      selectSimple(instruction, blockId,
+                   instruction.resultValue.type == "i64"
+                       ? MachineOpcode::SignedDiv64
+                       : MachineOpcode::SignedDiv32);
+      if (instruction.flag) {
+          block(blockId).instructions.back().predicate = "exact-power-of-two";
+      }
     return;
   }
   if (instruction.opcode == "srem") {
@@ -384,12 +397,35 @@ void FunctionSelector::selectInstruction(const CfgInstruction& instruction, int 
                         instruction.resultValue.type == "i64" ? MachineOpcode::SignedRem64
                                                               : MachineOpcode::SignedRem32);
   }
-  if (instruction.opcode == "and") return selectSimple(instruction, blockId, MachineOpcode::And32);
-  if (instruction.opcode == "or") return selectSimple(instruction, blockId, MachineOpcode::Or32);
-  if (instruction.opcode == "xor") return selectSimple(instruction, blockId, MachineOpcode::Xor32);
-  if (instruction.opcode == "shl") return selectSimple(instruction, blockId, MachineOpcode::ShiftLeft32);
+  if (instruction.opcode == "and") {
+      return selectSimple(instruction, blockId,
+                          instruction.resultValue.type == "i64"
+                              ? MachineOpcode::And64
+                              : MachineOpcode::And32);
+  }
+  if (instruction.opcode == "or") {
+      return selectSimple(instruction, blockId,
+                          instruction.resultValue.type == "i64"
+                              ? MachineOpcode::Or64
+                              : MachineOpcode::Or32);
+  }
+  if (instruction.opcode == "xor") {
+      return selectSimple(instruction, blockId,
+                          instruction.resultValue.type == "i64"
+                              ? MachineOpcode::Xor64
+                              : MachineOpcode::Xor32);
+  }
+  if (instruction.opcode == "shl") {
+      return selectSimple(instruction, blockId,
+                          instruction.resultValue.type == "i64"
+                              ? MachineOpcode::ShiftLeft64
+                              : MachineOpcode::ShiftLeft32);
+  }
   if (instruction.opcode == "ashr") {
-    return selectSimple(instruction, blockId, MachineOpcode::ShiftRightArithmetic32);
+      return selectSimple(instruction, blockId,
+                          instruction.resultValue.type == "i64"
+                              ? MachineOpcode::ShiftRightArithmetic64
+                              : MachineOpcode::ShiftRightArithmetic32);
   }
   if (instruction.opcode == "fadd") return selectSimple(instruction, blockId, MachineOpcode::FloatAdd32);
   if (instruction.opcode == "fsub") return selectSimple(instruction, blockId, MachineOpcode::FloatSub32);
@@ -401,7 +437,13 @@ void FunctionSelector::selectInstruction(const CfgInstruction& instruction, int 
   if (instruction.opcode == "fpext") return selectSimple(instruction, blockId, MachineOpcode::Float32ToFloat64);
   if (instruction.opcode == "sext") return selectSimple(instruction, blockId, MachineOpcode::SignExtend32To64);
   if (instruction.opcode == "trunc") return selectSimple(instruction, blockId, MachineOpcode::Truncate64To32);
-  if (instruction.opcode == "zext") return selectSimple(instruction, blockId, MachineOpcode::Copy);
+  if (instruction.opcode == "zext") {
+      return selectSimple(
+          instruction, blockId,
+          instruction.resultValue.type == "i64"
+              ? MachineOpcode::ZeroExtend32To64
+              : MachineOpcode::Copy);
+  }
   if (instruction.opcode == "icmp" || instruction.opcode == "fcmp") {
     MachineOpcode opcode = instruction.opcode == "icmp" ? MachineOpcode::IntCompare32
                                                           : MachineOpcode::FloatCompare32;

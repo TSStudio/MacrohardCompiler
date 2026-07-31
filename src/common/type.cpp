@@ -16,6 +16,10 @@ Type Type::intType() {
   return {ScalarKind::Int, {}};
 }
 
+Type Type::int64Type() {
+    return {ScalarKind::Int64, {}};
+}
+
 Type Type::floatType() {
   return {ScalarKind::Float, {}};
 }
@@ -33,7 +37,9 @@ bool Type::isVoid() const {
 }
 
 bool Type::isNumeric() const {
-  return dims.empty() && (scalar == ScalarKind::Int || scalar == ScalarKind::Float);
+    return dims.empty() &&
+           (scalar == ScalarKind::Int || scalar == ScalarKind::Int64 ||
+            scalar == ScalarKind::Float);
 }
 
 bool Type::isScalar() const {
@@ -124,6 +130,9 @@ Type commonNumericType(const Type& lhs, const Type& rhs) {
   if (lhs.scalar == ScalarKind::Float || rhs.scalar == ScalarKind::Float) {
     return Type::floatType();
   }
+  if (lhs.scalar == ScalarKind::Int64 || rhs.scalar == ScalarKind::Int64) {
+      return Type::int64Type();
+  }
   return Type::intType();
 }
 
@@ -135,6 +144,8 @@ std::string scalarKindName(ScalarKind kind) {
       return "void";
     case ScalarKind::Int:
       return "i32";
+    case ScalarKind::Int64:
+        return "i64";
     case ScalarKind::Float:
       return "f32";
     case ScalarKind::String:
@@ -144,4 +155,3 @@ std::string scalarKindName(ScalarKind kind) {
 }
 
 }  // namespace mc
-

@@ -59,6 +59,21 @@ MirExprPtr makeIntConst(SourceLocation loc, std::int64_t value) {
   return makeConst(loc, Type::intType(), std::to_string(value));
 }
 
+MirExprPtr makeInt64Const(SourceLocation loc, std::int64_t value) {
+    return makeConst(loc, Type::int64Type(), std::to_string(value));
+}
+
+MirExprPtr makeCastExpr(SourceLocation loc, const std::string& op, Type type,
+                        MirExprPtr operand) {
+    auto expr = std::make_unique<MirExpr>();
+    expr->kind = MirExprKind::Cast;
+    expr->loc = loc;
+    expr->type = std::move(type);
+    expr->op = op;
+    expr->operands.push_back(std::move(operand));
+    return expr;
+}
+
 MirExprPtr makeTypedConst(SourceLocation loc, const Type& type, double value) {
   if (isFloatType(type)) {
     return makeConst(loc, type, formatFloat(value));

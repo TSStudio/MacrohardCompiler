@@ -12,6 +12,8 @@ std::string llvmScalarType(ScalarKind scalar) {
   switch (scalar) {
     case ScalarKind::Void: return "void";
     case ScalarKind::Int: return "i32";
+    case ScalarKind::Int64:
+        return "i64";
     case ScalarKind::Float: return "float";
     case ScalarKind::String: return "ptr";
     case ScalarKind::Invalid: break;

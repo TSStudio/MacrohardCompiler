@@ -110,7 +110,10 @@ CfgValue FunctionLowerer::lowerBinary(const MirExpr& expr, CfgValue lhs) {
   CfgValue rhs = lowerExpr(*expr.operands[1]);
   bool comparison = expr.op == "==" || expr.op == "!=" || expr.op == "<" ||
                     expr.op == ">" || expr.op == "<=" || expr.op == ">=";
-  std::string operandType = lhs.type == "float" || rhs.type == "float" ? "float" : "i32";
+  std::string operandType =
+      lhs.type == "float" || rhs.type == "float"
+          ? "float"
+          : (lhs.type == "i64" || rhs.type == "i64" ? "i64" : "i32");
   lhs = castTo(std::move(lhs), operandType, expr.loc);
   rhs = castTo(std::move(rhs), operandType, expr.loc);
   if (comparison) {
@@ -134,8 +137,10 @@ CfgValue FunctionLowerer::lowerBinary(const MirExpr& expr, CfgValue lhs) {
     if (expr.op == ">") predicate = "sgt";
     if (expr.op == "<=") predicate = "sle";
     if (expr.op == ">=") predicate = "sge";
-    CfgValue cmp = emitValue("i1", "icmp", "icmp " + predicate + " i32 " + lhs.name +
-                                                  ", " + rhs.name, expr.loc);
+    CfgValue cmp = emitValue("i1", "icmp",
+                             "icmp " + predicate + " " + operandType + " " +
+                                 lhs.name + ", " + rhs.name,
+                             expr.loc);
     lastInstruction().operands = {lhs, rhs};
     lastInstruction().symbol = predicate;
     return castTo(std::move(cmp), "i32", expr.loc);
@@ -255,6 +260,9 @@ CfgValue FunctionLowerer::lowerExpr(const MirExpr& expr) {
       if (expr.type.scalar == ScalarKind::Float) {
         return {"float", llvmFloatConstant(parseFloating(expr.value))};
       }
+      if (expr.type.scalar == ScalarKind::Int64) {
+          return {"i64", std::to_string(parseInteger(expr.value))};
+      }
       return {"i32", std::to_string(static_cast<std::int32_t>(parseInteger(expr.value)))};
     case MirExprKind::String:
       return owner_.internString(expr.value);
@@ -293,9 +301,30 @@ CfgValue FunctionLowerer::lowerExpr(const MirExpr& expr) {
         lastInstruction().operands = {operand};
         return result;
       }
-      CfgValue result = emitValue("i32", "sub", "sub i32 0, " + operand.name, expr.loc);
-      lastInstruction().operands = {{"i32", "0"}, operand};
+      const std::string type = llvmScalarType(expr.type.scalar);
+      operand = castTo(std::move(operand), type, expr.loc);
+      CfgValue result =
+          emitValue(type, "sub", "sub " + type + " 0, " + operand.name, expr.loc);
+      lastInstruction().operands = {{type, "0"}, operand};
       return result;
+    }
+    case MirExprKind::Cast: {
+        if (expr.operands.size() != 1) {
+            throw std::runtime_error("MIR Cast expects one operand");
+        }
+        CfgValue operand = lowerExpr(*expr.operands.front());
+        const std::string target = llvmScalarType(expr.type.scalar);
+        if (expr.op == "zext" && operand.type == "i32" && target == "i64") {
+            CfgValue result =
+                emitValue("i64", "zext", "zext i32 " + operand.name + " to i64",
+                          expr.loc);
+            lastInstruction().operands = {operand};
+            return result;
+        }
+        if (expr.op == "sext" || expr.op == "trunc") {
+            return castTo(std::move(operand), target, expr.loc);
+        }
+        throw std::runtime_error("unsupported MIR Cast operation `" + expr.op + "`");
     }
     case MirExprKind::Binary: {
       std::vector<const MirExpr*> leftSpine;

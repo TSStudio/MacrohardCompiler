@@ -184,8 +184,10 @@ void FunctionLowerer::bind(Binding binding) {
 }
 
 CfgValue FunctionLowerer::zeroValue(const Type& type) const {
-  return type.scalar == ScalarKind::Float ? CfgValue{"float", llvmFloatConstant(0.0)}
-                                          : CfgValue{"i32", "0"};
+    if (type.scalar == ScalarKind::Float) {
+        return {"float", llvmFloatConstant(0.0)};
+    }
+    return {type.scalar == ScalarKind::Int64 ? "i64" : "i32", "0"};
 }
 
 CfgValue FunctionLowerer::castTo(CfgValue value, const std::string& target,
@@ -205,6 +207,24 @@ CfgValue FunctionLowerer::castTo(CfgValue value, const std::string& target,
     CfgValue result = emitValue("i32", "zext", "zext i1 " + value.name + " to i32", loc);
     lastInstruction().operands = {value};
     return result;
+  }
+  if (value.type == "i1" && target == "i64") {
+      CfgValue result =
+          emitValue("i64", "zext", "zext i1 " + value.name + " to i64", loc);
+      lastInstruction().operands = {value};
+      return result;
+  }
+  if (value.type == "i32" && target == "i64") {
+      CfgValue result =
+          emitValue("i64", "sext", "sext i32 " + value.name + " to i64", loc);
+      lastInstruction().operands = {value};
+      return result;
+  }
+  if (value.type == "i64" && target == "i32") {
+      CfgValue result =
+          emitValue("i32", "trunc", "trunc i64 " + value.name + " to i32", loc);
+      lastInstruction().operands = {value};
+      return result;
   }
   if (value.type == "float" && target == "double") {
     CfgValue result = emitValue("double", "fpext", "fpext float " + value.name + " to double", loc);
@@ -230,6 +250,14 @@ CfgValue FunctionLowerer::toBoolean(CfgValue value, SourceLocation loc) {
     lastInstruction().operands = {value, zero};
     lastInstruction().symbol = "ne";
     return result;
+  }
+  if (value.type == "i64") {
+      CfgValue zero{"i64", "0"};
+      CfgValue result =
+          emitValue("i1", "icmp", "icmp ne i64 " + value.name + ", 0", loc);
+      lastInstruction().operands = {value, zero};
+      lastInstruction().symbol = "ne";
+      return result;
   }
   throw std::runtime_error("non-numeric value used as condition");
 }

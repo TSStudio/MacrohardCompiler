@@ -14,6 +14,8 @@ std::string llvmScalarType(ScalarKind scalar) {
       return "void";
     case ScalarKind::Int:
       return "i32";
+    case ScalarKind::Int64:
+        return "i64";
     case ScalarKind::Float:
       return "float";
     case ScalarKind::String:
@@ -57,7 +59,7 @@ std::size_t elementCount(const Type& type) {
 }
 
 std::size_t byteSize(const Type& type) {
-  return elementCount(type) * 4;
+    return elementCount(type) * (type.scalar == ScalarKind::Int64 ? 8 : 4);
 }
 
 std::int64_t parseInteger(const std::string& text) {

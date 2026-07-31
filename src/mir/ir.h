@@ -24,17 +24,18 @@ using MirStmtPtr = std::unique_ptr<MirStmt>;
 using MirInitPtr = std::unique_ptr<MirInit>;
 
 enum class MirExprKind {
-  Const,
-  String,
-  Address,
-  Load,
-  Unary,
-  Binary,
-  Select,
-  WideMulMod,
-  ArithmeticRecurrence,
-  CountTrailingZeros,
-  Call,
+    Const,
+    String,
+    Address,
+    Load,
+    Unary,
+    Cast,
+    Binary,
+    Select,
+    WideMulMod,
+    ArithmeticRecurrence,
+    CountTrailingZeros,
+    Call,
 };
 
 enum class MirStmtKind {

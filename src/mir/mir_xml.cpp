@@ -75,6 +75,13 @@ void appendExprXml(pugi::xml_node parent, const MirExpr& expr) {
     }
     return;
   }
+  if (expr.kind == MirExprKind::Cast) {
+      pugi::xml_node node = appendNode(parent, "Cast", expr.loc, expr.metadata);
+      node.append_attribute("op").set_value(expr.op.c_str());
+      node.append_attribute("type").set_value(expr.type.str().c_str());
+      if (!expr.operands.empty()) appendExprXml(node, *expr.operands.front());
+      return;
+  }
   if (expr.kind == MirExprKind::Binary) {
     pugi::xml_node node = appendNode(parent, "Binary", expr.loc, expr.metadata);
     node.append_attribute("op").set_value(expr.op.c_str());
