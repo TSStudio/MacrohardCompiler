@@ -9,26 +9,26 @@
 namespace mc::machine_opt_detail {
 
 struct FlowInfo {
-  std::vector<std::vector<int>> predecessors;
-  std::vector<std::vector<bool>> dominators;
-  std::vector<std::unordered_set<int>> liveIn;
-  std::vector<std::unordered_set<int>> liveOut;
+    std::vector<std::vector<int>> predecessors;
+    std::vector<std::vector<bool>> dominators;
+    std::vector<std::unordered_set<int>> liveIn;
+    std::vector<std::unordered_set<int>> liveOut;
 };
 
 struct MachineLoop {
-  int header = -1;
-  int latch = -1;
-  int preheader = -1;
-  int exit = -1;
-  std::unordered_set<int> blocks;
+    int header = -1;
+    int latch = -1;
+    int preheader = -1;
+    int exit = -1;
+    std::unordered_set<int> blocks;
 };
 
 enum class A53IssueClass {
-  SimpleInteger,
-  MultiplyDivide,
-  LoadStore,
-  FloatingPoint,
-  Other,
+    SimpleInteger,
+    MultiplyDivide,
+    LoadStore,
+    FloatingPoint,
+    Other,
 };
 
 bool isGpr(MachineValueClass cls);
@@ -53,6 +53,8 @@ int estimatedRequiredInstructionGap(const MachineInstruction& instruction);
 bool complementaryIssueClasses(A53IssueClass lhs, A53IssueClass rhs);
 
 void sinkPureComputations(MachineFunction& function);
+bool expandLoopConstantDivision(MachineFunction& function,
+                                const std::vector<MachineLoop>& loops);
 FlowInfo analyzeFlow(const MachineFunction& function);
 std::vector<MachineLoop> findNaturalLoops(const MachineFunction& function,
                                           const FlowInfo& flow);
@@ -73,6 +75,9 @@ void scheduleA53Region(const MachineFunction& function,
                        std::size_t begin, std::size_t end);
 void scheduleLoopBlocks(MachineFunction& function,
                         const std::vector<MachineLoop>& loops);
+void scheduleVirtualLoopBlocks(MachineFunction& function,
+                               const std::vector<MachineLoop>& loops,
+                               const FlowInfo& flow);
 
 void applyLoopAwareWeights(MachineFunction& function,
                            const std::vector<MachineLoop>& loops);

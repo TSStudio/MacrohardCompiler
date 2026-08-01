@@ -301,6 +301,10 @@ bool strengthReduceSignedModularStores(MirStmtPtr& stmt,
         block->metadata["modular_reduction"] = reduction;
         block->metadata["modular_contribution"] = contributionName;
         block->metadata["modular_modulus"] = std::to_string(modulus);
+        block->metadata["modular_contribution_lower"] =
+            std::to_string(contributionLower);
+        block->metadata["modular_contribution_upper"] =
+            std::to_string(contributionUpper);
         block->statements.push_back(makeInitializedScalarLocal(
             loc, contributionName, Type::intType(), std::move(contribution)));
         block->statements.push_back(makeInitializedScalarLocal(
@@ -476,6 +480,25 @@ void collectParallelScalars(const MirStmt& stmt, ParallelScalarUse& scalars) {
     collectParallelScalarReads(stmt.expr.get(), scalars.reads);
     collectParallelScalarReads(stmt.secondaryExpr.get(), scalars.reads);
     collectParallelScalarReads(stmt.condition.get(), scalars.reads);
+    auto mode = stmt.metadata.find("mode");
+    auto reduction = stmt.metadata.find("reduction");
+    if (stmt.kind == MirStmtKind::VectorMulAdd &&
+        mode != stmt.metadata.end() && mode->second == "dot-reduction-i32" &&
+        reduction != stmt.metadata.end() && !reduction->second.empty()) {
+        const std::string& name = reduction->second;
+        scalars.reads.insert(name);
+        scalars.writes.insert(name);
+        ++scalars.storeCounts[name];
+        ++scalars.reductionCounts[name];
+        auto found = scalars.reductions.find(name);
+        if (found != scalars.reductions.end() && found->second != "+") {
+            scalars.invalidReduction = true;
+        } else {
+            // A subtracting dot product contributes a negative partial sum; the
+            // enclosing i32 reduction still combines worker results with wrapping add.
+            scalars.reductions[name] = "+";
+        }
+    }
     if (stmt.kind == MirStmtKind::Store && stmt.address && stmt.address->indices.empty()) {
         const std::string& name = stmt.address->name;
         scalars.writes.insert(name);
@@ -591,15 +614,21 @@ void collectParallelExprAccesses(const MirExpr& expr, std::vector<ParallelAccess
 bool collectParallelStmtAccesses(const MirStmt& stmt,
                                  std::vector<ParallelAccess>& accesses) {
     if (stmt.kind == MirStmtKind::VectorMulAdd) {
-        if (!stmt.address || !stmt.sourceAddress || !stmt.coefficientAddress) return false;
+        if (!stmt.address || !stmt.sourceAddress) return false;
         auto mode = stmt.metadata.find("mode");
-        if (mode == stmt.metadata.end() ||
-            mode->second != "conditional-dot-i32") {
-            accesses.push_back({stmt.address.get(), true});
+        const bool dotReduction =
+            mode != stmt.metadata.end() &&
+            (mode->second == "dot-reduction-i32" ||
+             mode->second == "conditional-dot-i32");
+        if (!dotReduction && !stmt.coefficientAddress) return false;
+        if (!dotReduction) {
+            accesses.push_back({stmt.address.get(), true, &stmt});
         }
-        accesses.push_back({stmt.address.get(), false});
-        accesses.push_back({stmt.sourceAddress.get(), false});
-        accesses.push_back({stmt.coefficientAddress.get(), false});
+        accesses.push_back({stmt.address.get(), false, &stmt});
+        accesses.push_back({stmt.sourceAddress.get(), false, &stmt});
+        if (stmt.coefficientAddress) {
+            accesses.push_back({stmt.coefficientAddress.get(), false, &stmt});
+        }
         if (stmt.expr) collectParallelExprAccesses(*stmt.expr, accesses);
         if (stmt.condition) collectParallelExprAccesses(*stmt.condition, accesses);
         return true;

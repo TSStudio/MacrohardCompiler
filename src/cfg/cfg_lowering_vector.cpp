@@ -384,12 +384,9 @@ void FunctionLowerer::lowerParallelFor(const MirStmt& stmt) {
         if (reductionOp->second == "^") opcode = "xor";
         if (reductionOp->second == "|") opcode = "or";
         if (reductionOp->second == "&") opcode = "and";
-        if (reductionOp->second == "mod+") {
+        if (reductionOp->second == "mod+" ||
+            reductionOp->second == "signed-mod+") {
             if (modulus <= 0) throw std::runtime_error("invalid modular parallel reduction");
-            CfgValue invalid = emitValue("i1", "icmp", "icmp slt i32 " + partial.name + ", 0",
-                                         stmt.loc);
-            lastInstruction().symbol = "slt";
-            lastInstruction().operands = {parallelResult, CfgValue{"i32", "0"}};
             CfgValue sum = emitValue("i32", "add",
                                      "add i32 " + initial.name + ", " + partial.name, stmt.loc);
             lastInstruction().operands = {initial, parallelResult};
@@ -397,10 +394,23 @@ void FunctionLowerer::lowerParallelFor(const MirStmt& stmt) {
                 "i32", "srem", "srem i32 " + sum.name + ", " + std::to_string(modulus), stmt.loc);
             lastInstruction().operands = {
                 sum, CfgValue{"i32", std::to_string(static_cast<std::int32_t>(modulus))}};
-            partial = emitValue("i32", "select",
-                                "select i1 " + invalid.name + ", i32 -1, i32 " + reduced.name,
-                                stmt.loc);
-            lastInstruction().operands = {invalid, CfgValue{"i32", "-1"}, reduced};
+            if (reductionOp->second == "mod+") {
+                CfgValue invalid = emitValue(
+                    "i1", "icmp", "icmp slt i32 " + partial.name + ", 0",
+                    stmt.loc);
+                lastInstruction().symbol = "slt";
+                lastInstruction().operands = {parallelResult,
+                                              CfgValue{"i32", "0"}};
+                partial = emitValue(
+                    "i32", "select",
+                    "select i1 " + invalid.name + ", i32 -1, i32 " +
+                        reduced.name,
+                    stmt.loc);
+                lastInstruction().operands = {
+                    invalid, CfgValue{"i32", "-1"}, reduced};
+            } else {
+                partial = std::move(reduced);
+            }
         } else {
             if (opcode.empty()) throw std::runtime_error("unsupported parallel reduction");
             partial = emitValue("i32", opcode,
@@ -478,6 +488,11 @@ void FunctionLowerer::lowerVectorAxpy(const MirStmt& stmt) {
         stmt.loc);
     lastInstruction().operands = {destination.pointer, source.pointer, coefficient, count};
     lastInstruction().symbol = stmt.metadata.at("operation");
+    auto aliasGuard = stmt.metadata.find("alias_guard");
+    if (aliasGuard != stmt.metadata.end() &&
+        aliasGuard->second == "proven-noalias") {
+        lastInstruction().symbol += "|proven-noalias";
+    }
     auto induction = stmt.metadata.find("induction");
     if (induction == stmt.metadata.end()) return;
     const Binding* binding = lookup(induction->second);

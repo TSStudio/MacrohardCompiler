@@ -28,6 +28,7 @@ add_executable(compiler
   src/backend/aarch64/aarch64_emit_vector_elementwise.cpp
   src/backend/aarch64/aarch64_emit_vector_misc.cpp
   src/backend/aarch64/aarch64_emit_vector_muladd.cpp
+  src/backend/aarch64/aarch64_emit_vector_map_reduce.cpp
   src/backend/aarch64/aarch64_emitter.cpp
   src/backend/aarch64/aarch64_emitter_utils.cpp
   src/backend/aarch64/aarch64_function_emitter.cpp
@@ -77,6 +78,7 @@ add_executable(compiler
   src/machine/machine_opt_analysis.cpp
   src/machine/machine_opt_common.cpp
   src/machine/machine_opt_control_flow.cpp
+  src/machine/machine_opt_division.cpp
   src/machine/machine_opt_postalloc.cpp
   src/machine/machine_opt_pressure.cpp
   src/machine/machine_opt_scheduler.cpp
@@ -106,6 +108,7 @@ add_executable(compiler
   src/mir/mir_pass_inline.cpp
   src/mir/mir_pass_integer_idioms.cpp
   src/mir/mir_pass_licm.cpp
+  src/mir/mir_pass_lexicographic_sweep.cpp
   src/mir/mir_pass_loop_canon.cpp
   src/mir/mir_pass_loop_unroll.cpp
   src/mir/mir_pass_local_init.cpp
@@ -126,6 +129,7 @@ add_executable(compiler
   src/mir/mir_pass_parallel_mark.cpp
   src/mir/mir_pass_parallel_ordered.cpp
   src/mir/mir_pass_parallel_outline.cpp
+  src/mir/mir_pass_parallel_range.cpp
   src/mir/mir_pass_persistent_parallel.cpp
   src/mir/mir_pass_partition_proof.cpp
   src/mir/mir_pass_partition_rows.cpp
@@ -134,6 +138,7 @@ add_executable(compiler
   src/mir/mir_pass_parallel_rows.cpp
   src/mir/mir_pass_parallel_support.cpp
   src/mir/mir_pass_parallel_worker.cpp
+  src/mir/mir_pass_vector_map_reduce.cpp
   src/mir/mir_pass_partial_unroll.cpp
   src/mir/mir_pass_pure_call.cpp
   src/mir/mir_pass_recurrence.cpp
@@ -144,6 +149,8 @@ add_executable(compiler
   src/mir/mir_pass_registry.cpp
   src/mir/mir_pass_stencil.cpp
   src/mir/mir_pass_tail_inline.cpp
+  src/mir/mir_pass_triangular_frontier.cpp
+  src/mir/mir_pass_partitioned_row_update.cpp
   src/mir/mir_pass_unroll_jam.cpp
   src/mir/mir_pass_vector_basic.cpp
   src/mir/mir_pass_vector_copy.cpp

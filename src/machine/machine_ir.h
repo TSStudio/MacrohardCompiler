@@ -59,6 +59,7 @@ enum class MachineOpcode {
     Mul32,
     MulAdd32,
     MulSub32,
+    SignedMulHigh32,
     SignedDiv32,
     PrepareSignedDivAbs,
     PrepareSignedDivReciprocal,
@@ -68,6 +69,7 @@ enum class MachineOpcode {
     Or32,
     Xor32,
     ShiftLeft32,
+    ShiftRightLogical32,
     ShiftRightArithmetic32,
     CountTrailingZeros32,
     Add64,
@@ -122,6 +124,7 @@ enum class MachineOpcode {
     VectorAxpyF32,
     VectorAffineI32,
     VectorDivAddF32,
+    VectorMapReduceI32,
     ParallelFor,
     Call,
 };
@@ -138,6 +141,7 @@ struct MachineInstruction {
     std::string predicate;
     std::int64_t immediate = 0;
     int abiRegister = -1;
+    std::vector<CfgVectorExprNode> vectorExpression;
 };
 
 enum class MachineTerminatorKind {

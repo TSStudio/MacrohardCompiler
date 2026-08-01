@@ -18,6 +18,33 @@ struct CfgValue {
     bool valid() const { return !type.empty() && !name.empty(); }
 };
 
+enum class CfgVectorExprOpcode {
+    Constant,
+    Induction,
+    Invariant,
+    Negate,
+    Add,
+    Subtract,
+    Multiply,
+    SignedDivideConstant,
+    SignedRemainderConstant,
+    BitAnd,
+    BitOr,
+    BitXor,
+    ShiftLeftConstant,
+    ShiftRightConstant,
+    SignedMinimum,
+    SignedMaximum,
+};
+
+struct CfgVectorExprNode {
+    CfgVectorExprOpcode opcode = CfgVectorExprOpcode::Constant;
+    int lhs = -1;
+    int rhs = -1;
+    int operandIndex = -1;
+    std::int64_t immediate = 0;
+};
+
 struct CfgInstruction {
     SourceLocation loc;
     std::string result;
@@ -30,6 +57,7 @@ struct CfgInstruction {
     std::int64_t immediate = 0;
     bool flag = false;
     bool pureCall = false;
+    std::vector<CfgVectorExprNode> vectorExpression;
 };
 
 struct CfgPhiIncoming {

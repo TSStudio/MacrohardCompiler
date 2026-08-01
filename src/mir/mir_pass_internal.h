@@ -14,6 +14,7 @@ namespace mc::mir_detail {
 struct ParallelAccess {
     const MirAddress* address = nullptr;
     bool write = false;
+    const MirStmt* operation = nullptr;
 };
 
 struct ParallelScalarUse {
@@ -221,6 +222,8 @@ bool proveGuardedRecurrencePath(const MirStmt& stateLoopBody,
 bool provePartitionPreservingWorker(const MirFunction& worker,
                                     const std::string& partition,
                                     const std::set<std::string>& distinctParameterPairs);
+bool simplifyNonnegativeInductionSelects(MirStmtPtr& statement,
+                                         const std::string& induction);
 std::vector<std::string> passRegistry();
 std::vector<std::string> optimizedPassSchedule();
 std::unique_ptr<MirPass> makePass(const std::string& name);
@@ -263,6 +266,7 @@ MC_DECLARE_MIR_PASS_FACTORY(LoopCanonPass);
 MC_DECLARE_MIR_PASS_FACTORY(LoopGuardClampPass);
 MC_DECLARE_MIR_PASS_FACTORY(FixedPointLoopCollapsePass);
 MC_DECLARE_MIR_PASS_FACTORY(LoopUnrollPass);
+MC_DECLARE_MIR_PASS_FACTORY(LexicographicSweepForwardPass);
 MC_DECLARE_MIR_PASS_FACTORY(PureCallCsePass);
 MC_DECLARE_MIR_PASS_FACTORY(PureCallLicmPass);
 MC_DECLARE_MIR_PASS_FACTORY(LicmLitePass);
@@ -276,6 +280,8 @@ MC_DECLARE_MIR_PASS_FACTORY(VectorizeDotReductionPass);
 MC_DECLARE_MIR_PASS_FACTORY(VectorizeCopyPass);
 MC_DECLARE_MIR_PASS_FACTORY(VectorizeStencilPass);
 MC_DECLARE_MIR_PASS_FACTORY(RowUpdateInterchangePass);
+MC_DECLARE_MIR_PASS_FACTORY(TriangularFrontierPass);
+MC_DECLARE_MIR_PASS_FACTORY(PartitionedRowUpdatePass);
 MC_DECLARE_MIR_PASS_FACTORY(VectorizeDivAddPass);
 MC_DECLARE_MIR_PASS_FACTORY(VectorizeFillPass);
 MC_DECLARE_MIR_PASS_FACTORY(OrderedRecurrenceUnrollPass);
@@ -296,6 +302,8 @@ MC_DECLARE_MIR_PASS_FACTORY(PersistentParallelFusionPass);
 MC_DECLARE_MIR_PASS_FACTORY(PartitionedParallelFusionPass);
 MC_DECLARE_MIR_PASS_FACTORY(PartitionedRowRecurrenceBlockPass);
 MC_DECLARE_MIR_PASS_FACTORY(ParallelWorkerUnrollPass);
+MC_DECLARE_MIR_PASS_FACTORY(ParallelReductionUnrollPass);
+MC_DECLARE_MIR_PASS_FACTORY(VectorizePureMapReductionPass);
 MC_DECLARE_MIR_PASS_FACTORY(ParallelRowInterchangePass);
 
 #undef MC_DECLARE_MIR_PASS_FACTORY

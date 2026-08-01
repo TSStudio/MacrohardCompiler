@@ -144,9 +144,14 @@ void FunctionEmitter::emitParallelFor(const MachineInstruction& instruction) {
     out_ << "  ldr w0, [x15, #" << layout.resultBase << "]\n";
     std::string invalidReduction = localLabel("parallel_reduction_invalid");
     std::string reductionDone = localLabel("parallel_reduction_done");
-    if (region.reductionOp == "mod+") {
-        out_ << "  cmp w0, #0\n";
-        out_ << "  b.lt " << invalidReduction << '\n';
+    const bool signedModularReduction = region.reductionOp == "signed-mod+";
+    const bool modularReduction =
+        signedModularReduction || region.reductionOp == "mod+";
+    if (modularReduction) {
+        if (!signedModularReduction) {
+            out_ << "  cmp w0, #0\n";
+            out_ << "  b.lt " << invalidReduction << '\n';
+        }
         emitLoadInteger("w12", static_cast<std::uint32_t>(region.reductionModulus), false);
     }
     for (int tid = 1; tid < region.threadCount; ++tid) {
@@ -155,9 +160,11 @@ void FunctionEmitter::emitParallelFor(const MachineInstruction& instruction) {
         if (region.reductionOp == "^") out_ << "  eor w0, w0, w14\n";
         if (region.reductionOp == "|") out_ << "  orr w0, w0, w14\n";
         if (region.reductionOp == "&") out_ << "  and w0, w0, w14\n";
-        if (region.reductionOp == "mod+") {
-            out_ << "  cmp w14, #0\n";
-            out_ << "  b.lt " << invalidReduction << '\n';
+        if (modularReduction) {
+            if (!signedModularReduction) {
+                out_ << "  cmp w14, #0\n";
+                out_ << "  b.lt " << invalidReduction << '\n';
+            }
             out_ << "  add w0, w0, w14\n";
             out_ << "  sdiv w11, w0, w12\n";
             out_ << "  msub w0, w11, w12, w0\n";

@@ -173,6 +173,157 @@ bool usesEqualLengthSlices(const std::vector<ParallelAccess>& accesses,
     return found;
 }
 
+bool disjointDotPrefixRead(const ParallelAccess& read,
+                           const ParallelAccess& write,
+                           const std::string& induction,
+                           const MirStmt& loop) {
+    if (read.write || !read.address || !write.address || !read.operation ||
+        read.operation->kind != MirStmtKind::VectorMulAdd ||
+        read.operation->metadata.find("mode") ==
+            read.operation->metadata.end() ||
+        read.operation->metadata.at("mode") != "dot-reduction-i32" ||
+        read.operation->metadata.find("lower") ==
+            read.operation->metadata.end() ||
+        read.operation->metadata.at("lower") != "0" ||
+        read.operation->metadata.find("bound_op") ==
+            read.operation->metadata.end() ||
+        read.operation->metadata.at("bound_op") != "<" ||
+        read.operation->metadata.find("upper") ==
+            read.operation->metadata.end() ||
+        loop.metadata.find("lower") == loop.metadata.end() ||
+        read.operation->metadata.at("upper") !=
+            loop.metadata.at("lower") ||
+        read.address->name != write.address->name ||
+        read.address->indices.size() != write.address->indices.size()) {
+        return false;
+    }
+
+    bool partitionDimension = false;
+    for (std::size_t dimension = 0;
+         dimension < write.address->indices.size(); ++dimension) {
+        const MirExpr& readIndex = *read.address->indices[dimension];
+        const MirExpr& writeIndex = *write.address->indices[dimension];
+        const std::string* written = scalarLoadName(&writeIndex);
+        if (written && *written == induction) {
+            if (!isScalarConst(readIndex) || intValue(readIndex) != 0 ||
+                partitionDimension) {
+                return false;
+            }
+            partitionDimension = true;
+        } else if (exprSummary(readIndex) != exprSummary(writeIndex)) {
+            return false;
+        }
+    }
+    return partitionDimension;
+}
+
+bool hasStrictPrefixInduction(const MirStmt& statement,
+                              const std::string& induction,
+                              const std::string& frontier) {
+    auto metadataEquals = [&](const std::string& key,
+                              const std::string& value) {
+        const auto found = statement.metadata.find(key);
+        return found != statement.metadata.end() && found->second == value;
+    };
+    if (statement.kind == MirStmtKind::While &&
+        metadataEquals("canonical", "true") && metadataEquals("lower", "0") &&
+        metadataEquals("step", "1") && metadataEquals("bound_op", "<") &&
+        statement.metadata.find("induction") != statement.metadata.end() &&
+        statement.metadata.at("induction") == induction && statement.condition &&
+        statement.condition->kind == MirExprKind::Binary &&
+        statement.condition->operands.size() == 2 &&
+        isLoadOf(statement.condition->operands[1].get(), frontier)) {
+        return true;
+    }
+    if (statement.thenStmt &&
+        hasStrictPrefixInduction(*statement.thenStmt, induction, frontier)) {
+        return true;
+    }
+    if (statement.elseStmt &&
+        hasStrictPrefixInduction(*statement.elseStmt, induction, frontier)) {
+        return true;
+    }
+    if (statement.body &&
+        hasStrictPrefixInduction(*statement.body, induction, frontier)) {
+        return true;
+    }
+    return std::any_of(statement.statements.begin(), statement.statements.end(),
+                       [&](const MirStmtPtr& child) {
+                           return hasStrictPrefixInduction(*child, induction,
+                                                           frontier);
+                       });
+}
+
+bool isStrictPrefixIndex(const MirExpr& index, const std::string& frontier,
+                         const MirStmt& body) {
+    const std::string* name = scalarLoadName(&index);
+    if (name) {
+        return *name == frontier ||
+               hasStrictPrefixInduction(body, *name, frontier);
+    }
+    std::int64_t coefficient = 0;
+    std::int64_t offset = 0;
+    return affineInductionIndex(index, frontier, coefficient, offset) &&
+           coefficient == 1 && offset <= 0;
+}
+
+bool isStrictPrefixVectorRead(const ParallelAccess& read,
+                              std::size_t dimension,
+                              const std::string& frontier) {
+    if (!read.operation ||
+        read.operation->kind != MirStmtKind::VectorMulAdd ||
+        read.operation->metadata.find("mode") ==
+            read.operation->metadata.end() ||
+        read.operation->metadata.at("mode") != "dot-reduction-i32" ||
+        read.operation->metadata.find("lower") ==
+            read.operation->metadata.end() ||
+        read.operation->metadata.at("lower") != "0" ||
+        (read.operation->metadata.find("upper") ==
+             read.operation->metadata.end() ||
+         (read.operation->metadata.at("upper") != frontier &&
+          !isLoadOf(read.operation->expr.get(), frontier))) ||
+        dimension >= read.address->indices.size()) {
+        return false;
+    }
+    return isIntegerConstant(read.address->indices[dimension].get(), 0);
+}
+
+bool disjointTriangularFrontierRead(const ParallelAccess& read,
+                                    const ParallelAccess& write,
+                                    const std::string& induction,
+                                    const MirStmt& loop) {
+    if (read.write || !read.address || !write.address || !loop.body ||
+        loop.metadata.find("triangular_frontier") == loop.metadata.end() ||
+        loop.metadata.at("triangular_frontier") != "independent-rows" ||
+        read.address->name != write.address->name ||
+        read.address->indices.size() != 2 ||
+        write.address->indices.size() != 2) {
+        return false;
+    }
+
+    int rowDimension = -1;
+    for (int dimension = 0; dimension < 2; ++dimension) {
+        if (isLoadOf(write.address->indices[dimension].get(), induction)) {
+            if (rowDimension >= 0) return false;
+            rowDimension = dimension;
+        }
+    }
+    if (rowDimension < 0) return false;
+    const int columnDimension = 1 - rowDimension;
+    const std::string* frontier =
+        scalarLoadName(write.address->indices[columnDimension].get());
+    if (!frontier || *frontier == induction) return false;
+
+    const MirExpr& readRow = *read.address->indices[rowDimension];
+    if (isLoadOf(&readRow, induction)) {
+        return isStrictPrefixIndex(*read.address->indices[columnDimension],
+                                   *frontier, *loop.body) ||
+               isStrictPrefixVectorRead(read, columnDimension, *frontier);
+    }
+    return isStrictPrefixIndex(readRow, *frontier, *loop.body) ||
+           isStrictPrefixVectorRead(read, rowDimension, *frontier);
+}
+
 bool parallelMemoryIsPartitioned(const std::vector<ParallelAccess>& accesses,
                                  const std::string& induction,
                                  const std::set<std::string>& parameterArrays,
@@ -225,6 +376,14 @@ bool parallelMemoryIsPartitioned(const std::vector<ParallelAccess>& accesses,
                 if (!affineInductionIndex(*other.address->indices[dimension], induction,
                                           coefficient, offset) ||
                     coefficient != expectedCoefficient || offset != expectedOffset) {
+                    if (loop && disjointDotPrefixRead(
+                                    other, write, induction, *loop)) {
+                        continue;
+                    }
+                    if (loop && disjointTriangularFrontierRead(
+                                    other, write, induction, *loop)) {
+                        continue;
+                    }
                     commonSlice = false;
                     break;
                 }
@@ -283,6 +442,14 @@ bool markParallelStmt(MirStmt& stmt, const std::set<std::string>& parameterArray
         stmt.metadata["parallel_candidate"] = "false";
         stmt.metadata["parallel_reason"] = "fixed_point_support";
         changed = true;
+    } else if (stmt.kind == MirStmtKind::While &&
+               stmt.metadata["parallel_wavefront_proof"] ==
+                   "affine-distance-negative") {
+        stmt.metadata["parallel_candidate"] = "true";
+        stmt.metadata["parallel_private"] = "";
+        stmt.metadata["parallel_reductions"] = "";
+        stmt.metadata["parallel_reason"] = "wavefront_independent_rows";
+        changed = true;
     } else if (stmt.kind == MirStmtKind::While) {
         auto canonicalAttr = stmt.metadata.find("canonical");
         bool canonical = canonicalAttr != stmt.metadata.end() && canonicalAttr->second == "true";
@@ -308,11 +475,11 @@ bool markParallelStmt(MirStmt& stmt, const std::set<std::string>& parameterArray
                 continue;
             }
             auto reduction = scalars.reductions.find(written);
-            if (exposed.find(written) == exposed.end()) {
-                privateScalars.insert(written);
-            } else if (reduction != scalars.reductions.end() &&
-                       scalars.storeCounts[written] == scalars.reductionCounts[written]) {
+            if (reduction != scalars.reductions.end() &&
+                scalars.storeCounts[written] == scalars.reductionCounts[written]) {
                 reductions.insert(written);
+            } else if (exposed.find(written) == exposed.end()) {
+                privateScalars.insert(written);
             } else {
                 scalarSafe = false;
             }

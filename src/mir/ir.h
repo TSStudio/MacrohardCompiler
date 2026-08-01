@@ -34,104 +34,105 @@ enum class MirExprKind {
     Select,
     WideMulMod,
     ArithmeticRecurrence,
+    VectorMapReduce,
     CountTrailingZeros,
     Call,
 };
 
 enum class MirStmtKind {
-  Nop,
-  Local,
-  Store,
-  Eval,
-  VectorMulAdd,
-  VectorFill,
-  VectorAxpy,
-  VectorDivAdd,
-  ParallelFor,
-  If,
-  While,
-  Break,
-  Continue,
-  Return,
-  Block,
+    Nop,
+    Local,
+    Store,
+    Eval,
+    VectorMulAdd,
+    VectorFill,
+    VectorAxpy,
+    VectorDivAdd,
+    ParallelFor,
+    If,
+    While,
+    Break,
+    Continue,
+    Return,
+    Block,
 };
 
 enum class MirInitKind {
-  Expr,
-  List,
+    Expr,
+    List,
 };
 
 struct MirAddress {
-  SourceLocation loc;
-  std::string name;
-  Type type;
-  std::vector<MirExprPtr> indices;
-  MirMetadata metadata;
+    SourceLocation loc;
+    std::string name;
+    Type type;
+    std::vector<MirExprPtr> indices;
+    MirMetadata metadata;
 };
 
 struct MirExpr {
-  MirExprKind kind = MirExprKind::Const;
-  SourceLocation loc;
-  Type type;
-  std::string value;
-  std::string op;
-  std::string callee;
-  std::unique_ptr<MirAddress> address;
-  std::vector<MirExprPtr> operands;
-  MirMetadata metadata;
+    MirExprKind kind = MirExprKind::Const;
+    SourceLocation loc;
+    Type type;
+    std::string value;
+    std::string op;
+    std::string callee;
+    std::unique_ptr<MirAddress> address;
+    std::vector<MirExprPtr> operands;
+    MirMetadata metadata;
 };
 
 struct MirInit {
-  MirInitKind kind = MirInitKind::Expr;
-  SourceLocation loc;
-  MirExprPtr expr;
-  std::vector<MirInitPtr> children;
-  MirMetadata metadata;
+    MirInitKind kind = MirInitKind::Expr;
+    SourceLocation loc;
+    MirExprPtr expr;
+    std::vector<MirInitPtr> children;
+    MirMetadata metadata;
 };
 
 struct MirDecl {
-  SourceLocation loc;
-  std::string name;
-  Type type;
-  bool isConst = false;
-  MirInitPtr init;
-  MirMetadata metadata;
+    SourceLocation loc;
+    std::string name;
+    Type type;
+    bool isConst = false;
+    MirInitPtr init;
+    MirMetadata metadata;
 };
 
 struct MirStmt {
-  MirStmtKind kind = MirStmtKind::Nop;
-  SourceLocation loc;
-  MirDecl local;
-  std::unique_ptr<MirAddress> address;
-  std::unique_ptr<MirAddress> sourceAddress;
-  std::unique_ptr<MirAddress> coefficientAddress;
-  MirExprPtr expr;
-  MirExprPtr secondaryExpr;
-  MirExprPtr condition;
-  std::vector<MirExprPtr> operands;
-  std::vector<ParameterInfo> captures;
-  MirStmtPtr thenStmt;
-  MirStmtPtr elseStmt;
-  MirStmtPtr body;
-  std::vector<MirStmtPtr> statements;
-  MirMetadata metadata;
+    MirStmtKind kind = MirStmtKind::Nop;
+    SourceLocation loc;
+    MirDecl local;
+    std::unique_ptr<MirAddress> address;
+    std::unique_ptr<MirAddress> sourceAddress;
+    std::unique_ptr<MirAddress> coefficientAddress;
+    MirExprPtr expr;
+    MirExprPtr secondaryExpr;
+    MirExprPtr condition;
+    std::vector<MirExprPtr> operands;
+    std::vector<ParameterInfo> captures;
+    MirStmtPtr thenStmt;
+    MirStmtPtr elseStmt;
+    MirStmtPtr body;
+    std::vector<MirStmtPtr> statements;
+    MirMetadata metadata;
 };
 
 struct MirFunction {
-  SourceLocation loc;
-  std::string name;
-  Type returnType;
-  std::vector<ParameterInfo> params;
-  MirStmtPtr body;
-  MirMetadata metadata;
+    SourceLocation loc;
+    std::string name;
+    Type returnType;
+    std::vector<ParameterInfo> params;
+    MirStmtPtr body;
+    MirMetadata metadata;
 };
 
 struct MirModule {
-  std::string sourcePath;
-  std::vector<FunctionInfo> externals;
-  std::vector<MirDecl> globals;
-  std::vector<MirFunction> functions;
-  MirMetadata metadata;
+    std::string sourcePath;
+    std::vector<FunctionInfo> externals;
+    std::vector<MirDecl> globals;
+    std::vector<MirFunction> functions;
+    MirMetadata metadata;
 };
 
 MirModule buildMacroIr(const AstNode& root, const SemanticResult& semantic,

@@ -1,0 +1,4 @@
+case,status,run_seconds,wall_seconds,measurement,output_match,cache_hit
+performance/h-4-01,normalized,0.161453,0.661377,program_timer,true,false
+performance/h-4-02,normalized,0.285559,0.725349,program_timer,true,false
+performance/h-4-03,normalized,1.513784,2.288149,program_timer,true,false

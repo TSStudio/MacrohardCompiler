@@ -102,7 +102,7 @@ std::int64_t parallelTripThreshold(const MirStmt& loop) {
             stmt.kind == MirStmtKind::VectorAxpy ||
             stmt.kind == MirStmtKind::VectorDivAdd) {
             std::int64_t count =
-                stmt.expr && isScalarConst(*stmt.expr) ? intValue(*stmt.expr) : 64;
+                stmt.expr && isScalarConst(*stmt.expr) ? intValue(*stmt.expr) : 256;
             count = std::max<std::int64_t>(count, 1);
             std::int64_t lanes = 1;
             auto mode = stmt.metadata.find("mode");

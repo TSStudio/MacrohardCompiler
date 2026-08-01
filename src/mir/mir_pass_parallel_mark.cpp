@@ -130,10 +130,45 @@ bool enableVersionedSignedModularLoops(MirStmtPtr& stmt) {
     if (stmt->kind == MirStmtKind::While &&
         stmt->metadata["parallel_reason"] == "signed_modular_stride_not_composable" &&
         stmt->metadata["parallel_reduction_op"] == "mod+") {
-        stmt->metadata["parallel_candidate"] = "true";
-        stmt->metadata["parallel_reason"] = "versioned_signed_modular_reduction";
-        stmt->metadata["parallel_modular_runtime_version"] = "true";
-        changed = true;
+        const std::set<std::string> reductions =
+            splitParallelNames(stmt->metadata["parallel_reductions"]);
+        const std::string reduction =
+            reductions.size() == 1 ? *reductions.begin() : "";
+        const std::int64_t modulus =
+            parseInt(stmt->metadata["parallel_reduction_modulus"]);
+        std::function<bool(const MirStmt*)> hasBoundedStep =
+            [&](const MirStmt* candidate) {
+                if (!candidate) return false;
+                if (candidate->kind == MirStmtKind::Block &&
+                    candidate->metadata.find("modular_add_strength_reduced") !=
+                        candidate->metadata.end() &&
+                    candidate->metadata.at("modular_add_strength_reduced") ==
+                        "signed_single_correction" &&
+                    candidate->metadata.find("modular_reduction") !=
+                        candidate->metadata.end() &&
+                    candidate->metadata.at("modular_reduction") == reduction &&
+                    candidate->metadata.find("modular_modulus") !=
+                        candidate->metadata.end() &&
+                    parseInt(candidate->metadata.at("modular_modulus")) == modulus) {
+                    return true;
+                }
+                if (hasBoundedStep(candidate->thenStmt.get()) ||
+                    hasBoundedStep(candidate->elseStmt.get()) ||
+                    hasBoundedStep(candidate->body.get())) {
+                    return true;
+                }
+                return std::any_of(
+                    candidate->statements.begin(), candidate->statements.end(),
+                    [&](const MirStmtPtr& child) { return hasBoundedStep(child.get()); });
+            };
+        if (!reduction.empty() && modulus > 0 && hasBoundedStep(stmt->body.get())) {
+            stmt->metadata["parallel_candidate"] = "true";
+            stmt->metadata["parallel_reason"] =
+                "bounded_signed_modular_reduction";
+            stmt->metadata["parallel_reduction_op"] = "signed-mod+";
+            stmt->metadata["parallel_modular_runtime_version"] = "true";
+            changed = true;
+        }
     }
     changed |= enableVersionedSignedModularLoops(stmt->thenStmt);
     changed |= enableVersionedSignedModularLoops(stmt->elseStmt);
