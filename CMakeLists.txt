@@ -94,6 +94,7 @@ add_executable(compiler
   src/mir/mir_pass_affine_storage.cpp
   src/mir/mir_pass_affine_storage_transform.cpp
   src/mir/mir_pass_aggregate_deforest.cpp
+  src/mir/mir_pass_symmetric_contraction.cpp
   src/mir/mir_pass_affine_aggregate.cpp
   src/mir/mir_pass_arithmetic_recurrence.cpp
   src/mir/mir_pass_arithmetic_recurrence_collapse.cpp

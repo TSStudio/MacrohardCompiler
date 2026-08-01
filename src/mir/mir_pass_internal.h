@@ -301,6 +301,7 @@ MC_DECLARE_MIR_PASS_FACTORY(AnnihilatorRecurrenceSkipPass);
 MC_DECLARE_MIR_PASS_FACTORY(VectorNoAliasPropagationPass);
 MC_DECLARE_MIR_PASS_FACTORY(AxisSwapConditionalDotPass);
 MC_DECLARE_MIR_PASS_FACTORY(AxisSwapConditionalRowPass);
+MC_DECLARE_MIR_PASS_FACTORY(SymmetricContractionPass);
 MC_DECLARE_MIR_PASS_FACTORY(ParallelMarkPass);
 MC_DECLARE_MIR_PASS_FACTORY(ModularAddStrengthReducePass);
 MC_DECLARE_MIR_PASS_FACTORY(ParallelCyclicSchedulePass);

@@ -186,7 +186,7 @@ outline”的原则。`const-fold`、`algebraic-simplify`、`const-prop`、`cf-s
 
 ## 7. Structured MacroIR 优化
 
-下表覆盖当前注册的全部 77 个名称。状态“默认”表示 `-O1` 预设启用；“实验”表示实现
+下表覆盖当前注册的全部 78 个名称。状态“默认”表示 `-O1` 预设启用；“实验”表示实现
 保留但只可显式开启；“别名”表示兼容旧 CLI 名称，不是独立算法。
 
 ### 7.1 跨过程、递归与递推
@@ -273,6 +273,7 @@ outline”的原则。`const-fold`、`algebraic-simplify`、`const-prop`、`cf-s
 | `vectorize-affine` | 实验 | 一般连续仿射 map 的向量化 | guard 和代码膨胀在默认工作负载收益不稳 |
 | `vector-noalias-propagation` | 默认 | 把已证明分区/noalias contract 传播到生成的向量 worker | metadata 只有在 producer ownership 与地址证明成立时可信 |
 | `axis-swap-conditional-dot` | 默认 | 对条件选择轴的连续 dot 建立运行时版本，选择 cache 连续方向 | 两个版本均有完整范围和 alias guard |
+| `symmetric-contraction` | 默认 | 证明双线性/条件点积在交换两个行索引后不变，只计算上三角并镜像写回 | 方阵、相同循环域、完整语义角色、同基址对称输入和 i32 回绕归约均须证明 |
 | `axis-swap-conditional-row` | 实验 | 对条件选择轴的行更新建立双布局版本 | shadow/guard 成本不稳定，默认关闭 |
 
 矩阵相关 pass 允许识别工程中常见的 row update、dot、AXPY、stencil 和 blocked matrix
@@ -541,6 +542,14 @@ child 位置改成语义角色匹配没有造成性能退步，也没有偷偷�
 约 4.570 秒通过。Apple 全量回归为 O0 functional 140/140、O1 performance 60/60，
 优化合规用例为 87/87。原始数据见
 `docs/performance/local/round_193_affine_storage_a53.csv`。
+
+随后加入的 `symmetric-contraction` 不依赖矩阵名称、固定维度或最终消费者，只从方阵
+输出、交换两个行索引后完全相同的 mask/product 地址以及完整条件点积归约证明
+`C[i][j] == C[j][i]`。它把矩形计算域缩为上三角，立即镜像写回下三角，并采用 cyclic
+外层分配平衡逐行递减的工作量。真实 A53 配对测试中，`matmul1/2/3` 分别提升
+`1.964x/2.540x/1.997x`，家族几何均值为 `2.152x`；三项折算到当前 28 个主要长样例约
+贡献 `1.086x` 的整体几何提升。完整记录见
+`docs/performance/local/round_205_symmetric_contraction_checkpoint.md`。
 
 每个性能变更均保留独立 Git 提交和 CSV 基线。脚本
 `scripts/rebuild_historical_assembly.py` 可在临时 worktree 中按提交重建指定 `.sy` 的

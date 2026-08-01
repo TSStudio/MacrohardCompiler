@@ -125,6 +125,25 @@ double 初始被乘数，因此使用更严格的 `被乘数 <= INT32_MAX/2`。g
 `axis_swap_relation="proven_complete_no_intervening_write"`。动态输入且与函数名无关的
 回归用例位于 `cases/optimizer_compliance/transpose_conditional_dot.sy`。
 
+### 3.2 对称双线性收缩
+
+`symmetric-contraction` 只消费已经形成的结构化条件点积 kernel，并重新验证其完整语义：
+
+- 外层、内层均为相同上界的零起点单位步长循环，输出为静态方阵；
+- 内层只有归约清零、一个 `conditional-dot-i32`、结果写回和归纳变量 latch；透明 block
+  可以任意插入，匹配不依赖 raw child 数量或位置；
+- mask 的两条行地址来自同一对象并分别由 `(i,j)` 选择，product 的两条行地址也满足
+  同样关系；交换 `i/j` 后条件、乘积和逐项 i32 回绕加法顺序逐项相同；
+- 输出对象与两个只读输入对象不同，所有输出写均由变换显式生成。
+
+因此 `C[i][j] == C[j][i]` 对所有输入成立。变换令内层从 `j=i` 开始，并在写
+`C[i][j]` 后镜像写 `C[j][i]`，物化结果与原完整矩阵逐元素相同。外层使用 cyclic 静态
+分配平衡三角域，不改变任一元素内部的归约顺序。该 pass 不读取函数名、变量名、输入、
+固定矩阵尺寸或后续输出方式。正例沿用
+`cases/optimizer_compliance/transpose_conditional_dot.sy`；反例
+`symmetric_contraction_reject.sy` 在每项贡献中加入只依赖一个行索引的项，交换证明失败，
+必须保留完整矩形计算。
+
 | Pass | 通用触发依据与保守边界 |
 | --- | --- |
 | `memoize-pure-recursion` | 纯度、调用图、状态单调性和统一缓存预算；缓存按调用隔离。 |
@@ -151,6 +170,7 @@ double 初始被乘数，因此使用更严格的 `被乘数 <= INT32_MAX/2`。g
 | `axis-swapped-shadow` | 对 concrete 二维全局数组做闭世界 escape/alias/call 审计。一般要求热 canonical loop 同时存在行连续流和至少两个轴交换读取流；对至少有两层外循环、两个维度均不小于 256 的深层 reduction，也允许一个轴交换流。函数入口完成一次全量同步，普通 store 同步镜像；若先前 `row-update-interchange` 已把整行更新改成连续 VectorAxpy，则保留该 NEON 更新，并在整行最终完成后以 O(N) 循环同步 shadow，避免在 reduction 内反复镜像。 |
 | `memory-cell-promote` synchronized replicas | 仅消费 `axis-swapped-shadow` 已产生的 `mirrored-store` 证明；要求原对象和镜像 store 写入结构相同的值，并分别证明循环内其余物理访问不别名。所有逻辑副本在循环内映射到同一标量，latch 前逐一写回；缺少镜像 metadata、值不一致、未知 call/alias 或中途可观察副本时拒绝。 |
 | `axis-swap-conditional-dot` | 第 3.1 节的完整转置、无 clobber、连续地址和整数奇偶归约证明。 |
+| `symmetric-contraction` | 第 3.2 节的同域方阵、完整条件点积角色和交换索引不变证明；上三角计算后仍镜像物化整个输出，不依赖消费者。 |
 | `vectorize-copy` | 只匹配 canonical `i=0; i<count; i++` 中唯一的连续 i32 `dst[base+i]=src[base+i]` 与 latch。基址和 count 必须仅由常量及本循环不写入的标量 load 构成；数组 load、取地址和 call 均拒绝。已知常量长度小于 32 时保留标量循环，避免 overlap guard 大于 NEON 收益。其余情况由后端运行时证明两段内存不重叠才使用 NEON，任何重叠都执行严格的标量前向循环，因此保留 `a[i+1]=a[i]` 的级联语义。 |
 | `loop-canon` | 初始化、条件和 latch update 的归纳变量关系，仅写分析 metadata。 |
 | `loop-guard-clamp` | 对 strict increasing unit-step loop，将前置 continue guard 规范成 exclusive lower/upper。只在边界与 loop bound 无副作用、循环内不变，且其余 body 无 call 或 escaping control 时抬高 lower/压低 upper；饱和处理 inclusive `INT_MAX`。upper clamp 后恢复原 induction 退出值，只有全函数扫描证明该值死亡时才省略。 |

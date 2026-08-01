@@ -330,6 +330,37 @@ bool parallelMemoryIsPartitioned(const std::vector<ParallelAccess>& accesses,
                                  const std::set<std::string>& distinctParameterPairs,
                                  const MirStmt* loopBody, const MirStmt* loop,
                                  bool* usedEqualSlices = nullptr) {
+    auto symmetricWritesArePartitioned = [&](const std::string& base) {
+        if (!loop) return false;
+        auto domain = loop->metadata.find("symmetric_pair_domain");
+        auto column = loop->metadata.find("symmetric_pair_column");
+        auto output = loop->metadata.find("symmetric_pair_output");
+        if (domain == loop->metadata.end() ||
+            domain->second != "upper_mirrored" ||
+            column == loop->metadata.end() || column->second.empty() ||
+            output == loop->metadata.end() || output->second != base) {
+            return false;
+        }
+        bool sawForward = false;
+        bool sawMirror = false;
+        for (const ParallelAccess& access : accesses) {
+            if (!access.address || access.address->name != base) continue;
+            if (!access.write || access.address->indices.size() != 2) {
+                return false;
+            }
+            const bool forward =
+                isLoadOf(access.address->indices[0].get(), induction) &&
+                isLoadOf(access.address->indices[1].get(), column->second);
+            const bool mirror =
+                isLoadOf(access.address->indices[0].get(), column->second) &&
+                isLoadOf(access.address->indices[1].get(), induction);
+            if (!forward && !mirror) return false;
+            sawForward |= forward;
+            sawMirror |= mirror;
+        }
+        return sawForward && sawMirror;
+    };
+
     std::set<std::string> writtenBases;
     for (const ParallelAccess& access : accesses) {
         if (access.write && access.address) writtenBases.insert(access.address->name);
@@ -355,7 +386,8 @@ bool parallelMemoryIsPartitioned(const std::vector<ParallelAccess>& accesses,
     }
     for (const ParallelAccess& write : accesses) {
         if (!write.write || !write.address) continue;
-        bool foundPartition = false;
+        bool foundPartition =
+            symmetricWritesArePartitioned(write.address->name);
         for (std::size_t dimension = 0; dimension < write.address->indices.size(); ++dimension) {
             std::int64_t expectedCoefficient = 0;
             std::int64_t expectedOffset = 0;

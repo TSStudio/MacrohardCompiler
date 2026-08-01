@@ -49,6 +49,7 @@ std::vector<std::string> passRegistry() {
             "vector-noalias-propagation",
             "axis-swap-conditional-row",
             "axis-swap-conditional-dot",
+            "symmetric-contraction",
             "unroll-and-jam", "ordered-recurrence-unroll",
             "partial-unroll",
             "parallel-mark", "parallel-modular-versioning",
@@ -133,7 +134,8 @@ std::vector<std::string> optimizedPassSchedule() {
                                      "annihilator-recurrence-skip",
                                      "vector-noalias-propagation",
                                      "axis-swap-conditional-row",
-                                     "axis-swap-conditional-dot", "unroll-and-jam",
+                                     "axis-swap-conditional-dot",
+                                     "symmetric-contraction", "unroll-and-jam",
                                      "ordered-recurrence-unroll",
                                      "const-fold",
                                      "algebraic-simplify", "cf-simplify", "dce", "loop-canon",
@@ -345,6 +347,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
     }
     if (name == "axis-swap-conditional-row") {
         return createAxisSwapConditionalRowPass();
+    }
+    if (name == "symmetric-contraction") {
+        return createSymmetricContractionPass();
     }
     if (name == "ordered-recurrence-unroll") {
         return createOrderedRecurrenceUnrollPass();

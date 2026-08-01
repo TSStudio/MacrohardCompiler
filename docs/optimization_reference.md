@@ -491,6 +491,7 @@ SSA 构造使用 sealed-block 方法：
 | `annihilator-recurrence-skip` | [`mir_pass_recurrence.cpp:151`](../src/mir/mir_pass_recurrence.cpp#L151) | 证明某 recurrence 状态进入吸收元后后续迭代不再改变可观察状态 |
 | `vector-noalias-propagation` | [`mir_pass_recurrence.cpp:183`](../src/mir/mir_pass_recurrence.cpp#L183) | 把已证明 distinct 的 array roots 传播给后续向量/行 kernel，不凭类型默认 `restrict` |
 | `axis-swap-conditional-dot` | [`mir_pass_axis_swap.cpp:391`](../src/mir/mir_pass_axis_swap.cpp#L391) | [`matchCompleteMatrixAxisSwap`](../src/mir/mir_pass_axis_swap.cpp#L26) 建立完整转置关系，再证明中间无 clobber 与条件点积地址对应 |
+| `symmetric-contraction` | [`mir_pass_symmetric_contraction.cpp`](../src/mir/mir_pass_symmetric_contraction.cpp) | 按归纳变量、归约、向量 kernel 和写回的语义角色证明交换两个行索引后结果不变；只计算上三角并镜像写回完整方阵 |
 | `axis-swap-conditional-row` | [`mir_pass_axis_swap.cpp:411`](../src/mir/mir_pass_axis_swap.cpp#L411) | 实验 row kernel；只在相同完整关系上工作，因 cache 收益不稳定默认关闭 |
 | `unroll-and-jam` | [`mir_pass_unroll_jam.cpp:172`](../src/mir/mir_pass_unroll_jam.cpp#L172) | 按 def-use 语义角色发现外层/内层/归约/写回，证明仿射地址独立后复制相邻外层迭代并融合内循环 |
 | `ordered-recurrence-unroll` | [`mir_pass_partial_unroll.cpp:391`](../src/mir/mir_pass_partial_unroll.cpp#L391) | 对必须保序的 recurrence 每次复制两轮，严格维持源迭代顺序并保留尾循环 |
@@ -2605,6 +2606,7 @@ Phase F: 内存提升和 SIMD
   vector-noalias-propagation
   axis-swap-conditional-row         # 独立行物化版本默认关闭
   axis-swap-conditional-dot
+  symmetric-contraction             # 对称双线性收缩：上三角计算并镜像写回
   unroll-and-jam
   ordered-recurrence-unroll
   partial-unroll

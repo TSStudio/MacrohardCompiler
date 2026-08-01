@@ -409,6 +409,13 @@ check_proof "$root_dir/cases/optimizer_compliance/fixed_point_loop.sy" \
 check_proof "$root_dir/cases/optimizer_compliance/transpose_conditional_dot.sy" \
   "$mir_dir/transpose_conditional_dot.mir.xml" \
   'axis_swap_relation="proven_complete_no_intervening_write"'
+check_proof "$root_dir/cases/optimizer_compliance/transpose_conditional_dot.sy" \
+  "$mir_dir/symmetric_contraction.mir.xml" \
+  'symmetric_pair_domain="upper_mirrored"'
+check_proof_absent \
+  "$root_dir/cases/optimizer_compliance/symmetric_contraction_reject.sy" \
+  "$mir_dir/symmetric_contraction_reject.mir.xml" \
+  'symmetric_pair_domain="upper_mirrored"'
 check_proof \
   "$root_dir/cases/optimizer_compliance/transpose_conditional_dot_transparent_blocks.sy" \
   "$mir_dir/transpose_conditional_dot_transparent_blocks.mir.xml" \
