@@ -457,6 +457,18 @@ check_proof_absent_with_disable \
   "$mir_dir/affine_aggregate_propagation_barrier.mir.xml" \
   'inline-simple' \
   'producer_consumer_deforestation="pure-map-additive-fold"'
+check_proof \
+  "$root_dir/cases/optimizer_compliance/affine_array_contraction_2d.sy" \
+  "$mir_dir/affine_array_contraction_2d.mir.xml" \
+  'affine_array_contraction="bounded-distance-ring-with-observable-snapshots"'
+check_proof \
+  "$root_dir/cases/optimizer_compliance/observable_storage_contract.sy" \
+  "$mir_dir/affine_array_contraction_3d.mir.xml" \
+  'affine_array_contraction="bounded-distance-ring-with-observable-snapshots"'
+check_proof_absent \
+  "$root_dir/cases/optimizer_compliance/observable_storage_contract_reject.sy" \
+  "$mir_dir/affine_array_contraction_reject.mir.xml" \
+  'affine_array_contraction="bounded-distance-ring-with-observable-snapshots"'
 check_proof_opt_in_with_disable \
   "$root_dir/cases/optimizer_compliance/persistent_parallel_fusion.sy" \
   "$mir_dir/persistent_parallel_fusion.mir.xml" \

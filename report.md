@@ -245,6 +245,7 @@ outline”的原则。`const-fold`、`algebraic-simplify`、`const-prop`、`cf-s
 | `pure-call-licm` | 默认 | 将参数循环不变的纯调用外提 | callee 纯度、实参不变和内存读集合不被循环写破坏 |
 | `licm-lite` | 默认 | 外提纯表达式局部初始化和安全 load | 不跨 call、未知 store 或可能 alias 的写 |
 | `lexicographic-sweep-forward` | 默认 | 在连续 sweep 间转发边界 def-use，删除重复初始化/读取 | 对象和仿射边界一致，中间无 clobber |
+| `affine-array-contraction` | 默认 | 将只保留有限后向依赖、最终仅输出少数切片的任意维仿射数组收缩为环形平面与输出快照 | 闭世界对象用途、规范循环域、唯一当前点写、无未来读/调用；无法完整证明则拒绝 |
 | `lexicographic-wavefront` | 实验 | 由二维依赖距离构造 wavefront 并行 | 证明正确但 barrier 密度在 A53 上负收益，默认关闭 |
 | `triangular-frontier` | 实验 | 把三角域改写为 frontier 推进并并行同一前沿 | 证明正确但同步成本过高，默认关闭 |
 | `loop-unroll` | 默认 | 对小常量或成本合适的规范循环完整/定长展开 | 控制逃逸、代码膨胀和寄存器压力受限 |
@@ -530,6 +531,20 @@ child 位置改成语义角色匹配没有造成性能退步，也没有偷偷�
 默认配置定向记录 `round_154_default_no_sync_frontiers_a53.csv` 中，`h-5-01/02/03` 分别约
 3.177/3.193/3.152 秒，`sl2/sl3` 约 2.087/0.939 秒，均 3 次取样且输出一致。这些数据来自
 不同运行环境，不能直接替换官方时间，但足以确认旧榜单中的同步退化已被定位并移除。
+
+当前本地恢复检查点进一步启用了 `loop-invariant-cell-promote` 和
+`affine-array-contraction`。后者在真实 A53 的配对测试中使 `sl2` 从约 2.080 秒降至
+1.527 秒、`sl3` 从约 0.965 秒降至 0.624 秒，两项时间倒数的几何平均提升约
+`1.451x`；原本因约 864 MiB 工作数组而无法在受限 OpenWrt 环境完成的 `sl1` 收缩后以
+约 4.570 秒通过。Apple 全量回归为 O0 functional 140/140、O1 performance 60/60，
+优化合规用例为 87/87。原始数据见
+`docs/performance/local/round_193_affine_storage_a53.csv`。
+
+每个性能变更均保留独立 Git 提交和 CSV 基线。脚本
+`scripts/rebuild_historical_assembly.py` 可在临时 worktree 中按提交重建指定 `.sy` 的
+Apple/A53 汇编；恢复验证已确认重建 `b0ecb32` 的 `h-8-02.s` 与当时归档 SHA-256 完全
+一致。因此后续若发现负优化，可以按样例定位首次汇编变化，禁用单个 pass 或恢复对应
+提交，而不依赖当前工作区中易被覆盖的 `artifacts/`。
 
 因此当前性能结论是：编译器已经在若干范式上达到领先水平；剩余差距主要来自 cache tiling、
 递推/DP 依赖、模运算常数、线程同步成本和后端标量质量，而不是前端或基本 SSA 能力。下一步

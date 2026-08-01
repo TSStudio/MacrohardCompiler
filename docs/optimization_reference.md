@@ -474,6 +474,7 @@ SSA 构造使用 sealed-block 方法：
 | `partitionable-recurrence` | [`mir_pass_stage_recurrence_cache.cpp`](../src/mir/mir_pass_stage_recurrence_cache.cpp) | 显式实验；证明非负模乘 recurrence 后，为静态分块 worker 用二进制模幂恢复块首状态，不建立 root table。2/4 路与高低阈值 A53 矩阵均无稳定净收益，默认关闭 |
 | `loop-unroll` | [`mir_pass_loop_unroll.cpp:134`](../src/mir/mir_pass_loop_unroll.cpp#L134) | [`constantTripCount`](../src/mir/mir_pass_loop_unroll.cpp#L24) 精确求 trip；[`unrollLoopsInBlock`](../src/mir/mir_pass_loop_unroll.cpp#L103) 受全函数代码量预算约束 |
 | `memory-cell-promote` | [`mir_pass_memory.cpp:419`](../src/mir/mir_pass_memory.cpp#L419) | [`memoryAddressesCannotAlias`](../src/mir/mir_pass_memory.cpp#L170) 与 [`validateCellPromotionStmt`](../src/mir/mir_pass_memory.cpp#L246) 证明固定 cell 可标量化，退出前写回 |
+| `affine-array-contraction` | [`mir_pass_affine_storage.cpp`](../src/mir/mir_pass_affine_storage.cpp)、[`mir_pass_affine_storage_transform.cpp`](../src/mir/mir_pass_affine_storage_transform.cpp) | 前一编译单元证明规范任意维仿射域、唯一当前点写和有限后向依赖距离；后一单元物化 2 的幂环形平面与可观察输出切片快照 |
 
 #### 向量、递推、循环交换与展开
 
@@ -910,7 +911,38 @@ A[idx] = tmp;
 
 当源地址结构相同且下标无副作用时，将中间 copy 改为 `B[idx2] = tmp`，并删除恢复 store。这样减少一次 load 和一次 store，也给后续 forwarding 更清楚的数据流。
 
-### 3.15.1 退役 matcher 与重新建立的通用能力
+### 3.15.1 `affine-array-contraction`
+
+**目的：** 当一个大数组只是仿射动态规划的历史存储，而后续只观察少量完整末维切片时，
+把存储量从完整第一维收缩为依赖距离所需的环形平面，同时保留被输出的切片快照。
+
+证明和改写刻意拆为两个编译单元。`proveConstantFill` 要求任意秩 `rank >= 2` 的规范单位步长
+循环巢对当前坐标做唯一常量初始化；`proveUpdate` 要求更新域不越过初始化域、对目标对象恰好
+有一次当前坐标写、表达式无 call，并把每个 load 的仿射偏移按字典序分类。任何未来方向读取
+都会拒绝；第一维最大后向距离 `d` 决定不少于 `d+1` 的 2 的幂环大小。
+`collectDemands` 再做模块级闭世界用途检查：其他函数不能访问对象，更新前后不能存在未分类
+用途，更新后的对象地址只能作为 `putarray` 的完整末维切片。索引会代入每层循环的精确退出值，
+因此空循环域也保持源 while 的 induction live-out。
+
+例如下面的二维递推不依赖名字、固定边界或固定语句数：
+
+```c
+for (i = 0; i < n; ++i)
+  for (j = 0; j < m; ++j)
+    a[i][j] = 0;
+for (i = 1; i < n; ++i)
+  for (j = 0; j < m; ++j)
+    a[i][j] = a[i - 1][j] + 1;
+putarray(m, a[n - 1]);
+```
+
+证明得到 `d=1` 后，`materialize` 把 `a` 改为两平面环形对象，所有第一维访问改为
+`i & 1`，并在需求平面完成时复制到一维 snapshot，最终 `putarray` 改读 snapshot。若再加入
+`a[i + 1][j]`、未知调用、第二个写点、对象逃逸或非 `putarray` 观察，pass 不修改 IR。
+这是一项基于 affine dependence 和可观察性闭包的存储优化，不检查函数名、源码路径、参数
+数量、固定维数、输入值或 statement 总数；它也不计算或硬编码程序输出。
+
+### 3.15.2 退役 matcher 与重新建立的通用能力
 
 2026-07 的严格复审删除了六个依赖完整算法轮廓的旧 matcher。旧名称
 `affine-recurrence-summary`、`append-only-aggregate`、`closed-hash-range-widen`、

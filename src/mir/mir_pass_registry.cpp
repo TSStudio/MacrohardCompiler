@@ -35,6 +35,7 @@ std::vector<std::string> passRegistry() {
             "licm-lite",
             "lexicographic-wavefront",
             "lexicographic-sweep-forward",
+            "affine-array-contraction",
             "loop-unroll", "memory-cell-promote",
             "loop-invariant-cell-promote",
             "triangular-frontier", "row-update-interchange",
@@ -112,7 +113,8 @@ std::vector<std::string> optimizedPassSchedule() {
                                      "inline-modular-multiply-fastpath",
                                      "loop-canon",
                                      "lexicographic-wavefront",
-                                     "lexicographic-sweep-forward"});
+                                     "lexicographic-sweep-forward",
+                                     "affine-array-contraction"});
 
     schedule.insert(schedule.end(), {"arithmetic-recurrence-collapse",
                                      "loop-unroll", "const-prop",
@@ -278,6 +280,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
     }
     if (name == "lexicographic-sweep-forward") {
         return createLexicographicSweepForwardPass();
+    }
+    if (name == "affine-array-contraction") {
+        return createAffineArrayContractionPass();
     }
     if (name == "licm-lite") {
         return createLicmLitePass();
