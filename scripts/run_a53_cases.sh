@@ -68,20 +68,20 @@ ssh -o ControlPath="$control" "$target" \
   "cd '$remote_root' && g++ -O2 -c sylib.cpp -o sylib.o"
 affinity_runner=
 if [[ -n "$cpu_set" ]]; then
-  scp -q -o ControlPath="$control" "$root_dir/tools/a53_affinity.c" \
-    "$target:$remote_root/"
+  scp -q -o ControlPath="$control" "$root_dir/tools/a53_affinity.c.in" \
+    "$target:$remote_root/a53_affinity.c.in"
   ssh -o ControlPath="$control" "$target" \
-    "cd '$remote_root' && gcc -O2 a53_affinity.c -o a53_affinity"
+    "cd '$remote_root' && gcc -D_GNU_SOURCE -O2 -x c a53_affinity.c.in -o a53_affinity"
   affinity_runner="'$remote_root/a53_affinity' '$cpu_set'"
 fi
 if [[ -n "$remote_timeout" ]]; then
   timeout_runner="'$remote_timeout'"
 else
-  scp -q -o ControlPath="$control" "$root_dir/tools/a53_timeout.c" \
-    "$target:$remote_root/"
+  scp -q -o ControlPath="$control" "$root_dir/tools/a53_timeout.c.in" \
+    "$target:$remote_root/a53_timeout.c.in"
   ssh -o ControlPath="$control" "$target" \
-    "cd '$remote_root' && gcc -O2 -DMACROHARD_A53_TIMEOUT_STANDALONE=1 \
-     a53_timeout.c -o a53_timeout"
+    "cd '$remote_root' && gcc -O2 -x c -DMACROHARD_A53_TIMEOUT_STANDALONE=1 \
+     a53_timeout.c.in -o a53_timeout"
   timeout_runner="'$remote_root/a53_timeout'"
 fi
 
