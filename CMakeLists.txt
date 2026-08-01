@@ -90,6 +90,7 @@ add_executable(compiler
   src/mir/mir_clone.cpp
   src/mir/mir_pass_algebra.cpp
   src/mir/mir_pass_affine_summary.cpp
+  src/mir/mir_pass_affine_cache_fastpath.cpp
   src/mir/mir_pass_affine_storage.cpp
   src/mir/mir_pass_affine_storage_transform.cpp
   src/mir/mir_pass_aggregate_deforest.cpp

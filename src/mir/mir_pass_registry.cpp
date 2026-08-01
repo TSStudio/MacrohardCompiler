@@ -4,6 +4,7 @@ namespace mc::mir_detail {
 
 std::vector<std::string> passRegistry() {
     return {"affine-state-cache",
+            "affine-cache-fastpath",
             "representative-aggregate-forwarding",
             "affine-aggregate-propagation",
             "closed-container-repartition",
@@ -152,13 +153,17 @@ std::vector<std::string> optimizedPassSchedule() {
                                      "parallel-reduction-unroll",
                                      "parallel-worker-unroll",
                                      "parallel-row-interchange",
-                                     "partitioned-row-recurrence-block"});
+                                     "partitioned-row-recurrence-block",
+                                     "affine-cache-fastpath"});
     return schedule;
 }
 
 std::unique_ptr<MirPass> makePass(const std::string& name) {
     if (name == "affine-state-cache") {
         return createAffineStateCachePass();
+    }
+    if (name == "affine-cache-fastpath") {
+        return createAffineCacheFastpathPass();
     }
     if (name == "representative-aggregate-forwarding") {
         return createRepresentativeAggregateForwardingPass();

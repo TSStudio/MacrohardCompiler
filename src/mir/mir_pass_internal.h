@@ -249,6 +249,7 @@ MC_DECLARE_MIR_PASS_FACTORY(ExactDivisibilityPass);
 MC_DECLARE_MIR_PASS_FACTORY(BitwiseLoopIdiomPass);
 MC_DECLARE_MIR_PASS_FACTORY(WrappingAffinePass);
 MC_DECLARE_MIR_PASS_FACTORY(AffineStateCachePass);
+MC_DECLARE_MIR_PASS_FACTORY(AffineCacheFastpathPass);
 MC_DECLARE_MIR_PASS_FACTORY(RepresentativeAggregateForwardingPass);
 MC_DECLARE_MIR_PASS_FACTORY(AffineAggregatePropagationPass);
 MC_DECLARE_MIR_PASS_FACTORY(ClosedContainerRepartitionPass);

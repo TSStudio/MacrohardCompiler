@@ -186,7 +186,7 @@ outline”的原则。`const-fold`、`algebraic-simplify`、`const-prop`、`cf-s
 
 ## 7. Structured MacroIR 优化
 
-下表覆盖当前注册的全部 76 个名称。状态“默认”表示 `-O1` 预设启用；“实验”表示实现
+下表覆盖当前注册的全部 77 个名称。状态“默认”表示 `-O1` 预设启用；“实验”表示实现
 保留但只可显式开启；“别名”表示兼容旧 CLI 名称，不是独立算法。
 
 ### 7.1 跨过程、递归与递推
@@ -194,6 +194,7 @@ outline”的原则。`const-fold`、`algebraic-simplify`、`const-prop`、`cf-s
 | Pass | 状态 | 识别与变换 | 正确性边界 |
 | --- | --- | --- | --- |
 | `affine-state-cache` | 默认 | 证明递归/迭代返回可写成初始深度加路径摘要，建立编译器私有原子缓存和路径压缩 | 纯转移、终止路径和 cache 对象所有权；未知效果即拒绝 |
+| `affine-cache-fastpath` | 默认 | 在全部消费者完成分析和并行 outline 后，把已证明的 affine cache resolver 版本化为命中包装器与冷 resolver；命中只做一次 acquire load 和摘要解码 | 只消费 `affine-state-cache` 证书，校验参数角色、缓存类型/容量和无残留自递归；未命中、越界及零槽完整调用原 resolver |
 | `memoize-pure-recursion` | 默认 | 对确定性纯递归结果按参数值记忆化 | 参数必须完整决定结果；可变全局、数组别名或 I/O 阻止变换 |
 | `inline-tail-recursive` | 默认 | 在调用点内联小型尾递归路径，暴露 guard 和状态更新 | 成本限制、参数替换无副作用、递归边位置合法 |
 | `recursive-base-inline` | 默认 | 将递归基例 guard 内联到调用点；有其他调用点时建立版本化 fast 函数 | 基例必须先于任何副作用；非全部调用点内联时保留通用版本 |
@@ -462,6 +463,7 @@ A53 调度的正确性优先于启发式分数：所有 barrier 和物理寄存�
 | A53 reciprocal division | 后端默认关闭 | 对当前循环，流水化 `sdiv` 比乘法、修正和选择序列更便宜 |
 | FFT 每 stage 并行 | 关闭 | 2/4 路、低/高阈值均测过，递归 stage 的 dispatch/barrier 成本超过 butterfly 收益 |
 | FFT root table cache | 关闭 | 额外内存和 cache 流量未击败寄存器中的 root recurrence |
+| affine cache 已知-miss 特化 | 未采用 | 试图让冷 resolver 跳过包装器已经完成的空槽查询，但额外参数令 A53 栈帧从 2048 增至 2064 字节并引入 callee-save，三组几何均值反而下降 |
 | 高频同步 frontier | 移出 O1 | 曾使 `h-5`、`sl` 在官方和真实 A53 上显著退化；当前默认采用无高频 barrier 路径 |
 | 替换为另一排序算法 | 未采用 | 仅凭 radix-sort 轮廓改换算法难以建立通用成本和合规证明 |
 

@@ -966,6 +966,23 @@ statement 轮廓。每条递归路径必须把 accumulator 更新为
 会使递归工作量恢复到原数量级，因此属于 O1 preset；仍可用
 `--mir-disable=affine-state-cache` 做消融。
 
+#### `affine-cache-fastpath`
+
+实现位于 `src/mir/mir_pass_affine_cache_fastpath.cpp`，并固定放在 O1 schedule 最后。它不重新
+识别递归算法，只消费 `affine-state-cache` 已写入的 state、accumulator、storage 和 table-size
+证书，并重新校验缓存是一维 i32 数组、两个角色是标量 i32 参数、函数中已无残留自递归。
+
+变换把原函数体移动到一个冷 resolver，并用同名薄包装器替代：state 在表范围内时对槽位做一次
+acquire load；负编码直接返回常量摘要，正编码返回 `accumulator + encoded - 1`，零槽或越界则
+完整调用 resolver。包装器保留原 call-effect metadata，resolver 去掉该 metadata，避免消费者把
+冷求值器误当作便宜调用。该 pass 必须晚于纯度分析、循环并行标注和 worker outline，否则薄包装器
+会隐藏 resolver 的完整效果并降低并行发现能力。
+
+A53 三组配对最小值的族几何收益为 `1.0567x`；其中短输入受益 `1.1422x`，另外两组为
+`0.9949x` 和 `1.0383x`。曾实验向 resolver 传递“包装器已知槽位为空”的事实，但新参数使栈帧
+增大并引入 callee-save，真实 A53 负收益，故未保留。正反例由
+`affine_state_cache_generalized.sy` 与 `affine_state_cache_reject.sy` 覆盖。
+
 #### `representative-aggregate-forwarding`
 
 实现位于 `src/mir/mir_pass_aggregate_deforest.cpp`。它识别的不是某个容器名字，而是两个

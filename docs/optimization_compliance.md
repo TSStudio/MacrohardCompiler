@@ -129,6 +129,7 @@ double 初始被乘数，因此使用更严格的 `被乘数 <= INT32_MAX/2`。g
 | --- | --- |
 | `memoize-pure-recursion` | 纯度、调用图、状态单调性和统一缓存预算；缓存按调用隔离。 |
 | `affine-state-cache` | 对任意标量整数参数的自递归函数证明一个 accumulator、一个演化 state 和任意多个递归不变量参数；accumulator 更新必须是纯 affine `acc +/- contribution`，其余状态转移不得依赖 accumulator。外部调用点必须给所有不变量参数传相同常量；可变标量配置只允许在唯一 owner 中一次写入且支配全部调用。生成迭代求值和直接状态缓存，使用 acquire/release 发布。与旧摘要实现的 A53 配对测试约有 5% 开销，但相对完全移除摘要仍保留数量级收益，因此 O1 默认启用。 |
+| `affine-cache-fastpath` | 只消费 `affine-state-cache` 的通用证明 metadata，不检查函数名、源码位置、固定参数数量或 statement 数量。重新校验 state/accumulator 参数、缓存对象维度和容量、无残留自递归后，将函数版本化为 acquire-load 命中包装器与原 resolver；零槽、越界和所有未证明情况完整回退。 |
 | `representative-aggregate-forwarding` | 对两个封闭的一维 i32 对象证明 singleton 初始化、代表链接 splice 和沿链接链的 wrapping-add fold。所有对象访问都必须属于已分类角色，地址不得逃逸，独立语句可重排但关键 def-use 顺序必须成立。`fresh == root` 时执行原 store 的运行时 fallback；否则把新节点 payload 直接累加到代表节点。 |
 | `closed-container-repartition` | 证明纯 `% modulus` 索引函数、封闭 bucket/key/link 对象、由 bucket 头开始的 key traversal、同一 hash 下有序的 prepend 更新，以及 modulus 在所有 client 调用前稳定。非负 key 使用统一容量模型选择的二次幂 mask，负 key 保留原有 signed `%`；未知调用、地址逃逸、旁路 bucket 访问或不完整链协议均拒绝。 |
 | `demand-driven-affine-replay` | 对一维 concrete array 证明 pointwise initializer、任意标量参数化的二维 affine in-place copy transfer、调用循环和最终 demand loop。只逆向重放被观察下标；对象有任何额外读取/逃逸即拒绝。允许同一 transfer 函数服务其他独立数组，不再要求全模块唯一调用点。运行时检查范围、乘法溢出、逆映射有效性和成本，不满足时执行原 initializer/transfer/consumer。 |
