@@ -247,7 +247,7 @@ outline”的原则。`const-fold`、`algebraic-simplify`、`const-prop`、`cf-s
 | `licm-lite` | 默认 | 外提纯表达式局部初始化和安全 load | 不跨 call、未知 store 或可能 alias 的写 |
 | `lexicographic-sweep-forward` | 默认 | 在连续 sweep 间转发边界 def-use，删除重复初始化/读取 | 对象和仿射边界一致，中间无 clobber |
 | `affine-array-contraction` | 默认 | 将只保留有限后向依赖、最终仅输出少数切片的任意维仿射数组收缩为环形平面与输出快照 | 闭世界对象用途、规范循环域、唯一当前点写、无未来读/调用；无法完整证明则拒绝 |
-| `lexicographic-wavefront` | 实验 | 由二维依赖距离构造 wavefront 并行 | 证明正确但 barrier 密度在 A53 上负收益，默认关闭 |
+| `lexicographic-wavefront` | 默认 | 在 affine sweep 已完成未来读转发和环形存储收缩后，按前两维坐标和构造 row wavefront | 只并行不同 row，最内层顺序不变；依赖距离、ring 生命周期和 snapshot 完成点均须证明 |
 | `triangular-frontier` | 实验 | 把三角域改写为 frontier 推进并并行同一前沿 | 证明正确但同步成本过高，默认关闭 |
 | `loop-unroll` | 默认 | 对小常量或成本合适的规范循环完整/定长展开 | 控制逃逸、代码膨胀和寄存器压力受限 |
 | `partial-unroll` | 默认 | 对一般规范循环生成定长展开主体和余数循环 | 动态 trip count 保留精确 remainder 路径 |
@@ -454,7 +454,7 @@ A53 调度的正确性优先于启发式分数：所有 barrier 和物理寄存�
 
 | 方案 | 当前状态 | 结果与取舍 |
 | --- | --- | --- |
-| `lexicographic-wavefront` | opt-in | 依赖证明正确，但小 frontier 频繁 barrier；真实 A53 明显负收益 |
+| 完整数组 `lexicographic-wavefront` | 已取代 | 依赖证明正确，但约 864 MiB 工作集和频繁 barrier 在真实 A53 上负收益；当前默认版本先做存储收缩，只保留有限环形平面 |
 | `triangular-frontier` | opt-in | 三角域同步密度和任务粒度不适合 A53 默认工作负载 |
 | `stage-recurrence-cache` | opt-in | table 填充、容量 guard 和 cache 流量抵消递推节省 |
 | `partitionable-recurrence` | opt-in | 证明 metadata 保留，但缺少稳定获利的默认 consumer |
@@ -529,8 +529,8 @@ child 位置改成语义角色匹配没有造成性能退步，也没有偷偷�
 | `sl` | 7.664 | 该官方提交仍包含高同步实验造成的退化 |
 | `h-5` | 21.065 | 该官方提交仍包含 frontier/barrier 负优化，不代表当前默认 O1 |
 
-官方文件对应 `4463b4b`，而当前代码随后已在 `84cbef0` 将
-`lexicographic-wavefront`、`triangular-frontier` 等高同步变换移出默认 O1。真实 A53 的当前
+官方文件对应 `4463b4b`，而当前代码随后已在 `84cbef0` 将当时直接作用于完整数组的
+`lexicographic-wavefront`、`triangular-frontier` 等高同步变换移出默认 O1。真实 A53 的该次
 默认配置定向记录 `round_154_default_no_sync_frontiers_a53.csv` 中，`h-5-01/02/03` 分别约
 3.177/3.193/3.152 秒，`sl2/sl3` 约 2.087/0.939 秒，均 3 次取样且输出一致。这些数据来自
 不同运行环境，不能直接替换官方时间，但足以确认旧榜单中的同步退化已被定位并移除。
@@ -542,6 +542,18 @@ child 位置改成语义角色匹配没有造成性能退步，也没有偷偷�
 约 4.570 秒通过。Apple 全量回归为 O0 functional 140/140、O1 performance 60/60，
 优化合规用例为 87/87。原始数据见
 `docs/performance/local/round_193_affine_storage_a53.csv`。
+
+当前 `lexicographic-wavefront` 已重新建立为分阶段的通用变换。第一次运行只证明候选并写入
+依赖距离；`lexicographic-sweep-forward` 消除由支配常量填充决定的未来读；
+`affine-array-contraction` 按依赖跨度和 wavefront 生命周期共同选择 2 的幂环大小；第二次
+运行才物化按 `i+j` 分层的并行 row task。每个 task 内完整执行最内层 `k` 循环，因此不破坏
+同一行的 Gauss-Seidel 顺序依赖；输出 snapshot 只在对应 row 完成后复制。真实 A53 上，
+`sl1/2/3` 从 `4.563122/1.518162/0.627778` 秒降到
+`2.795717/0.862579/0.442386` 秒，家族几何平均速度提升 `1.597463x`。完整数组旧方案中
+`sl1` 超过 30 秒，`sl2/3` 也分别退化到 `2.707064/1.276726` 秒，说明收益来自证明、
+存储收缩和并行顺序的组合，而非单纯增加线程。全量结果为 O0 functional 140/140、
+O1 performance 60/60、优化合规 88/88，原始记录见
+`round_210_sl_default_a53.csv` 至 `round_213_sl_ring_wavefront_full.csv`。
 
 随后加入的 `symmetric-contraction` 不依赖矩阵名称、固定维度或最终消费者，只从方阵
 输出、交换两个行索引后完全相同的 mask/product 地址以及完整条件点积归约证明

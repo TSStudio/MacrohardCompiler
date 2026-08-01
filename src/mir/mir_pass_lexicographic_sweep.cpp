@@ -226,10 +226,12 @@ struct UpdateProof {
     bool hasFutureRead = false;
     bool hasDistanceOneRead = false;
     bool wavefrontSafe = false;
+    std::size_t wavefrontRingPlanes = 1;
 };
 
 bool wavefrontDependencies(const MirExpr* expression, const FillProof& fill,
-                           const LoopNest& update);
+                           const LoopNest& update,
+                           std::size_t& maximumWavefrontDistance);
 
 void inspectLoads(const MirExpr* expression, const FillProof& fill,
                   const LoopNest& update, bool& invalid,
@@ -302,8 +304,15 @@ bool proveUpdate(MirStmt& statement, const FillProof& fill,
     bool invalid = false;
     inspectLoads(proof.store->expr.get(), fill, proof.nest, invalid,
                  proof.hasFutureRead, proof.hasDistanceOneRead);
-    proof.wavefrontSafe =
-        !invalid && wavefrontDependencies(proof.store->expr.get(), fill, proof.nest);
+    std::size_t maximumWavefrontDistance = 0;
+    proof.wavefrontSafe = !invalid &&
+                          wavefrontDependencies(proof.store->expr.get(), fill,
+                                                proof.nest,
+                                                maximumWavefrontDistance);
+    proof.wavefrontRingPlanes = 1;
+    while (proof.wavefrontRingPlanes <= maximumWavefrontDistance) {
+        proof.wavefrontRingPlanes *= 2;
+    }
     return !invalid && proof.hasFutureRead;
 }
 
@@ -339,7 +348,8 @@ void rewriteFutureLoads(MirExprPtr& expression, const FillProof& fill,
 }
 
 bool wavefrontDependencies(const MirExpr* expression, const FillProof& fill,
-                           const LoopNest& update) {
+                           const LoopNest& update,
+                           std::size_t& maximumWavefrontDistance) {
     if (!expression) return true;
     if (expression->kind == MirExprKind::Load && expression->address &&
         expression->address->name == fill.array) {
@@ -351,6 +361,9 @@ bool wavefrontDependencies(const MirExpr* expression, const FillProof& fill,
         if (lexicographicDirection(offsets) > 0) return true;
         const std::int64_t wavefrontDistance = offsets[0] + offsets[1];
         if (wavefrontDistance > 0) return false;
+        maximumWavefrontDistance = std::max(
+            maximumWavefrontDistance,
+            static_cast<std::size_t>(-wavefrontDistance));
         if (wavefrontDistance == 0) {
             if (offsets[0] != 0 || offsets[1] != 0) return false;
             std::vector<std::int64_t> inner(offsets.begin() + 2, offsets.end());
@@ -359,11 +372,17 @@ bool wavefrontDependencies(const MirExpr* expression, const FillProof& fill,
     }
     if (expression->address) {
         for (const MirExprPtr& index : expression->address->indices) {
-            if (!wavefrontDependencies(index.get(), fill, update)) return false;
+            if (!wavefrontDependencies(index.get(), fill, update,
+                                       maximumWavefrontDistance)) {
+                return false;
+            }
         }
     }
     for (const MirExprPtr& operand : expression->operands) {
-        if (!wavefrontDependencies(operand.get(), fill, update)) return false;
+        if (!wavefrontDependencies(operand.get(), fill, update,
+                                   maximumWavefrontDistance)) {
+            return false;
+        }
     }
     return true;
 }
@@ -448,6 +467,92 @@ MirExprPtr tripCount(SourceLocation loc, const MirExpr& upper,
     if (lower == 0) return cloneMirExpr(upper);
     return makeBinaryExpr(loc, "-", cloneMirExpr(upper),
                           makeIntConst(loc, lower));
+}
+
+const MirExpr* findArrayLoad(const MirExpr* expression,
+                             const std::string& array) {
+    if (!expression) return nullptr;
+    if (expression->kind == MirExprKind::Load && expression->address &&
+        expression->address->name == array) {
+        return expression;
+    }
+    if (expression->address) {
+        for (const MirExprPtr& index : expression->address->indices) {
+            if (const MirExpr* found = findArrayLoad(index.get(), array)) {
+                return found;
+            }
+        }
+    }
+    for (const MirExprPtr& operand : expression->operands) {
+        if (const MirExpr* found = findArrayLoad(operand.get(), array)) {
+            return found;
+        }
+    }
+    return nullptr;
+}
+
+const MirExpr* findArrayLoad(const MirStmt& statement,
+                             const std::string& array) {
+    auto findInAddress = [&](const std::unique_ptr<MirAddress>& address) {
+        if (!address) return static_cast<const MirExpr*>(nullptr);
+        for (const MirExprPtr& index : address->indices) {
+            if (const MirExpr* found = findArrayLoad(index.get(), array)) {
+                return found;
+            }
+        }
+        return static_cast<const MirExpr*>(nullptr);
+    };
+    if (const MirExpr* found = findInAddress(statement.address)) return found;
+    if (const MirExpr* found = findInAddress(statement.sourceAddress)) return found;
+    if (const MirExpr* found = findInAddress(statement.coefficientAddress)) return found;
+    if (const MirExpr* found = findArrayLoad(statement.expr.get(), array)) return found;
+    if (const MirExpr* found = findArrayLoad(statement.secondaryExpr.get(), array)) {
+        return found;
+    }
+    if (const MirExpr* found = findArrayLoad(statement.condition.get(), array)) return found;
+    if (statement.local.init && statement.local.init->expr) {
+        if (const MirExpr* found = findArrayLoad(statement.local.init->expr.get(), array)) {
+            return found;
+        }
+    }
+    for (const MirExprPtr& operand : statement.operands) {
+        if (const MirExpr* found = findArrayLoad(operand.get(), array)) return found;
+    }
+    if (statement.thenStmt) {
+        if (const MirExpr* found = findArrayLoad(*statement.thenStmt, array)) return found;
+    }
+    if (statement.elseStmt) {
+        if (const MirExpr* found = findArrayLoad(*statement.elseStmt, array)) return found;
+    }
+    if (statement.body) {
+        if (const MirExpr* found = findArrayLoad(*statement.body, array)) return found;
+    }
+    for (const MirStmtPtr& child : statement.statements) {
+        if (const MirExpr* found = findArrayLoad(*child, array)) return found;
+    }
+    return nullptr;
+}
+
+MirStmtPtr makeWavefrontSnapshotCopy(
+    const MirStmt& snapshot, const std::string& ring,
+    const std::string& second,
+    const std::unordered_map<std::string, std::string>& renamed) {
+    const MirExpr* source = findArrayLoad(snapshot, ring);
+    if (!source || !source->address || source->address->indices.size() < 2 ||
+        !snapshot.condition) {
+        return nullptr;
+    }
+    MirExprPtr rowIndex = cloneMirExpr(*source->address->indices[1]);
+    MirStmtPtr copy = cloneMirStmt(snapshot);
+    renameExpr(rowIndex, renamed);
+    renameStmt(*copy, renamed);
+    copy->condition = makeBinaryExpr(
+        copy->loc, "&&", std::move(copy->condition),
+        makeBinaryExpr(copy->loc, "==",
+                       makeScalarLoad(copy->loc, second, Type::intType()),
+                       std::move(rowIndex)));
+    copy->metadata["wavefront_snapshot"] = "row-complete";
+    return copy;
 }
 
 MirStmtPtr makeWavefrontSweep(MirFunction& function,
@@ -562,6 +667,22 @@ MirStmtPtr makeWavefrontSweep(MirFunction& function,
         renameStmt(*cloned, renamed);
         row->statements.push_back(std::move(cloned));
     }
+    const std::string ring =
+        update.nest.loops.front()->metadata["affine_ring"];
+    if (!ring.empty()) {
+        for (const MirStmtPtr& statement :
+             update.nest.loops.front()->body->statements) {
+            if (!statement ||
+                !metadataIs(*statement, "affine_array_contraction",
+                            "snapshot-copy")) {
+                continue;
+            }
+            MirStmtPtr copy = makeWavefrontSnapshotCopy(
+                *statement, ring, second, renamed);
+            if (!copy) return nullptr;
+            row->statements.push_back(std::move(copy));
+        }
+    }
     auto guard = std::make_unique<MirStmt>();
     guard->kind = MirStmtKind::If;
     guard->loc = loc;
@@ -659,6 +780,11 @@ bool transformUpdate(MirFunction& function, const FillProof& fill,
     }
     update.nest.loops.front()->metadata["lexicographic_sweep_forward"] =
         carry.empty() ? "future-initial-values" : "future-values-and-distance-one";
+    if (update.wavefrontSafe &&
+        update.nest.loops.front()->metadata["wavefront_requested"] == "true") {
+        update.nest.loops.front()->metadata["wavefront_ring_planes"] =
+            std::to_string(update.wavefrontRingPlanes);
+    }
     return true;
 }
 
@@ -694,14 +820,17 @@ bool transformFunction(MirFunction& function, bool enableWavefront) {
             }
             UpdateProof update;
             if (!proveUpdate(*block.statements[updateIndex], fill, update)) continue;
-            changed |= transformUpdate(function, fill, update);
             if (enableWavefront) {
-                MirStmtPtr wavefront = makeWavefrontSweep(function, update);
-                if (wavefront) {
-                    block.statements[updateIndex] = std::move(wavefront);
-                    function.metadata["wavefront_sweep"] =
-                        "two-axis-affine-dependence";
-                }
+                if (!update.wavefrontSafe) continue;
+                update.nest.loops.front()->metadata["wavefront_requested"] =
+                    "true";
+                update.nest.loops.front()->metadata["wavefront_ring_planes"] =
+                    std::to_string(update.wavefrontRingPlanes);
+                function.metadata["wavefront_candidate"] =
+                    "two-axis-affine-dependence";
+                changed = true;
+            } else {
+                changed |= transformUpdate(function, fill, update);
             }
             break;
         }
@@ -713,6 +842,31 @@ bool transformFunction(MirFunction& function, bool enableWavefront) {
     return changed;
 }
 
+bool transformContractedFunction(MirFunction& function) {
+    if (!function.body || function.body->kind != MirStmtKind::Block) return false;
+    for (MirStmtPtr& statement : function.body->statements) {
+        if (!statement ||
+            !metadataIs(*statement, "affine_array_contraction",
+                        "lexicographic-ring") ||
+            !metadataIs(*statement, "wavefront_requested", "true")) {
+            continue;
+        }
+        UpdateProof update;
+        if (!extractLoopNest(*statement, update.nest) ||
+            update.nest.loops.size() != 3) {
+            continue;
+        }
+        update.wavefrontSafe = true;
+        MirStmtPtr wavefront = makeWavefrontSweep(function, update);
+        if (!wavefront) continue;
+        statement = std::move(wavefront);
+        function.metadata["wavefront_sweep"] =
+            "two-axis-affine-ring";
+        return true;
+    }
+    return false;
+}
+
 }  // namespace
 
 class LexicographicWavefrontPass final : public MirPass {
@@ -722,6 +876,7 @@ public:
     bool run(MirModule& module) override {
         bool changed = false;
         for (MirFunction& function : module.functions) {
+            changed |= transformContractedFunction(function);
             changed |= transformFunction(function, true);
         }
         return changed;

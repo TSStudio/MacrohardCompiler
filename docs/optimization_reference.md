@@ -943,7 +943,37 @@ putarray(m, a[n - 1]);
 这是一项基于 affine dependence 和可观察性闭包的存储优化，不检查函数名、源码路径、参数
 数量、固定维数、输入值或 statement 总数；它也不计算或硬编码程序输出。
 
-### 3.15.2 退役 matcher 与重新建立的通用能力
+### 3.15.2 `lexicographic-wavefront`
+
+该 pass 识别任意三层规范单位步长 affine sweep。目标对象必须先由支配性的常量循环巢完整
+填充，更新循环对当前坐标有唯一写点，所有同对象 load 都必须能表示为相对当前坐标的常量
+offset。第一遍 pass 不立即并行，而是证明下列条件并写 metadata：
+
+- 字典序未来读可由支配 fill 值替换；
+- 前两维依赖距离 `di + dj <= 0`，因此 `i+j` 相同的不同 row 互不依赖；
+- `di + dj == 0` 时只允许前两维 offset 均为零，剩余最内维依赖继续按源顺序执行；
+- 最大 wavefront 后向距离可静态求出，并能用有限 2 的幂 ring 覆盖生命周期。
+
+O1 中同一 pass 有意运行两次：
+
+```text
+wavefront proof
+  -> lexicographic future-load forwarding
+  -> affine ring contraction
+  -> wavefront materialization
+```
+
+例如更新 `a[i][j][k]` 读取 `a[i-1][j][k]`、`a[i][j-1][k]` 和
+`a[i][j][k-1]` 时，前两项来自更早的 `i+j` 层，最后一项留在 row 内顺序执行。同一
+wavefront 中不同 `(i,j)` row 可由 persistent worker 并行。若还读取
+`a[i-1][j+2][k]`，其 wavefront 距离为 `+1`，proof 拒绝变换。
+
+物化发生在 `affine-array-contraction` 之后。ring 平面数不仅覆盖普通字典序后向距离，还取
+不小于最大 wavefront 距离的下一个 2 的幂；对应输出 snapshot 被克隆进 row task，并同时
+受第一维切片条件和第二维 row 完成条件保护。这样避免旧实验方案保留完整三维数组导致的
+cache/内存退化。pass 不读取函数名、文件名、输入、固定维数值或 statement 数量。
+
+### 3.15.3 退役 matcher 与重新建立的通用能力
 
 2026-07 的严格复审删除了六个依赖完整算法轮廓的旧 matcher。旧名称
 `affine-recurrence-summary`、`append-only-aggregate`、`closed-hash-range-widen`、

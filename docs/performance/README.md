@@ -111,6 +111,17 @@ Files:
 - `local/round_25_post_ra_copy_retarget.csv`: five cooled, interleaved h-8 measurements for
   post-RA single-use definition retargeting; minimum and median speedup are both about 1.0094x.
 - `local/round_25_post_ra_copy_retarget.md`: ablation result and 60-case assembly-size audit.
+- `local/round_210_sl_default_a53.csv`: three-run real-A53 baseline for the contracted serial
+  affine sweep: `sl1/2/3` take 4.563122/1.518162/0.627778 seconds.
+- `local/round_211_sl_wavefront_a53.csv`: rejected full-array wavefront experiment. Its 864 MiB
+  working set makes `sl1` exceed 30 seconds and regresses the two smaller cases.
+- `local/round_212_sl_ring_wavefront_a53.csv`: storage-contracted row-wavefront result. The
+  three cases take 2.795717/0.862579/0.442386 seconds, a 1.597463x geometric speedup.
+- `local/round_212_sl_ring_wavefront_summary.md`: proof, assembly footprint, paired timings and
+  interpretation of the accepted ring-wavefront implementation.
+- `local/round_213_sl_ring_wavefront_full.csv`: cached full performance report; only the three
+  changed SL assemblies execute, and all 60 pass. The same checkpoint passes O0 functional
+  140/140 and optimizer compliance 88/88.
 - `local/round_07_vs_round_06.csv`: raw per-case wall-clock comparison against round 06.
 - `local/round_07_summary.md`: interpretation of the raw 0.9614x result and the conflicting
   interleaved program-internal measurements.

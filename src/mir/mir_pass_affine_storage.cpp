@@ -328,6 +328,14 @@ bool proveUpdate(MirStmt& statement, ContractionProof& proof) {
     }
     proof.update = &statement;
     proof.ringPlanes = nextPowerOfTwo(maximumBackwardDistance + 1);
+    auto wavefrontPlanes = statement.metadata.find("wavefront_ring_planes");
+    if (statement.metadata["wavefront_requested"] == "true" &&
+        wavefrontPlanes != statement.metadata.end()) {
+        const std::int64_t required = parseInt(wavefrontPlanes->second);
+        if (required <= 0) return false;
+        proof.ringPlanes = std::max(
+            proof.ringPlanes, static_cast<std::size_t>(required));
+    }
     return proof.ringPlanes <=
            static_cast<std::size_t>(proof.objectType.dims.front());
 }

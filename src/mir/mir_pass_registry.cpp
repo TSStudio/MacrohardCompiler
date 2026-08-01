@@ -116,7 +116,8 @@ std::vector<std::string> optimizedPassSchedule() {
                                      "loop-canon",
                                      "lexicographic-wavefront",
                                      "lexicographic-sweep-forward",
-                                     "affine-array-contraction"});
+                                     "affine-array-contraction",
+                                     "lexicographic-wavefront"});
 
     schedule.insert(schedule.end(), {"arithmetic-recurrence-collapse",
                                      "loop-unroll", "const-prop",
@@ -417,7 +418,6 @@ std::set<std::string> presetPasses(int level) {
     result.erase("parallel-worker-unroll");
     result.erase("vectorize-affine");
     result.erase("axis-swap-conditional-row");
-    result.erase("lexicographic-wavefront");
     result.erase("triangular-frontier");
     return result;
 }

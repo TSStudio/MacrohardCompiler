@@ -215,6 +215,7 @@ bool materialize(MirModule& module, ContractionProof& proof,
         "lexicographic-ring";
     proof.update->metadata["ring_planes"] =
         std::to_string(proof.ringPlanes);
+    proof.update->metadata["affine_ring"] = ring;
 
     std::set<std::string> usedLocals;
     collectFunctionLocalNames(*proof.function->body, usedLocals);
