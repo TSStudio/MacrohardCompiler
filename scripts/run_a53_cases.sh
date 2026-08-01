@@ -59,7 +59,7 @@ trap cleanup EXIT
   -o StrictHostKeyChecking=accept-new -fN "$target"
 
 ssh -o ControlPath="$control" "$target" \
-  "mkdir -p '$remote_root' && command -v g++ >/dev/null"
+  "mkdir -p '$remote_root' '$remote_root/inputs' && command -v g++ >/dev/null"
 remote_timeout=$(ssh -o ControlPath="$control" "$target" \
   "command -v timeout || true")
 scp -q -o ControlPath="$control" "$root_dir/runtime/sylib.cpp" \
@@ -125,8 +125,22 @@ for requested in "$@"; do
 
   ssh -o ControlPath="$control" "$target" "mkdir -p '$remote_case'"
   upload=("$assembly")
-  if [[ -f "$input" ]]; then upload+=("$input"); fi
   scp -q -o ControlPath="$control" "${upload[@]}" "$target:$remote_case/"
+  if [[ -f "$input" ]]; then
+    input_hash=$(shasum -a 256 "$input" | awk '{print $1}')
+    cached_input="$remote_root/inputs/$input_hash.in"
+    if ! ssh -o ControlPath="$control" "$target" "test -f '$cached_input'"; then
+      compressed_input="$case_dir/$name.in.gz"
+      gzip -c "$input" >"$compressed_input"
+      scp -q -o ControlPath="$control" "$compressed_input" \
+        "$target:$cached_input.tmp.gz"
+      ssh -o ControlPath="$control" "$target" \
+        "gzip -dc '$cached_input.tmp.gz' > '$cached_input.tmp' && \
+         mv '$cached_input.tmp' '$cached_input' && rm -f '$cached_input.tmp.gz'"
+    fi
+    ssh -o ControlPath="$control" "$target" \
+      "ln -sf '$cached_input' '$remote_case/$name.in'"
+  fi
   ssh -o ControlPath="$control" "$target" \
     "cd '$remote_case' && g++ -O2 '$name.s' '$remote_root/sylib.o' -o '$name.exe'"
 
