@@ -475,12 +475,18 @@ bool markParallelStmt(MirStmt& stmt, const std::set<std::string>& parameterArray
         stmt.metadata["parallel_reason"] = "fixed_point_support";
         changed = true;
     } else if (stmt.kind == MirStmtKind::While &&
-               stmt.metadata["parallel_wavefront_proof"] ==
-                   "affine-distance-negative") {
+               (stmt.metadata["parallel_wavefront_proof"] ==
+                    "affine-distance-negative" ||
+                stmt.metadata["parallel_wavefront_proof"] ==
+                    "contained-strict-subinterval")) {
         stmt.metadata["parallel_candidate"] = "true";
         stmt.metadata["parallel_private"] = "";
         stmt.metadata["parallel_reductions"] = "";
-        stmt.metadata["parallel_reason"] = "wavefront_independent_rows";
+        stmt.metadata["parallel_reason"] =
+            stmt.metadata["parallel_wavefront_proof"] ==
+                    "contained-strict-subinterval"
+                ? "wavefront_independent_intervals"
+                : "wavefront_independent_rows";
         changed = true;
     } else if (stmt.kind == MirStmtKind::While) {
         auto canonicalAttr = stmt.metadata.find("canonical");

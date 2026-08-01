@@ -39,7 +39,8 @@ std::vector<std::string> passRegistry() {
             "affine-array-contraction",
             "loop-unroll", "memory-cell-promote",
             "loop-invariant-cell-promote",
-            "triangular-frontier", "row-update-interchange",
+            "triangular-frontier", "interval-dp-wavefront",
+            "row-update-interchange",
             "vectorize-muladd", "vectorize-axpy",
             "vectorize-dot-reduction", "vectorize-copy", "vectorize-stencil",
             "vectorize-affine",
@@ -123,6 +124,7 @@ std::vector<std::string> optimizedPassSchedule() {
                                      "loop-unroll", "const-prop",
                                      "const-fold", "algebraic-simplify", "cf-simplify", "dce",
                                      "loop-canon", "triangular-frontier",
+                                     "interval-dp-wavefront",
                                      "row-update-interchange",
                                      "axis-swapped-shadow",
                                      "memory-cell-promote",
@@ -312,6 +314,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
     }
     if (name == "triangular-frontier") {
         return createTriangularFrontierPass();
+    }
+    if (name == "interval-dp-wavefront") {
+        return createIntervalDpWavefrontPass();
     }
     if (name == "vectorize-fill") {
         return createVectorizeFillPass();

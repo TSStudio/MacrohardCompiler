@@ -290,6 +290,7 @@ MC_DECLARE_MIR_PASS_FACTORY(VectorizeCopyPass);
 MC_DECLARE_MIR_PASS_FACTORY(VectorizeStencilPass);
 MC_DECLARE_MIR_PASS_FACTORY(RowUpdateInterchangePass);
 MC_DECLARE_MIR_PASS_FACTORY(TriangularFrontierPass);
+MC_DECLARE_MIR_PASS_FACTORY(IntervalDpWavefrontPass);
 MC_DECLARE_MIR_PASS_FACTORY(PartitionedRowUpdatePass);
 MC_DECLARE_MIR_PASS_FACTORY(VectorizeDivAddPass);
 MC_DECLARE_MIR_PASS_FACTORY(VectorizeFillPass);

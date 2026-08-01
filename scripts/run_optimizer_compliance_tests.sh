@@ -147,6 +147,18 @@ check_proof_absent_pipeline() {
   fi
 }
 
+check_proof "$root_dir/cases/optimizer_compliance/interval_wavefront_generalized.sy" \
+  "$mir_dir/interval_wavefront_generalized.mir.xml" \
+  'interval_wavefront="contained-subinterval-tiled"'
+check_proof_absent \
+  "$root_dir/cases/optimizer_compliance/interval_wavefront_same_rank_reject.sy" \
+  "$mir_dir/interval_wavefront_same_rank_reject.mir.xml" \
+  'interval_wavefront="contained-subinterval-tiled"'
+check_proof_absent \
+  "$root_dir/cases/optimizer_compliance/interval_wavefront_noncontained_reject.sy" \
+  "$mir_dir/interval_wavefront_noncontained_reject.mir.xml" \
+  'interval_wavefront="contained-subinterval-tiled"'
+
 check_llvm_absent() {
   local source=$1
   local output=$2

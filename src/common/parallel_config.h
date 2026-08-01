@@ -20,6 +20,11 @@ inline constexpr int kBarrierParallelThreadCount = kParallelThreadCount;
 // frontier with the last consumer of the previous ring value.
 inline constexpr int kAffineWavefrontTileSize = 4;
 
+// Interval dynamic programs use a tile-distance wavefront. Each tile retains
+// the source row-descending/column-ascending order, which discharges all
+// same-tile dependences while reducing barrier frequency by this factor.
+inline constexpr int kIntervalDpWavefrontTileSize = 16;
+
 // Ordered parallel maps materialize one i32 contribution per iteration before
 // the main thread consumes them in source order. The contest environment is
 // provisioned for 128 MiB of contribution storage per participating thread.
@@ -35,6 +40,9 @@ static_assert((kBarrierParallelThreadCount &
 static_assert(kAffineWavefrontTileSize > 0);
 static_assert((kAffineWavefrontTileSize &
                (kAffineWavefrontTileSize - 1)) == 0);
+static_assert(kIntervalDpWavefrontTileSize > 0);
+static_assert((kIntervalDpWavefrontTileSize &
+               (kIntervalDpWavefrontTileSize - 1)) == 0);
 static_assert(kOrderedMapBytesPerThread > 0);
 
 }  // namespace mc

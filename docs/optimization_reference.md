@@ -977,7 +977,43 @@ wavefront 中不同 `(i,j)` row 可由 persistent worker 并行。若还读取
 数量。真实 A53 上 tile=4 优于 row task `1.370423x`，也优于 tile=8 `1.048882x`；默认常量
 来自同机家族消融，而不是样例名称判断。
 
-### 3.15.3 退役 matcher 与重新建立的通用能力
+### 3.15.3 `interval-dp-wavefront`
+
+该 pass 处理二维区间动态规划，而不是识别某个算法或测试文件。候选循环必须是规范的
+左端点递减、右端点从 `left+1` 递增的三角域；目标二维对象在每个 cell 中只能写
+`table[left][right]`。证明器把每个同对象 load 的两个下标解析成循环归纳变量上的 affine
+形式，并验证它是当前 cell，或其端点被当前区间包含且区间秩
+`loadedRight-loadedLeft` 对所有合法迭代都严格小于 `right-left`。包含关系同时保证读取
+跨 tile 时只能来自更早的 tile frontier。例如：
+
+```c
+table[left][right - 1]
+table[left + 1][right]
+table[left + 1][right - 1]
+table[left][split]
+table[split + 1][right]  // left < split < right
+```
+
+均来自被包含的更短区间；`table[left+1][right+1]` 与当前区间同秩，因此被拒绝；
+`table[left+2][right+1]` 即使更短也向右越出当前区间，同样拒绝。split 变量不是按
+源码位置猜测，而是从 `split=left+1; split<right; split++` 的 canonical metadata、定义和
+latch 识别。未知 call、额外数组写、目标地址逃逸、无法证明 noalias 的其他数组、非 affine
+下标或任一同秩/未来读取都会保留原循环。
+
+朴素副对角线调度按 `distance=right-left` 每层 barrier 一次，虽然正确，但规模 1400 时同步
+次数过多。当前物化器使用 16x16 tile：tile 距离相同的任务并行，frontier 之间 barrier；
+每个 tile 内仍按源程序兼容的 left 递减、right 递增顺序运行，因而 tile 内依赖不需要额外
+同步。动态空域使用运行时版本化，guard 不满足时执行原循环；归纳变量在 fast path 结束后
+恢复成串行循环的退出值。
+
+真实 Cortex-A53 三次取样中，三组区间 DP 从
+`4.162340/4.130191/4.154213` 秒降为 `2.136656/2.125887/2.128888` 秒，几何加速
+`1.9474x`。tile=8 和 tile=32 都慢于 tile=16；逐元素 diagonal 仅约 `1.095x`，说明主要
+收益来自减少 barrier，而不是更改递推结果。正例使用 19x19、不同命名和不同 cell 公式；
+两个反例分别包含同秩读取和“更短但不被包含”的平移读取，位于
+`cases/optimizer_compliance/interval_wavefront_*`。
+
+### 3.15.4 退役 matcher 与重新建立的通用能力
 
 2026-07 的严格复审删除了六个依赖完整算法轮廓的旧 matcher。旧名称
 `affine-recurrence-summary`、`append-only-aggregate`、`closed-hash-range-widen`、

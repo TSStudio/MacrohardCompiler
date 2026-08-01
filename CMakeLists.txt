@@ -111,6 +111,8 @@ add_executable(compiler
   src/mir/mir_pass_hash_widen.cpp
   src/mir/mir_pass_inline.cpp
   src/mir/mir_pass_integer_idioms.cpp
+  src/mir/mir_pass_interval_wavefront.cpp
+  src/mir/mir_pass_interval_wavefront_transform.cpp
   src/mir/mir_pass_licm.cpp
   src/mir/mir_pass_lexicographic_sweep.cpp
   src/mir/mir_pass_loop_canon.cpp

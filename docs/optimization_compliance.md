@@ -192,6 +192,7 @@ double 初始被乘数，因此使用更严格的 `被乘数 <= INT32_MAX/2`。g
 | `memory-cell-promote` | 完整地址等价、range/alias 事实、无 call/冲突访存和 flush 边界。 |
 | `affine-array-contraction` | 不读取函数名、源码路径、输入、固定维数或 statement 数量。要求任意秩规范仿射初始化/更新域、唯一当前点写、无 call、所有目标 load 均为字典序非未来偏移，并由第一维最大后向距离计算环大小。模块级用途必须闭合，更新后仅允许 `putarray` 观察完整末维切片；其他函数访问、未知用途、对象逃逸、未来读或不完整切片均拒绝。变换只收缩存储并维护需求快照，不预计算输出。 |
 | `lexicographic-wavefront` | 不读取函数名、源码路径、输入、固定边界或 statement 数量。要求三层规范 affine sweep、支配性常量 fill、唯一当前点写和完整 offset 证明；前两维依赖距离必须非正，同层依赖只能留在顺序执行的最内维。第一次运行只写 proof，经过未来读转发和 ring contraction 后第二次运行才物化 tiled wavefront。tile 内保持原顺序；ring 复用距离严格大于 tile 宽度乘最大 frontier 依赖距离，snapshot 只在对应 row 完成后复制。未知 load/call、正向依赖、逃逸、容量不足或无法分类的语句均拒绝。 |
+| `interval-dp-wavefront` | 不读取函数名、源码路径、输入、固定维度或 statement 数量。要求左端点递减、右端点递增的 canonical 三角域、唯一 `table[left][right]` 写，并把每个目标读取的 affine 下标证明为当前 cell，或左右端点被当前区间包含且 `right-left` 严格更小的子区间；split loop 另由 `left < split < right` 域证明。包含关系保证跨 tile 的依赖只能来自更早 frontier。未知 call、额外写、可能 alias、同秩/越界读取或控制逃逸均拒绝并保留原循环。 |
 | `wrap-affine` | 仅对无副作用 i32 表达式按模 2^32 收集系数，并且只在运算成本严格下降时重建。 |
 | `vectorize-muladd` / `vectorize-fill` / `vectorize-axpy` / `vectorize-divadd` | 连续地址、归纳步长、完整循环体和运行时 alias/overlap guard；浮点保持原来的逐元素运算顺序，不生成融合乘加。 |
 | `vectorize-affine` | 匹配两个连续 i32 source 的线性组合，要求系数循环不变且无副作用，并保留完整 overlap guard；当前因本地收益不足默认关闭。 |

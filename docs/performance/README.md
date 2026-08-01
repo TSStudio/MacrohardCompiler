@@ -133,6 +133,29 @@ Files:
 - `local/round_216_sl_tile4_full.csv`: final cached O1 performance report for the adaptive tiled
   wavefront checkpoint. All 60 performance cases pass; the same checkpoint passes O0 functional
   140/140, optimizer compliance 88/88, and the static compliance audit.
+- `local/round_217_h8_pre_interval_wavefront_a53.csv`: real-A53 three-run serial baseline for the
+  three interval-DP cases, approximately 4.15 seconds each.
+- `local/round_218_h8_interval_wavefront_apple.csv` and
+  `local/round_219_h8_interval_wavefront_a53.csv`: exact per-diagonal wavefront prototype. It is
+  correct, but one barrier per interval length limits the A53 geometric speedup to about 1.095x.
+- `local/round_220_h8_interval_tile16_apple.csv` and
+  `local/round_221_h8_interval_tile16_a53.csv`: selected 16-by-16 tiled interval wavefront. The
+  A53 family time falls to approximately 2.13 seconds, a 1.9474x geometric speedup.
+- `local/round_222_h8_interval_tile32_apple.csv` through
+  `local/round_225_h8_interval_tile8_a53.csv`: tile-size ablation showing both 8 and 32 are slower
+  than 16 on the target.
+- `local/round_226_interval_wavefront_full.csv`: cached full O1 performance report for the selected
+  implementation; all 60 cases pass. The same checkpoint passes O0 functional 140/140,
+  optimizer compliance 90/90, and the static compliance audit.
+- `local/round_221_h8_interval_tile16_summary.md`: dependence proof, tile ablation and paired A53
+  speedup summary.
+- `local/round_221_vs_round_217.csv`: per-case paired comparison of the selected tile-16 result
+  against the serial A53 baseline.
+- `local/round_227_h8_contained_interval_a53.csv`: real-A53 output and timing recheck after the
+  proof was strengthened from short interval rank to contained strict subintervals; all three pass.
+- `local/round_228_interval_wavefront_contained_full.csv`: final cached full report after proof
+  tightening. Static compliance, optimizer compliance 91/91, O0 functional 140/140 and O1
+  performance 60/60 all pass.
 - `local/round_07_vs_round_06.csv`: raw per-case wall-clock comparison against round 06.
 - `local/round_07_summary.md`: interpretation of the raw 0.9614x result and the conflicting
   interleaved program-internal measurements.

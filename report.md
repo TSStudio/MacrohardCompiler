@@ -248,6 +248,7 @@ outline”的原则。`const-fold`、`algebraic-simplify`、`const-prop`、`cf-s
 | `lexicographic-sweep-forward` | 默认 | 在连续 sweep 间转发边界 def-use，删除重复初始化/读取 | 对象和仿射边界一致，中间无 clobber |
 | `affine-array-contraction` | 默认 | 将只保留有限后向依赖、最终仅输出少数切片的任意维仿射数组收缩为环形平面与输出快照 | 闭世界对象用途、规范循环域、唯一当前点写、无未来读/调用；无法完整证明则拒绝 |
 | `lexicographic-wavefront` | 默认 | 在 affine sweep 已完成未来读转发和环形存储收缩后，按前两维坐标和构造 row wavefront | 只并行不同 row，最内层顺序不变；依赖距离、ring 生命周期和 snapshot 完成点均须证明 |
+| `interval-dp-wavefront` | 默认 | 将按左端点递减、右端点递增求值的区间 DP 改为分块副对角线 wavefront | 每个目标写必须唯一，所有同表读取必须是当前单元或被当前区间包含的严格子区间；tile 内保留原序，frontier 间 barrier，证明失败保留串行循环 |
 | `triangular-frontier` | 实验 | 把三角域改写为 frontier 推进并并行同一前沿 | 证明正确但同步成本过高，默认关闭 |
 | `loop-unroll` | 默认 | 对小常量或成本合适的规范循环完整/定长展开 | 控制逃逸、代码膨胀和寄存器压力受限 |
 | `partial-unroll` | 默认 | 对一般规范循环生成定长展开主体和余数循环 | 动态 trip count 保留精确 remainder 路径 |
@@ -521,7 +522,7 @@ child 位置改成语义角色匹配没有造成性能退步，也没有偷偷�
 | `shuffle` | 1.282 | aggregate forwarding 已显著降低复杂度，剩余为常数因子 |
 | `crypto` | 1.409 | 模 2^32 仿射规范化和标量指令质量仍有空间 |
 | `matmul` | 2.017 | row block 已工作，但 tiling、cache reuse 和线程成本仍落后 |
-| `h-8` | 2.060 | shadow/layout 已降低跨行代价，仍受 DP 依赖与 cache 容量限制 |
+| `h-8` | 2.060 | 该官方提交尚未包含当前的分块区间 wavefront；当前真实 A53 已从约 4.15 秒降至约 2.13 秒 |
 | `h-1` | 2.127 | affine state cache 有效，递推摘要命中率和状态转移成本仍是瓶颈 |
 | `fft` | 2.200 | 模乘/模加已优化，stage 内同步不划算，串行 butterfly 常数仍偏高 |
 | `h-4` | 2.911 | 有序 signed 模归约限制直接并行合并，纯 map 计算与有序消费仍占成本 |
@@ -571,6 +572,21 @@ ring 复用距离必须严格大于 `tileWidth * maximumFrontierDistance`，防�
 并行归约将每个 `[0,M)` worker 结果用一次条件减法合并，只有 signed 或范围失败 fallback
 保留 `%`。真实 A53 上 `h-1-01/02/03` 分别提升 `1.075x/1.116x/1.099x`，家族几何均值
 `1.096x`；记录见 `docs/performance/local/round_209_h1_relaxed_cache_mod_checkpoint.md`。
+
+区间 DP 随后由 `interval-dp-wavefront` 处理。pass 不按矩阵维度、函数名或固定语句轮廓
+匹配，而是证明目标二维对象只有当前区间写，所有读取都被当前区间包含，且区间秩
+`right-left` 严格小于当前秩；形如 `[left][split]` 与 `[split+1][right]` 的 split loop 还要由
+`left < split < right` 的 canonical loop 域逐项证明。变换按 16x16 tile 的距离组成
+frontier，同一 frontier 的 tile 四路执行，tile 内仍按原来的 left 递减、right 递增及
+split 递增顺序求值，frontier 末尾通过持久线程池 barrier 保证短区间先完成。逐元素
+副对角线版本虽正确，但约 1400 次 barrier 限制收益；tile=8/16/32 的真实 A53 消融选择
+了 16。三组 h-8 从 `4.162340/4.130191/4.154213` 秒降至
+`2.136656/2.125887/2.128888` 秒，几何加速 `1.9474x`，且 3 次运行输出均一致。原始记录见
+`round_217_h8_pre_interval_wavefront_a53.csv` 至
+`round_225_h8_interval_tile8_a53.csv`。将证明进一步收紧为“被包含的严格子区间”后，真实
+A53 复测仍为 `2.116860/2.145895/2.128041` 秒且全部 AC。最终检查点通过静态合规审计、
+O1 optimizer compliance 91/91、O0 functional 140/140 和 O1 performance 60/60；全量报告为
+`round_228_interval_wavefront_contained_full.csv`。
 
 每个性能变更均保留独立 Git 提交和 CSV 基线。脚本
 `scripts/rebuild_historical_assembly.py` 可在临时 worktree 中按提交重建指定 `.sy` 的
