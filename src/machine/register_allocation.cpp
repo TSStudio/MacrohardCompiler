@@ -111,10 +111,11 @@ void addInterference(std::vector<std::unordered_set<int>>& graph,
 struct AllocationGraph {
     std::vector<std::unordered_set<int>> interference;
     std::vector<std::unordered_set<int>> preferences;
+    std::vector<int> abiColorPreferences;
     std::vector<bool> liveAcrossCall;
 };
 
-AllocationGraph buildGraph(const MachineFunction& function) {
+AllocationGraph buildGraph(const MachineFunction& function, AArch64Target target) {
     std::size_t registerCount = function.virtualRegisters.size();
     std::size_t blockCount = function.blocks.size();
     std::vector<BitSet> blockUse(blockCount, BitSet(registerCount));
@@ -157,7 +158,17 @@ AllocationGraph buildGraph(const MachineFunction& function) {
     AllocationGraph result;
     result.interference.resize(registerCount);
     result.preferences.resize(registerCount);
+    result.abiColorPreferences.resize(registerCount, -1);
     result.liveAcrossCall.resize(registerCount, false);
+    auto preferAbiColor = [&](int value, int color) {
+        if (value < 0) return;
+        int& preference = result.abiColorPreferences[static_cast<std::size_t>(value)];
+        if (preference == -1) {
+            preference = color;
+        } else if (preference >= 0 && preference != color) {
+            preference = -2;
+        }
+    };
     for (const MachineBlock& block : function.blocks) {
         BitSet live = liveOut[block.id];
         for (int use : terminatorUses(block.terminator)) live.set(use);
@@ -179,6 +190,26 @@ AllocationGraph buildGraph(const MachineFunction& function) {
                 });
             }
             int copySource = -1;
+            if (instruction.opcode == MachineOpcode::ParameterRegister && definition >= 0) {
+                preferAbiColor(definition, instruction.abiRegister);
+            }
+            if (instruction.opcode == MachineOpcode::Call) {
+                int nextGpr = 0;
+                int nextFpr = 0;
+                for (std::size_t index = 0; index < instruction.operands.size(); ++index) {
+                    const MachineOperand& operand = instruction.operands[index];
+                    bool floating = !isGpr(operand.valueClass);
+                    bool appleVariadic = target == AArch64Target::AppleSilicon &&
+                                         instruction.symbol == "putf" && index > 0;
+                    int& nextRegister = floating ? nextFpr : nextGpr;
+                    if (appleVariadic || nextRegister >= 8) continue;
+                    if (operand.kind == MachineOperandKind::VirtualRegister) {
+                        preferAbiColor(operand.virtualRegister, nextRegister);
+                    }
+                    ++nextRegister;
+                }
+                if (definition >= 0) preferAbiColor(definition, 0);
+            }
             if (instruction.opcode == MachineOpcode::Copy && uses.size() == 1) {
                 copySource = uses.front();
                 if (definition >= 0 && sameBank(function.virtualRegisters[definition],
@@ -283,6 +314,12 @@ void colorBank(MachineFunction& function, const AllocationGraph& graph, bool gpr
                 preferred.physicalRegister < colorCount && !unavailable[preferred.physicalRegister]) {
                 color = preferred.physicalRegister;
                 break;
+            }
+        }
+        if (color < 0 && function.callerSavedAllocation) {
+            int preferred = graph.abiColorPreferences[static_cast<std::size_t>(value)];
+            if (preferred >= 0 && preferred < colorCount && !unavailable[preferred]) {
+                color = preferred;
             }
         }
         if (color < 0) {
@@ -412,6 +449,33 @@ std::size_t nonCoalescedCopyCount(const MachineFunction& function) {
     std::size_t count = 0;
     for (const MachineBlock& block : function.blocks) {
         for (const MachineInstruction& instruction : block.instructions) {
+            if (instruction.opcode == MachineOpcode::ParameterRegister) {
+                const MachineRegisterLocation& destination =
+                    function.allocation[static_cast<std::size_t>(instruction.definition)];
+                if (destination.spilled || destination.physicalRegister < 0) {
+                    ++count;
+                    continue;
+                }
+                int physical = instruction.abiRegister;
+                if (isGpr(function.virtualRegisters[static_cast<std::size_t>(
+                        instruction.definition)])) {
+                    if (!function.callerSavedAllocation) {
+                        physical = 19 + destination.physicalRegister;
+                    } else if (destination.physicalRegister < 9) {
+                        physical = destination.physicalRegister;
+                    } else if (destination.physicalRegister == 9) {
+                        physical = 13;
+                    } else {
+                        physical = 19 + (destination.physicalRegister - 10);
+                    }
+                } else {
+                    physical = function.callerSavedAllocation
+                                   ? destination.physicalRegister
+                                   : 8 + destination.physicalRegister;
+                }
+                if (physical != instruction.abiRegister) ++count;
+                continue;
+            }
             if (instruction.opcode != MachineOpcode::Copy || instruction.definition < 0 ||
                 instruction.operands.size() != 1 ||
                 instruction.operands.front().kind != MachineOperandKind::VirtualRegister) {
@@ -446,7 +510,7 @@ void allocateAArch64Function(MachineFunction& function, AArch64Target target) {
     function.usedFprColors.clear();
     function.gprSaveOffsets.clear();
     function.fprSaveOffsets.clear();
-    AllocationGraph graph = buildGraph(function);
+    AllocationGraph graph = buildGraph(function, target);
     colorBank(function, graph, true);
     colorBank(function, graph, false);
     std::vector<MachineRegisterLocation> calleeAllocation = function.allocation;

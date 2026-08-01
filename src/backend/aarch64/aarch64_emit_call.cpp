@@ -34,28 +34,107 @@ std::vector<FunctionEmitter::ArgumentLocation> FunctionEmitter::argumentLocation
 }
 
 void FunctionEmitter::emitCall(const MachineInstruction& call) {
+    struct RegisterCopy {
+        int destinationPhysical = -1;
+        int sourcePhysical = -1;
+        MachineValueClass cls = MachineValueClass::Gpr32;
+        std::string destination;
+        std::string source;
+    };
+
     std::vector<ArgumentLocation> locations = argumentLocations(call);
     for (std::size_t i = 0; i < call.operands.size(); ++i) {
         if (locations[i].inRegister) continue;
         std::string source = readOperand(call.operands[i], 0);
         out_ << "  str " << source << ", [sp, #" << locations[i].stackOffset << "]\n";
     }
+
+    std::vector<RegisterCopy> gprCopies;
+    std::vector<RegisterCopy> fprCopies;
     for (std::size_t i = 0; i < call.operands.size(); ++i) {
         if (!locations[i].inRegister) continue;
+        const MachineOperand& operand = call.operands[i];
         MachineValueClass cls = call.operands[i].valueClass;
-        std::string source =
-            readOperand(call.operands[i], abiScratchIndex(locations[i].index));
-        std::string temporary = abiScratchName(cls, locations[i].index);
-        moveRegister(temporary, source, cls);
-    }
-    for (std::size_t i = 0; i < call.operands.size(); ++i) {
-        if (!locations[i].inRegister) continue;
-        MachineValueClass cls = call.operands[i].valueClass;
-        std::string source = abiScratchName(cls, locations[i].index);
         std::string destination = isGpr(cls) ? gprName(locations[i].index, cls)
                                              : fprName(locations[i].index, cls);
-        moveRegister(destination, source, cls);
+        int sourcePhysical = -1;
+        std::string source;
+        if (operand.kind == MachineOperandKind::VirtualRegister &&
+            !function_.allocation.at(static_cast<std::size_t>(operand.virtualRegister)).spilled) {
+            source = physicalName(operand.virtualRegister);
+            const MachineRegisterLocation& sourceLocation =
+                function_.allocation.at(static_cast<std::size_t>(operand.virtualRegister));
+            sourcePhysical = isGpr(cls) ? physicalGpr(sourceLocation.physicalRegister)
+                                        : physicalFpr(sourceLocation.physicalRegister);
+        } else {
+            int scratchIndex = abiScratchIndex(locations[i].index);
+            source = readOperand(operand, scratchIndex);
+            std::string temporary = scratchName(cls, scratchIndex);
+            moveRegister(temporary, source, cls);
+            source = std::move(temporary);
+            sourcePhysical = isGpr(cls) ? 9 + scratchIndex : 16 + scratchIndex;
+        }
+
+        if (sourcePhysical == locations[i].index) continue;
+        RegisterCopy copy{locations[i].index,
+                          sourcePhysical,
+                          cls,
+                          std::move(destination),
+                          std::move(source)};
+        (isGpr(cls) ? gprCopies : fprCopies).push_back(std::move(copy));
     }
+
+    auto emitParallelCopies = [&](std::vector<RegisterCopy>& copies, bool gprBank) {
+        while (!copies.empty()) {
+            std::size_t ready = copies.size();
+            for (std::size_t candidate = 0; candidate < copies.size(); ++candidate) {
+                bool destinationStillNeeded = false;
+                for (std::size_t other = 0; other < copies.size(); ++other) {
+                    if (candidate != other &&
+                        copies[other].sourcePhysical == copies[candidate].destinationPhysical) {
+                        destinationStillNeeded = true;
+                        break;
+                    }
+                }
+                if (!destinationStillNeeded) {
+                    ready = candidate;
+                    break;
+                }
+            }
+
+            if (ready == copies.size()) {
+                RegisterCopy& cycle = copies.front();
+                int scratchIndex = -1;
+                for (int abi = 0; abi < 8 && scratchIndex < 0; ++abi) {
+                    int candidate = abiScratchIndex(abi);
+                    int physical = gprBank ? 9 + candidate : 16 + candidate;
+                    bool used = false;
+                    for (const RegisterCopy& copy : copies) {
+                        if (copy.sourcePhysical == physical) {
+                            used = true;
+                            break;
+                        }
+                    }
+                    if (!used) scratchIndex = candidate;
+                }
+                if (scratchIndex < 0) {
+                    throw std::runtime_error("unable to resolve call argument register cycle");
+                }
+                std::string temporary = scratchName(cycle.cls, scratchIndex);
+                moveRegister(temporary, cycle.source, cycle.cls);
+                cycle.source = std::move(temporary);
+                cycle.sourcePhysical = gprBank ? 9 + scratchIndex : 16 + scratchIndex;
+                continue;
+            }
+
+            RegisterCopy copy = std::move(copies[ready]);
+            moveRegister(copy.destination, copy.source, copy.cls);
+            copies.erase(copies.begin() + static_cast<std::ptrdiff_t>(ready));
+        }
+    };
+
+    emitParallelCopies(gprCopies, true);
+    emitParallelCopies(fprCopies, false);
     out_ << "  bl " << externalSymbol(call.symbol) << '\n';
     if (call.definition >= 0) {
         MachineValueClass cls =

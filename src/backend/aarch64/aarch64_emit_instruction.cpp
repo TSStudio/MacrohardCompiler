@@ -8,33 +8,22 @@ namespace mc::aarch64_detail {
 void FunctionEmitter::emitInstruction(const MachineInstruction& instruction) {
     switch (instruction.opcode) {
         case MachineOpcode::Copy: {
-            std::string source = readOperand(instruction.operands.front(), 0);
+            const MachineOperand& operand = instruction.operands.front();
             std::string destination = definitionRegister(instruction.definition);
             MachineValueClass cls =
                 function_.virtualRegisters.at(static_cast<std::size_t>(instruction.definition));
-            moveRegister(destination, source, cls);
+            if (operand.kind == MachineOperandKind::IntegerImmediate) {
+                emitMoveImmediate(destination, cls, operand.integer);
+            } else if (operand.kind == MachineOperandKind::FloatImmediate) {
+                emitMoveImmediate(destination, cls, 0, operand.bits);
+            } else {
+                moveRegister(destination, readOperand(operand, 0), cls);
+            }
             commitDefinition(instruction.definition, destination);
             return;
         }
         case MachineOpcode::ParameterRegister: {
-            MachineValueClass cls =
-                function_.virtualRegisters.at(static_cast<std::size_t>(instruction.definition));
-            if (function_.callerSavedAllocation) {
-                std::string source = abiScratchName(cls, instruction.abiRegister);
-                const MachineRegisterLocation& location = function_.allocation.at(
-                    static_cast<std::size_t>(instruction.definition));
-                if (location.spilled) {
-                    commitDefinition(instruction.definition, source);
-                } else {
-                    moveRegister(physicalName(instruction.definition), source, cls);
-                }
-            } else {
-                std::string destination = definitionRegister(instruction.definition);
-                std::string source = isGpr(cls) ? gprName(instruction.abiRegister, cls)
-                                                : fprName(instruction.abiRegister, cls);
-                moveRegister(destination, source, cls);
-                commitDefinition(instruction.definition, destination);
-            }
+            // Register parameters are resolved together as a parallel copy in the prologue.
             return;
         }
         case MachineOpcode::ParameterStack: {

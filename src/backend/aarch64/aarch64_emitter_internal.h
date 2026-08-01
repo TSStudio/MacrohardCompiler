@@ -156,6 +156,7 @@ private:
 
     void emitInstruction(const MachineInstruction& instruction);
     void emitTerminator(const MachineTerminator& terminator, int blockId);
+    void emitRegisterParameters();
     void emitPrologue();
     void emitEpilogue();
 };
