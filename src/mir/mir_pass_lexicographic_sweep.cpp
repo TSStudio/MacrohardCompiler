@@ -226,6 +226,8 @@ struct UpdateProof {
     bool hasFutureRead = false;
     bool hasDistanceOneRead = false;
     bool wavefrontSafe = false;
+    std::size_t maximumWavefrontDistance = 0;
+    int wavefrontTileSize = kAffineWavefrontTileSize;
     std::size_t wavefrontRingPlanes = 1;
 };
 
@@ -304,13 +306,17 @@ bool proveUpdate(MirStmt& statement, const FillProof& fill,
     bool invalid = false;
     inspectLoads(proof.store->expr.get(), fill, proof.nest, invalid,
                  proof.hasFutureRead, proof.hasDistanceOneRead);
-    std::size_t maximumWavefrontDistance = 0;
     proof.wavefrontSafe = !invalid &&
                           wavefrontDependencies(proof.store->expr.get(), fill,
                                                 proof.nest,
-                                                maximumWavefrontDistance);
+                                                proof.maximumWavefrontDistance);
     proof.wavefrontRingPlanes = 1;
-    while (proof.wavefrontRingPlanes <= maximumWavefrontDistance) {
+    while (proof.wavefrontRingPlanes <= proof.maximumWavefrontDistance) {
+        proof.wavefrontRingPlanes *= 2;
+    }
+    const std::size_t tiledLifetime =
+        proof.maximumWavefrontDistance * proof.wavefrontTileSize;
+    while (proof.wavefrontRingPlanes <= tiledLifetime) {
         proof.wavefrontRingPlanes *= 2;
     }
     return !invalid && proof.hasFutureRead;
@@ -469,6 +475,14 @@ MirExprPtr tripCount(SourceLocation loc, const MirExpr& upper,
                           makeIntConst(loc, lower));
 }
 
+MirExprPtr tileCount(SourceLocation loc, const MirExpr& trip, int tileSize) {
+    return makeBinaryExpr(
+        loc, "/",
+        makeBinaryExpr(loc, "+", cloneMirExpr(trip),
+                       makeIntConst(loc, tileSize - 1)),
+        makeIntConst(loc, tileSize));
+}
+
 const MirExpr* findArrayLoad(const MirExpr* expression,
                              const std::string& array) {
     if (!expression) return nullptr;
@@ -562,6 +576,16 @@ MirStmtPtr makeWavefrontSweep(MirFunction& function,
     }
     MirStmt& rowLoop = *update.nest.loops[1];
     if (!rowLoop.body || rowLoop.body->kind != MirStmtKind::Block) return nullptr;
+    int tileSize = update.wavefrontTileSize;
+    auto tileMetadata =
+        update.nest.loops.front()->metadata.find("wavefront_tile_size");
+    if (tileMetadata != update.nest.loops.front()->metadata.end()) {
+        tileSize = static_cast<int>(parseInt(tileMetadata->second));
+    }
+    if (tileSize <= 0 || (tileSize & (tileSize - 1)) != 0 ||
+        tileSize > kAffineWavefrontTileSize) {
+        return nullptr;
+    }
 
     std::set<std::string> used;
     collectFunctionLocalNames(*function.body, used);
@@ -584,6 +608,8 @@ MirStmtPtr makeWavefrontSweep(MirFunction& function,
         tripCount(loc, *update.nest.uppers[1], secondLower);
     MirExprPtr thirdTrip = tripCount(loc, *update.nest.uppers[2],
                                      update.nest.lowers[2]);
+    MirExprPtr firstTileTrip = tileCount(loc, *firstTrip, tileSize);
+    MirExprPtr secondTileTrip = tileCount(loc, *secondTrip, tileSize);
     MirStmtPtr sequential = cloneMirStmt(*update.nest.loops.front());
 
     auto transformed = std::make_unique<MirStmt>();
@@ -600,8 +626,8 @@ MirStmtPtr makeWavefrontSweep(MirFunction& function,
     waveLoop->condition = makeBinaryExpr(
         loc, "<", makeScalarLoad(loc, wave, Type::intType()),
         makeBinaryExpr(loc, "-",
-                       makeBinaryExpr(loc, "+", cloneMirExpr(*firstTrip),
-                                      cloneMirExpr(*secondTrip)),
+                       makeBinaryExpr(loc, "+", cloneMirExpr(*firstTileTrip),
+                                      cloneMirExpr(*secondTileTrip)),
                        makeIntConst(loc, 1)));
     waveLoop->metadata["canonical"] = "true";
     waveLoop->metadata["induction"] = wave;
@@ -621,16 +647,18 @@ MirStmtPtr makeWavefrontSweep(MirFunction& function,
     taskLoop->loc = loc;
     taskLoop->condition = makeBinaryExpr(
         loc, "<", makeScalarLoad(loc, task, Type::intType()),
-        cloneMirExpr(*firstTrip));
+        cloneMirExpr(*firstTileTrip));
     taskLoop->metadata["canonical"] = "true";
     taskLoop->metadata["induction"] = task;
     taskLoop->metadata["lower"] = "0";
-    taskLoop->metadata["upper"] = exprSummary(*firstTrip);
+    taskLoop->metadata["upper"] = exprSummary(*firstTileTrip);
     taskLoop->metadata["step"] = "1";
     taskLoop->metadata["bound_op"] = "<";
     taskLoop->metadata["parallel_wavefront_proof"] =
         "affine-distance-negative";
     taskLoop->metadata["parallel_wavefront_barrier"] = "true";
+    taskLoop->metadata["parallel_wavefront_tile"] =
+        std::to_string(tileSize);
     taskLoop->metadata["parallel_threads"] =
         std::to_string(kBarrierParallelThreadCount);
     taskLoop->body = std::make_unique<MirStmt>();
@@ -644,15 +672,23 @@ MirStmtPtr makeWavefrontSweep(MirFunction& function,
         makeUninitializedLocal(loc, inner, Type::intType()));
     taskLoop->body->statements.push_back(makeScalarStore(
         loc, first, Type::intType(),
-        makeBinaryExpr(loc, "+", makeScalarLoad(loc, task, Type::intType()),
-                       makeIntConst(loc, firstLower))));
+        makeBinaryExpr(
+            loc, "+",
+            makeBinaryExpr(loc, "*",
+                           makeScalarLoad(loc, task, Type::intType()),
+                           makeIntConst(loc, tileSize)),
+            makeIntConst(loc, firstLower))));
     taskLoop->body->statements.push_back(makeScalarStore(
         loc, second, Type::intType(),
         makeBinaryExpr(
-            loc, "-",
-            makeBinaryExpr(loc, "+", makeScalarLoad(loc, wave, Type::intType()),
-                           makeIntConst(loc, secondLower)),
-            makeScalarLoad(loc, task, Type::intType()))));
+            loc, "+",
+            makeBinaryExpr(
+                loc, "*",
+                makeBinaryExpr(loc, "-",
+                               makeScalarLoad(loc, wave, Type::intType()),
+                               makeScalarLoad(loc, task, Type::intType())),
+                makeIntConst(loc, tileSize)),
+            makeIntConst(loc, secondLower))));
 
     auto row = std::make_unique<MirStmt>();
     row->kind = MirStmtKind::Block;
@@ -683,6 +719,80 @@ MirStmtPtr makeWavefrontSweep(MirFunction& function,
             row->statements.push_back(std::move(copy));
         }
     }
+    auto secondLoop = std::make_unique<MirStmt>();
+    secondLoop->kind = MirStmtKind::While;
+    secondLoop->loc = loc;
+    secondLoop->condition = makeBinaryExpr(
+        loc, "&&",
+        makeBinaryExpr(loc, "<", makeScalarLoad(loc, second, Type::intType()),
+                       cloneMirExpr(*update.nest.uppers[1])),
+        makeBinaryExpr(
+            loc, "<", makeScalarLoad(loc, second, Type::intType()),
+            makeBinaryExpr(
+                loc, "+",
+                makeBinaryExpr(
+                    loc, "+",
+                    makeBinaryExpr(
+                        loc, "*",
+                        makeBinaryExpr(
+                            loc, "-",
+                            makeScalarLoad(loc, wave, Type::intType()),
+                            makeScalarLoad(loc, task, Type::intType())),
+                        makeIntConst(loc, tileSize)),
+                    makeIntConst(loc, secondLower)),
+                makeIntConst(loc, tileSize))));
+    secondLoop->metadata["canonical"] = "true";
+    secondLoop->metadata["induction"] = second;
+    secondLoop->metadata["step"] = "1";
+    secondLoop->metadata["bound_op"] = "<";
+    secondLoop->body = std::move(row);
+    secondLoop->body->statements.push_back(makeScalarStore(
+        loc, second, Type::intType(),
+        makeBinaryExpr(loc, "+", makeScalarLoad(loc, second, Type::intType()),
+                       makeIntConst(loc, 1))));
+
+    auto firstLoop = std::make_unique<MirStmt>();
+    firstLoop->kind = MirStmtKind::While;
+    firstLoop->loc = loc;
+    firstLoop->condition = makeBinaryExpr(
+        loc, "&&",
+        makeBinaryExpr(loc, "<", makeScalarLoad(loc, first, Type::intType()),
+                       cloneMirExpr(*update.nest.uppers[0])),
+        makeBinaryExpr(
+            loc, "<", makeScalarLoad(loc, first, Type::intType()),
+            makeBinaryExpr(
+                loc, "+",
+                makeBinaryExpr(
+                    loc, "+",
+                    makeBinaryExpr(loc, "*",
+                                   makeScalarLoad(loc, task, Type::intType()),
+                                   makeIntConst(loc, tileSize)),
+                    makeIntConst(loc, firstLower)),
+                makeIntConst(loc, tileSize))));
+    firstLoop->metadata["canonical"] = "true";
+    firstLoop->metadata["induction"] = first;
+    firstLoop->metadata["step"] = "1";
+    firstLoop->metadata["bound_op"] = "<";
+    firstLoop->body = std::make_unique<MirStmt>();
+    firstLoop->body->kind = MirStmtKind::Block;
+    firstLoop->body->loc = loc;
+    firstLoop->body->statements.push_back(makeScalarStore(
+        loc, second, Type::intType(),
+        makeBinaryExpr(
+            loc, "+",
+            makeBinaryExpr(
+                loc, "*",
+                makeBinaryExpr(loc, "-",
+                               makeScalarLoad(loc, wave, Type::intType()),
+                               makeScalarLoad(loc, task, Type::intType())),
+                makeIntConst(loc, tileSize)),
+            makeIntConst(loc, secondLower))));
+    firstLoop->body->statements.push_back(std::move(secondLoop));
+    firstLoop->body->statements.push_back(makeScalarStore(
+        loc, first, Type::intType(),
+        makeBinaryExpr(loc, "+", makeScalarLoad(loc, first, Type::intType()),
+                       makeIntConst(loc, 1))));
+
     auto guard = std::make_unique<MirStmt>();
     guard->kind = MirStmtKind::If;
     guard->loc = loc;
@@ -692,7 +802,7 @@ MirStmtPtr makeWavefrontSweep(MirFunction& function,
                        makeIntConst(loc, secondLower)),
         makeBinaryExpr(loc, "<", makeScalarLoad(loc, second, Type::intType()),
                        cloneMirExpr(*update.nest.uppers[1])));
-    guard->thenStmt = std::move(row);
+    guard->thenStmt = std::move(firstLoop);
     taskLoop->body->statements.push_back(std::move(guard));
     taskLoop->body->statements.push_back(makeScalarStore(
         loc, task, Type::intType(),
@@ -784,6 +894,10 @@ bool transformUpdate(MirFunction& function, const FillProof& fill,
         update.nest.loops.front()->metadata["wavefront_requested"] == "true") {
         update.nest.loops.front()->metadata["wavefront_ring_planes"] =
             std::to_string(update.wavefrontRingPlanes);
+        update.nest.loops.front()->metadata["wavefront_max_distance"] =
+            std::to_string(update.maximumWavefrontDistance);
+        update.nest.loops.front()->metadata["wavefront_tile_size"] =
+            std::to_string(update.wavefrontTileSize);
     }
     return true;
 }
@@ -826,6 +940,10 @@ bool transformFunction(MirFunction& function, bool enableWavefront) {
                     "true";
                 update.nest.loops.front()->metadata["wavefront_ring_planes"] =
                     std::to_string(update.wavefrontRingPlanes);
+                update.nest.loops.front()->metadata["wavefront_max_distance"] =
+                    std::to_string(update.maximumWavefrontDistance);
+                update.nest.loops.front()->metadata["wavefront_tile_size"] =
+                    std::to_string(update.wavefrontTileSize);
                 function.metadata["wavefront_candidate"] =
                     "two-axis-affine-dependence";
                 changed = true;

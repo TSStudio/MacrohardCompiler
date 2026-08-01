@@ -1,0 +1,4 @@
+case,status,run_seconds,exit_code,output_match,repetitions
+sl1,AC,1.982937,0,true,3
+sl2,AC,0.671497,0,true,3
+sl3,AC,0.311298,0,true,3

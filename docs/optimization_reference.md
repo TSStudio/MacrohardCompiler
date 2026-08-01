@@ -968,10 +968,14 @@ wavefront proof
 wavefront 中不同 `(i,j)` row 可由 persistent worker 并行。若还读取
 `a[i-1][j+2][k]`，其 wavefront 距离为 `+1`，proof 拒绝变换。
 
-物化发生在 `affine-array-contraction` 之后。ring 平面数不仅覆盖普通字典序后向距离，还取
-不小于最大 wavefront 距离的下一个 2 的幂；对应输出 snapshot 被克隆进 row task，并同时
-受第一维切片条件和第二维 row 完成条件保护。这样避免旧实验方案保留完整三维数组导致的
-cache/内存退化。pass 不读取函数名、文件名、输入、固定维数值或 statement 数量。
+物化发生在 `affine-array-contraction` 之后。前两维按可调的 2 的幂 tile 划分，tile 内保持
+原 `i/j/k` 顺序，同一 `tile_i+tile_j` frontier 上的 tile 并行。ring 平面数不仅覆盖普通
+字典序后向距离，还必须严格大于 `tileWidth * maximumFrontierDistance`，否则 modulo ring
+可能让新 producer 与旧值的最后 consumer 在同一 frontier 竞争。对应输出 snapshot 被克隆
+进 row 完成点，并同时受第一维切片条件和第二维 row 条件保护。这样避免旧实验方案保留完整
+三维数组导致的 cache/内存退化。pass 不读取函数名、文件名、输入、固定维数值或 statement
+数量。真实 A53 上 tile=4 优于 row task `1.370423x`，也优于 tile=8 `1.048882x`；默认常量
+来自同机家族消融，而不是样例名称判断。
 
 ### 3.15.3 退役 matcher 与重新建立的通用能力
 

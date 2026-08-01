@@ -191,7 +191,7 @@ double 初始被乘数，因此使用更严格的 `被乘数 <= INT32_MAX/2`。g
 | `loop-unroll` / `partial-unroll` | trip count、循环体成本、稳定 upper、唯一 induction update 和控制流限制。`parallel-mark` 先分类；自身或子树含并行候选的循环不做 partial unroll。运行时除法 factor-4、保序 call factor-8、无 indexed memory 的纯标量 factor-4、串行嵌套循环 factor-2 均使用原始 tail，且 metadata 防止重复指数膨胀。已经包含 `Vector*`/`ParallelFor` 语义伪指令的循环不做完全展开，避免复制大型后端 kernel 及干扰其内部 trip count。 |
 | `memory-cell-promote` | 完整地址等价、range/alias 事实、无 call/冲突访存和 flush 边界。 |
 | `affine-array-contraction` | 不读取函数名、源码路径、输入、固定维数或 statement 数量。要求任意秩规范仿射初始化/更新域、唯一当前点写、无 call、所有目标 load 均为字典序非未来偏移，并由第一维最大后向距离计算环大小。模块级用途必须闭合，更新后仅允许 `putarray` 观察完整末维切片；其他函数访问、未知用途、对象逃逸、未来读或不完整切片均拒绝。变换只收缩存储并维护需求快照，不预计算输出。 |
-| `lexicographic-wavefront` | 不读取函数名、源码路径、输入、固定边界或 statement 数量。要求三层规范 affine sweep、支配性常量 fill、唯一当前点写和完整 offset 证明；前两维依赖距离必须非正，同层依赖只能留在顺序执行的最内维。第一次运行只写 proof，经过未来读转发和 ring contraction 后第二次运行才物化 row wavefront。ring 大小覆盖 wavefront 生命周期，snapshot 只在对应 row 完成后复制；未知 load/call、正向依赖、逃逸或无法分类的语句均拒绝。 |
+| `lexicographic-wavefront` | 不读取函数名、源码路径、输入、固定边界或 statement 数量。要求三层规范 affine sweep、支配性常量 fill、唯一当前点写和完整 offset 证明；前两维依赖距离必须非正，同层依赖只能留在顺序执行的最内维。第一次运行只写 proof，经过未来读转发和 ring contraction 后第二次运行才物化 tiled wavefront。tile 内保持原顺序；ring 复用距离严格大于 tile 宽度乘最大 frontier 依赖距离，snapshot 只在对应 row 完成后复制。未知 load/call、正向依赖、逃逸、容量不足或无法分类的语句均拒绝。 |
 | `wrap-affine` | 仅对无副作用 i32 表达式按模 2^32 收集系数，并且只在运算成本严格下降时重建。 |
 | `vectorize-muladd` / `vectorize-fill` / `vectorize-axpy` / `vectorize-divadd` | 连续地址、归纳步长、完整循环体和运行时 alias/overlap guard；浮点保持原来的逐元素运算顺序，不生成融合乘加。 |
 | `vectorize-affine` | 匹配两个连续 i32 source 的线性组合，要求系数循环不变且无副作用，并保留完整 overlap guard；当前因本地收益不足默认关闭。 |

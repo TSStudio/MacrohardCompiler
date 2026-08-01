@@ -328,13 +328,26 @@ bool proveUpdate(MirStmt& statement, ContractionProof& proof) {
     }
     proof.update = &statement;
     proof.ringPlanes = nextPowerOfTwo(maximumBackwardDistance + 1);
-    auto wavefrontPlanes = statement.metadata.find("wavefront_ring_planes");
-    if (statement.metadata["wavefront_requested"] == "true" &&
-        wavefrontPlanes != statement.metadata.end()) {
-        const std::int64_t required = parseInt(wavefrontPlanes->second);
-        if (required <= 0) return false;
-        proof.ringPlanes = std::max(
-            proof.ringPlanes, static_cast<std::size_t>(required));
+    if (statement.metadata["wavefront_requested"] == "true") {
+        const std::int64_t distance =
+            parseInt(statement.metadata["wavefront_max_distance"]);
+        std::int64_t tile =
+            parseInt(statement.metadata["wavefront_tile_size"]);
+        if (distance < 0 || tile <= 0 || (tile & (tile - 1)) != 0) {
+            return false;
+        }
+        const std::size_t capacity =
+            static_cast<std::size_t>(proof.objectType.dims.front());
+        auto requiredRing = [&]() {
+            return std::max(
+                proof.ringPlanes,
+                nextPowerOfTwo(static_cast<std::size_t>(distance * tile) + 1));
+        };
+        while (tile > 1 && requiredRing() > capacity) tile /= 2;
+        proof.ringPlanes = requiredRing();
+        statement.metadata["wavefront_tile_size"] = std::to_string(tile);
+        statement.metadata["wavefront_ring_planes"] =
+            std::to_string(proof.ringPlanes);
     }
     return proof.ringPlanes <=
            static_cast<std::size_t>(proof.objectType.dims.front());

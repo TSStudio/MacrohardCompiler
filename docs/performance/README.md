@@ -122,6 +122,17 @@ Files:
 - `local/round_213_sl_ring_wavefront_full.csv`: cached full performance report; only the three
   changed SL assemblies execute, and all 60 pass. The same checkpoint passes O0 functional
   140/140 and optimizer compliance 88/88.
+- `local/round_214_sl_tile4_a53.csv`: four-by-four tiled ring wavefront. It reduces the three
+  cases to 1.982937/0.671497/0.311298 seconds, 1.370423x faster than row tasks and 2.189201x
+  faster than the contracted serial baseline geometrically.
+- `local/round_215_sl_tile8_a53.csv`: rejected tile-size ablation. It is 0.953397x as fast as
+  tile four geometrically because reduced frontier parallelism outweighs the additional barrier
+  reduction.
+- `local/round_214_sl_tiled_wavefront_summary.md`: dependence-lifetime proof and A53 tile-size
+  comparison for the selected four-by-four implementation.
+- `local/round_216_sl_tile4_full.csv`: final cached O1 performance report for the adaptive tiled
+  wavefront checkpoint. All 60 performance cases pass; the same checkpoint passes O0 functional
+  140/140, optimizer compliance 88/88, and the static compliance audit.
 - `local/round_07_vs_round_06.csv`: raw per-case wall-clock comparison against round 06.
 - `local/round_07_summary.md`: interpretation of the raw 0.9614x result and the conflicting
   interleaved program-internal measurements.

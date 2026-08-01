@@ -14,6 +14,12 @@ inline constexpr int kParallelWorkerCount = kParallelThreadCount - 1;
 // global static partition count.
 inline constexpr int kBarrierParallelThreadCount = kParallelThreadCount;
 
+// Affine wavefronts execute a square tile in source order before the next
+// barrier. The ring proof scales the proven frontier dependence distance by
+// this width and rounds strictly upward, so an aliased producer cannot share a
+// frontier with the last consumer of the previous ring value.
+inline constexpr int kAffineWavefrontTileSize = 4;
+
 // Ordered parallel maps materialize one i32 contribution per iteration before
 // the main thread consumes them in source order. The contest environment is
 // provisioned for 128 MiB of contribution storage per participating thread.
@@ -26,6 +32,9 @@ static_assert(kBarrierParallelThreadCount >= 2);
 static_assert(kBarrierParallelThreadCount <= kParallelThreadCount);
 static_assert((kBarrierParallelThreadCount &
                (kBarrierParallelThreadCount - 1)) == 0);
+static_assert(kAffineWavefrontTileSize > 0);
+static_assert((kAffineWavefrontTileSize &
+               (kAffineWavefrontTileSize - 1)) == 0);
 static_assert(kOrderedMapBytesPerThread > 0);
 
 }  // namespace mc

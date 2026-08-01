@@ -546,14 +546,16 @@ child 位置改成语义角色匹配没有造成性能退步，也没有偷偷�
 当前 `lexicographic-wavefront` 已重新建立为分阶段的通用变换。第一次运行只证明候选并写入
 依赖距离；`lexicographic-sweep-forward` 消除由支配常量填充决定的未来读；
 `affine-array-contraction` 按依赖跨度和 wavefront 生命周期共同选择 2 的幂环大小；第二次
-运行才物化按 `i+j` 分层的并行 row task。每个 task 内完整执行最内层 `k` 循环，因此不破坏
-同一行的 Gauss-Seidel 顺序依赖；输出 snapshot 只在对应 row 完成后复制。真实 A53 上，
-`sl1/2/3` 从 `4.563122/1.518162/0.627778` 秒降到
-`2.795717/0.862579/0.442386` 秒，家族几何平均速度提升 `1.597463x`。完整数组旧方案中
+运行才物化按 `tile_i+tile_j` 分层的并行 tile task。每个 tile 内仍按原 `i/j/k` 顺序执行，
+因此不破坏同一 tile 内的 Gauss-Seidel 依赖；输出 snapshot 只在对应 row 完成后复制。
+ring 复用距离必须严格大于 `tileWidth * maximumFrontierDistance`，防止 aliased producer 与
+最后一个 consumer 落入同一并行 frontier。真实 A53 上，`sl1/2/3` 从
+`4.563122/1.518162/0.627778` 秒降到 `1.982937/0.671497/0.311298` 秒，家族几何平均
+速度提升 `2.189201x`。完整数组旧方案中
 `sl1` 超过 30 秒，`sl2/3` 也分别退化到 `2.707064/1.276726` 秒，说明收益来自证明、
-存储收缩和并行顺序的组合，而非单纯增加线程。全量结果为 O0 functional 140/140、
-O1 performance 60/60、优化合规 88/88，原始记录见
-`round_210_sl_default_a53.csv` 至 `round_213_sl_ring_wavefront_full.csv`。
+存储收缩、tiling 和并行顺序的组合，而非单纯增加线程。tile=8 虽把 barrier 再减半，家族
+几何速度只有 tile=4 的 `0.953397x`，故默认选择 4。全量结果和原始记录见
+`round_210_sl_default_a53.csv` 至 `round_215_sl_tile8_a53.csv`。
 
 随后加入的 `symmetric-contraction` 不依赖矩阵名称、固定维度或最终消费者，只从方阵
 输出、交换两个行索引后完全相同的 mask/product 地址以及完整条件点积归约证明
