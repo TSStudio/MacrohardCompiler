@@ -53,6 +53,10 @@ void collectExprReads(const MirExpr& expr, std::set<std::string>& reads);
 void collectInitReads(const MirInit& init, std::set<std::string>& reads);
 void collectStmtReadsWrites(const MirStmt& stmt, std::set<std::string>& reads,
                             std::set<std::string>& writes);
+void collectTransparentStatements(MirStmt& stmt,
+                                  std::vector<MirStmt*>& statements);
+void collectTransparentStatements(
+    const MirStmt& stmt, std::vector<const MirStmt*>& statements);
 bool exprHasCall(const MirExpr& expr);
 bool initHasCall(const MirInit& init);
 bool stmtHasCall(const MirStmt& stmt);

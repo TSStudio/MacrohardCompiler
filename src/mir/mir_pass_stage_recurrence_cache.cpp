@@ -131,18 +131,18 @@ bool matchLoopShape(const MirStmt& inductionInit, const MirStmt& loopStmt,
     if (loopStmt.kind != MirStmtKind::While || !loopStmt.condition ||
         loopStmt.condition->kind != MirExprKind::Binary ||
         loopStmt.condition->op != "<" ||
-        loopStmt.condition->operands.size() != 2 || !loopStmt.body ||
-        loopStmt.body->kind != MirStmtKind::Block ||
-        loopStmt.body->statements.size() < 2) {
+        loopStmt.condition->operands.size() != 2 || !loopStmt.body) {
         return false;
     }
+    std::vector<const MirStmt*> statements;
+    collectTransparentStatements(*loopStmt.body, statements);
+    if (statements.size() < 2) return false;
     std::string initialized;
     const std::string* induction =
         scalarLoadName(loopStmt.condition->operands[0].get());
     if (!induction || !scalarZeroInitialization(inductionInit, initialized) ||
         initialized != *induction ||
-        !matchScalarStore(loopStmt.body->statements.back().get(), *induction,
-                          "+", *induction, 1) ||
+        !matchScalarStore(statements.back(), *induction, "+", *induction, 1) ||
         exprHasSideEffects(*loopStmt.condition->operands[1])) {
         return false;
     }
@@ -172,20 +172,27 @@ bool matchStateUpdate(
     }
 
     match.state = stateLocal.local.name;
-    const auto& statements = loopStmt.body->statements;
-    const MirStmt& update = *statements[statements.size() - 2];
-    if (update.kind != MirStmtKind::Store || !update.address ||
-        !update.address->indices.empty() ||
-        update.address->name != match.state || !update.expr ||
-        exprHasSideEffects(*update.expr) ||
-        containsIndexedAccess(*update.expr) ||
-        !exprReadsName(update.expr.get(), match.state) ||
+    std::vector<const MirStmt*> statements;
+    collectTransparentStatements(*loopStmt.body, statements);
+    const MirStmt* update = nullptr;
+    for (const MirStmt* statement : statements) {
+        if (statement->kind != MirStmtKind::Store || !statement->address ||
+            !statement->address->indices.empty() ||
+            statement->address->name != match.state) {
+            continue;
+        }
+        if (update) return false;
+        update = statement;
+    }
+    if (!update || !update->expr || exprHasSideEffects(*update->expr) ||
+        containsIndexedAccess(*update->expr) ||
+        !exprReadsName(update->expr.get(), match.state) ||
         scalarStoreCount(loopStmt, match.state) != 1) {
         return false;
     }
 
     std::set<std::string> reads;
-    collectExprReads(*update.expr, reads);
+    collectExprReads(*update->expr, reads);
     reads.erase(match.state);
     reads.erase(match.induction);
     for (const std::string& global : constGlobals) reads.erase(global);
@@ -197,7 +204,7 @@ bool matchStateUpdate(
         !keyType->second.isScalar()) {
         return false;
     }
-    match.update = cloneMirExpr(*update.expr);
+    match.update = cloneMirExpr(*update->expr);
 
     std::set<std::string> loopReads;
     std::set<std::string> loopWrites;
@@ -265,8 +272,24 @@ MirStmtPtr makeConsumerLoop(const MirStmt& original,
                             const CacheStorage& storage,
                             const std::string& trip) {
     MirStmtPtr result = cloneMirStmt(original);
-    auto& statements = result->body->statements;
-    statements.erase(statements.end() - 2);
+    std::vector<MirStmt*> statements;
+    collectTransparentStatements(*result->body, statements);
+    MirStmt* update = nullptr;
+    for (MirStmt* statement : statements) {
+        if (statement->kind != MirStmtKind::Store || !statement->address ||
+            !statement->address->indices.empty() ||
+            statement->address->name != match.state) {
+            continue;
+        }
+        update = statement;
+        break;
+    }
+    if (update) {
+        const SourceLocation loc = update->loc;
+        *update = MirStmt{};
+        update->kind = MirStmtKind::Nop;
+        update->loc = loc;
+    }
     std::unordered_map<std::string, MirExprPtr> replacements;
     replacements[match.state] =
         arrayLoad(result->loc, storage.values, storage.valuesType,

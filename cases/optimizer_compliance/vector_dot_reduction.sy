@@ -2,7 +2,11 @@ int dot_with_initial(int n, int lhs[], int rhs[], int initial) {
     int index = 0;
     int sum = initial;
     while (index < n) {
-        sum = sum + lhs[index] * rhs[index];
+        {
+            ;
+            sum = sum + lhs[index] * rhs[index];
+        }
+        ;
         index = index + 1;
     }
     return sum;

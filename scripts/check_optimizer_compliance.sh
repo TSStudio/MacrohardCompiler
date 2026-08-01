@@ -80,6 +80,32 @@ if [[ -n "$fixed_statement_shape_fingerprints" ]]; then
   status=1
 fi
 
+raw_body_shape_fingerprints=$(rg -n \
+  '(body|thenStmt|elseStmt)(->|[.])statements([.]size[(][)]|\[[0-9]+\])' \
+  src/mir/mir_pass_vector_basic.cpp \
+  src/mir/mir_pass_vector_copy.cpp \
+  src/mir/mir_pass_loop_canon.cpp \
+  src/mir/mir_pass_stage_recurrence_cache.cpp || true)
+if [[ -n "$raw_body_shape_fingerprints" ]]; then
+  printf '%s\n%s\n' \
+    'compliance error: vector/guard matcher depends on raw MIR child positions' \
+    "$raw_body_shape_fingerprints" >&2
+  status=1
+fi
+
+if ! rg -q 'proveStableReadAtomicCacheEffect\(module, function\)' \
+  src/mir/mir_pass_pure_call.cpp; then
+  printf '%s\n' \
+    'compliance error: compiler cache effects need a structural pure-call proof' >&2
+  status=1
+fi
+if ! rg -q 'affine_state_cache_storage' \
+  src/mir/mir_pass_affine_summary.cpp src/mir/mir_pass_pure_call.cpp; then
+  printf '%s\n' \
+    'compliance error: affine state cache proof must bind its private object' >&2
+  status=1
+fi
+
 if [[ $status -eq 0 ]]; then
   echo 'optimizer compliance static audit: passed'
 fi

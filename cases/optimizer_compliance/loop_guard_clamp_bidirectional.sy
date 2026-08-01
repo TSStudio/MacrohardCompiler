@@ -5,8 +5,13 @@ int lower_triangle(int n) {
     int column = 0;
     while (column < n) {
       if (column < row) {
-        column = column + 1;
-        continue;
+        {
+          ;
+          column = column + 1;
+        }
+        {
+          continue;
+        }
       }
       sum = sum + row * 10 + column;
       column = column + 1;
@@ -24,7 +29,10 @@ int strict_lower_triangle(int n) {
     int column = 0;
     while (n > column) {
       if (row >= column) {
-        column = column + 1;
+        {
+          column = column + 1;
+          ;
+        }
         continue;
       }
       sum = sum + row * 10 + column;

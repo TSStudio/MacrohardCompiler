@@ -70,8 +70,7 @@ MirStmtPtr finalInductionStore(SourceLocation loc,
 
 bool tryVectorizeCopy(MirStmtPtr& loop) {
     if (!loop || loop->kind != MirStmtKind::While || !loop->condition ||
-        !loop->body || loop->body->kind != MirStmtKind::Block ||
-        loop->body->statements.size() != 2 ||
+        !loop->body ||
         loop->metadata["canonical"] != "true" ||
         loop->metadata["lower"] != "0" || loop->metadata["step"] != "1" ||
         loop->metadata["bound_op"] != "<" ||
@@ -82,6 +81,9 @@ bool tryVectorizeCopy(MirStmtPtr& loop) {
                             loop->metadata["induction"])) {
         return false;
     }
+    std::vector<MirStmt*> statements;
+    collectTransparentStatements(*loop->body, statements);
+    if (statements.size() != 2) return false;
     const std::string induction = loop->metadata["induction"];
     const MirExpr& upper = *loop->condition->operands[1];
     constexpr std::int64_t kMinRuntimeCheckedVectorCopyElements = 32;
@@ -89,8 +91,8 @@ bool tryVectorizeCopy(MirStmtPtr& loop) {
         intValue(upper) < kMinRuntimeCheckedVectorCopyElements) {
         return false;
     }
-    MirStmt& store = *loop->body->statements[0];
-    MirStmt& latch = *loop->body->statements[1];
+    MirStmt& store = *statements[0];
+    MirStmt& latch = *statements[1];
     std::string step;
     if (induction.empty() ||
         !isLoadOf(loop->condition->operands[0].get(), induction) ||
