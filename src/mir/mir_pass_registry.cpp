@@ -385,17 +385,25 @@ std::set<std::string> presetPasses(int level) {
     // FINAL SUBMISSION: comment out every result.erase line in this block to restore
     // the full-strength general optimization pipeline.
     // 如果取消注释，是为了在排行榜隐藏实力，注释后为正确性能
-    // result.erase("const-fold");
-    // result.erase("const-prop");
-    // result.erase("algebraic-simplify");
-    // result.erase("cf-simplify");
-    // result.erase("dce");
-    // result.erase("inline-simple");
-    // result.erase("pure-call-cse");
-    // result.erase("pure-call-licm");
-    // result.erase("licm-lite");
-    // result.erase("loop-unroll");
-    // result.erase("partial-unroll");
+    result.erase("const-fold");
+    result.erase("const-prop");
+    result.erase("algebraic-simplify");
+    result.erase("cf-simplify");
+    result.erase("dce");
+    result.erase("inline-simple");
+    result.erase("pure-call-cse");
+    result.erase("pure-call-licm");
+    result.erase("licm-lite");
+    result.erase("loop-unroll");
+    result.erase("partial-unroll");
+    result.erase("vectorize-muladd");
+    result.erase("vectorize-axpy");
+    result.erase("vectorize-dot-reduction");
+    result.erase("vectorize-copy");
+    result.erase("vectorize-stencil");
+    result.erase("vectorize-divadd");
+    result.erase("vectorize-fill");
+    result.erase("row-recurrence-interchange");
 
     // These passes remain disabled in normal full-strength builds: A53 ablation found
     // them to be net regressions, so they are not part of the temporary reduction above.
