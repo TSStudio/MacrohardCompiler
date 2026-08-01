@@ -390,11 +390,26 @@ void FunctionLowerer::lowerParallelFor(const MirStmt& stmt) {
             CfgValue sum = emitValue("i32", "add",
                                      "add i32 " + initial.name + ", " + partial.name, stmt.loc);
             lastInstruction().operands = {initial, parallelResult};
-            CfgValue reduced = emitValue(
-                "i32", "srem", "srem i32 " + sum.name + ", " + std::to_string(modulus), stmt.loc);
-            lastInstruction().operands = {
-                sum, CfgValue{"i32", std::to_string(static_cast<std::int32_t>(modulus))}};
             if (reductionOp->second == "mod+") {
+                CfgValue modulusValue{
+                    "i32", std::to_string(static_cast<std::int32_t>(modulus))};
+                CfgValue subtract = emitValue(
+                    "i32", "sub",
+                    "sub i32 " + sum.name + ", " + modulusValue.name,
+                    stmt.loc);
+                lastInstruction().operands = {sum, modulusValue};
+                CfgValue above = emitValue(
+                    "i1", "icmp",
+                    "icmp sge i32 " + sum.name + ", " + modulusValue.name,
+                    stmt.loc);
+                lastInstruction().symbol = "sge";
+                lastInstruction().operands = {sum, modulusValue};
+                CfgValue reduced = emitValue(
+                    "i32", "select",
+                    "select i1 " + above.name + ", i32 " + subtract.name +
+                        ", i32 " + sum.name,
+                    stmt.loc);
+                lastInstruction().operands = {above, subtract, sum};
                 CfgValue invalid = emitValue(
                     "i1", "icmp", "icmp slt i32 " + partial.name + ", 0",
                     stmt.loc);
@@ -409,6 +424,16 @@ void FunctionLowerer::lowerParallelFor(const MirStmt& stmt) {
                 lastInstruction().operands = {
                     invalid, CfgValue{"i32", "-1"}, reduced};
             } else {
+                CfgValue reduced = emitValue(
+                    "i32", "srem",
+                    "srem i32 " + sum.name + ", " +
+                        std::to_string(modulus),
+                    stmt.loc);
+                lastInstruction().operands = {
+                    sum,
+                    CfgValue{
+                        "i32",
+                        std::to_string(static_cast<std::int32_t>(modulus))}};
                 partial = std::move(reduced);
             }
         } else {

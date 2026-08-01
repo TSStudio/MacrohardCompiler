@@ -246,8 +246,14 @@ void FunctionEmitter::emitParallelFor(const MachineInstruction& instruction) {
                 out_ << "  b.lt " << invalidReduction << '\n';
             }
             out_ << "  add w0, w0, w14\n";
-            out_ << "  sdiv w11, w0, w12\n";
-            out_ << "  msub w0, w11, w12, w0\n";
+            if (signedModularReduction) {
+                out_ << "  sdiv w11, w0, w12\n";
+                out_ << "  msub w0, w11, w12, w0\n";
+            } else {
+                out_ << "  sub w11, w0, w12\n";
+                out_ << "  cmp w0, w12\n";
+                out_ << "  csel w0, w11, w0, ge\n";
+            }
         }
     }
     if (region.reductionOp == "mod+") {

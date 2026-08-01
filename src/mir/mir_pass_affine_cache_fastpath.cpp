@@ -85,6 +85,14 @@ MirExprPtr makeArrayPointer(SourceLocation loc, const MirDecl& storage,
     return result;
 }
 
+MirExprPtr makeArrayLoad(SourceLocation loc, const MirDecl& storage,
+                         const std::string& state) {
+    MirExprPtr result = makeArrayPointer(loc, storage, state);
+    result->kind = MirExprKind::Load;
+    result->type = Type::intType();
+    return result;
+}
+
 bool expressionCalls(const MirExpr* expression, const std::string& callee) {
     if (!expression) return false;
     if (expression->kind == MirExprKind::Call &&
@@ -215,13 +223,9 @@ bool splitFastPath(MirModule& module, std::size_t functionIndex) {
     wrapper->statements.push_back(
         makeLocal(loc, encoded, makeIntConst(loc, 0)));
     MirStmtPtr inRangeBody = makeBlock(loc);
-    std::vector<MirExprPtr> loadOperands;
-    loadOperands.push_back(
-        makeArrayPointer(loc, *storage, stateMetadata->second));
     inRangeBody->statements.push_back(makeScalarStore(
         loc, encoded, Type::intType(),
-        makeCall(loc, "__macrohard_atomic_load_i32",
-                 std::move(loadOperands))));
+        makeArrayLoad(loc, *storage, stateMetadata->second)));
 
     MirExprPtr constantResult = makeBinaryExpr(
         loc, "&", makeScalarLoad(loc, encoded, Type::intType()),

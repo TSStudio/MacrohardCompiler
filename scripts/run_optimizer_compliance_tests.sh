@@ -283,6 +283,14 @@ check_proof \
   "$root_dir/cases/optimizer_compliance/affine_state_cache_generalized.sy" \
   "$mir_dir/affine_cache_fastpath_generalized.mir.xml" \
   'affine_cache_fastpath="wrapper-v1"'
+check_proof \
+  "$root_dir/cases/optimizer_compliance/affine_state_cache_generalized.sy" \
+  "$mir_dir/affine_cache_fastpath_generalized.mir.xml" \
+  'affine_state_cache_publication="single-word-idempotent-encoded"'
+check_proof_absent \
+  "$root_dir/cases/optimizer_compliance/affine_state_cache_generalized.sy" \
+  "$mir_dir/affine_cache_fastpath_generalized.mir.xml" \
+  '__macrohard_atomic_(load|store)'
 check_proof_absent_opt_in \
   "$root_dir/cases/optimizer_compliance/affine_state_cache_reject.sy" \
   "$mir_dir/affine_state_cache_reject.mir.xml" \

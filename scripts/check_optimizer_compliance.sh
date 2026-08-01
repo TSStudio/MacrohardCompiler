@@ -93,10 +93,16 @@ if [[ -n "$raw_body_shape_fingerprints" ]]; then
   status=1
 fi
 
-if ! rg -q 'proveStableReadAtomicCacheEffect\(module, function\)' \
+if ! rg -q 'proveStableReadIdempotentCacheEffect\(module, function\)' \
   src/mir/mir_pass_pure_call.cpp; then
   printf '%s\n' \
     'compliance error: compiler cache effects need a structural pure-call proof' >&2
+  status=1
+fi
+if ! rg -q 'single-word-idempotent-encoded' \
+  src/mir/mir_pass_affine_summary.cpp src/mir/mir_pass_pure_call.cpp; then
+  printf '%s\n' \
+    'compliance error: idempotent cache must bind its single-word publication contract' >&2
   status=1
 fi
 if ! rg -q 'affine_state_cache_storage' \

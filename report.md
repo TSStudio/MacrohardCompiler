@@ -193,8 +193,8 @@ outline”的原则。`const-fold`、`algebraic-simplify`、`const-prop`、`cf-s
 
 | Pass | 状态 | 识别与变换 | 正确性边界 |
 | --- | --- | --- | --- |
-| `affine-state-cache` | 默认 | 证明递归/迭代返回可写成初始深度加路径摘要，建立编译器私有原子缓存和路径压缩 | 纯转移、终止路径和 cache 对象所有权；未知效果即拒绝 |
-| `affine-cache-fastpath` | 默认 | 在全部消费者完成分析和并行 outline 后，把已证明的 affine cache resolver 版本化为命中包装器与冷 resolver；命中只做一次 acquire load 和摘要解码 | 只消费 `affine-state-cache` 证书，校验参数角色、缓存类型/容量和无残留自递归；未命中、越界及零槽完整调用原 resolver |
+| `affine-state-cache` | 默认 | 证明递归/迭代返回可写成初始深度加路径摘要，建立编译器私有幂等单字缓存和路径压缩 | 纯转移、稳定不变量、确定编码、终止路径和 cache 对象所有权；未知效果即拒绝 |
+| `affine-cache-fastpath` | 默认 | 在全部消费者完成分析和并行 outline 后，把已证明的 affine cache resolver 版本化为命中包装器与冷 resolver；命中只做一次普通对齐 load 和摘要解码 | 只消费 `affine-state-cache` 证书，校验参数角色、缓存类型/容量和无残留自递归；未命中、越界及零槽完整调用原 resolver |
 | `memoize-pure-recursion` | 默认 | 对确定性纯递归结果按参数值记忆化 | 参数必须完整决定结果；可变全局、数组别名或 I/O 阻止变换 |
 | `inline-tail-recursive` | 默认 | 在调用点内联小型尾递归路径，暴露 guard 和状态更新 | 成本限制、参数替换无副作用、递归边位置合法 |
 | `recursive-base-inline` | 默认 | 将递归基例 guard 内联到调用点；有其他调用点时建立版本化 fast 函数 | 基例必须先于任何副作用；非全部调用点内联时保留通用版本 |
@@ -550,6 +550,13 @@ child 位置改成语义角色匹配没有造成性能退步，也没有偷偷�
 `1.964x/2.540x/1.997x`，家族几何均值为 `2.152x`；三项折算到当前 28 个主要长样例约
 贡献 `1.086x` 的整体几何提升。完整记录见
 `docs/performance/local/round_205_symmetric_contraction_checkpoint.md`。
+
+`affine-state-cache` 的槽位随后从 acquire/release 改为普通对齐 i32 load/store。该改动并非
+放松任意共享内存：证明要求槽位本身就是完整摘要、没有辅助 payload，递归不变量在所有调用
+前稳定，并且同一 state 的所有竞争写都生成完全相同的确定编码。与此同时，非负 `mod+`
+并行归约将每个 `[0,M)` worker 结果用一次条件减法合并，只有 signed 或范围失败 fallback
+保留 `%`。真实 A53 上 `h-1-01/02/03` 分别提升 `1.075x/1.116x/1.099x`，家族几何均值
+`1.096x`；记录见 `docs/performance/local/round_209_h1_relaxed_cache_mod_checkpoint.md`。
 
 每个性能变更均保留独立 Git 提交和 CSV 基线。脚本
 `scripts/rebuild_historical_assembly.py` 可在临时 worktree 中按提交重建指定 `.sy` 的

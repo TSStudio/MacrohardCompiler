@@ -107,8 +107,8 @@ bool pureFunctionStmt(const MirStmt& stmt, const std::set<std::string>& scalarNa
 }
 
 struct StableCacheEffectProof {
-    bool sawAtomicLoad = false;
-    bool sawAtomicStore = false;
+    bool sawCacheLoad = false;
+    bool sawCacheStore = false;
 };
 
 bool validateStableCacheExpr(const MirExpr& expr,
@@ -135,17 +135,16 @@ bool validateStableCacheAddress(const MirAddress& address,
         });
 }
 
-bool validateCachePointer(const MirExpr& expr,
+bool validateCacheAddress(const MirAddress& address,
                           const std::set<std::string>& localNames,
                           const std::set<std::string>& stableGlobals,
                           const std::set<std::string>& cacheGlobals,
                           StableCacheEffectProof& proof) {
-    if (expr.kind != MirExprKind::Address || !expr.address ||
-        cacheGlobals.count(expr.address->name) == 0) {
+    if (cacheGlobals.count(address.name) == 0 || address.indices.size() != 1) {
         return false;
     }
     return std::all_of(
-        expr.address->indices.begin(), expr.address->indices.end(),
+        address.indices.begin(), address.indices.end(),
         [&](const MirExprPtr& index) {
             return index && validateStableCacheExpr(
                                 *index, localNames, stableGlobals, cacheGlobals,
@@ -158,29 +157,21 @@ bool validateStableCacheExpr(const MirExpr& expr,
                              const std::set<std::string>& stableGlobals,
                              const std::set<std::string>& cacheGlobals,
                              StableCacheEffectProof& proof) {
-    if (expr.kind == MirExprKind::Call) {
-        if (expr.callee == "__macrohard_atomic_load_i32") {
-            if (expr.operands.size() != 1 || !expr.operands[0] ||
-                !validateCachePointer(*expr.operands[0], localNames, stableGlobals,
-                                      cacheGlobals, proof)) {
-                return false;
-            }
-            proof.sawAtomicLoad = true;
-            return true;
+    if (expr.kind == MirExprKind::Call) return false;
+    if (expr.kind == MirExprKind::Load && expr.address &&
+        cacheGlobals.count(expr.address->name) != 0) {
+        if (!validateCacheAddress(*expr.address, localNames, stableGlobals,
+                                  cacheGlobals, proof)) {
+            return false;
         }
-        if (expr.callee == "__macrohard_atomic_store_release_i32") {
-            if (expr.operands.size() != 2 || !expr.operands[0] ||
-                !expr.operands[1] ||
-                !validateCachePointer(*expr.operands[0], localNames, stableGlobals,
-                                      cacheGlobals, proof) ||
-                !validateStableCacheExpr(*expr.operands[1], localNames,
-                                         stableGlobals, cacheGlobals, proof)) {
-                return false;
-            }
-            proof.sawAtomicStore = true;
-            return true;
-        }
-        return false;
+        proof.sawCacheLoad = true;
+        return std::all_of(
+            expr.operands.begin(), expr.operands.end(),
+            [&](const MirExprPtr& operand) {
+                return operand && validateStableCacheExpr(
+                                      *operand, localNames, stableGlobals,
+                                      cacheGlobals, proof);
+            });
     }
     if (expr.address &&
         !validateStableCacheAddress(*expr.address, localNames, stableGlobals,
@@ -230,6 +221,20 @@ bool validateStableCacheStmt(const MirStmt& stmt,
                    validateStableCacheInit(*stmt.local.init, localNames,
                                            stableGlobals, cacheGlobals, proof);
         case MirStmtKind::Store:
+            if (stmt.address &&
+                cacheGlobals.count(stmt.address->name) != 0) {
+                if (!validateCacheAddress(*stmt.address, localNames,
+                                          stableGlobals, cacheGlobals,
+                                          proof) ||
+                    !stmt.expr ||
+                    !validateStableCacheExpr(*stmt.expr, localNames,
+                                             stableGlobals, cacheGlobals,
+                                             proof)) {
+                    return false;
+                }
+                proof.sawCacheStore = true;
+                return true;
+            }
             return stmt.address && localNames.count(stmt.address->name) != 0 &&
                    validateStableCacheAddress(*stmt.address, localNames,
                                               stableGlobals, cacheGlobals, proof) &&
@@ -273,8 +278,8 @@ bool validateStableCacheStmt(const MirStmt& stmt,
     return false;
 }
 
-bool proveStableReadAtomicCacheEffect(const MirModule& module,
-                                      const MirFunction& function) {
+bool proveStableReadIdempotentCacheEffect(const MirModule& module,
+                                          const MirFunction& function) {
     const auto cacheVersion = function.metadata.find("affine_state_cache");
     const auto publication =
         function.metadata.find("affine_state_cache_publication");
@@ -284,9 +289,9 @@ bool proveStableReadAtomicCacheEffect(const MirModule& module,
     if (!function.body || cacheVersion == function.metadata.end() ||
         cacheVersion->second != "iterative-path-compression-v1" ||
         publication == function.metadata.end() ||
-        publication->second != "single-word-release-encoded" ||
+        publication->second != "single-word-idempotent-encoded" ||
         configuration == function.metadata.end() ||
-        configuration->second != "write-once-before-calls" ||
+        configuration->second != "invariants-write-once-before-calls" ||
         storage == function.metadata.end()) {
         return false;
     }
@@ -317,7 +322,7 @@ bool proveStableReadAtomicCacheEffect(const MirModule& module,
     StableCacheEffectProof proof;
     return validateStableCacheStmt(*function.body, localNames, stableGlobals,
                                    cacheGlobals, proof) &&
-           proof.sawAtomicLoad && proof.sawAtomicStore;
+           proof.sawCacheLoad && proof.sawCacheStore;
 }
 
 std::unordered_map<std::string, bool> analyzePureScalarFunctions(const MirModule& module) {
@@ -342,8 +347,8 @@ std::unordered_map<std::string, bool> analyzePureScalarFunctions(const MirModule
             if (!pureFunctions[function.name]) continue;
             auto parallelEffect = function.metadata.find("parallel_call_effect");
             if (parallelEffect != function.metadata.end() &&
-                parallelEffect->second == "stable-read-atomic-cache" &&
-                proveStableReadAtomicCacheEffect(module, function)) {
+                parallelEffect->second == "stable-read-idempotent-cache" &&
+                proveStableReadIdempotentCacheEffect(module, function)) {
                 continue;
             }
             std::set<std::string> scalarNames;

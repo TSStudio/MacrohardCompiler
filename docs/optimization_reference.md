@@ -961,9 +961,11 @@ statement 轮廓。每条递归路径必须把 accumulator 更新为
 组常量；若 contribution 读取可变标量全局，则该全局只能在唯一 owner 中直接写一次，
 且该写支配所有目标调用。
 
-变换将递归求值改为有界路径栈上的迭代求值，并把已解析 state 的 affine 摘要发布到直接
-索引缓存。读使用 acquire，写使用 release；缓存未命中、状态越界或路径容量不足时继续
-原有逐步求值，不猜测结果。该 pass 在 A53 上相对旧窄摘要实现约慢 5%，但完全移除摘要
+变换将递归求值改为有界路径栈上的迭代求值，并把已解析 state 的 affine 摘要写到直接
+索引缓存。一个对齐 i32 槽位包含完整编码，没有单独 payload；稳定递归不变量保证同一
+state 的所有求值产生相同编码，因此并发路径压缩使用普通 `ldr/str` 即可，不需要
+acquire/release 屏障。缓存未命中、状态越界或路径容量不足时继续原有逐步求值，不猜测
+结果。该 pass 在 A53 上相对旧窄摘要实现约慢 5%，但完全移除摘要
 会使递归工作量恢复到原数量级，因此属于 O1 preset；仍可用
 `--mir-disable=affine-state-cache` 做消融。
 
@@ -974,7 +976,7 @@ statement 轮廓。每条递归路径必须把 accumulator 更新为
 证书，并重新校验缓存是一维 i32 数组、两个角色是标量 i32 参数、函数中已无残留自递归。
 
 变换把原函数体移动到一个冷 resolver，并用同名薄包装器替代：state 在表范围内时对槽位做一次
-acquire load；负编码直接返回常量摘要，正编码返回 `accumulator + encoded - 1`，零槽或越界则
+普通对齐 load；负编码直接返回常量摘要，正编码返回 `accumulator + encoded - 1`，零槽或越界则
 完整调用 resolver。包装器保留原 call-effect metadata，resolver 去掉该 metadata，避免消费者把
 冷求值器误当作便宜调用。该 pass 必须晚于纯度分析、循环并行标注和 worker outline，否则薄包装器
 会隐藏 resolver 的完整效果并降低并行发现能力。
@@ -983,6 +985,12 @@ A53 三组配对最小值的族几何收益为 `1.0567x`；其中短输入受益
 `0.9949x` 和 `1.0383x`。曾实验向 resolver 传递“包装器已知槽位为空”的事实，但新参数使栈帧
 增大并引入 callee-save，真实 A53 负收益，故未保留。正反例由
 `affine_state_cache_generalized.sy` 与 `affine_state_cache_reject.sy` 覆盖。
+
+2026-08 的后续 A53 配对又把无效的缓存屏障与 `mod+` 并行归并中的完整除法一并移除。
+`mod+` 的 outline guard 已证明初始值和每个 worker 结果均在 `[0,M)`，且 `M <= INT_MAX/2`，
+所以逐项合并的和位于 `[0,2M-2]`，只需一次 compare/subtract。`signed-mod+` 和任何范围
+失败路径仍使用原有 signed remainder。三组递归归约 workload 的家族几何收益为
+`1.0965x`，详见 `round_209_h1_relaxed_cache_mod_checkpoint.md`。
 
 #### `representative-aggregate-forwarding`
 

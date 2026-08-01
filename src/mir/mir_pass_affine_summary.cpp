@@ -107,16 +107,6 @@ MirExprPtr arrayLoad(SourceLocation loc, const std::string& name,
     return result;
 }
 
-MirExprPtr arrayPointer(SourceLocation loc, const std::string& name,
-                        const Type& type, MirExprPtr index) {
-    auto result = std::make_unique<MirExpr>();
-    result->kind = MirExprKind::Address;
-    result->loc = loc;
-    result->type = type.elementAfter(1);
-    result->address = arrayAddress(loc, name, type, std::move(index));
-    return result;
-}
-
 MirStmtPtr arrayStore(SourceLocation loc, const std::string& name,
                       const Type& type, MirExprPtr index, MirExprPtr value) {
     auto result = std::make_unique<MirStmt>();
@@ -124,25 +114,6 @@ MirStmtPtr arrayStore(SourceLocation loc, const std::string& name,
     result->loc = loc;
     result->address = arrayAddress(loc, name, type, std::move(index));
     result->expr = std::move(value);
-    return result;
-}
-
-MirExprPtr call(SourceLocation loc, const std::string& callee,
-                std::vector<MirExprPtr> operands) {
-    auto result = std::make_unique<MirExpr>();
-    result->kind = MirExprKind::Call;
-    result->loc = loc;
-    result->type = Type::intType();
-    result->callee = callee;
-    result->operands = std::move(operands);
-    return result;
-}
-
-MirStmtPtr eval(SourceLocation loc, MirExprPtr expression) {
-    auto result = std::make_unique<MirStmt>();
-    result->kind = MirStmtKind::Eval;
-    result->loc = loc;
-    result->expr = std::move(expression);
     return result;
 }
 
@@ -503,13 +474,10 @@ MirExprPtr inRange(SourceLocation loc, const std::string& state) {
                        makeIntConst(loc, kTableSize)));
 }
 
-MirExprPtr atomicValueLoad(SourceLocation loc, const SummaryStorage& storage,
+MirExprPtr cachedValueLoad(SourceLocation loc, const SummaryStorage& storage,
                            const std::string& state) {
-    std::vector<MirExprPtr> operands;
-    operands.push_back(arrayPointer(
-        loc, storage.values, storage.tableType,
-        makeScalarLoad(loc, state, Type::intType())));
-    return call(loc, "__macrohard_atomic_load_i32", std::move(operands));
+    return arrayLoad(loc, storage.values, storage.tableType,
+                     makeScalarLoad(loc, state, Type::intType()));
 }
 
 struct RewriteNames {
@@ -586,28 +554,6 @@ MirStmtPtr rewriteDecision(const MirStmt& stmt, const MirFunction& function,
     return result;
 }
 
-void addAtomicExternals(MirModule& module) {
-    auto add = [&](const std::string& name, std::vector<ParameterInfo> params) {
-        if (std::any_of(module.externals.begin(), module.externals.end(),
-                        [&](const FunctionInfo& function) {
-                            return function.name == name;
-                        })) {
-            return;
-        }
-        FunctionInfo function;
-        function.name = name;
-        function.returnType = Type::intType();
-        function.params = std::move(params);
-        function.builtin = true;
-        module.externals.push_back(std::move(function));
-    };
-    Type pointer = Type::intType();
-    pointer.dims.push_back(-1);
-    add("__macrohard_atomic_load_i32", {{"address", pointer}});
-    add("__macrohard_atomic_store_release_i32",
-        {{"address", pointer}, {"value", Type::intType()}});
-}
-
 bool applySummary(MirModule& module, MirFunction& function,
                   const AffineSummaryProof& proof) {
     const SourceLocation loc = function.loc;
@@ -617,7 +563,6 @@ bool applySummary(MirModule& module, MirFunction& function,
     storage.tableType.dims.push_back(kTableSize);
     storage.values = prefix + "_values";
     addGlobal(module, loc, storage.values, storage.tableType);
-    addAtomicExternals(module);
 
     Type pathType = Type::intType();
     pathType.dims.push_back(kPathCapacity);
@@ -692,7 +637,7 @@ bool applySummary(MirModule& module, MirFunction& function,
 
     auto lookup = block(loc);
     lookup->statements.push_back(makeScalarStore(
-        loc, encoded, Type::intType(), atomicValueLoad(loc, storage, state)));
+        loc, encoded, Type::intType(), cachedValueLoad(loc, storage, state)));
     auto hit = block(loc);
     hit->statements.push_back(makeScalarStore(
         loc, names.resultKind, Type::intType(),
@@ -780,11 +725,7 @@ bool applySummary(MirModule& module, MirFunction& function,
                 makeScalarLoad(loc, names.result, Type::intType()),
                 makeScalarLoad(loc, publishAccumulator, Type::intType())),
             makeScalarLoad(loc, names.result, Type::intType()))));
-    std::vector<MirExprPtr> publishOperands;
-    publishOperands.push_back(arrayPointer(
-        loc, storage.values, storage.tableType,
-        makeScalarLoad(loc, publishState, Type::intType())));
-    publishOperands.push_back(selectExpr(
+    MirExprPtr encodedValue = selectExpr(
         loc,
         makeBinaryExpr(
             loc, "==",
@@ -795,10 +736,14 @@ bool applySummary(MirModule& module, MirFunction& function,
                        makeIntConst(loc, 1)),
         makeBinaryExpr(loc, "|",
                        makeScalarLoad(loc, publishValue, Type::intType()),
-                       makeIntConst(loc, kEncodedConstantBit))));
-    MirStmtPtr publishEncoded = eval(
-        loc, call(loc, "__macrohard_atomic_store_release_i32",
-                  std::move(publishOperands)));
+                       makeIntConst(loc, kEncodedConstantBit)));
+    // A slot is the complete summary: it has no separately published payload.
+    // Stable invariant inputs make its encoding a deterministic function of the
+    // state, so racing path-compression writers store the same aligned i32 word.
+    MirStmtPtr publishEncoded = arrayStore(
+        loc, storage.values, storage.tableType,
+        makeScalarLoad(loc, publishState, Type::intType()),
+        std::move(encodedValue));
     publish->body->statements.push_back(conditional(
         loc,
         makeBinaryExpr(
@@ -834,11 +779,11 @@ bool applySummary(MirModule& module, MirFunction& function,
     function.metadata["affine_state_cache_path_capacity"] =
         std::to_string(kPathCapacity);
     function.metadata["affine_state_cache_publication"] =
-        "single-word-release-encoded";
+        "single-word-idempotent-encoded";
     function.metadata["affine_state_cache_configuration"] =
-        "write-once-before-calls";
+        "invariants-write-once-before-calls";
     function.metadata["parallel_call_effect"] =
-        "stable-read-atomic-cache";
+        "stable-read-idempotent-cache";
     return true;
 }
 
