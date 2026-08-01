@@ -116,6 +116,7 @@ void writeParallelRuntime(std::ostream& out, const MachineModule& module) {
     out << "  stp x25, x30, [sp, #48]\n";
     out << "  mov x19, x0\n";
     out << "  mov w25, w1\n";
+    out << "  mov w24, w2\n";
     emitModuleAddress(out, module, "x20", pool);
     out << "  ldar w9, [x20]\n";
     out << "  cbnz w9, " << initialized << '\n';
@@ -151,6 +152,7 @@ void writeParallelRuntime(std::ostream& out, const MachineModule& module) {
     out << startTask << ":\n";
     out << "  str wzr, [x20, #56]\n";
     out << "  str wzr, [x20, #60]\n";
+    out << "  str w24, [x20, #64]\n";
     out << "  add x9, x20, #24\n";
     out << "  stlr x19, [x9]\n";
     out << "  str wzr, [x20, #8]\n";
@@ -207,12 +209,13 @@ void writeParallelRuntime(std::ostream& out, const MachineModule& module) {
         out << "  add x10, x9, #60\n";
         out << "  ldar w11, [x10]\n";
         out << "  add x12, x9, #56\n";
+        out << "  ldr w15, [x9, #64]\n";
         out << barrierRetry << ":\n";
         out << "  ldaxr w13, [x12]\n";
         out << "  add w13, w13, #1\n";
         out << "  stlxr w14, w13, [x12]\n";
         out << "  cbnz w14, " << barrierRetry << '\n';
-        out << "  cmp w13, #" << kParallelThreadCount << '\n';
+        out << "  cmp w13, w15\n";
         out << "  b.eq " << barrierRelease << '\n';
         out << barrierWait << ":\n";
         out << "  yield\n";
@@ -352,11 +355,11 @@ void writeParallelGlobals(std::ostream& out, const MachineModule& module) {
     if (!module.parallelRegions.empty()) {
         std::string pool = moduleDataSymbol(module, "__macrohard_parallel_pool");
         if (apple) {
-            out << ".zerofill __DATA,__bss," << pool << ",64,3\n";
+            out << ".zerofill __DATA,__bss," << pool << ",72,3\n";
         } else {
             out << ".bss\n.p2align 3\n"
-                << pool << ":\n  .zero 64\n";
-            out << ".size " << pool << ", 64\n";
+                << pool << ":\n  .zero 72\n";
+            out << ".size " << pool << ", 72\n";
         }
     }
     for (const MachineParallelRegion& region : module.parallelRegions) {

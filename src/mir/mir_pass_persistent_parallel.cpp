@@ -122,18 +122,31 @@ bool expressionReadsAny(const MirExpr& expression,
     return false;
 }
 
+int parallelThreadCount(const MirStmt& parallel, int fallback) {
+    auto found = parallel.metadata.find("parallel_threads");
+    const int count = found == parallel.metadata.end()
+                          ? fallback
+                          : static_cast<int>(parseInt(found->second));
+    if (count <= 0 || count > kParallelThreadCount ||
+        (count & (count - 1)) != 0) {
+        return 0;
+    }
+    return count;
+}
+
 MirExprPtr makeChunkBoundary(SourceLocation loc, const std::string& lower,
                              const std::string& upper,
-                             const std::string& thread, bool next) {
+                             const std::string& thread, int threadCount,
+                             bool next) {
     MirExprPtr trip = makeBinaryExpr(
         loc, "-", makeScalarLoad(loc, upper, Type::intType()),
         makeScalarLoad(loc, lower, Type::intType()));
     MirExprPtr quotient =
         makeBinaryExpr(loc, "/", cloneMirExpr(*trip),
-                       makeIntConst(loc, kParallelThreadCount));
+                       makeIntConst(loc, threadCount));
     MirExprPtr remainder =
         makeBinaryExpr(loc, "%", std::move(trip),
-                       makeIntConst(loc, kParallelThreadCount));
+                       makeIntConst(loc, threadCount));
     MirExprPtr index = makeScalarLoad(loc, thread, Type::intType());
     if (next) {
         index = makeBinaryExpr(loc, "+", std::move(index), makeIntConst(loc, 1));
@@ -154,13 +167,15 @@ std::vector<MirExprPtr> makeInnerCallArguments(
     const std::string& innerLower, const std::string& innerUpper,
     const std::string& outer, const std::string& thread,
     const std::vector<ParameterInfo>& forwarded,
-    std::size_t dynamicOuterCapture, bool parallel) {
+    std::size_t dynamicOuterCapture, int threadCount, bool parallel) {
     std::vector<MirExprPtr> arguments;
     if (parallel) {
         arguments.push_back(
-            makeChunkBoundary(loc, innerLower, innerUpper, thread, false));
+            makeChunkBoundary(loc, innerLower, innerUpper, thread, threadCount,
+                              false));
         arguments.push_back(
-            makeChunkBoundary(loc, innerLower, innerUpper, thread, true));
+            makeChunkBoundary(loc, innerLower, innerUpper, thread, threadCount,
+                              true));
     } else {
         arguments.push_back(
             makeScalarLoad(loc, innerLower, Type::intType()));
@@ -184,7 +199,8 @@ MirStmtPtr makePersistentLoop(
     const std::string& outerUpper, const std::string& innerLower,
     const std::string& innerUpper, const std::string& thread,
     const std::vector<ParameterInfo>& forwarded,
-    std::size_t dynamicOuterCapture, bool parallel, bool barrier) {
+    std::size_t dynamicOuterCapture, int threadCount, bool parallel,
+    bool barrier) {
     auto block = std::make_unique<MirStmt>();
     block->kind = MirStmtKind::Block;
     block->loc = loc;
@@ -214,7 +230,8 @@ MirStmtPtr makePersistentLoop(
         loc, makeCall(loc, originalWorker,
                       makeInnerCallArguments(
                           loc, originalWorker, innerLower, innerUpper, outer,
-                          thread, forwarded, dynamicOuterCapture, parallel))));
+                          thread, forwarded, dynamicOuterCapture, threadCount,
+                          parallel))));
     if (parallel && barrier) {
         loop->body->statements.push_back(makeEval(
             loc, makeCall(loc, "__macrohard_parallel_barrier", {})));
@@ -232,7 +249,7 @@ MirFunction makePersistentWorker(
     const std::string& originalWorker,
     const std::vector<ParameterInfo>& captures,
     const std::vector<ParameterInfo>& forwarded,
-    std::size_t dynamicOuterCapture, bool barrier,
+    std::size_t dynamicOuterCapture, int threadCount, bool barrier,
     std::set<std::string>& names) {
     MirFunction worker;
     worker.loc = loc;
@@ -275,10 +292,12 @@ MirFunction makePersistentWorker(
         makeIntConst(loc, 1));
     mode->thenStmt = makePersistentLoop(
         loc, originalWorker, outer, outerLower, outerUpper, innerLower,
-        innerUpper, thread, forwarded, dynamicOuterCapture, true, barrier);
+        innerUpper, thread, forwarded, dynamicOuterCapture, threadCount, true,
+        barrier);
     mode->elseStmt = makePersistentLoop(
         loc, originalWorker, outer, outerLower, outerUpper, innerLower,
-        innerUpper, thread, forwarded, dynamicOuterCapture, false, false);
+        innerUpper, thread, forwarded, dynamicOuterCapture, threadCount, false,
+        false);
     worker.body->statements.push_back(std::move(mode));
     worker.body->statements.push_back(makeReturnZero(loc));
     return worker;
@@ -447,12 +466,14 @@ MirStmtPtr makeFrontierPhaseCall(
     const std::string& phaseLower, const std::string& phaseUpper,
     const std::string& thread, const std::string& frontier,
     const std::vector<FrontierInvariant>& invariants,
-    const std::vector<std::size_t>& captureMapping) {
+    const std::vector<std::size_t>& captureMapping, int threadCount) {
     std::vector<MirExprPtr> arguments;
     arguments.push_back(
-        makeChunkBoundary(loc, phaseLower, phaseUpper, thread, false));
+        makeChunkBoundary(loc, phaseLower, phaseUpper, thread, threadCount,
+                          false));
     arguments.push_back(
-        makeChunkBoundary(loc, phaseLower, phaseUpper, thread, true));
+        makeChunkBoundary(loc, phaseLower, phaseUpper, thread, threadCount,
+                          true));
     std::size_t invariantPosition = 0;
     for (std::size_t index = 0; index < phase.parallel->captures.size(); ++index) {
         if (isLoadOf(phase.parallel->operands[index].get(),
@@ -477,7 +498,8 @@ MirFunction makeFrontierFusionWorker(
     const FrontierFusionRoles& roles,
     const std::vector<FrontierInvariant>& invariants,
     const std::vector<std::size_t>& lowerMapping,
-    const std::vector<std::size_t>& upperMapping, std::set<std::string>& names) {
+    const std::vector<std::size_t>& upperMapping, int threadCount,
+    std::set<std::string>& names) {
     MirFunction worker;
     worker.loc = loc;
     worker.name = name;
@@ -527,12 +549,12 @@ MirFunction makeFrontierFusionWorker(
                        makeIntConst(loc, 1))));
     loop->body->statements.push_back(makeFrontierPhaseCall(
         loc, roles.lower, phaseLower, bound, thread, frontier, invariants,
-        lowerMapping));
+        lowerMapping, threadCount));
     loop->body->statements.push_back(makeEval(
         loc, makeCall(loc, "__macrohard_parallel_barrier", {})));
     loop->body->statements.push_back(makeFrontierPhaseCall(
         loc, roles.upper, phaseLower, bound, thread, frontier, invariants,
-        upperMapping));
+        upperMapping, threadCount));
     loop->body->statements.push_back(makeEval(
         loc, makeCall(loc, "__macrohard_parallel_barrier", {})));
     loop->body->statements.push_back(makeScalarStore(
@@ -567,6 +589,14 @@ bool fuseTriangularFrontier(
     if (!collectFrontierFusionRoles(*loop->body, frontier, functions, roles)) {
         return false;
     }
+    const int lowerThreadCount = parallelThreadCount(
+        *roles.lower.parallel, kBarrierParallelThreadCount);
+    const int upperThreadCount = parallelThreadCount(
+        *roles.upper.parallel, kBarrierParallelThreadCount);
+    if (lowerThreadCount == 0 || lowerThreadCount != upperThreadCount) {
+        return false;
+    }
+    const int threadCount = lowerThreadCount;
 
     std::vector<FrontierInvariant> invariants;
     std::vector<std::size_t> lowerMapping;
@@ -597,13 +627,13 @@ bool fuseTriangularFrontier(
         names, "__macrohard_frontier_worker_" + std::to_string(nextWorker++));
     generated.push_back(makeFrontierFusionWorker(
         loop->loc, workerName, roles, invariants, lowerMapping, upperMapping,
-        names));
+        threadCount, names));
 
     auto persistent = std::make_unique<MirStmt>();
     persistent->kind = MirStmtKind::ParallelFor;
     persistent->loc = loop->loc;
     persistent->expr = makeIntConst(loop->loc, 0);
-    persistent->secondaryExpr = makeIntConst(loop->loc, kParallelThreadCount);
+    persistent->secondaryExpr = makeIntConst(loop->loc, threadCount);
     persistent->captures.push_back(
         {generated.back().params[2].name, Type::intType()});
     persistent->operands.push_back(cloneMirExpr(*loop->condition->operands[1]));
@@ -617,6 +647,7 @@ bool fuseTriangularFrontier(
     persistent->metadata["parallel_outlined"] = "true";
     persistent->metadata["parallel_persistent"] =
         "two-phase-frontier-barrier-v1";
+    persistent->metadata["parallel_threads"] = std::to_string(threadCount);
 
     auto fast = std::make_unique<MirStmt>();
     fast->kind = MirStmtKind::Block;
@@ -722,6 +753,10 @@ bool fuseOuterLoop(MirStmtPtr& loopPtr, const MirStmt& initialization,
     auto distinct = distinctArrayParameters.find(worker->second->name);
     const bool requiresWavefrontBarrier =
         parallel.metadata["parallel_wavefront_barrier"] == "true";
+    const int threadCount = parallelThreadCount(
+        parallel, requiresWavefrontBarrier ? kBarrierParallelThreadCount
+                                           : kParallelThreadCount);
+    if (threadCount == 0) return false;
     const bool partitionPreserving =
         !requiresWavefrontBarrier && !worker->second->params.empty() &&
         provePartitionPreservingWorker(*worker->second,
@@ -815,14 +850,13 @@ bool fuseOuterLoop(MirStmtPtr& loopPtr, const MirStmt& initialization,
         freshName(names, workerStem + std::to_string(nextWorker++));
     generated.push_back(makePersistentWorker(
         loopPtr->loc, persistentName, workerName->second, captures, forwarded,
-        dynamicOuterCapture, !partitionPreserving, names));
+        dynamicOuterCapture, threadCount, !partitionPreserving, names));
 
     auto persistent = std::make_unique<MirStmt>();
     persistent->kind = MirStmtKind::ParallelFor;
     persistent->loc = loopPtr->loc;
     persistent->expr = makeIntConst(loopPtr->loc, 0);
-    persistent->secondaryExpr =
-        makeIntConst(loopPtr->loc, kParallelThreadCount);
+    persistent->secondaryExpr = makeIntConst(loopPtr->loc, threadCount);
     persistent->captures = captures;
     persistent->operands = std::move(operands);
     persistent->metadata["worker"] = persistentName;
@@ -832,6 +866,7 @@ bool fuseOuterLoop(MirStmtPtr& loopPtr, const MirStmt& initialization,
     persistent->metadata["parallel_persistent"] =
         partitionPreserving ? "partition-independent-v1"
                             : "ordered-outer-barrier-v1";
+    persistent->metadata["parallel_threads"] = std::to_string(threadCount);
 
     auto fast = std::make_unique<MirStmt>();
     fast->kind = MirStmtKind::Block;

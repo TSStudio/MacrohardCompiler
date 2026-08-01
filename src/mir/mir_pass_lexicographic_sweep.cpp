@@ -1,5 +1,7 @@
 #include "mir_pass_support.h"
 
+#include "parallel_config.h"
+
 namespace mc::mir_detail {
 namespace {
 
@@ -524,6 +526,8 @@ MirStmtPtr makeWavefrontSweep(MirFunction& function,
     taskLoop->metadata["parallel_wavefront_proof"] =
         "affine-distance-negative";
     taskLoop->metadata["parallel_wavefront_barrier"] = "true";
+    taskLoop->metadata["parallel_threads"] =
+        std::to_string(kBarrierParallelThreadCount);
     taskLoop->body = std::make_unique<MirStmt>();
     taskLoop->body->kind = MirStmtKind::Block;
     taskLoop->body->loc = loc;
@@ -672,7 +676,7 @@ bool interveningStatementsSafe(const MirStmt& block, std::size_t first,
     return true;
 }
 
-bool transformFunction(MirFunction& function) {
+bool transformFunction(MirFunction& function, bool enableWavefront) {
     if (!function.body || function.body->kind != MirStmtKind::Block) return false;
     MirStmt& block = *function.body;
     bool changed = false;
@@ -691,11 +695,13 @@ bool transformFunction(MirFunction& function) {
             UpdateProof update;
             if (!proveUpdate(*block.statements[updateIndex], fill, update)) continue;
             changed |= transformUpdate(function, fill, update);
-            MirStmtPtr wavefront = makeWavefrontSweep(function, update);
-            if (wavefront) {
-                block.statements[updateIndex] = std::move(wavefront);
-                function.metadata["wavefront_sweep"] =
-                    "two-axis-affine-dependence";
+            if (enableWavefront) {
+                MirStmtPtr wavefront = makeWavefrontSweep(function, update);
+                if (wavefront) {
+                    block.statements[updateIndex] = std::move(wavefront);
+                    function.metadata["wavefront_sweep"] =
+                        "two-axis-affine-dependence";
+                }
             }
             break;
         }
@@ -709,6 +715,19 @@ bool transformFunction(MirFunction& function) {
 
 }  // namespace
 
+class LexicographicWavefrontPass final : public MirPass {
+public:
+    std::string name() const override { return "lexicographic-wavefront"; }
+
+    bool run(MirModule& module) override {
+        bool changed = false;
+        for (MirFunction& function : module.functions) {
+            changed |= transformFunction(function, true);
+        }
+        return changed;
+    }
+};
+
 class LexicographicSweepForwardPass final : public MirPass {
 public:
     std::string name() const override { return "lexicographic-sweep-forward"; }
@@ -716,12 +735,13 @@ public:
     bool run(MirModule& module) override {
         bool changed = false;
         for (MirFunction& function : module.functions) {
-            changed |= transformFunction(function);
+            changed |= transformFunction(function, false);
         }
         return changed;
     }
 };
 
+MC_DEFINE_MIR_PASS_FACTORY(LexicographicWavefrontPass)
 MC_DEFINE_MIR_PASS_FACTORY(LexicographicSweepForwardPass)
 
 }  // namespace mc::mir_detail

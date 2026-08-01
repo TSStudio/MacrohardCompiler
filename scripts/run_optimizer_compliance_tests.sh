@@ -85,6 +85,23 @@ check_proof_opt_in() {
   fi
 }
 
+check_proof_opt_in_with_disable() {
+  local source=$1
+  local output=$2
+  local pass=$3
+  local disabled=$4
+  local proof=$5
+  if ! "$compiler" --emit-mir -O1 \
+      --mir-opt="$full_strength_opts,$pass" --mir-disable="$disabled" \
+      "$source" -o "$output"; then
+    echo "FAIL MIR generation with --mir-opt=$pass and --mir-disable=$disabled: $source" >&2
+    status=1
+  elif ! rg -q "$proof" "$output"; then
+    echo "FAIL expected opt-in proof metadata '$proof': $source" >&2
+    status=1
+  fi
+}
+
 check_proof_absent_opt_in() {
   local source=$1
   local output=$2
@@ -440,29 +457,40 @@ check_proof_absent_with_disable \
   "$mir_dir/affine_aggregate_propagation_barrier.mir.xml" \
   'inline-simple' \
   'producer_consumer_deforestation="pure-map-additive-fold"'
-check_proof \
+check_proof_opt_in_with_disable \
   "$root_dir/cases/optimizer_compliance/persistent_parallel_fusion.sy" \
   "$mir_dir/persistent_parallel_fusion.mir.xml" \
+  'triangular-frontier,partitioned-parallel-fusion' \
+  'persistent-parallel-fusion' \
   'partitioned_parallel_fusion="partition-independent-v1"'
-check_proof \
+check_proof_opt_in \
   "$root_dir/cases/optimizer_compliance/persistent_parallel_fusion.sy" \
   "$mir_dir/persistent_parallel_fusion.mir.xml" \
+  'triangular-frontier' \
   'parallel_persistent="partition-independent-v1"'
-check_proof \
+check_proof_opt_in_with_disable \
   "$root_dir/cases/optimizer_compliance/persistent_parallel_fusion.sy" \
   "$mir_dir/persistent_parallel_fusion.mir.xml" \
+  'triangular-frontier,partitioned-parallel-fusion' \
+  'persistent-parallel-fusion' \
   'partitioned_row_recurrence_block="four-row-delta-correction-v1"'
-check_proof \
+check_proof_opt_in_with_disable \
   "$root_dir/cases/optimizer_compliance/persistent_parallel_fusion.sy" \
   "$mir_dir/persistent_parallel_fusion.mir.xml" \
+  'triangular-frontier,partitioned-parallel-fusion' \
+  'persistent-parallel-fusion' \
   'partitioned_row_block_guard="column-count-multiple-of-four"'
-check_proof \
+check_proof_opt_in_with_disable \
   "$root_dir/cases/optimizer_compliance/persistent_parallel_fusion_separated.sy" \
   "$mir_dir/persistent_parallel_fusion_separated.mir.xml" \
+  'triangular-frontier,partitioned-parallel-fusion' \
+  'persistent-parallel-fusion' \
   'partitioned_parallel_fusion="partition-independent-v1"'
-check_proof \
+check_proof_opt_in_with_disable \
   "$root_dir/cases/optimizer_compliance/persistent_parallel_fusion_separated.sy" \
   "$mir_dir/persistent_parallel_fusion_separated.mir.xml" \
+  'triangular-frontier,partitioned-parallel-fusion' \
+  'persistent-parallel-fusion' \
   'partitioned_row_recurrence_block="four-row-delta-correction-v1"'
 check_proof_absent \
   "$root_dir/cases/optimizer_compliance/row_recurrence_interchange_reject.sy" \
@@ -478,8 +506,10 @@ check_llvm_absent "$root_dir/cases/optimizer_compliance/constant_argument_region
 check_proof "$root_dir/cases/optimizer_compliance/ordered_state_stream_unroll.sy" \
   "$mir_dir/ordered_state_stream_unroll.mir.xml" \
   'partial_unroll="8-ordered-call-main-tail"'
-check_proof "$root_dir/cases/optimizer_compliance/ordered_signed_modular_map.sy" \
+check_proof_with_disable \
+  "$root_dir/cases/optimizer_compliance/ordered_signed_modular_map.sy" \
   "$mir_dir/ordered_signed_modular_map.mir.xml" \
+  'parallel-modular-versioning' \
   'ordered_parallel_map="true"'
 check_proof_absent \
   "$root_dir/cases/optimizer_compliance/stage_recurrence_cache_generalized.sy" \

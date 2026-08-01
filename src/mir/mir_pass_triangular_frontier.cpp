@@ -1,5 +1,7 @@
 #include "mir_pass_support.h"
 
+#include "parallel_config.h"
+
 namespace mc::mir_detail {
 namespace {
 
@@ -479,6 +481,8 @@ bool transformOuterLoop(MirStmtPtr& outer, std::set<std::string>& names,
     rowLoop->metadata["bound_op"] = "<";
     rowLoop->metadata["step"] = "1";
     rowLoop->metadata["triangular_frontier"] = "independent-rows";
+    rowLoop->metadata["parallel_threads"] =
+        std::to_string(kBarrierParallelThreadCount);
     std::unordered_map<std::string, MirExprPtr> replacements;
     replacements[outerInfo.induction] =
         makeScalarLoad(loc, row, Type::intType());

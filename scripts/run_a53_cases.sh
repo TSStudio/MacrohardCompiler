@@ -16,6 +16,7 @@ work_root=${A53_WORK_ROOT:-"$root_dir/build/a53-remote"}
 mir_opt=${MIR_OPT:-}
 mir_disable=${MIR_DISABLE:-}
 assembly_dir=${A53_ASSEMBLY_DIR:-}
+cpu_set=${A53_CPUSET:-}
 password_helper="$root_dir/scripts/expect_password.exp"
 target="$user@$host"
 control="$work_root/ssh-control"
@@ -40,6 +41,10 @@ if ! [[ "$repetitions" =~ ^[1-9][0-9]*$ ]]; then
   echo "error: A53_RUN_REPETITIONS must be positive" >&2
   exit 2
 fi
+if [[ -n "$cpu_set" ]] && ! [[ "$cpu_set" =~ ^[0-9]+([,-][0-9]+)*$ ]]; then
+  echo "error: A53_CPUSET must be a comma-separated CPU/range list" >&2
+  exit 2
+fi
 
 mkdir -p "$work_root" "$(dirname "$result_csv")"
 rm -f "$control"
@@ -61,6 +66,14 @@ scp -q -o ControlPath="$control" "$root_dir/runtime/sylib.cpp" \
   "$root_dir/runtime/sylib.h" "$target:$remote_root/"
 ssh -o ControlPath="$control" "$target" \
   "cd '$remote_root' && g++ -O2 -c sylib.cpp -o sylib.o"
+affinity_runner=
+if [[ -n "$cpu_set" ]]; then
+  scp -q -o ControlPath="$control" "$root_dir/tools/a53_affinity.c" \
+    "$target:$remote_root/"
+  ssh -o ControlPath="$control" "$target" \
+    "cd '$remote_root' && gcc -O2 a53_affinity.c -o a53_affinity"
+  affinity_runner="'$remote_root/a53_affinity' '$cpu_set'"
+fi
 if [[ -n "$remote_timeout" ]]; then
   timeout_runner="'$remote_timeout'"
 else
@@ -130,7 +143,7 @@ for requested in "$@"; do
     remote_input=/dev/null
     if [[ -f "$input" ]]; then remote_input="$remote_case/$name.in"; fi
     ssh -o ControlPath="$control" "$target" \
-      "cd '$remote_case'; $timeout_runner '$timeout_seconds' '$executable' \
+      "cd '$remote_case'; $timeout_runner '$timeout_seconds' $affinity_runner '$executable' \
        < '$remote_input' > stdout 2> stderr; echo \$? > exit_code"
     scp -q -o ControlPath="$control" "$target:$remote_case/stdout" "$case_dir/stdout"
     scp -q -o ControlPath="$control" "$target:$remote_case/stderr" "$case_dir/stderr"

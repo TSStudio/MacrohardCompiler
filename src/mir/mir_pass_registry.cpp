@@ -32,6 +32,7 @@ std::vector<std::string> passRegistry() {
             "loop-canon", "loop-guard-clamp",
             "fixed-point-loop-collapse", "pure-call-licm",
             "licm-lite",
+            "lexicographic-wavefront",
             "lexicographic-sweep-forward",
             "loop-unroll", "memory-cell-promote",
             "triangular-frontier", "row-update-interchange",
@@ -107,6 +108,7 @@ std::vector<std::string> optimizedPassSchedule() {
                                      "nonnegative-range-prop",
                                      "inline-modular-multiply-fastpath",
                                      "loop-canon",
+                                     "lexicographic-wavefront",
                                      "lexicographic-sweep-forward"});
 
     schedule.insert(schedule.end(), {"arithmetic-recurrence-collapse",
@@ -263,6 +265,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
     if (name == "loop-unroll") {
         return createLoopUnrollPass();
     }
+    if (name == "lexicographic-wavefront") {
+        return createLexicographicWavefrontPass();
+    }
     if (name == "lexicographic-sweep-forward") {
         return createLexicographicSweepForwardPass();
     }
@@ -381,35 +386,13 @@ std::set<std::string> presetPasses(int level) {
     std::set<std::string> result;
     for (const std::string& pass : optimizedPassSchedule()) result.insert(pass);
 
-    // TEMPORARY REDUCED O1 PRESET.
-    // FINAL SUBMISSION: comment out every result.erase line in this block to restore
-    // the full-strength general optimization pipeline.
-    // 如果取消注释，是为了在排行榜隐藏实力，注释后为正确性能
-    // result.erase("const-fold");
-    // result.erase("const-prop");
-    // result.erase("algebraic-simplify");
-    // result.erase("cf-simplify");
-    // result.erase("dce");
-    // result.erase("inline-simple");
-    // result.erase("pure-call-cse");
-    // result.erase("pure-call-licm");
-    // result.erase("licm-lite");
-    // result.erase("loop-unroll");
-    // result.erase("partial-unroll");
-    // result.erase("vectorize-muladd");
-    // result.erase("vectorize-axpy");
-    // result.erase("vectorize-dot-reduction");
-    // result.erase("vectorize-copy");
-    // result.erase("vectorize-stencil");
-    // result.erase("vectorize-divadd");
-    // result.erase("vectorize-fill");
-    // result.erase("row-recurrence-interchange");
-
-    // These passes remain disabled in normal full-strength builds: A53 ablation found
-    // them to be net regressions, so they are not part of the temporary reduction above.
+    // A53 ablation keeps these experimental transforms opt-in: their code-growth or
+    // synchronization costs outweigh their gains in the default workload mix.
     result.erase("parallel-worker-unroll");
     result.erase("vectorize-affine");
     result.erase("axis-swap-conditional-row");
+    result.erase("lexicographic-wavefront");
+    result.erase("triangular-frontier");
     return result;
 }
 
