@@ -404,7 +404,6 @@ std::set<std::string> presetPasses(int level) {
     result.erase("axis-swap-conditional-row");
     result.erase("lexicographic-wavefront");
     result.erase("triangular-frontier");
-    result.erase("loop-invariant-cell-promote");
     return result;
 }
 

@@ -542,7 +542,7 @@ bool partiallyUnrollStmt(MirStmt& stmt,
     }
     if (stmtContainsRuntimeIntegerDivision(*stmt.body) &&
         hasStableLocalUpperBound(stmt, globalScalars) &&
-        fitsPartialUnrollGrowthBudget(*stmt.body, 4)) {
+        fitsPartialUnrollGrowthBudget(*stmt.body, 4, 384)) {
         return tryMainTailUnrollLoop(stmt, 4, "division") || changed;
     }
     if (stmtHasCall(*stmt.body) &&
@@ -551,7 +551,9 @@ bool partiallyUnrollStmt(MirStmt& stmt,
         return tryMainTailUnrollLoop(stmt, 8, "ordered-call") || changed;
     }
     if (stmtContainsIntegerDivision(*stmt.body) || stmtHasCall(*stmt.body)) {
-        if (fitsPartialUnrollGrowthBudget(*stmt.body, 4)) {
+        const std::size_t growthBudget =
+            stmtContainsIntegerDivision(*stmt.body) ? 384 : 128;
+        if (fitsPartialUnrollGrowthBudget(*stmt.body, 4, growthBudget)) {
             return tryGuardedPartialUnrollFourWay(stmt) || changed;
         }
         return changed;

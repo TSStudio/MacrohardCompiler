@@ -428,6 +428,16 @@ bool stmtAccessesCell(const MirStmt& stmt, const MirAddress& candidate) {
     return false;
 }
 
+std::size_t cellAccessCount(const std::vector<CellCandidate>& candidates,
+                            const MirAddress& address) {
+    for (const CellCandidate& candidate : candidates) {
+        if (sameVectorAddress(*candidate.address, address)) {
+            return candidate.loads + candidate.stores;
+        }
+    }
+    return 0;
+}
+
 bool containsNestedLoop(const MirStmt& stmt);
 
 bool tryPromoteLoopCell(MirStmt& loop,
@@ -460,6 +470,13 @@ bool tryPromoteLoopCell(MirStmt& loop,
         }
     }
     if (!selected) return false;
+
+    std::size_t originalAccesses = selected->loads + selected->stores;
+    for (const std::unique_ptr<MirAddress>& replica : selectedReplicas) {
+        originalAccesses += cellAccessCount(candidates, *replica);
+    }
+    const std::size_t promotedBoundaryAccesses = 1 + selectedReplicas.size() + 1;
+    if (originalAccesses < promotedBoundaryAccesses + 2) return false;
 
     if (!validateCellPromotionStmt(*loop.body, *selected->address, facts,
                                    independentObjects)) {
@@ -567,9 +584,14 @@ bool containsNestedLoop(const MirStmt& stmt) {
 bool addressInvariantAcrossLoop(const MirAddress& address, const MirStmt& loop) {
     if (!loop.body || addressHasSideEffects(address)) return false;
     std::set<std::string> reads;
+    std::set<std::string> loopLocals;
     for (const MirExprPtr& index : address.indices) collectExprReads(*index, reads);
+    collectDeclaredNames(*loop.body, loopLocals);
     for (const std::string& name : reads) {
-        if (stmtStoresScalarName(*loop.body, name)) return false;
+        if (loopLocals.find(name) != loopLocals.end() ||
+            stmtStoresScalarName(*loop.body, name)) {
+            return false;
+        }
     }
     return true;
 }
