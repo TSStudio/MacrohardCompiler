@@ -149,6 +149,9 @@ compiler testcase.sy -S -o testcase.s -O1
 
 - [SysY 语言标准整理](docs/sysy_language_standard.md)
 - [编译器架构与 MacroIR 设计](docs/compiler_ir_design.md)
+- [`bb9c8cc` 之后的 MacroIR pass 与既有 pass 演进](docs/macroir_passes_since_bb9c8cc.md)
+- [MacroIR 之后的优化与 AArch64 后端实现](docs/post_macroir_optimizations.md)
+- [`bb9c8cc` 之后的优化通用性审计](docs/optimization_audit_since_bb9c8cc.md)
 - [优化通用性与竞赛合规说明](docs/optimization_compliance.md)
 - [AI 辅助开发说明](docs/ai_disclosure.md)
 
