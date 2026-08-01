@@ -1,0 +1,4 @@
+case,status,run_seconds,wall_seconds,measurement,output_match,cache_hit
+performance/03_sort1,passed,0.054625,0.826337,program_timer,true,false
+performance/03_sort2,passed,0.004697,0.502228,program_timer,true,false
+performance/03_sort3,passed,0.015573,0.573372,program_timer,true,false
