@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <map>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <vector>
 
@@ -184,61 +185,63 @@ void FunctionEmitter::emitVectorMapReduce(
         }
     }
 
-    auto emitExpression = [&]() {
+    auto emitExpression = [&](std::ostream& stream,
+                              const std::vector<int>& registers, int scratch,
+                              int productLow, int productHigh) {
         for (std::size_t index = 0; index < nodes.size(); ++index) {
             const CfgVectorExprNode& node = nodes[index];
             if (leafNode(node.opcode)) continue;
-            const int destination = nodeRegister[index];
+            const int destination = registers[index];
             const int lhs = node.lhs >= 0
-                                ? nodeRegister[static_cast<std::size_t>(node.lhs)]
+                                ? registers[static_cast<std::size_t>(node.lhs)]
                                 : -1;
             const int rhs = node.rhs >= 0
-                                ? nodeRegister[static_cast<std::size_t>(node.rhs)]
+                                ? registers[static_cast<std::size_t>(node.rhs)]
                                 : -1;
             switch (node.opcode) {
                 case CfgVectorExprOpcode::Negate:
-                    out_ << "  neg v" << destination << ".4s, v" << lhs
-                         << ".4s\n";
+                    stream << "  neg v" << destination << ".4s, v" << lhs
+                           << ".4s\n";
                     break;
                 case CfgVectorExprOpcode::Add:
-                    out_ << "  add v" << destination << ".4s, v" << lhs
-                         << ".4s, v" << rhs << ".4s\n";
+                    stream << "  add v" << destination << ".4s, v" << lhs
+                           << ".4s, v" << rhs << ".4s\n";
                     break;
                 case CfgVectorExprOpcode::Subtract:
-                    out_ << "  sub v" << destination << ".4s, v" << lhs
-                         << ".4s, v" << rhs << ".4s\n";
+                    stream << "  sub v" << destination << ".4s, v" << lhs
+                           << ".4s, v" << rhs << ".4s\n";
                     break;
                 case CfgVectorExprOpcode::Multiply:
-                    out_ << "  mul v" << destination << ".4s, v" << lhs
-                         << ".4s, v" << rhs << ".4s\n";
+                    stream << "  mul v" << destination << ".4s, v" << lhs
+                           << ".4s, v" << rhs << ".4s\n";
                     break;
                 case CfgVectorExprOpcode::BitAnd:
-                    out_ << "  and v" << destination << ".16b, v" << lhs
-                         << ".16b, v" << rhs << ".16b\n";
+                    stream << "  and v" << destination << ".16b, v" << lhs
+                           << ".16b, v" << rhs << ".16b\n";
                     break;
                 case CfgVectorExprOpcode::BitOr:
-                    out_ << "  orr v" << destination << ".16b, v" << lhs
-                         << ".16b, v" << rhs << ".16b\n";
+                    stream << "  orr v" << destination << ".16b, v" << lhs
+                           << ".16b, v" << rhs << ".16b\n";
                     break;
                 case CfgVectorExprOpcode::BitXor:
-                    out_ << "  eor v" << destination << ".16b, v" << lhs
-                         << ".16b, v" << rhs << ".16b\n";
+                    stream << "  eor v" << destination << ".16b, v" << lhs
+                           << ".16b, v" << rhs << ".16b\n";
                     break;
                 case CfgVectorExprOpcode::ShiftLeftConstant:
-                    out_ << "  shl v" << destination << ".4s, v" << lhs
-                         << ".4s, #" << node.immediate << '\n';
+                    stream << "  shl v" << destination << ".4s, v" << lhs
+                           << ".4s, #" << node.immediate << '\n';
                     break;
                 case CfgVectorExprOpcode::ShiftRightConstant:
-                    out_ << "  sshr v" << destination << ".4s, v" << lhs
-                         << ".4s, #" << node.immediate << '\n';
+                    stream << "  sshr v" << destination << ".4s, v" << lhs
+                           << ".4s, #" << node.immediate << '\n';
                     break;
                 case CfgVectorExprOpcode::SignedMinimum:
-                    out_ << "  smin v" << destination << ".4s, v" << lhs
-                         << ".4s, v" << rhs << ".4s\n";
+                    stream << "  smin v" << destination << ".4s, v" << lhs
+                           << ".4s, v" << rhs << ".4s\n";
                     break;
                 case CfgVectorExprOpcode::SignedMaximum:
-                    out_ << "  smax v" << destination << ".4s, v" << lhs
-                         << ".4s, v" << rhs << ".4s\n";
+                    stream << "  smax v" << destination << ".4s, v" << lhs
+                           << ".4s, v" << rhs << ".4s\n";
                     break;
                 case CfgVectorExprOpcode::SignedDivideConstant:
                 case CfgVectorExprOpcode::SignedRemainderConstant: {
@@ -247,47 +250,51 @@ void FunctionEmitter::emitVectorMapReduce(
                     const DivisionConstants& materialized =
                         divisionConstants.at(divisor);
                     if (powerOfTwo(divisor)) {
-                        out_ << "  sshr v28.4s, v" << lhs << ".4s, #31\n";
-                        out_ << "  and v28.16b, v28.16b, v"
-                             << materialized.biasMask << ".16b\n";
-                        out_ << "  add v" << destination << ".4s, v" << lhs
-                             << ".4s, v28.4s\n";
-                        out_ << "  sshr v" << destination << ".4s, v"
-                             << destination << ".4s, #"
-                             << exactLog2(static_cast<std::uint64_t>(divisor))
-                             << '\n';
+                        stream << "  sshr v" << scratch << ".4s, v" << lhs
+                               << ".4s, #31\n";
+                        stream << "  and v" << scratch << ".16b, v" << scratch
+                               << ".16b, v"
+                               << materialized.biasMask << ".16b\n";
+                        stream << "  add v" << destination << ".4s, v" << lhs
+                               << ".4s, v" << scratch << ".4s\n";
+                        stream << "  sshr v" << destination << ".4s, v"
+                               << destination << ".4s, #"
+                               << exactLog2(static_cast<std::uint64_t>(divisor))
+                               << '\n';
                     } else {
                         const SignedDivisionMagic magic =
                             signedDivisionMagic(divisor);
-                        out_ << "  smull v30.2d, v" << lhs
-                             << ".2s, v" << materialized.magicMultiplier
-                             << ".2s\n";
-                        out_ << "  smull2 v31.2d, v" << lhs
-                             << ".4s, v" << materialized.magicMultiplier
-                             << ".4s\n";
-                        out_ << "  uzp2 v" << destination
-                             << ".4s, v30.4s, v31.4s\n";
+                        stream << "  smull v" << productLow << ".2d, v" << lhs
+                               << ".2s, v" << materialized.magicMultiplier
+                               << ".2s\n";
+                        stream << "  smull2 v" << productHigh << ".2d, v" << lhs
+                               << ".4s, v" << materialized.magicMultiplier
+                               << ".4s\n";
+                        stream << "  uzp2 v" << destination << ".4s, v"
+                               << productLow << ".4s, v" << productHigh
+                               << ".4s\n";
                         if (magic.multiplier < 0) {
-                            out_ << "  add v" << destination << ".4s, v"
-                                 << destination << ".4s, v" << lhs
-                                 << ".4s\n";
+                            stream << "  add v" << destination << ".4s, v"
+                                   << destination << ".4s, v" << lhs
+                                   << ".4s\n";
                         }
                         if (magic.shift != 0) {
-                            out_ << "  sshr v" << destination << ".4s, v"
-                                 << destination << ".4s, #" << magic.shift
-                                 << '\n';
+                            stream << "  sshr v" << destination << ".4s, v"
+                                   << destination << ".4s, #" << magic.shift
+                                   << '\n';
                         }
-                        out_ << "  ushr v28.4s, v" << destination
-                             << ".4s, #31\n";
-                        out_ << "  add v" << destination << ".4s, v"
-                             << destination << ".4s, v28.4s\n";
+                        stream << "  ushr v" << scratch << ".4s, v"
+                               << destination << ".4s, #31\n";
+                        stream << "  add v" << destination << ".4s, v"
+                               << destination << ".4s, v" << scratch << ".4s\n";
                     }
                     if (node.opcode ==
                         CfgVectorExprOpcode::SignedRemainderConstant) {
-                        out_ << "  mul v28.4s, v" << destination
-                             << ".4s, v" << materialized.divisor << ".4s\n";
-                        out_ << "  sub v" << destination << ".4s, v" << lhs
-                             << ".4s, v28.4s\n";
+                        stream << "  mul v" << scratch << ".4s, v"
+                               << destination << ".4s, v"
+                               << materialized.divisor << ".4s\n";
+                        stream << "  sub v" << destination << ".4s, v" << lhs
+                               << ".4s, v" << scratch << ".4s\n";
                     }
                     break;
                 }
@@ -299,8 +306,45 @@ void FunctionEmitter::emitVectorMapReduce(
         }
     };
 
+    std::vector<int> secondNodeRegister = nodeRegister;
+    for (std::size_t index = 0; index < nodes.size(); ++index) {
+        if (nodes[index].opcode == CfgVectorExprOpcode::Induction) {
+            secondNodeRegister[index] = 8;
+        } else if (nodeRegister[index] >= 24 && nodeRegister[index] <= 27) {
+            secondNodeRegister[index] = 9 + nodeRegister[index] - 24;
+        }
+    }
+    auto expressionLines = [&](const std::vector<int>& registers, int scratch,
+                               int productLow, int productHigh) {
+        std::ostringstream assembly;
+        emitExpression(assembly, registers, scratch, productLow, productHigh);
+        std::vector<std::string> result;
+        std::istringstream input(assembly.str());
+        std::string line;
+        while (std::getline(input, line)) result.push_back(std::move(line));
+        return result;
+    };
+    const std::vector<std::string> firstExpression =
+        expressionLines(nodeRegister, 28, 30, 31);
+    const std::vector<std::string> secondExpression =
+        expressionLines(secondNodeRegister, 13, 14, 15);
+    if (firstExpression.size() != secondExpression.size()) {
+        throw std::runtime_error(
+            "vector map-reduction expression instances disagree");
+    }
+    auto emitExpressionPair = [&]() {
+        for (std::size_t line = 0; line < firstExpression.size(); ++line) {
+            out_ << firstExpression[line] << '\n';
+            out_ << secondExpression[line] << '\n';
+        }
+    };
+    auto emitSingleExpression = [&]() {
+        for (const std::string& line : firstExpression) out_ << line << '\n';
+    };
+
     std::string zero = localLabel("map_reduce_zero");
-    std::string vectorLoop = localLabel("map_reduce_vector");
+    std::string vectorLoop = localLabel("map_reduce_vector_pair");
+    std::string vectorSingle = localLabel("map_reduce_vector_single");
     std::string tail = localLabel("map_reduce_tail");
     std::string reduce = localLabel("map_reduce_reduce");
     std::string done = localLabel("map_reduce_done");
@@ -328,19 +372,34 @@ void FunctionEmitter::emitVectorMapReduce(
     out_ << "  dup v1.4s, w14\n";
     out_ << "  movi v2.2d, #0\n";
     out_ << "  movi v3.2d, #0\n";
-    out_ << "  cbz x15, " << tail << '\n';
+    out_ << "  and w12, w15, #1\n";
+    out_ << "  lsr x17, x15, #1\n";
+    out_ << "  cbz x17, " << vectorSingle << '\n';
     out_ << vectorLoop << ":\n";
-    emitExpression();
+    out_ << "  add v8.4s, v0.4s, v1.4s\n";
+    emitExpressionPair();
+    out_ << "  saddw v2.2d, v2.2d, v" << nodeRegister[root]
+         << ".2s\n";
+    out_ << "  saddw2 v3.2d, v3.2d, v" << nodeRegister[root]
+         << ".4s\n";
+    out_ << "  saddw v2.2d, v2.2d, v" << secondNodeRegister[root]
+         << ".2s\n";
+    out_ << "  saddw2 v3.2d, v3.2d, v" << secondNodeRegister[root]
+         << ".4s\n";
+    out_ << "  add v0.4s, v8.4s, v1.4s\n";
+    out_ << "  subs x17, x17, #1\n";
+    out_ << "  b.ne " << vectorLoop << '\n';
+    out_ << vectorSingle << ":\n";
+    out_ << "  cbz w12, " << tail << '\n';
+    emitSingleExpression();
     out_ << "  saddw v2.2d, v2.2d, v" << nodeRegister[root]
          << ".2s\n";
     out_ << "  saddw2 v3.2d, v3.2d, v" << nodeRegister[root]
          << ".4s\n";
     out_ << "  add v0.4s, v0.4s, v1.4s\n";
-    out_ << "  subs x15, x15, #1\n";
-    out_ << "  b.ne " << vectorLoop << '\n';
     out_ << tail << ":\n";
     out_ << "  cbz w13, " << reduce << '\n';
-    emitExpression();
+    emitSingleExpression();
     out_ << "  movi v28.4s, #0\n";
     out_ << "  mov w14, #1\n";
     out_ << "  ins v28.s[1], w14\n";

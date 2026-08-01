@@ -35,6 +35,7 @@ std::vector<std::string> passRegistry() {
             "lexicographic-wavefront",
             "lexicographic-sweep-forward",
             "loop-unroll", "memory-cell-promote",
+            "loop-invariant-cell-promote",
             "triangular-frontier", "row-update-interchange",
             "vectorize-muladd", "vectorize-axpy",
             "vectorize-dot-reduction", "vectorize-copy", "vectorize-stencil",
@@ -117,7 +118,9 @@ std::vector<std::string> optimizedPassSchedule() {
                                      "loop-canon", "triangular-frontier",
                                      "row-update-interchange",
                                      "axis-swapped-shadow",
-                                     "memory-cell-promote", "vectorize-copy",
+                                     "memory-cell-promote",
+                                     "loop-invariant-cell-promote",
+                                     "vectorize-copy",
                                      "vectorize-muladd",
                                      "vectorize-axpy", "vectorize-dot-reduction",
                                      "vectorize-divadd", "vectorize-fill",
@@ -280,6 +283,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
     if (name == "memory-cell-promote") {
         return createMemoryCellPromotionPass();
     }
+    if (name == "loop-invariant-cell-promote") {
+        return createLoopInvariantCellPromotionPass();
+    }
     if (name == "vectorize-muladd") {
         return createVectorizeMulAddPass();
     }
@@ -393,6 +399,7 @@ std::set<std::string> presetPasses(int level) {
     result.erase("axis-swap-conditional-row");
     result.erase("lexicographic-wavefront");
     result.erase("triangular-frontier");
+    result.erase("loop-invariant-cell-promote");
     return result;
 }
 
