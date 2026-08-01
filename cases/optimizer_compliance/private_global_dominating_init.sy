@@ -1,0 +1,15 @@
+int state = 99;
+
+int reset_and_add(int initial, int increment) {
+    state = initial;
+    state = state + increment;
+    return state;
+}
+
+int main() {
+    putint(reset_and_add(1, 3));
+    putch(10);
+    putint(reset_and_add(5, 3));
+    putch(10);
+    return 0;
+}

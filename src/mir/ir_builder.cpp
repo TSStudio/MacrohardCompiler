@@ -249,6 +249,8 @@ MirFunction buildFunction(const AstNode& fn, const SemanticResult& semantic) {
   result.name = info.name;
   result.returnType = info.returnType;
   result.params = info.params;
+  // Semantic analysis has already established the language's unique program entry.
+  result.entryPoint = info.name == "main";
   const AstNode* block = firstChildKind(fn, "Block");
   if (block != nullptr) {
     result.body = buildBlock(*block, semantic);

@@ -26,6 +26,7 @@ std::vector<std::string> passRegistry() {
             "wrap-affine",
             "const-fold", "algebraic-simplify", "const-prop",
             "cf-simplify", "dce", "dead-global-store",
+            "localize-entry-globals",
             "local-array-init",
             "copy-store-back",
             "axis-swapped-shadow",
@@ -90,6 +91,7 @@ std::vector<std::string> optimizedPassSchedule() {
     for (int round = 0; round < 3; ++round) appendScalarCleanup(schedule);
 
     schedule.insert(schedule.end(), {"copy-store-back", "dead-global-store",
+                                     "localize-entry-globals",
                                      "const-fold", "algebraic-simplify",
                                      "dce", "loop-canon",
                                      "local-array-init",
@@ -243,6 +245,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
     }
     if (name == "dead-global-store") {
         return createDeadGlobalStorePass();
+    }
+    if (name == "localize-entry-globals") {
+        return createLocalizeEntryGlobalsPass();
     }
     if (name == "local-array-init") {
         return createLocalArrayInitPass();

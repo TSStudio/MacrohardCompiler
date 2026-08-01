@@ -223,6 +223,7 @@ outline”的原则。`const-fold`、`algebraic-simplify`、`const-prop`、`cf-s
 | `cf-simplify` | 默认 | 选择常量 `if`、删除 `while(0)`、不可达尾部和空块，展平透明块 | 不越过可观察副作用 |
 | `dce` | 默认 | 删除未使用的纯求值、不可达语句和无读取局部 | call、store、volatile 式 runtime 操作保留 |
 | `dead-global-store` | 默认 | 从输出、返回和未知调用反向计算可观察全局写，删除永不被观察的写 | 全局逃逸或未知读取时保留 |
+| `localize-entry-globals` | 默认 | 把单一函数私有使用的标量全局降为局部，使后续 SSA 和寄存器分配可见 | 地址不逃逸，且函数从入口至多执行一次，或存在支配全部使用的无条件初始化；递归和同名遮蔽时拒绝 |
 | `local-array-init` | 默认 | 把局部数组清零延后到 guard 后，并只初始化可能读前未写的下标区间 | read-before-write 与逃逸分析；高地址未读区才可裁剪 |
 | `copy-store-back` | 默认 | 转发临时副本中的写并删除无必要 copy-back/load | 对象、区间、方向和别名必须证明，重叠时保留原序 |
 | `nonnegative-range-prop` | 默认 | 在区间格上传播非负、上下界和 `[0,M)` 模域 metadata | signed 边界不明时回到 unknown，不把 C 负余数改成欧几里得余数 |
@@ -401,8 +402,11 @@ liveOut[B] = union(liveIn[S])
 liveIn[B]  = use[B] union (liveOut[B] - def[B])
 ```
 
-收敛后逆序扫描指令建立干涉图，GPR/FPR 分 bank 图着色。copy 产生合并 preference；循环
-深度和使用频率提高 spill cost；调用处依据 live-across-call 决定 caller/callee-saved 倾向。
+收敛后逆序扫描指令建立干涉图，GPR/FPR 分 bank 图着色。copy 产生合并 preference；参数、
+调用实参和返回值还产生 ABI 物理颜色偏好。偏好只有在无干涉且不违反 live-across-call
+颜色约束时才采用。循环深度和使用频率提高 spill cost；调用处依据 live-across-call 决定
+caller/callee-saved 倾向。最终未合并的 ABI 参数按并行复制求解，自复制删除，置换环只用一个
+保留 scratch 打断。
 着色失败的虚拟值分配栈槽，选择器/发射器在合法 scratch 寄存器中插入 reload/store。
 
 Pre-RA 还会：
@@ -472,7 +476,7 @@ O1 只选择当前目标机器上收益较稳定的组合。
 - `functional`、`h_functional` 用 O0，默认 4 路并发；
 - `performance` 用 O1，串行逐例计时，单例上限 30 秒；
 - performance 首例前冷却 5 秒，样例间冷却 1 秒；
-- O1 额外跑全部 functional，以尽量发现优化器 bug；
+- O1 functional 只在高风险优化和阶段验收时全量运行，日常使用合规正反例和相关定向用例；
 - XML 输出由 pugixml 重新 parse；
 - Linux A53 与 Apple 汇编分别验证，目标性能只看真实 A53；
 - optimizer compliance 同时有静态扫描、正例和必须拒绝的反例。
@@ -486,7 +490,7 @@ Clang/宿主指纹和超时配置；仅历史成功结果可复用。性能消�
 | --- | --- |
 | CMake clean build | 通过 |
 | 静态 optimizer compliance | 通过 |
-| O1 compliance 定向用例 | 83/83 |
+| O1 compliance 定向用例 | 86/86 |
 | O0 functional + h_functional | 140/140 |
 | O1 functional + h_functional | 140/140 |
 | O1 performance 输出正确性 | 60/60 |

@@ -458,6 +458,7 @@ SSA 构造使用 sealed-block 方法：
 | `cf-simplify` | [`mir_pass_control.cpp:70`](../src/mir/mir_pass_control.cpp#L70) | [`simplifyControlStmt`](../src/mir/mir_pass_control.cpp#L32) 选择常量分支、删除 `while(0)`、扁平化 block |
 | `dce` | [`mir_pass_control.cpp:139`](../src/mir/mir_pass_control.cpp#L139) | [`dceStmt`](../src/mir/mir_pass_control.cpp#L87) 删除无读取 local、纯 Eval 和 terminator 后不可达语句；副作用表达式保留 |
 | `dead-global-store` | [`mir_pass_dead_global_store.cpp`](../src/mir/mir_pass_dead_global_store.cpp) | 闭世界收集全局数组的 load、取地址、capture 和复合内存操作；仅当对象从未被观察且所有 store 的地址和值均无副作用时，删除全部 store 和对象声明 |
+| `localize-entry-globals` | [`mir_pass_dead_global_store.cpp`](../src/mir/mir_pass_dead_global_store.cpp) | 只处理地址不逃逸、仅由一个函数直接访问的可变标量。调用图从语言入口传播“至多执行一次”；否则要求函数顶层无条件 store 不读取旧值并支配全部使用，同时拒绝递归 SCC 和任意同名局部遮蔽。证明后把全局初值移入函数局部并重写直接访问 |
 | `local-array-init` | [`mir_pass_local_init.cpp`](../src/mir/mir_pass_local_init.cpp) | 先按对象 use/escape 证明终止 guard 不观察数组，再下沉零初始化；随后以覆盖前缀和 canonical unit-loop 证明首次读取前完整写入，删除死初始化。未知索引、逃逸、call、复杂控制流或覆盖缺口均拒绝 |
 | `copy-store-back` | [`mir_pass_memory.cpp:76`](../src/mir/mir_pass_memory.cpp#L76) | [`eliminateCopyStoreBackInBlock`](../src/mir/mir_pass_memory.cpp#L33) 验证中间无别名 store/call 后消除回写并 forward load |
 | `axis-swapped-shadow` | [`mir_pass_shadow_layout.cpp`](../src/mir/mir_pass_shadow_layout.cpp) | 闭世界证明 concrete 2D global 不逃逸、无未知 alias，识别同一热循环的行流和轴交换流；对深层单跨步 reduction 使用矩阵规模盈利门槛，并与 `row-update-interchange` 协作，在连续行更新结束后一次性同步转置 shadow |
@@ -2039,8 +2040,8 @@ MachineIR 重新分析 predecessor、dominator、live-in/live-out 和 natural lo
    live-in/out；`forEach` 用 `ctz` 遍历置位。
 2. [`instructionUses`](../src/machine/register_allocation.cpp#L89-L102)：统一收集普通 operand、
    address base 和 terminator use。
-3. [`buildGraph`](../src/machine/register_allocation.cpp#L117-L197)：数据流、live-across-call、
-   interference 和 copy preference。
+3. [`buildGraph`](../src/machine/register_allocation.cpp#L117)：数据流、live-across-call、
+   interference、copy preference 和 ABI 颜色偏好。
 4. [`colorBank`](../src/machine/register_allocation.cpp#L199-L297)：简化、spill 猜测、select
    和 preference coloring。
 5. [`outgoingArgumentSize`](../src/machine/register_allocation.cpp#L299-L318)：按目标 ABI
@@ -2073,7 +2074,10 @@ GPR32/GPR64 共用 GPR bank，FPR32/FPR64 共用 FPR bank。简化阶段优先�
 
 ### 7.3 copy coalescing preference
 
-对同 bank 的 `Copy`，在不违反 interference 的前提下记录双向颜色偏好。着色时先尝试 partner 的颜色，从而合并 phi copy、参数 copy 和普通 move。post-RA 再删除源/目标物理寄存器相同的 copy。
+对同 bank 的 `Copy`，在不违反 interference 的前提下记录双向颜色偏好。`ParameterRegister`、
+普通 call 的寄存器实参和返回值还记录 ABI 物理颜色偏好；若同一 SSA 值要求冲突的 ABI 位置，
+该物理偏好自动失效。着色先尊重高价值普通 Copy，再尝试可用 ABI 颜色，且跨调用活跃值仍不能
+进入 caller-saved 低色。post-RA 再删除源/目标物理寄存器相同的 copy。
 
 **识别示例：** `%dst = Copy %src` 且两者不干涉时都分到 `w9`，这条 copy 最终不发射。
 
@@ -2084,7 +2088,10 @@ GPR32/GPR64 共用 GPR bank，FPR32/FPR64 共用 FPR bank。简化阶段优先�
 1. 传统 callee-saved 主导方案；
 2. 扩大 caller-saved 可用范围的 mixed/leaf 方案。
 
-比较顺序是加权 spill cost、spill 数、未合并 copy 数。只有第二方案更好或等价且 copy 不更多时才采用。live-across-call 值仍被限制到调用后可保持的颜色集合。
+比较顺序是加权 spill cost、spill 数、未合并 copy 数；入口参数搬运也计入 copy 成本。只有
+第二方案更好或等价且 copy 不更多时才采用。live-across-call 值仍被限制到调用后可保持的
+颜色集合。emitter 把最终未合并的入口和调用实参视为并行复制：先发射不会覆盖待用源的
+搬运，自复制不发射，只有物理寄存器置换环使用一个保留 scratch。
 
 这让 call-free 大函数和叶函数能使用更多便宜寄存器，同时避免对有调用函数盲目扩大保存成本。
 

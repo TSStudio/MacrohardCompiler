@@ -1,0 +1,12 @@
+int state;
+
+int add_once(int value) {
+    state = state + value;
+    return state;
+}
+
+int main() {
+    putint(add_once(7));
+    putch(10);
+    return 0;
+}

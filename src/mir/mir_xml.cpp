@@ -378,6 +378,7 @@ void writeMacroIrXml(std::ostream& out, const MirModule& mir) {
         pugi::xml_node node = appendNode(functions, "Function", fn.loc, fn.metadata);
         node.append_attribute("name").set_value(fn.name.c_str());
         node.append_attribute("return").set_value(fn.returnType.str().c_str());
+        if (fn.entryPoint) node.append_attribute("entry").set_value(true);
         pugi::xml_node paramsNode = node.append_child("Params");
         for (const ParameterInfo& param : fn.params) {
             pugi::xml_node p = paramsNode.append_child("Param");

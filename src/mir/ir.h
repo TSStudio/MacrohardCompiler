@@ -125,6 +125,7 @@ struct MirFunction {
     std::vector<ParameterInfo> params;
     MirStmtPtr body;
     MirMetadata metadata;
+    bool entryPoint = false;
 };
 
 struct MirModule {
