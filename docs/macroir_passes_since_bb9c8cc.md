@@ -27,7 +27,7 @@ MacroIR pass，以及基线时已经存在、但后来发生了实质修改的 p
 | `recursive-modular-range` | 否，兼容别名 | 顺序执行上述 producer 和 consumer | `mir_pass_recursive_modular_range.cpp` |
 | `stage-recurrence-cache` | 否 | 缓存按阶段重复使用的标量递推流 | `mir_pass_stage_recurrence_cache.cpp` |
 | `partitionable-recurrence` | 否 | 标注可按乘法幺半群合并的递推 | `mir_pass_stage_recurrence_cache.cpp` |
-| `lexicographic-wavefront` | 是 | 将二维依赖变成波前并行 | `mir_pass_lexicographic_sweep.cpp` |
+| `lexicographic-wavefront` | 是 | 为任意秩 affine 依赖合成加权 frontier 并行调度 | `mir_pass_lexicographic_sweep.cpp`、`mir_affine_wavefront_schedule.cpp` |
 | `lexicographic-sweep-forward` | 是 | 转发连续 sweep 间可复用的边界状态 | `mir_pass_lexicographic_sweep.cpp` |
 | `triangular-frontier` | 否 | 将三角依赖域改写为 frontier 形式 | `mir_pass_triangular_frontier.cpp` |
 | `vectorize-copy` | 是 | 向量化连续 `i32` 前向复制 | `mir_pass_vector_copy.cpp` |
@@ -45,9 +45,10 @@ MacroIR pass，以及基线时已经存在、但后来发生了实质修改的 p
 | `interval-dp-wavefront` | 是 | 将严格子区间依赖的二维 DP 改为分块副对角线 wavefront | `mir_pass_interval_wavefront*.cpp` |
 | `piecewise-affine-floor-sum` | 是 | 对等差序列上的分段仿射有符号模归约构造精确闭式状态转移 | `mir_pass_affine_floor_sum.cpp` |
 
-`lexicographic-wavefront` 现已默认启用：它先分析一般二维仿射 sweep，再在
-`affine-array-contraction` 生成有限环形存储后第二次运行，只有后者提供的生命周期证明足以
-支持并行时才物化 tiled wavefront。`triangular-frontier`、`stage-recurrence-cache` 和
+`lexicographic-wavefront` 现已默认启用：它先分析任意秩规范仿射 sweep，并自动选择调度轴
+及正整数权重。可由首两轴调度的常见情形在 `affine-array-contraction` 生成有限环形存储后
+第二次运行，消费其生命周期证明并物化 tiled row wavefront；其他合法轴组合直接使用保留
+完整存储的 schedule-driven wavefront。`triangular-frontier`、`stage-recurrence-cache` 和
 `partitionable-recurrence` 仍保留为显式启用的实验 pass；它们的同步、缓存或组合成本没有
 通过默认工作负载消融，因此不进入 O1 预设。
 
@@ -217,13 +218,17 @@ proof contract 均拒绝。默认 O1 顺序运行两个 pass，且 295 个现有
 
 ### 3.10 `lexicographic-wavefront`（O1 默认）
 
-**识别。** 对嵌套规范循环建立二维仿射依赖，要求依赖距离可写成固定的字典序向量，且同一
-波前任务间写集合不相交。
+**识别。** 对任意层数的规范完美循环巢建立完整仿射依赖向量。调度证明器枚举轴对并精确求解
+正整数权重；若不存在二维投影，则构造全秩字典序支配权重。候选
+`phi(x)=sum(w[d]*x[d])` 必须使所有跨任务依赖严格流向更早 frontier，同一 frontier 的不同
+任务写集合互不相交。最内层 `-1` 读取仅是可选的标量 carry 优化，不是 wavefront 成立条件。
 
-**变换。** 用 `wave = i + j` 一类 frontier 重编号，在每个 wave 内并行，wave 间同步。
-非空域使用运行时版本守卫，原循环是 fallback。该 pass 默认开启；物化前必须先完成未来读
-转发和 ring contraction。其高频 frontier 标记 cooperative wait，后端只在短暂自旋仍未
-完成时调用 `sched_yield`，避免超额订阅导致的 barrier 饥饿。
+**变换。** 按合成的 `phi` 重编号，在每个 frontier 内并行，frontier 间同步。以依赖距离
+`(-1,+1)` 和 `(-1,0)` 为例，证明器会选择 `phi=2*i+j`，而不是固定使用 `i+j`；四层循环也
+可选择 `{0,2}` 等非相邻调度轴，其余维保持原字典序。非空域使用运行时版本守卫，原循环是
+fallback。`{0,1}` 调度可在数组收缩后使用 ring/row-snapshot 快路径；其他合法调度保留完整
+存储并由通用 schedule-driven 物化器生成。这个分流是存储实现能力，不是 matcher 限制。
+高频 frontier 标记 cooperative wait，后端只在短暂自旋仍未完成时调用 `sched_yield`。
 
 ### 3.11 `lexicographic-sweep-forward`
 
@@ -313,7 +318,7 @@ interior 使用 NEON，边界保留精确零填充标量路径。输入输出可
 | `divide-conquer-modular-domain` + `bounded-remainder-reduce` | 每层分治合并执行一般 signed `% M` | producer 建立切片 proof；consumer 在 guard 成功时走条件加减，失败仍执行原版本 |
 | `stage-recurrence-cache` | 每个 stage 从单位元重新生成同一状态流 | 以 `(stage,key)` 查询/填充 recurrence cache |
 | `partitionable-recurrence` | `state = wide_mul_mod(state, factor, M)` 顺序执行 | 标注可分区乘法幺半群，供后续分块和有序组合 |
-| `lexicographic-wavefront` | `cell[i][j]` 依赖固定字典序邻居而串行双循环 | 重编号为 frontier，frontier 内独立任务并行 |
+| `lexicographic-wavefront` | 任意秩 `cell[x...]` 依赖固定仿射邻居而串行推进 | 自动选择轴和权重并重编号为 frontier，frontier 内独立任务并行 |
 | `lexicographic-sweep-forward` | sweep 结束写边界，下一 sweep 再从内存读同一边界 | 直接把前 sweep 的 SSA/标量边界转发到后一 sweep |
 | `triangular-frontier` | 上/下三角域按完整行顺序推进 | 改为 frontier 序，frontier 内运行不相交的行任务 |
 | `vectorize-copy` | `dst[db+i] = src[sb+i]` 标量单位步循环 | `vector_copy_i32`，重叠时执行标量 fallback |

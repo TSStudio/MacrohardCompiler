@@ -1,5 +1,6 @@
 #include "mir_pass_support.h"
 
+#include "mir_affine_wavefront_schedule.h"
 #include "parallel_config.h"
 
 namespace mc::mir_detail {
@@ -224,20 +225,22 @@ struct UpdateProof {
     MirStmt* innermostBody = nullptr;
     std::size_t storeIndex = 0;
     bool hasFutureRead = false;
-    bool hasDistanceOneRead = false;
+    bool hasInnermostUnitCarryRead = false;
     bool wavefrontSafe = false;
+    AffineWavefrontSchedule wavefrontSchedule;
+    std::vector<std::vector<std::int64_t>> dependences;
     std::size_t maximumWavefrontDistance = 0;
     int wavefrontTileSize = kAffineWavefrontTileSize;
     std::size_t wavefrontRingPlanes = 1;
 };
 
-bool wavefrontDependencies(const MirExpr* expression, const FillProof& fill,
-                           const LoopNest& update,
-                           std::size_t& maximumWavefrontDistance);
+bool collectWavefrontDependencies(
+    const MirExpr* expression, const FillProof& fill, const LoopNest& update,
+    std::vector<std::vector<std::int64_t>>& dependences);
 
 void inspectLoads(const MirExpr* expression, const FillProof& fill,
                   const LoopNest& update, bool& invalid,
-                  bool& hasFutureRead, bool& hasDistanceOneRead) {
+                  bool& hasFutureRead, bool& hasInnermostUnitCarryRead) {
     if (!expression || invalid) return;
     if (expression->kind == MirExprKind::Load && expression->address &&
         expression->address->name == fill.array) {
@@ -253,17 +256,17 @@ void inspectLoads(const MirExpr* expression, const FillProof& fill,
         for (std::size_t index = 0; index + 1 < offsets.size(); ++index) {
             distanceOne &= offsets[index] == 0;
         }
-        hasDistanceOneRead |= distanceOne;
+        hasInnermostUnitCarryRead |= distanceOne;
     }
     if (expression->address) {
         for (const MirExprPtr& index : expression->address->indices) {
             inspectLoads(index.get(), fill, update, invalid, hasFutureRead,
-                         hasDistanceOneRead);
+                         hasInnermostUnitCarryRead);
         }
     }
     for (const MirExprPtr& operand : expression->operands) {
         inspectLoads(operand.get(), fill, update, invalid, hasFutureRead,
-                     hasDistanceOneRead);
+                     hasInnermostUnitCarryRead);
     }
 }
 
@@ -305,11 +308,18 @@ bool proveUpdate(MirStmt& statement, const FillProof& fill,
 
     bool invalid = false;
     inspectLoads(proof.store->expr.get(), fill, proof.nest, invalid,
-                 proof.hasFutureRead, proof.hasDistanceOneRead);
-    proof.wavefrontSafe = !invalid &&
-                          wavefrontDependencies(proof.store->expr.get(), fill,
-                                                proof.nest,
-                                                proof.maximumWavefrontDistance);
+                 proof.hasFutureRead, proof.hasInnermostUnitCarryRead);
+    proof.wavefrontSafe =
+        !invalid && collectWavefrontDependencies(proof.store->expr.get(), fill, proof.nest, proof.dependences) &&
+        proveAffineWavefrontSchedule(proof.dependences,
+                                     proof.nest.loops.size(),
+                                     proof.wavefrontTileSize,
+                                     proof.wavefrontSchedule);
+    if (proof.wavefrontSafe) {
+        proof.maximumWavefrontDistance =
+            proof.wavefrontSchedule.maximumFrontierDistance;
+        proof.wavefrontTileSize = proof.wavefrontSchedule.tileSize;
+    }
     proof.wavefrontRingPlanes = 1;
     while (proof.wavefrontRingPlanes <= proof.maximumWavefrontDistance) {
         proof.wavefrontRingPlanes *= 2;
@@ -353,40 +363,27 @@ void rewriteFutureLoads(MirExprPtr& expression, const FillProof& fill,
     }
 }
 
-bool wavefrontDependencies(const MirExpr* expression, const FillProof& fill,
-                           const LoopNest& update,
-                           std::size_t& maximumWavefrontDistance) {
+bool collectWavefrontDependencies(
+    const MirExpr* expression, const FillProof& fill, const LoopNest& update,
+    std::vector<std::vector<std::int64_t>>& dependences) {
     if (!expression) return true;
     if (expression->kind == MirExprKind::Load && expression->address &&
         expression->address->name == fill.array) {
         std::vector<std::int64_t> offsets;
-        if (!affineOffsets(*expression->address, update, offsets) ||
-            offsets.size() < 2) {
-            return false;
-        }
-        if (lexicographicDirection(offsets) > 0) return true;
-        const std::int64_t wavefrontDistance = offsets[0] + offsets[1];
-        if (wavefrontDistance > 0) return false;
-        maximumWavefrontDistance = std::max(
-            maximumWavefrontDistance,
-            static_cast<std::size_t>(-wavefrontDistance));
-        if (wavefrontDistance == 0) {
-            if (offsets[0] != 0 || offsets[1] != 0) return false;
-            std::vector<std::int64_t> inner(offsets.begin() + 2, offsets.end());
-            if (inner.empty() || lexicographicDirection(inner) >= 0) return false;
-        }
+        if (!affineOffsets(*expression->address, update, offsets)) return false;
+        dependences.push_back(std::move(offsets));
     }
     if (expression->address) {
         for (const MirExprPtr& index : expression->address->indices) {
-            if (!wavefrontDependencies(index.get(), fill, update,
-                                       maximumWavefrontDistance)) {
+            if (!collectWavefrontDependencies(index.get(), fill, update,
+                                              dependences)) {
                 return false;
             }
         }
     }
     for (const MirExprPtr& operand : expression->operands) {
-        if (!wavefrontDependencies(operand.get(), fill, update,
-                                   maximumWavefrontDistance)) {
+        if (!collectWavefrontDependencies(operand.get(), fill, update,
+                                          dependences)) {
             return false;
         }
     }
@@ -569,9 +566,81 @@ MirStmtPtr makeWavefrontSnapshotCopy(
     return copy;
 }
 
-MirStmtPtr makeWavefrontSweep(MirFunction& function,
-                              const UpdateProof& update) {
-    if (update.nest.loops.size() != 3 || !update.wavefrontSafe) {
+bool supportsContractedRowMaterialization(
+    const AffineWavefrontSchedule& schedule) {
+    // This limits the ring/snapshot layout, not affine schedule legality.
+    return schedule.axes.size() == 2 && schedule.axes[0] == 0 &&
+           schedule.axes[1] == 1 && schedule.weights.size() == 2;
+}
+
+void writeWavefrontScheduleMetadata(MirStmt& loop,
+                                    const UpdateProof& update) {
+    loop.metadata["affine_wavefront_schedule"] = "positive-affine-form";
+    loop.metadata["wavefront_axes"] =
+        encodeWavefrontAxes(update.wavefrontSchedule);
+    loop.metadata["wavefront_weights"] =
+        encodeWavefrontWeights(update.wavefrontSchedule);
+    loop.metadata["wavefront_max_distance"] =
+        std::to_string(update.maximumWavefrontDistance);
+    loop.metadata["wavefront_tile_size"] =
+        std::to_string(update.wavefrontTileSize);
+}
+
+bool parseUnsignedList(const std::string& text,
+                       std::vector<std::size_t>& values) {
+    std::istringstream stream(text);
+    std::string item;
+    while (std::getline(stream, item, ',')) {
+        std::int64_t value = 0;
+        if (!parseExactInt(item, value) || value < 0) return false;
+        values.push_back(static_cast<std::size_t>(value));
+    }
+    return !values.empty();
+}
+
+bool parseSignedList(const std::string& text,
+                     std::vector<std::int64_t>& values) {
+    std::istringstream stream(text);
+    std::string item;
+    while (std::getline(stream, item, ',')) {
+        std::int64_t value = 0;
+        if (!parseExactInt(item, value) || value <= 0) return false;
+        values.push_back(value);
+    }
+    return !values.empty();
+}
+
+bool readWavefrontScheduleMetadata(const MirStmt& loop,
+                                   AffineWavefrontSchedule& schedule) {
+    auto axes = loop.metadata.find("wavefront_axes");
+    auto weights = loop.metadata.find("wavefront_weights");
+    auto tile = loop.metadata.find("wavefront_tile_size");
+    if (axes == loop.metadata.end() || weights == loop.metadata.end() ||
+        tile == loop.metadata.end() ||
+        !parseUnsignedList(axes->second, schedule.axes) ||
+        !parseSignedList(weights->second, schedule.weights) ||
+        schedule.axes.size() != schedule.weights.size()) {
+        return false;
+    }
+    std::int64_t tileSize = 0;
+    if (!parseExactInt(tile->second, tileSize) || tileSize <= 0) return false;
+    schedule.tileSize = static_cast<int>(tileSize);
+    auto distance = loop.metadata.find("wavefront_max_distance");
+    std::int64_t maximumDistance = 0;
+    if (distance != loop.metadata.end() &&
+        (!parseExactInt(distance->second, maximumDistance) ||
+         maximumDistance < 0)) {
+        return false;
+    }
+    schedule.maximumFrontierDistance =
+        static_cast<std::size_t>(maximumDistance);
+    return true;
+}
+
+MirStmtPtr makeContractedRowWavefrontSweep(MirFunction& function,
+                                           const UpdateProof& update) {
+    if (update.nest.loops.size() < 2 || !update.wavefrontSafe ||
+        !supportsContractedRowMaterialization(update.wavefrontSchedule)) {
         return nullptr;
     }
     MirStmt& rowLoop = *update.nest.loops[1];
@@ -597,7 +666,18 @@ MirStmtPtr makeWavefrontSweep(MirFunction& function,
     used.insert(first);
     const std::string second = freshName(used, "__macrohard_wavefront_second");
     used.insert(second);
-    const std::string inner = freshName(used, "__macrohard_wavefront_inner");
+    std::vector<std::string> innerNames;
+    for (std::size_t dimension = 2; dimension < update.nest.loops.size();
+         ++dimension) {
+        const std::string base =
+            dimension == 2
+                ? "__macrohard_wavefront_inner"
+                : "__macrohard_wavefront_inner_" +
+                      std::to_string(dimension - 1);
+        std::string name = freshName(used, base);
+        used.insert(name);
+        innerNames.push_back(std::move(name));
+    }
 
     const SourceLocation loc = update.nest.loops.front()->loc;
     const std::int64_t firstLower = update.nest.lowers[0];
@@ -606,10 +686,38 @@ MirStmtPtr makeWavefrontSweep(MirFunction& function,
         tripCount(loc, *update.nest.uppers[0], firstLower);
     MirExprPtr secondTrip =
         tripCount(loc, *update.nest.uppers[1], secondLower);
-    MirExprPtr thirdTrip = tripCount(loc, *update.nest.uppers[2],
-                                     update.nest.lowers[2]);
+    std::vector<MirExprPtr> innerTrips;
+    for (std::size_t dimension = 2; dimension < update.nest.loops.size();
+         ++dimension) {
+        innerTrips.push_back(tripCount(loc, *update.nest.uppers[dimension],
+                                       update.nest.lowers[dimension]));
+    }
     MirExprPtr firstTileTrip = tileCount(loc, *firstTrip, tileSize);
     MirExprPtr secondTileTrip = tileCount(loc, *secondTrip, tileSize);
+    const std::int64_t firstWeight = update.wavefrontSchedule.weights[0];
+    const std::int64_t secondWeight = update.wavefrontSchedule.weights[1];
+    const bool unitWeights = firstWeight == 1 && secondWeight == 1;
+    auto secondTileOrdinal = [&]() -> MirExprPtr {
+        MirExprPtr numerator = makeBinaryExpr(
+            loc, "-", makeScalarLoad(loc, wave, Type::intType()),
+            firstWeight == 1
+                ? makeScalarLoad(loc, task, Type::intType())
+                : makeBinaryExpr(
+                      loc, "*", makeScalarLoad(loc, task, Type::intType()),
+                      makeIntConst(loc, firstWeight)));
+        if (secondWeight == 1) return numerator;
+        return makeBinaryExpr(loc, "/", std::move(numerator),
+                              makeIntConst(loc, secondWeight));
+    };
+    auto secondTileNumerator = [&]() -> MirExprPtr {
+        return makeBinaryExpr(
+            loc, "-", makeScalarLoad(loc, wave, Type::intType()),
+            firstWeight == 1
+                ? makeScalarLoad(loc, task, Type::intType())
+                : makeBinaryExpr(
+                      loc, "*", makeScalarLoad(loc, task, Type::intType()),
+                      makeIntConst(loc, firstWeight)));
+    };
     MirStmtPtr sequential = cloneMirStmt(*update.nest.loops.front());
 
     auto transformed = std::make_unique<MirStmt>();
@@ -623,12 +731,33 @@ MirStmtPtr makeWavefrontSweep(MirFunction& function,
     auto waveLoop = std::make_unique<MirStmt>();
     waveLoop->kind = MirStmtKind::While;
     waveLoop->loc = loc;
+    MirExprPtr waveCount;
+    if (unitWeights) {
+        waveCount = makeBinaryExpr(
+            loc, "-",
+            makeBinaryExpr(loc, "+", cloneMirExpr(*firstTileTrip),
+                           cloneMirExpr(*secondTileTrip)),
+            makeIntConst(loc, 1));
+    } else {
+        waveCount = makeBinaryExpr(
+            loc, "+",
+            makeBinaryExpr(
+                loc, "+",
+                makeBinaryExpr(
+                    loc, "*",
+                    makeBinaryExpr(loc, "-", cloneMirExpr(*firstTileTrip),
+                                   makeIntConst(loc, 1)),
+                    makeIntConst(loc, firstWeight)),
+                makeBinaryExpr(
+                    loc, "*",
+                    makeBinaryExpr(loc, "-", cloneMirExpr(*secondTileTrip),
+                                   makeIntConst(loc, 1)),
+                    makeIntConst(loc, secondWeight))),
+            makeIntConst(loc, 1));
+    }
     waveLoop->condition = makeBinaryExpr(
         loc, "<", makeScalarLoad(loc, wave, Type::intType()),
-        makeBinaryExpr(loc, "-",
-                       makeBinaryExpr(loc, "+", cloneMirExpr(*firstTileTrip),
-                                      cloneMirExpr(*secondTileTrip)),
-                       makeIntConst(loc, 1)));
+        std::move(waveCount));
     waveLoop->metadata["canonical"] = "true";
     waveLoop->metadata["induction"] = wave;
     waveLoop->metadata["lower"] = "0";
@@ -669,8 +798,10 @@ MirStmtPtr makeWavefrontSweep(MirFunction& function,
         makeUninitializedLocal(loc, first, Type::intType()));
     taskLoop->body->statements.push_back(
         makeUninitializedLocal(loc, second, Type::intType()));
-    taskLoop->body->statements.push_back(
-        makeUninitializedLocal(loc, inner, Type::intType()));
+    for (const std::string& inner : innerNames) {
+        taskLoop->body->statements.push_back(
+            makeUninitializedLocal(loc, inner, Type::intType()));
+    }
     taskLoop->body->statements.push_back(makeScalarStore(
         loc, first, Type::intType(),
         makeBinaryExpr(
@@ -683,21 +814,21 @@ MirStmtPtr makeWavefrontSweep(MirFunction& function,
         loc, second, Type::intType(),
         makeBinaryExpr(
             loc, "+",
-            makeBinaryExpr(
-                loc, "*",
-                makeBinaryExpr(loc, "-",
-                               makeScalarLoad(loc, wave, Type::intType()),
-                               makeScalarLoad(loc, task, Type::intType())),
-                makeIntConst(loc, tileSize)),
+            makeBinaryExpr(loc, "*", secondTileOrdinal(),
+                           makeIntConst(loc, tileSize)),
             makeIntConst(loc, secondLower))));
 
     auto row = std::make_unique<MirStmt>();
     row->kind = MirStmtKind::Block;
     row->loc = loc;
-    const std::unordered_map<std::string, std::string> renamed = {
+    std::unordered_map<std::string, std::string> renamed = {
         {update.nest.inductions[0], first},
-        {update.nest.inductions[1], second},
-        {update.nest.inductions[2], inner}};
+        {update.nest.inductions[1], second}};
+    for (std::size_t dimension = 2; dimension < update.nest.loops.size();
+         ++dimension) {
+        renamed.emplace(update.nest.inductions[dimension],
+                        innerNames[dimension - 2]);
+    }
     for (const MirStmtPtr& statement : rowLoop.body->statements) {
         if (!statement || unitLatch(*statement, update.nest.inductions[1])) continue;
         MirStmtPtr cloned = cloneMirStmt(*statement);
@@ -706,6 +837,7 @@ MirStmtPtr makeWavefrontSweep(MirFunction& function,
     }
     const std::string ring =
         update.nest.loops.front()->metadata["affine_ring"];
+    std::vector<MirStmtPtr> deferredSnapshots;
     if (!ring.empty()) {
         for (const MirStmtPtr& statement :
              update.nest.loops.front()->body->statements) {
@@ -714,10 +846,18 @@ MirStmtPtr makeWavefrontSweep(MirFunction& function,
                             "snapshot-copy")) {
                 continue;
             }
-            MirStmtPtr copy = makeWavefrontSnapshotCopy(
-                *statement, ring, second, renamed);
-            if (!copy) return nullptr;
-            row->statements.push_back(std::move(copy));
+            if (update.nest.loops.size() == 2) {
+                MirStmtPtr copy = cloneMirStmt(*statement);
+                renameStmt(*copy, renamed);
+                copy->metadata["wavefront_snapshot"] =
+                    "outer-axis-complete";
+                deferredSnapshots.push_back(std::move(copy));
+            } else {
+                MirStmtPtr copy = makeWavefrontSnapshotCopy(
+                    *statement, ring, second, renamed);
+                if (!copy) return nullptr;
+                row->statements.push_back(std::move(copy));
+            }
         }
     }
     auto secondLoop = std::make_unique<MirStmt>();
@@ -735,10 +875,7 @@ MirStmtPtr makeWavefrontSweep(MirFunction& function,
                     loc, "+",
                     makeBinaryExpr(
                         loc, "*",
-                        makeBinaryExpr(
-                            loc, "-",
-                            makeScalarLoad(loc, wave, Type::intType()),
-                            makeScalarLoad(loc, task, Type::intType())),
+                        secondTileOrdinal(),
                         makeIntConst(loc, tileSize)),
                     makeIntConst(loc, secondLower)),
                 makeIntConst(loc, tileSize))));
@@ -781,14 +918,13 @@ MirStmtPtr makeWavefrontSweep(MirFunction& function,
         loc, second, Type::intType(),
         makeBinaryExpr(
             loc, "+",
-            makeBinaryExpr(
-                loc, "*",
-                makeBinaryExpr(loc, "-",
-                               makeScalarLoad(loc, wave, Type::intType()),
-                               makeScalarLoad(loc, task, Type::intType())),
-                makeIntConst(loc, tileSize)),
+            makeBinaryExpr(loc, "*", secondTileOrdinal(),
+                           makeIntConst(loc, tileSize)),
             makeIntConst(loc, secondLower))));
     firstLoop->body->statements.push_back(std::move(secondLoop));
+    for (MirStmtPtr& snapshot : deferredSnapshots) {
+        firstLoop->body->statements.push_back(std::move(snapshot));
+    }
     firstLoop->body->statements.push_back(makeScalarStore(
         loc, first, Type::intType(),
         makeBinaryExpr(loc, "+", makeScalarLoad(loc, first, Type::intType()),
@@ -803,6 +939,19 @@ MirStmtPtr makeWavefrontSweep(MirFunction& function,
                        makeIntConst(loc, secondLower)),
         makeBinaryExpr(loc, "<", makeScalarLoad(loc, second, Type::intType()),
                        cloneMirExpr(*update.nest.uppers[1])));
+    if (!unitWeights) {
+        MirExprPtr exactCoordinate = makeBinaryExpr(
+            loc, "==",
+            makeBinaryExpr(loc, "%", secondTileNumerator(),
+                           makeIntConst(loc, secondWeight)),
+            makeIntConst(loc, 0));
+        MirExprPtr nonnegativeCoordinate = makeBinaryExpr(
+            loc, ">=", secondTileNumerator(), makeIntConst(loc, 0));
+        guard->condition = makeBinaryExpr(
+            loc, "&&", std::move(nonnegativeCoordinate),
+            makeBinaryExpr(loc, "&&", std::move(exactCoordinate),
+                           std::move(guard->condition)));
+    }
     guard->thenStmt = std::move(firstLoop);
     taskLoop->body->statements.push_back(std::move(guard));
     taskLoop->body->statements.push_back(makeScalarStore(
@@ -816,7 +965,8 @@ MirStmtPtr makeWavefrontSweep(MirFunction& function,
                        makeIntConst(loc, 1))));
     transformed->statements.push_back(std::move(waveLoop));
 
-    for (std::size_t dimension = 0; dimension < 3; ++dimension) {
+    for (std::size_t dimension = 0; dimension < update.nest.loops.size();
+         ++dimension) {
         transformed->statements.push_back(makeScalarStore(
             loc, update.nest.inductions[dimension], Type::intType(),
             cloneMirExpr(*update.nest.uppers[dimension])));
@@ -827,10 +977,12 @@ MirStmtPtr makeWavefrontSweep(MirFunction& function,
         loc, "&&", std::move(nonempty),
         makeBinaryExpr(loc, ">", cloneMirExpr(*secondTrip),
                        makeIntConst(loc, 0)));
-    nonempty = makeBinaryExpr(
-        loc, "&&", std::move(nonempty),
-        makeBinaryExpr(loc, ">", std::move(thirdTrip),
-                       makeIntConst(loc, 0)));
+    for (MirExprPtr& innerTrip : innerTrips) {
+        nonempty = makeBinaryExpr(
+            loc, "&&", std::move(nonempty),
+            makeBinaryExpr(loc, ">", std::move(innerTrip),
+                           makeIntConst(loc, 0)));
+    }
     auto version = std::make_unique<MirStmt>();
     version->kind = MirStmtKind::If;
     version->loc = loc;
@@ -841,13 +993,325 @@ MirStmtPtr makeWavefrontSweep(MirFunction& function,
     return version;
 }
 
+bool exactCanonicalNestForReconstruction(const UpdateProof& update) {
+    for (std::size_t dimension = 0;
+         dimension + 1 < update.nest.loops.size(); ++dimension) {
+        MirStmt& body = *update.nest.loops[dimension]->body;
+        MirStmt* child = update.nest.loops[dimension + 1];
+        bool foundChild = false;
+        bool foundInitialization = false;
+        for (const MirStmtPtr& statement : body.statements) {
+            if (!statement) continue;
+            if (statement.get() == child) {
+                foundChild = true;
+                continue;
+            }
+            if (unitLatch(*statement, update.nest.inductions[dimension])) {
+                continue;
+            }
+            if (statement->kind == MirStmtKind::Store &&
+                isScalarAddressOf(statement->address.get(),
+                                  update.nest.inductions[dimension + 1]) &&
+                statement->expr && isScalarConst(*statement->expr) &&
+                intValue(*statement->expr) ==
+                    update.nest.lowers[dimension + 1]) {
+                foundInitialization = true;
+                continue;
+            }
+            return false;
+        }
+        if (!foundChild || !foundInitialization) return false;
+    }
+    return true;
+}
+
+MirStmtPtr makeGeneralWavefrontSweep(MirFunction& function,
+                                     const UpdateProof& update) {
+    if (!update.wavefrontSafe || update.nest.loops.size() < 2 ||
+        update.wavefrontSchedule.axes.size() < 2 ||
+        update.wavefrontSchedule.axes.size() !=
+            update.wavefrontSchedule.weights.size() ||
+        !exactCanonicalNestForReconstruction(update)) {
+        return nullptr;
+    }
+
+    const SourceLocation loc = update.nest.loops.front()->loc;
+    const std::size_t rank = update.nest.loops.size();
+    std::vector<bool> active(rank, false);
+    for (std::size_t axis : update.wavefrontSchedule.axes) {
+        if (axis >= rank || active[axis]) return nullptr;
+        active[axis] = true;
+    }
+
+    std::set<std::string> used;
+    collectFunctionLocalNames(*function.body, used);
+    const std::string wave = freshName(used, "__macrohard_affine_frontier");
+    used.insert(wave);
+    const std::string task = freshName(used, "__macrohard_affine_task");
+    used.insert(task);
+    const std::string remaining =
+        freshName(used, "__macrohard_affine_remaining");
+    used.insert(remaining);
+
+    std::vector<std::string> privateInductions;
+    for (std::size_t dimension = 0; dimension < rank; ++dimension) {
+        std::string name = freshName(
+            used, "__macrohard_affine_index_" + std::to_string(dimension));
+        used.insert(name);
+        privateInductions.push_back(std::move(name));
+    }
+    std::unordered_map<std::string, std::string> renamed;
+    for (std::size_t dimension = 0; dimension < rank; ++dimension) {
+        renamed.emplace(update.nest.inductions[dimension],
+                        privateInductions[dimension]);
+    }
+
+    std::vector<MirExprPtr> trips;
+    for (std::size_t dimension = 0; dimension < rank; ++dimension) {
+        trips.push_back(tripCount(loc, *update.nest.uppers[dimension],
+                                  update.nest.lowers[dimension]));
+    }
+
+    MirStmtPtr payload = std::make_unique<MirStmt>();
+    payload->kind = MirStmtKind::Block;
+    payload->loc = loc;
+    for (const MirStmtPtr& statement :
+         update.nest.loops.back()->body->statements) {
+        if (!statement ||
+            unitLatch(*statement, update.nest.inductions.back())) {
+            continue;
+        }
+        MirStmtPtr clone = cloneMirStmt(*statement);
+        renameStmt(*clone, renamed);
+        payload->statements.push_back(std::move(clone));
+    }
+
+    MirStmtPtr pointNest = std::move(payload);
+    for (std::size_t reversed = rank; reversed-- > 0;) {
+        if (active[reversed]) continue;
+        auto loop = std::make_unique<MirStmt>();
+        loop->kind = MirStmtKind::While;
+        loop->loc = loc;
+        MirExprPtr upper = cloneMirExpr(*update.nest.uppers[reversed]);
+        renameExpr(upper, renamed);
+        loop->condition = makeBinaryExpr(
+            loc, "<",
+            makeScalarLoad(loc, privateInductions[reversed], Type::intType()),
+            std::move(upper));
+        loop->metadata["canonical"] = "true";
+        loop->metadata["induction"] = privateInductions[reversed];
+        loop->metadata["lower"] =
+            std::to_string(update.nest.lowers[reversed]);
+        loop->metadata["step"] = "1";
+        loop->metadata["bound_op"] = "<";
+        loop->body = std::move(pointNest);
+        loop->body->statements.push_back(makeScalarStore(
+            loc, privateInductions[reversed], Type::intType(),
+            makeBinaryExpr(
+                loc, "+",
+                makeScalarLoad(loc, privateInductions[reversed],
+                               Type::intType()),
+                makeIntConst(loc, 1))));
+
+        auto initialized = std::make_unique<MirStmt>();
+        initialized->kind = MirStmtKind::Block;
+        initialized->loc = loc;
+        initialized->statements.push_back(makeScalarStore(
+            loc, privateInductions[reversed], Type::intType(),
+            makeIntConst(loc, update.nest.lowers[reversed])));
+        initialized->statements.push_back(std::move(loop));
+        pointNest = std::move(initialized);
+    }
+
+    auto transformed = std::make_unique<MirStmt>();
+    transformed->kind = MirStmtKind::Block;
+    transformed->loc = loc;
+    transformed->metadata["wavefront_sweep"] =
+        "schedule-driven-affine-dependence";
+    transformed->metadata["wavefront_axes"] =
+        encodeWavefrontAxes(update.wavefrontSchedule);
+    transformed->metadata["wavefront_weights"] =
+        encodeWavefrontWeights(update.wavefrontSchedule);
+    transformed->statements.push_back(makeInitializedScalarLocal(
+        loc, wave, Type::intType(), makeIntConst(loc, 0)));
+
+    auto waveLoop = std::make_unique<MirStmt>();
+    waveLoop->kind = MirStmtKind::While;
+    waveLoop->loc = loc;
+    MirExprPtr waveCount = makeIntConst(loc, 1);
+    for (std::size_t index = 0;
+         index < update.wavefrontSchedule.axes.size(); ++index) {
+        const std::size_t axis = update.wavefrontSchedule.axes[index];
+        waveCount = makeBinaryExpr(
+            loc, "+", std::move(waveCount),
+            makeBinaryExpr(
+                loc, "*",
+                makeBinaryExpr(loc, "-", cloneMirExpr(*trips[axis]),
+                               makeIntConst(loc, 1)),
+                makeIntConst(loc, update.wavefrontSchedule.weights[index])));
+    }
+    waveLoop->condition = makeBinaryExpr(
+        loc, "<", makeScalarLoad(loc, wave, Type::intType()),
+        std::move(waveCount));
+    waveLoop->metadata["canonical"] = "true";
+    waveLoop->metadata["induction"] = wave;
+    waveLoop->metadata["lower"] = "0";
+    waveLoop->metadata["step"] = "1";
+    waveLoop->metadata["bound_op"] = "<";
+    waveLoop->metadata["wavefront_sweep"] = "outer";
+    waveLoop->body = std::make_unique<MirStmt>();
+    waveLoop->body->kind = MirStmtKind::Block;
+    waveLoop->body->loc = loc;
+    waveLoop->body->statements.push_back(makeInitializedScalarLocal(
+        loc, task, Type::intType(), makeIntConst(loc, 0)));
+
+    const std::size_t derivedAxis = update.wavefrontSchedule.axes.back();
+    MirExprPtr taskCount = makeIntConst(loc, 1);
+    for (std::size_t index = 0;
+         index + 1 < update.wavefrontSchedule.axes.size(); ++index) {
+        taskCount = makeBinaryExpr(
+            loc, "*", std::move(taskCount),
+            cloneMirExpr(*trips[update.wavefrontSchedule.axes[index]]));
+    }
+    auto taskLoop = std::make_unique<MirStmt>();
+    taskLoop->kind = MirStmtKind::While;
+    taskLoop->loc = loc;
+    taskLoop->condition = makeBinaryExpr(
+        loc, "<", makeScalarLoad(loc, task, Type::intType()),
+        cloneMirExpr(*taskCount));
+    taskLoop->metadata["canonical"] = "true";
+    taskLoop->metadata["induction"] = task;
+    taskLoop->metadata["lower"] = "0";
+    taskLoop->metadata["upper"] = exprSummary(*taskCount);
+    taskLoop->metadata["step"] = "1";
+    taskLoop->metadata["bound_op"] = "<";
+    taskLoop->metadata["parallel_wavefront_proof"] =
+        "affine-positive-form";
+    taskLoop->metadata["parallel_wavefront_barrier"] = "true";
+    taskLoop->metadata["parallel_barrier_wait"] = "cooperative";
+    taskLoop->metadata["parallel_threads"] =
+        std::to_string(kBarrierParallelThreadCount);
+    taskLoop->body = std::make_unique<MirStmt>();
+    taskLoop->body->kind = MirStmtKind::Block;
+    taskLoop->body->loc = loc;
+    for (const std::string& induction : privateInductions) {
+        taskLoop->body->statements.push_back(
+            makeUninitializedLocal(loc, induction, Type::intType()));
+    }
+    taskLoop->body->statements.push_back(makeInitializedScalarLocal(
+        loc, remaining, Type::intType(),
+        makeScalarLoad(loc, task, Type::intType())));
+
+    MirExprPtr numerator = makeScalarLoad(loc, wave, Type::intType());
+    for (std::size_t reversed = update.wavefrontSchedule.axes.size() - 1;
+         reversed-- > 0;) {
+        const std::size_t axis = update.wavefrontSchedule.axes[reversed];
+        MirExprPtr ordinal = makeBinaryExpr(
+            loc, "%", makeScalarLoad(loc, remaining, Type::intType()),
+            cloneMirExpr(*trips[axis]));
+        numerator = makeBinaryExpr(
+            loc, "-", std::move(numerator),
+            makeBinaryExpr(
+                loc, "*", cloneMirExpr(*ordinal),
+                makeIntConst(loc, update.wavefrontSchedule.weights[reversed])));
+        taskLoop->body->statements.push_back(makeScalarStore(
+            loc, privateInductions[axis], Type::intType(),
+            makeBinaryExpr(loc, "+", std::move(ordinal),
+                           makeIntConst(loc, update.nest.lowers[axis]))));
+        taskLoop->body->statements.push_back(makeScalarStore(
+            loc, remaining, Type::intType(),
+            makeBinaryExpr(
+                loc, "/", makeScalarLoad(loc, remaining, Type::intType()),
+                cloneMirExpr(*trips[axis]))));
+    }
+    const std::int64_t derivedWeight =
+        update.wavefrontSchedule.weights.back();
+    MirExprPtr derivedOrdinal =
+        derivedWeight == 1
+            ? cloneMirExpr(*numerator)
+            : makeBinaryExpr(loc, "/", cloneMirExpr(*numerator),
+                             makeIntConst(loc, derivedWeight));
+    taskLoop->body->statements.push_back(makeScalarStore(
+        loc, privateInductions[derivedAxis], Type::intType(),
+        makeBinaryExpr(loc, "+", std::move(derivedOrdinal),
+                       makeIntConst(loc, update.nest.lowers[derivedAxis]))));
+
+    MirExprPtr coordinateGuard = makeBinaryExpr(
+        loc, ">=", cloneMirExpr(*numerator), makeIntConst(loc, 0));
+    if (derivedWeight != 1) {
+        coordinateGuard = makeBinaryExpr(
+            loc, "&&", std::move(coordinateGuard),
+            makeBinaryExpr(
+                loc, "==",
+                makeBinaryExpr(loc, "%", cloneMirExpr(*numerator),
+                               makeIntConst(loc, derivedWeight)),
+                makeIntConst(loc, 0)));
+    }
+    coordinateGuard = makeBinaryExpr(
+        loc, "&&", std::move(coordinateGuard),
+        makeBinaryExpr(
+            loc, "<",
+            makeScalarLoad(loc, privateInductions[derivedAxis],
+                           Type::intType()),
+            cloneMirExpr(*update.nest.uppers[derivedAxis])));
+    auto guard = std::make_unique<MirStmt>();
+    guard->kind = MirStmtKind::If;
+    guard->loc = loc;
+    guard->condition = std::move(coordinateGuard);
+    guard->thenStmt = std::move(pointNest);
+    taskLoop->body->statements.push_back(std::move(guard));
+    taskLoop->body->statements.push_back(makeScalarStore(
+        loc, task, Type::intType(),
+        makeBinaryExpr(loc, "+", makeScalarLoad(loc, task, Type::intType()),
+                       makeIntConst(loc, 1))));
+    waveLoop->body->statements.push_back(std::move(taskLoop));
+    waveLoop->body->statements.push_back(makeScalarStore(
+        loc, wave, Type::intType(),
+        makeBinaryExpr(loc, "+", makeScalarLoad(loc, wave, Type::intType()),
+                       makeIntConst(loc, 1))));
+    transformed->statements.push_back(std::move(waveLoop));
+    for (std::size_t dimension = 0; dimension < rank; ++dimension) {
+        transformed->statements.push_back(makeScalarStore(
+            loc, update.nest.inductions[dimension], Type::intType(),
+            cloneMirExpr(*update.nest.uppers[dimension])));
+    }
+
+    MirExprPtr nonempty;
+    for (const MirExprPtr& trip : trips) {
+        MirExprPtr positive = makeBinaryExpr(
+            loc, ">", cloneMirExpr(*trip), makeIntConst(loc, 0));
+        nonempty = nonempty ? makeBinaryExpr(loc, "&&", std::move(nonempty),
+                                             std::move(positive))
+                            : std::move(positive);
+    }
+    auto version = std::make_unique<MirStmt>();
+    version->kind = MirStmtKind::If;
+    version->loc = loc;
+    version->condition = std::move(nonempty);
+    version->thenStmt = std::move(transformed);
+    version->elseStmt = cloneMirStmt(*update.nest.loops.front());
+    version->metadata["wavefront_sweep"] = "schedule-driven-version";
+    return version;
+}
+
+MirStmtPtr makeWavefrontSweep(MirFunction& function,
+                              const UpdateProof& update) {
+    if (supportsContractedRowMaterialization(update.wavefrontSchedule)) {
+        return makeContractedRowWavefrontSweep(function, update);
+    }
+    return makeGeneralWavefrontSweep(function, update);
+}
+
 bool transformUpdate(MirFunction& function, const FillProof& fill,
                      UpdateProof& update) {
     std::set<std::string> used;
     collectFunctionLocalNames(*function.body, used);
     std::string carry;
     std::string next;
-    if (update.hasDistanceOneRead) {
+    const bool wavefrontOwnsInnermostAxis =
+        update.nest.loops.size() == 2 &&
+        update.nest.loops.front()->metadata["wavefront_requested"] == "true";
+    if (update.hasInnermostUnitCarryRead && !wavefrontOwnsInnermostAxis) {
         carry = freshName(used, "__macrohard_sweep_carry");
         used.insert(carry);
         next = freshName(used, "__macrohard_sweep_next");
@@ -899,6 +1363,7 @@ bool transformUpdate(MirFunction& function, const FillProof& fill,
             std::to_string(update.maximumWavefrontDistance);
         update.nest.loops.front()->metadata["wavefront_tile_size"] =
             std::to_string(update.wavefrontTileSize);
+        writeWavefrontScheduleMetadata(*update.nest.loops.front(), update);
     }
     return true;
 }
@@ -937,16 +1402,25 @@ bool transformFunction(MirFunction& function, bool enableWavefront) {
             if (!proveUpdate(*block.statements[updateIndex], fill, update)) continue;
             if (enableWavefront) {
                 if (!update.wavefrontSafe) continue;
-                update.nest.loops.front()->metadata["wavefront_requested"] =
-                    "true";
-                update.nest.loops.front()->metadata["wavefront_ring_planes"] =
-                    std::to_string(update.wavefrontRingPlanes);
-                update.nest.loops.front()->metadata["wavefront_max_distance"] =
-                    std::to_string(update.maximumWavefrontDistance);
-                update.nest.loops.front()->metadata["wavefront_tile_size"] =
-                    std::to_string(update.wavefrontTileSize);
+                writeWavefrontScheduleMetadata(*update.nest.loops.front(), update);
+                if (supportsContractedRowMaterialization(
+                        update.wavefrontSchedule)) {
+                    update.nest.loops.front()->metadata["wavefront_requested"] =
+                        "true";
+                    update.nest.loops.front()->metadata["wavefront_ring_planes"] =
+                        std::to_string(update.wavefrontRingPlanes);
+                } else {
+                    rewriteFutureLoads(update.store->expr, fill, update.nest,
+                                       "");
+                    MirStmtPtr wavefront =
+                        makeGeneralWavefrontSweep(function, update);
+                    if (!wavefront) continue;
+                    block.statements[updateIndex] = std::move(wavefront);
+                    function.metadata["wavefront_sweep"] =
+                        "schedule-driven-full-storage";
+                }
                 function.metadata["wavefront_candidate"] =
-                    "two-axis-affine-dependence";
+                    "affine-dependence-schedule";
                 changed = true;
             } else {
                 changed |= transformUpdate(function, fill, update);
@@ -972,15 +1446,21 @@ bool transformContractedFunction(MirFunction& function) {
         }
         UpdateProof update;
         if (!extractLoopNest(*statement, update.nest) ||
-            update.nest.loops.size() != 3) {
+            !readWavefrontScheduleMetadata(*statement,
+                                           update.wavefrontSchedule) ||
+            !supportsContractedRowMaterialization(
+                update.wavefrontSchedule)) {
             continue;
         }
         update.wavefrontSafe = true;
+        update.wavefrontTileSize = update.wavefrontSchedule.tileSize;
+        update.maximumWavefrontDistance =
+            update.wavefrontSchedule.maximumFrontierDistance;
         MirStmtPtr wavefront = makeWavefrontSweep(function, update);
         if (!wavefront) continue;
         statement = std::move(wavefront);
         function.metadata["wavefront_sweep"] =
-            "two-axis-affine-ring";
+            "affine-scheduled-ring";
         return true;
     }
     return false;

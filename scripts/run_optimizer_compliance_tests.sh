@@ -538,6 +538,35 @@ check_proof \
   "$mir_dir/affine_array_contraction_2d.mir.xml" \
   'affine_array_contraction="bounded-distance-ring-with-observable-snapshots"'
 check_proof \
+  "$root_dir/cases/optimizer_compliance/affine_array_contraction_2d.sy" \
+  "$mir_dir/affine_array_contraction_2d.mir.xml" \
+  'wavefront_sweep="affine-scheduled-ring"'
+check_proof_pipeline \
+  "$root_dir/cases/optimizer_compliance/lexicographic_wavefront_weighted.sy" \
+  "$mir_dir/lexicographic_wavefront_weighted.mir.xml" \
+  'loop-canon,lexicographic-wavefront' \
+  'wavefront_weights="2,1"'
+check_proof_pipeline \
+  "$root_dir/cases/optimizer_compliance/lexicographic_wavefront_rank4.sy" \
+  "$mir_dir/lexicographic_wavefront_rank4.mir.xml" \
+  'loop-canon,lexicographic-wavefront' \
+  'affine_wavefront_schedule="positive-affine-form"'
+check_proof_pipeline \
+  "$root_dir/cases/optimizer_compliance/lexicographic_wavefront_rank4.sy" \
+  "$mir_dir/lexicographic_wavefront_rank4.mir.xml" \
+  'loop-canon,lexicographic-wavefront' \
+  'wavefront_axes="0,1"'
+check_proof_pipeline \
+  "$root_dir/cases/optimizer_compliance/lexicographic_wavefront_nonleading_axes.sy" \
+  "$mir_dir/lexicographic_wavefront_nonleading_axes.mir.xml" \
+  'loop-canon,lexicographic-wavefront' \
+  'wavefront_axes="0,2"'
+check_proof_pipeline \
+  "$root_dir/cases/optimizer_compliance/lexicographic_wavefront_nonleading_axes.sy" \
+  "$mir_dir/lexicographic_wavefront_nonleading_axes.mir.xml" \
+  'loop-canon,lexicographic-wavefront' \
+  'wavefront_sweep="schedule-driven-affine-dependence"'
+check_proof \
   "$root_dir/cases/optimizer_compliance/observable_storage_contract.sy" \
   "$mir_dir/affine_array_contraction_3d.mir.xml" \
   'affine_array_contraction="bounded-distance-ring-with-observable-snapshots"'

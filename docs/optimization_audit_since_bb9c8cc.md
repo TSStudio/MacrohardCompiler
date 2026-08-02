@@ -117,7 +117,7 @@ consumer 验证所有普通 store 仅指向局部对象、原子访问只指向�
 | `recursive-modular-range` | 兼容旧 CLI | 顺序调用上述 producer/consumer | 任一证明失败即保留原路径 | 兼容别名，不在 O1 重复调度 |
 | `stage-recurrence-cache` | 唯一标量递推 | key 稳定、状态不可观察、容量 guard | 原循环 fallback | 通用，opt-in |
 | `partitionable-recurrence` | 幺半群递推 | 单位元、精确宽乘模、非负 key | 不标注 | 通用，opt-in |
-| `lexicographic-wavefront` | 二维仿射依赖距离 | 波前内无冲突 | 原循环 fallback | 通用，opt-in |
+| `lexicographic-wavefront` | 任意秩仿射依赖向量与自动合成的加权 frontier | 跨任务依赖严格指向更早 frontier；同 frontier 无冲突 | 非空域 guard 与原循环 fallback | 通用，默认；`{0,1}` 仅选择压缩行存储快路径 |
 | `lexicographic-sweep-forward` | sweep 边界 def-use | 对象一致、无中间 clobber | 不转发 | 通用，默认 |
 | `triangular-frontier` | 三角仿射域 | 角色完整覆盖、前沿依赖 | 不改写 | 通用，opt-in |
 | `vectorize-copy` | 连续 i32 copy | 单位步、运行时重叠 guard | 标量 fallback | 通用，默认 |

@@ -1,0 +1,52 @@
+int volume[6][6][6][6];
+
+int main() {
+    int extent = getint();
+    int first = 0;
+    int second = 0;
+    int third = 0;
+    int fourth = 0;
+    while (first < extent) {
+        second = 0;
+        while (second < extent) {
+            third = 0;
+            while (third < extent) {
+                fourth = 0;
+                while (fourth < extent) {
+                    volume[first][second][third][fourth] = 2;
+                    fourth = fourth + 1;
+                }
+                third = third + 1;
+            }
+            second = second + 1;
+        }
+        first = first + 1;
+    }
+
+    first = 1;
+    while (first < extent - 1) {
+        second = 1;
+        while (second < extent - 1) {
+            third = 1;
+            while (third < extent - 1) {
+                fourth = 1;
+                while (fourth < extent - 1) {
+                    volume[first][second][third][fourth] =
+                        volume[first - 1][second][third][fourth] +
+                        volume[first + 1][second][third][fourth] +
+                        volume[first][second - 1][third][fourth] +
+                        volume[first][second + 1][third][fourth] +
+                        volume[first][second][third - 1][fourth];
+                    fourth = fourth + 1;
+                }
+                third = third + 1;
+            }
+            second = second + 1;
+        }
+        first = first + 1;
+    }
+
+    putint(volume[1][1][1][1]);
+    putch(10);
+    return 0;
+}

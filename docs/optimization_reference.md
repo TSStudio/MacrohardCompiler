@@ -947,14 +947,16 @@ putarray(m, a[n - 1]);
 
 ### 3.15.2 `lexicographic-wavefront`
 
-该 pass 识别任意三层规范单位步长 affine sweep。目标对象必须先由支配性的常量循环巢完整
+该 pass 识别任意秩规范单位步长 affine sweep。目标对象必须先由支配性的常量循环巢完整
 填充，更新循环对当前坐标有唯一写点，所有同对象 load 都必须能表示为相对当前坐标的常量
-offset。第一遍 pass 不立即并行，而是证明下列条件并写 metadata：
+offset。证明器先收集完整依赖向量，再合成正整数仿射调度
+`phi(x)=sum(w[d]*x[d])`：它检查所有轴对并用有理区间精确求出可行权重；若二维投影不足，
+则构造全秩字典序支配权重。候选调度必须满足：
 
 - 字典序未来读可由支配 fill 值替换；
-- 前两维依赖距离 `di + dj <= 0`，因此 `i+j` 相同的不同 row 互不依赖；
-- `di + dj == 0` 时只允许前两维 offset 均为零，剩余最内维依赖继续按源顺序执行；
-- 最大 wavefront 后向距离可静态求出，并能用有限 2 的幂 ring 覆盖生命周期。
+- 每条跨任务依赖在 `phi` 上严格指向更早 frontier；
+- `phi` 距离为零时不得跨任务，未参与调度的维度仍按原字典序执行；
+- 最大 frontier 后向距离可静态求出；若选择 ring 快路径，还须覆盖其复用生命周期。
 
 O1 中同一 pass 有意运行两次：
 
@@ -966,18 +968,23 @@ wavefront proof
 ```
 
 例如更新 `a[i][j][k]` 读取 `a[i-1][j][k]`、`a[i][j-1][k]` 和
-`a[i][j][k-1]` 时，前两项来自更早的 `i+j` 层，最后一项留在 row 内顺序执行。同一
-wavefront 中不同 `(i,j)` row 可由 persistent worker 并行。若还读取
-`a[i-1][j+2][k]`，其 wavefront 距离为 `+1`，proof 拒绝变换。
+`a[i][j][k-1]` 时，可选择 `phi=i+j`，最后一项继续在 row 内顺序执行。若读取集合包含
+`a[i-1][j+1][k]`，证明器可以合成 `phi=2*i+j`；它不会因为 `i+j` 不合法便拒绝。四层循环
+也可选择 `{0,2}` 等非相邻轴，未选轴保持原循环次序。最内层距离一读取可进一步标量化为
+carry，但它不是合法性条件。
 
-物化发生在 `affine-array-contraction` 之后。前两维按可调的 2 的幂 tile 划分，tile 内保持
-原 `i/j/k` 顺序，同一 `tile_i+tile_j` frontier 上的 tile 并行。ring 平面数不仅覆盖普通
-字典序后向距离，还必须严格大于 `tileWidth * maximumFrontierDistance`，否则 modulo ring
-可能让新 producer 与旧值的最后 consumer 在同一 frontier 竞争。对应输出 snapshot 被克隆
-进 row 完成点，并同时受第一维切片条件和第二维 row 条件保护。这样避免旧实验方案保留完整
-三维数组导致的 cache/内存退化。pass 不读取函数名、文件名、输入、固定维数值或 statement
-数量。真实 A53 上 tile=4 优于 row task `1.370423x`，也优于 tile=8 `1.048882x`；默认常量
-来自同机家族消融，而不是样例名称判断。
+物化有两条实现路径。调度轴为 `{0,1}` 时，第一次运行写 proof，未来读转发和
+`affine-array-contraction` 将存储缩为 ring，第二次运行生成高性能 tiled row wavefront。
+ring 平面数必须严格覆盖 `tileWidth * maximumFrontierDistance`，snapshot 也只在对应 row
+完成后复制。其他合法轴组合由 schedule-driven full-storage 物化器直接生成：它把调度轴
+坐标编码为 task ordinal，从 frontier 方程恢复最后一个坐标，其余维按源字典序重建，并保留
+非空域 guard 和原循环 fallback。因此 `supportsContractedRowMaterialization({0,1})` 只是
+专用存储布局的能力判断，不是 pass matcher 的准入条件。
+
+pass 不读取函数名、文件名、输入、固定秩、固定边界或 statement 数量。compliance 用例覆盖
+二维、四维、权重 `2,1` 和非首轴 `{0,2}` 的实际物化。真实 A53 上常见 row-ring 路径的
+tile=4 优于 row task `1.370423x`，也优于 tile=8 `1.048882x`；默认常量来自同机家族消融，
+不是样例名称判断。
 
 ### 3.15.3 `interval-dp-wavefront`
 

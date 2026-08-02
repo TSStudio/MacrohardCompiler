@@ -1,0 +1,41 @@
+int state[16][16][16];
+
+int main() {
+    int extent = getint();
+    int first = 0;
+    int middle = 0;
+    int last = 0;
+    while (first < extent) {
+        middle = 0;
+        while (middle < extent) {
+            last = 0;
+            while (last < extent) {
+                state[first][middle][last] = 1;
+                last = last + 1;
+            }
+            middle = middle + 1;
+        }
+        first = first + 1;
+    }
+
+    first = 1;
+    while (first < extent - 1) {
+        middle = 0;
+        while (middle < extent - 9) {
+            last = 1;
+            while (last < extent - 1) {
+                state[first][middle][last] =
+                    state[first - 1][middle + 9][last] +
+                    state[first + 1][middle][last] +
+                    state[first][middle][last - 1];
+                last = last + 1;
+            }
+            middle = middle + 1;
+        }
+        first = first + 1;
+    }
+
+    putint(state[1][0][1]);
+    putch(10);
+    return 0;
+}

@@ -229,7 +229,7 @@ O1 的顺序遵循“先改变复杂度，再建立范围与循环形式，再�
 | `licm-lite` | 默认 | 外提纯表达式局部初始化和安全 load | 不跨 call、未知 store 或可能 alias 的写 |
 | `lexicographic-sweep-forward` | 默认 | 在连续 sweep 间转发边界 def-use，删除重复初始化/读取 | 对象和仿射边界一致，中间无 clobber |
 | `affine-array-contraction` | 默认 | 将只保留有限后向依赖、最终仅输出少数切片的任意维仿射数组收缩为环形平面与输出快照 | 闭世界对象用途、规范循环域、唯一当前点写、无未来读/调用；无法完整证明则拒绝 |
-| `lexicographic-wavefront` | 默认 | 在 affine sweep 已完成未来读转发和环形存储收缩后，按前两维坐标和构造 row wavefront | 只并行不同 row，最内层顺序不变；依赖距离、ring 生命周期和 snapshot 完成点均须证明 |
+| `lexicographic-wavefront` | 默认 | 对任意秩规范 affine sweep 自动选择调度轴与正整数权重，构造 frontier 并行；常见首两轴调度复用 ring/row-snapshot 快路径，其他轴组合使用完整存储物化 | 每条跨任务依赖必须严格指向更早 frontier；无法证明、域为空或物化失败均保留原循环 |
 | `interval-dp-wavefront` | 默认 | 将按左端点递减、右端点递增求值的区间 DP 改为分块副对角线 wavefront | 每个目标写必须唯一，所有同表读取必须是当前单元或被当前区间包含的严格子区间；tile 内保留原序，frontier 间 barrier，证明失败保留串行循环 |
 | `triangular-frontier` | 实验 | 把三角域改写为 frontier 推进并并行同一前沿 | 证明正确但同步成本过高，默认关闭 |
 | `loop-unroll` | 默认 | 对小常量或成本合适的规范循环完整/定长展开 | 控制逃逸、代码膨胀和寄存器压力受限 |
@@ -404,7 +404,7 @@ Emitter 覆盖：
 
 | 方案 | 当前状态 | 结果与取舍 |
 | --- | --- | --- |
-| 完整数组 `lexicographic-wavefront` | 已取代 | 依赖证明正确，但约 864 MiB 工作集和频繁 barrier 在真实 A53 上负收益；当前默认版本先做存储收缩，只保留有限环形平面 |
+| 仅使用完整数组的 `lexicographic-wavefront` | 已降为通用 fallback | 常见首两轴调度在真实 A53 上由 ring contraction 显著降低工作集；完整存储物化仍用于无法表示为 row-ring 的合法非首轴/加权调度，以保证能力不被专用存储布局限制 |
 | `triangular-frontier` | opt-in | 三角域同步密度和任务粒度不适合 A53 默认工作负载 |
 | `stage-recurrence-cache` | opt-in | table 填充、容量 guard 和 cache 流量抵消递推节省 |
 | `partitionable-recurrence` | opt-in | 证明 metadata 保留，但缺少稳定获利的默认 consumer |

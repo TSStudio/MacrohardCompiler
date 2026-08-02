@@ -89,6 +89,7 @@ add_executable(compiler
   src/main.cpp
   src/mir/ir_builder.cpp
   src/mir/mir_clone.cpp
+  src/mir/mir_affine_wavefront_schedule.cpp
   src/mir/mir_pass_algebra.cpp
   src/mir/mir_pass_affine_summary.cpp
   src/mir/mir_pass_affine_floor_sum.cpp
