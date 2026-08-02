@@ -187,7 +187,9 @@ double 初始被乘数，因此使用更严格的 `被乘数 <= INT32_MAX/2`。g
 | `arithmetic-recurrence-collapse` | 消费 `ArithmeticRecurrenceProof`，不匹配函数名、参数位置、return 形状或 statement 总数。重复有符号 2 次幂除法要求零起点 unit induction、纯且循环不变的 bound、唯一 scalar transition 和无其他可观察 effect；仅局部替换循环。CFG 用普通 compare/select/shift，先钳制非活动路径的动态 shift 再选择原值/零/商，完整保留向零取整且不产生 shift poison；不存在专用 helper/MachineOpcode。 |
 | `piecewise-affine-floor-sum` | O1 默认启用。按 canonical induction、唯一 scalar reduction、互补 max 的区间证明和仿射整除表达式角色识别，不读取函数名、变量名、输入、源码位置或 statement 数量。累加初值可为任意已求值标量；常数只受统一成本与 `i64` 安全范围约束。运行时 guard 证明初值位于 `(-M,M)`、非负起点、正步长和无归纳溢出，并静态证明 bound/step 在循环内不变；fast path 按 `i32` wrapping bucket、内层 quotient band 与贡献符号分段并以普通 SSA floor-sum 精确合并 C signed `%`，否则执行原循环。额外 call/store、第二状态更新或无法分类的表达式均拒绝。正例使用不同常数、负 bias、非零初值及负起点 fallback，反例加入可观察全局写。 |
 | `nonnegative-range-prop` | 只从常量、控制流 guard、已证明模运算和保守区间算术建立事实；合流取交、未知 effect 杀死事实，不按变量名或调用位置猜测非负性。 |
-| `recursive-modular-range` | 只有运行时验证递归覆盖范围、幂次结构和全部目标元素的 `[0,M)` domain 后才采用一次条件修正；guard 失败执行原始有符号 `%` 路径。 |
+| `divide-conquer-modular-domain` | 只从单位基例、两个不交半区间调用、无 clobber 间隔和统一正模数产生 proof；proof 显式记录 access pattern 与 version guard，本 pass 不改写算术。 |
+| `bounded-remainder-reduce` | 不检查递归、函数名或调用图，只消费完整模域 proof；根据 signed interval 计算精确修正次数，guard 失败执行原始有符号 `%` 路径。 |
+| `recursive-modular-range` | 仅为旧命令兼容而顺序调用上述二者；不含另一套 matcher，O1 不重复调度该别名。 |
 | `stage-recurrence-cache` / `partitionable-recurrence` | 两者均为显式实验且不在 O1。识别依赖 induction、def-use、循环不变 key、唯一 recurrence 写和循环后 liveness；不读取函数名、源码位置或固定 statement 数量。前者物化 table，后者用模幂恢复分块首状态；A53 负收益记录见 `performance/local/round_112_fft_parallel_ablation.md`。 |
 | `loop-unroll` / `partial-unroll` | trip count、循环体成本、稳定 upper、唯一 induction update 和控制流限制。`parallel-mark` 先分类；自身或子树含并行候选的循环不做 partial unroll。运行时除法 factor-4、保序 call factor-8、无 indexed memory 的纯标量 factor-4、串行嵌套循环 factor-2 均使用原始 tail，且 metadata 防止重复指数膨胀。已经包含 `Vector*`/`ParallelFor` 语义伪指令的循环不做完全展开，避免复制大型后端 kernel 及干扰其内部 trip count。 |
 | `memory-cell-promote` | 完整地址等价、range/alias 事实、无 call/冲突访存和 flush 边界。 |

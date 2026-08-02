@@ -224,6 +224,39 @@ check_proof "$root_dir/cases/optimizer_compliance/modular_multiply_negative_doma
 check_proof "$root_dir/cases/optimizer_compliance/recursive_modular_range_generalized.sy" \
   "$mir_dir/recursive_modular_range_generalized.mir.xml" \
   'recursive_modular_range="power_of_two_recursive_coverage"'
+check_proof "$root_dir/cases/optimizer_compliance/recursive_modular_range_generalized.sy" \
+  "$mir_dir/modular_domain_default.mir.xml" \
+  'modular_domain_producer="divide-conquer-modular-domain"'
+check_proof_pipeline \
+  "$root_dir/cases/optimizer_compliance/recursive_modular_range_generalized.sy" \
+  "$mir_dir/modular_domain_producer_only.mir.xml" \
+  'divide-conquer-modular-domain' \
+  'modular_domain_access_pattern="paired_contiguous_halves"'
+check_proof_absent_pipeline \
+  "$root_dir/cases/optimizer_compliance/recursive_modular_range_generalized.sy" \
+  "$mir_dir/modular_domain_producer_only.mir.xml" \
+  'divide-conquer-modular-domain' \
+  'modular_domain_consumer="bounded-remainder-reduce"'
+check_proof_absent_pipeline \
+  "$root_dir/cases/optimizer_compliance/recursive_modular_range_generalized.sy" \
+  "$mir_dir/modular_domain_consumer_only.mir.xml" \
+  'bounded-remainder-reduce' \
+  'modular_domain_consumer="bounded-remainder-reduce"'
+check_proof_pipeline \
+  "$root_dir/cases/optimizer_compliance/recursive_modular_range_generalized.sy" \
+  "$mir_dir/modular_domain_composed.mir.xml" \
+  'divide-conquer-modular-domain,bounded-remainder-reduce' \
+  'modular_domain_consumer="bounded-remainder-reduce"'
+check_proof_pipeline \
+  "$root_dir/cases/optimizer_compliance/recursive_modular_range_generalized.sy" \
+  "$mir_dir/recursive_modular_range_legacy.mir.xml" \
+  'recursive-modular-range' \
+  'modular_domain_consumer="bounded-remainder-reduce"'
+check_proof_absent_with_disable \
+  "$root_dir/cases/optimizer_compliance/recursive_modular_range_generalized.sy" \
+  "$mir_dir/modular_domain_legacy_disabled.mir.xml" \
+  'recursive-modular-range' \
+  'modular_domain_producer="divide-conquer-modular-domain"'
 check_proof "$root_dir/cases/optimizer_compliance/arithmetic_recurrence_generalized.sy" \
   "$mir_dir/arithmetic_recurrence_generalized.mir.xml" \
   'arithmetic_recurrence_kind="gcd-reduction"'

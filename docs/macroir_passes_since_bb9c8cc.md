@@ -22,7 +22,9 @@ MacroIR pass，以及基线时已经存在、但后来发生了实质修改的 p
 | `demand-driven-affine-replay` | 是 | 只重放最终可观察下标所需的仿射更新 | `mir_pass_sparse_array_*.cpp` |
 | `affine-aggregate-propagation` | 是 | 跨纯函数传播“和的仿射变化量”摘要 | `mir_pass_affine_aggregate.cpp` |
 | `nonnegative-range-prop` | 是 | 传播非负和模域区间事实 | `mir_pass_nonnegative_range.cpp` |
-| `recursive-modular-range` | 是 | 给递归模运算建立带运行时守卫的范围版本 | `mir_pass_recursive_modular_range.cpp` |
+| `divide-conquer-modular-domain` | 是 | 从分治覆盖关系产生显式数组切片模域 proof | `mir_pass_recursive_modular_range.cpp` |
+| `bounded-remainder-reduce` | 是 | 消费模域 proof，将有界 signed `% M` 化为条件修正 | `mir_pass_modular_domain.cpp` |
+| `recursive-modular-range` | 否，兼容别名 | 顺序执行上述 producer 和 consumer | `mir_pass_recursive_modular_range.cpp` |
 | `stage-recurrence-cache` | 否 | 缓存按阶段重复使用的标量递推流 | `mir_pass_stage_recurrence_cache.cpp` |
 | `partitionable-recurrence` | 否 | 标注可按乘法幺半群合并的递推 | `mir_pass_stage_recurrence_cache.cpp` |
 | `lexicographic-wavefront` | 是 | 将二维依赖变成波前并行 | `mir_pass_lexicographic_sweep.cpp` |
@@ -173,16 +175,26 @@ for (i = 0; i < n; ++i) sum += tmp[i];
 例如 `0 <= x,y < M` 时，`(x + y) % M` 可由后续 pass 变为一次加法和条件减法。若任一
 输入可能为负，不能套用非负模语义。
 
-### 3.7 `recursive-modular-range`
+### 3.7 `divide-conquer-modular-domain` 与 `bounded-remainder-reduce`
 
-**识别。** 寻找递归分治函数中的同一数组区间、纯递归子调用、规范合并循环和正模数。
-它证明子区间互不重叠、合并阶段的写集合封闭，并追踪每个元素是否位于 `[0, M)`。
+原 `recursive-modular-range` 已拆成独立 producer/consumer；旧名称仅保留为 CLI 组合别名。
 
-**变换。** 生成范围专用版本。入口若不能静态证明数组元素在模域内，就先执行运行时范围
-检查；成功进入条件加减 fast path，否则执行原始 `%` 版本。原函数语义作为 fallback 保留。
+**Producer 识别。** `divide-conquer-modular-domain` 寻找单位基例、同一数组切片上的两个
+半区间调用、调用后的规范合并循环和统一正模数。它证明子区间互不重叠、调用与合并之间
+没有目标数组 clobber，并把 `paired_contiguous_halves` access pattern、
+`positive_power_of_two_extent` version guard、对象、offset、extent 和 modulus 写成 proof。
+本 pass 不替换任何 `%`。
 
-该 pass 可覆盖通用 divide-and-conquer modular transform。插入无关纯语句、改变局部名或
-交换可交换表达式不会成为样例指纹；若递归区间重叠、模数非正或存在未知写，则拒绝。
+**Consumer 变换。** `bounded-remainder-reduce` 不检查函数是否递归，也不读取调用图；它只
+消费完整 proof，用局部区间传播分别建立 signed `(-M,M)` 与 canonical `[0,M)` 路径，按
+dividend 的上下界生成精确次数的条件加减。guard 不成立时保留原始 signed `%` fallback。
+proof 协议显式携带布局和 guard，后续迭代 stage、入口 range guard 等 producer 可以复用同一
+consumer，而不需要复制余数 lowering。
+
+**合规性。** producer 不读取函数名、源码位置、参数个数或固定常数；consumer 与递归完全
+解耦，只依赖语义 proof。递归区间重叠、模数非正、未知写、无法建立 signed range 或未知
+proof contract 均拒绝。默认 O1 顺序运行两个 pass，且 295 个现有 O1 A53 汇编在拆分前后
+逐字节一致。
 
 ### 3.8 `stage-recurrence-cache`（显式启用）
 
@@ -298,7 +310,7 @@ interior 使用 NEON，边界保留精确零填充标量路径。输入输出可
 | `demand-driven-affine-replay` | 更新整个 `a[0..n]`，最终只读 `a[n]` | 标量重放到 `n` 所需的 transfer，删除不被观察的数组写 |
 | `affine-aggregate-propagation` | 先生成 `tmp[i]=src[i]+c`，再完整遍历 `sum(tmp)` | 组合为 `sum(src) + n*c`，不物化 `tmp` |
 | `nonnegative-range-prop` | `% M` 结果和循环 guard 的范围互不关联 | 节点携带 `[0,M)`/上下界 metadata，恒真检查被删除 |
-| `recursive-modular-range` | 每层递归 butterfly 都执行一般 signed `% M` | 域检查成功走条件加减版本，失败仍调用原版本 |
+| `divide-conquer-modular-domain` + `bounded-remainder-reduce` | 每层分治合并执行一般 signed `% M` | producer 建立切片 proof；consumer 在 guard 成功时走条件加减，失败仍执行原版本 |
 | `stage-recurrence-cache` | 每个 stage 从单位元重新生成同一状态流 | 以 `(stage,key)` 查询/填充 recurrence cache |
 | `partitionable-recurrence` | `state = wide_mul_mod(state, factor, M)` 顺序执行 | 标注可分区乘法幺半群，供后续分块和有序组合 |
 | `lexicographic-wavefront` | `cell[i][j]` 依赖固定字典序邻居而串行双循环 | 重编号为 frontier，frontier 内独立任务并行 |
@@ -468,9 +480,9 @@ upper bound。边界和原 bound 必须循环不变；若退出后的 `i` 可观
 `modular-add-strength-reduce` 新增有符号 bounded remainder 证明。只有能够证明中间值落在
 `(-M, 2M)` 等有限修正区间时，才把 `% M` 改成条件加减；它明确保留 C/C++ 负余数语义。
 
-`inline-modular-multiply-fastpath`、`const-prop` 和递归模运算辅助逻辑开始传播
-`WideMulMod` 的模域事实，为 `recursive-modular-range` 提供前提。无法证明非负时必须使用
-signed 版本或原 `%` fallback。
+`inline-modular-multiply-fastpath`、`const-prop` 和模域 producer 传播 `WideMulMod` 的范围
+事实，为 `bounded-remainder-reduce` 提供前提。无法证明非负时必须使用 signed 版本或原
+`%` fallback；consumer 本身不要求 proof 来自递归。
 
 ### 4.7 并行证明、outline 与 worker
 

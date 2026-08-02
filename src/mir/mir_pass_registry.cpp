@@ -17,6 +17,8 @@ std::vector<std::string> passRegistry() {
             "modular-multiply-idiom",
             "nonnegative-range-prop",
             "inline-modular-multiply-fastpath",
+            "divide-conquer-modular-domain",
+            "bounded-remainder-reduce",
             "recursive-modular-range",
             "stage-recurrence-cache",
             "partitionable-recurrence",
@@ -82,7 +84,7 @@ std::vector<std::string> optimizedPassSchedule() {
         "bitwise-loop-idiom",
         "arithmetic-recurrence", "nonnegative-range-prop",
         "inline-modular-multiply-fastpath",
-        "recursive-modular-range",
+        "divide-conquer-modular-domain", "bounded-remainder-reduce",
         "inline-tail-recursive", "pure-call-cse",
         "recursive-base-inline",
         "pure-call-cse", "nonzero-prop", "exact-divisibility",
@@ -214,6 +216,12 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
     }
     if (name == "inline-modular-multiply-fastpath") {
         return createInlineModularMultiplyFastPathPass();
+    }
+    if (name == "divide-conquer-modular-domain") {
+        return createDivideConquerModularDomainPass();
+    }
+    if (name == "bounded-remainder-reduce") {
+        return createBoundedRemainderReducePass();
     }
     if (name == "recursive-modular-range") {
         return createRecursiveModularRangePass();

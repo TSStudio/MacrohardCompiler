@@ -209,7 +209,9 @@ O1 的顺序遵循“先改变复杂度，再建立范围与循环形式，再�
 | `copy-store-back` | 默认 | 转发临时副本中的写并删除无必要 copy-back/load | 对象、区间、方向和别名必须证明，重叠时保留原序 |
 | `nonnegative-range-prop` | 默认 | 在区间格上传播非负、上下界和 `[0,M)` 模域 metadata | signed 边界不明时回到 unknown，不把 C 负余数改成欧几里得余数 |
 | `inline-modular-multiply-fastpath` | 默认 | 将已证明非负的宽乘模内联，去掉函数调用和多余检查 | 使用内部 `i64` 精确乘积、正模数和范围证明；否则原调用 |
-| `recursive-modular-range` | 默认 | 给分治模运算建立 `[0,M)` 专用递归版本 | 入口范围扫描/静态证明、子区间不交、原版本 fallback |
+| `divide-conquer-modular-domain` | 默认 | 从二分分治覆盖关系产生数组切片模域证明，并声明 paired-halves 访问布局和二次幂 guard | 只证明基例、两个不交半区间调用、安全间隔和正模数；不改写 `%` |
+| `bounded-remainder-reduce` | 默认 | 消费任意 producer 附加的模域 proof，把范围有限的 signed `% M` 改为有限次条件加减 | 不检查递归或函数名；区间、目标地址、布局和 guard contract 均须完整，失败保留原 `%` |
+| `recursive-modular-range` | 兼容别名 | 依次执行上述 producer 与 consumer，兼容旧 CLI | 不在 O1 schedule 中重复运行；禁用旧名会同时禁用二者 |
 | `modular-add-strength-reduce` | 默认 | 将有界 `(x+y)%M` 或 `(x-y+M)%M` 改成一次加减和条件修正 | 区间证明决定修正次数，并保持负余数语义 |
 
 ### 7.3 循环与可观察性驱动优化

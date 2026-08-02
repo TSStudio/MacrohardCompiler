@@ -10,73 +10,76 @@ using namespace mir_detail;
 std::vector<std::string> availableMirPasses() { return passRegistry(); }
 
 std::vector<std::string> defaultMirPassPipeline(int optLevel) {
-  std::set<std::string> selected = presetPasses(optLevel);
-  std::vector<std::string> result;
-  for (const std::string& pass : optimizedPassSchedule()) {
-    if (selected.find(pass) != selected.end()) result.push_back(pass);
-  }
-  return result;
+    std::set<std::string> selected = presetPasses(optLevel);
+    std::vector<std::string> result;
+    for (const std::string& pass : optimizedPassSchedule()) {
+        if (selected.find(pass) != selected.end()) result.push_back(pass);
+    }
+    return result;
 }
 
 bool mirPassEnabledAtLevel(const std::string& name, int optLevel) {
-  std::set<std::string> enabled = presetPasses(optLevel);
-  return enabled.find(name) != enabled.end();
+    std::set<std::string> enabled = presetPasses(optLevel);
+    return enabled.find(name) != enabled.end();
 }
 
 MirPassPipeline::MirPassPipeline(MirPassConfig config) : config_(std::move(config)) {
-  for (const std::string& pass : config_.enable) {
-    (void)makePass(pass);
-  }
-  for (const std::string& pass : config_.disable) {
-    (void)makePass(pass);
-  }
-  for (const std::string& pass : config_.pipeline) {
-    (void)makePass(pass);
-  }
-
-  std::set<std::string> disabled(config_.disable.begin(), config_.disable.end());
-  if (disabled.find("modular-multiply-idiom") != disabled.end()) {
-    disabled.insert("arithmetic-recurrence");
-  }
-  std::vector<std::string> schedule;
-  if (!config_.pipeline.empty()) {
-    schedule = config_.pipeline;
-  } else {
-    std::set<std::string> selected = presetPasses(config_.optLevel);
-    selected.insert(config_.enable.begin(), config_.enable.end());
-    std::vector<std::string> templateSchedule =
-        config_.optLevel > 0 ? optimizedPassSchedule() : passRegistry();
-    for (const std::string& pass : templateSchedule) {
-      if (selected.find(pass) != selected.end()) schedule.push_back(pass);
-    }
-    std::set<std::string> scheduled(schedule.begin(), schedule.end());
     for (const std::string& pass : config_.enable) {
-      if (scheduled.insert(pass).second) schedule.push_back(pass);
+        (void)makePass(pass);
     }
-  }
+    for (const std::string& pass : config_.disable) {
+        (void)makePass(pass);
+    }
+    for (const std::string& pass : config_.pipeline) {
+        (void)makePass(pass);
+    }
 
-  for (const std::string& pass : schedule) {
-    if (disabled.find(pass) == disabled.end()) passes_.push_back(makePass(pass));
-  }
+    std::set<std::string> disabled(config_.disable.begin(), config_.disable.end());
+    if (disabled.find("modular-multiply-idiom") != disabled.end()) {
+        disabled.insert("arithmetic-recurrence");
+    }
+    if (disabled.find("recursive-modular-range") != disabled.end()) {
+        disabled.insert("divide-conquer-modular-domain");
+        disabled.insert("bounded-remainder-reduce");
+    }
+    std::vector<std::string> schedule;
+    if (!config_.pipeline.empty()) {
+        schedule = config_.pipeline;
+    } else {
+        std::set<std::string> selected = presetPasses(config_.optLevel);
+        selected.insert(config_.enable.begin(), config_.enable.end());
+        std::vector<std::string> templateSchedule =
+            config_.optLevel > 0 ? optimizedPassSchedule() : passRegistry();
+        for (const std::string& pass : templateSchedule) {
+            if (selected.find(pass) != selected.end()) schedule.push_back(pass);
+        }
+        std::set<std::string> scheduled(schedule.begin(), schedule.end());
+        for (const std::string& pass : config_.enable) {
+            if (scheduled.insert(pass).second) schedule.push_back(pass);
+        }
+    }
+
+    for (const std::string& pass : schedule) {
+        if (disabled.find(pass) == disabled.end()) passes_.push_back(makePass(pass));
+    }
 }
 
 void MirPassPipeline::run(MirModule& module) {
-  for (auto& pass : passes_) {
-    if (pass->run(module)) {
-      module.metadata["optimized"] = "true";
+    for (auto& pass : passes_) {
+        if (pass->run(module)) {
+            module.metadata["optimized"] = "true";
+        }
     }
-  }
-  if (!passes_.empty()) {
-    std::ostringstream names;
-    for (std::size_t i = 0; i < passes_.size(); ++i) {
-      if (i != 0) {
-        names << ',';
-      }
-      names << passes_[i]->name();
+    if (!passes_.empty()) {
+        std::ostringstream names;
+        for (std::size_t i = 0; i < passes_.size(); ++i) {
+            if (i != 0) {
+                names << ',';
+            }
+            names << passes_[i]->name();
+        }
+        module.metadata["passes"] = names.str();
     }
-    module.metadata["passes"] = names.str();
-  }
 }
-
 
 }  // namespace mc

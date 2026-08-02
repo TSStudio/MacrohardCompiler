@@ -112,7 +112,9 @@ consumer 验证所有普通 store 仅指向局部对象、原子访问只指向�
 | `demand-driven-affine-replay` | 仿射 transfer 和需求闭包 | 地址/效果/别名证明 | 保留原数组更新 | 通用，默认 |
 | `affine-aggregate-propagation` | 跨函数聚合仿射摘要 | 纯调用、完整消费、调用屏障 | 摘要失效 | 通用，默认 |
 | `nonnegative-range-prop` | 区间格传播 | signed 边界、模数正 | 回到 Unknown | 通用，默认 |
-| `recursive-modular-range` | 分治区间和模域 | 子区间不交、正模、元素域 | 运行时/原版 fallback | 通用但高敏感，默认 |
+| `divide-conquer-modular-domain` | 二分分治覆盖关系 | 基例、子区间不交、正模、安全 gap | 不产生 proof | 通用 proof producer，默认 |
+| `bounded-remainder-reduce` | producer 提供的模域 proof | 有界 signed 区间、显式布局与 guard contract | 保留原 `%` | 通用 proof consumer，默认 |
+| `recursive-modular-range` | 兼容旧 CLI | 顺序调用上述 producer/consumer | 任一证明失败即保留原路径 | 兼容别名，不在 O1 重复调度 |
 | `stage-recurrence-cache` | 唯一标量递推 | key 稳定、状态不可观察、容量 guard | 原循环 fallback | 通用，opt-in |
 | `partitionable-recurrence` | 幺半群递推 | 单位元、精确宽乘模、非负 key | 不标注 | 通用，opt-in |
 | `lexicographic-wavefront` | 二维仿射依赖距离 | 波前内无冲突 | 原循环 fallback | 通用，opt-in |

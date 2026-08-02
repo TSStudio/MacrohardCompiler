@@ -469,7 +469,9 @@ SSA 构造使用 sealed-block 方法：
 | `licm-lite` | [`mir_pass_licm.cpp:123`](../src/mir/mir_pass_licm.cpp#L123) | 依赖 loop write set、无 call、无未知 memory read；默认重复三次以外提依赖链 |
 | `arithmetic-recurrence-collapse` | [`mir_pass_arithmetic_recurrence_collapse.cpp`](../src/mir/mir_pass_arithmetic_recurrence_collapse.cpp) | 消费 `ArithmeticRecurrenceProof`，在原循环位置局部改写已证明的递推；首个 consumer 将重复有符号 2 次幂除法闭合，不约束函数尾部或值来源 |
 | `nonnegative-range-prop` | [`mir_pass_nonnegative_range.cpp`](../src/mir/mir_pass_nonnegative_range.cpp) | 在结构化控制流中传播保守整数区间；只读常量、比较 guard、模结果及已证明的模乘结果可建立非负事实，分支合并取事实交集，未知 call/store 清除受影响事实 |
-| `recursive-modular-range` | [`mir_pass_recursive_modular_range.cpp`](../src/mir/mir_pass_recursive_modular_range.cpp) | 对递归覆盖的蝶形类循环生成带运行时 domain guard 的版本；只有幂次覆盖、正模数、目标元素均处于 `[0,M)` 时，才把模加减化为一次条件修正，其他输入执行原有符号余数路径 |
+| `divide-conquer-modular-domain` | [`mir_pass_recursive_modular_range.cpp`](../src/mir/mir_pass_recursive_modular_range.cpp) | 证明单位基例与两个不交半区间调用完整覆盖目标切片，验证安全 gap 和统一正模数后，附加显式 paired-halves access pattern 与 positive-power-of-two guard；不改写算术 |
+| `bounded-remainder-reduce` | [`mir_pass_modular_domain.cpp`](../src/mir/mir_pass_modular_domain.cpp) | 不读取递归结构，只消费 producer 的模域 proof，在 signed/canonical 两种区间中计算 `% M` 所需的精确条件修正次数；运行时 guard 失败执行原有符号余数路径 |
+| `recursive-modular-range` | [`mir_pass_recursive_modular_range.cpp`](../src/mir/mir_pass_recursive_modular_range.cpp) | 兼容旧 CLI 的组合别名，依次执行 `divide-conquer-modular-domain` 与 `bounded-remainder-reduce`；O1 直接调度二者而不调度别名 |
 | `stage-recurrence-cache` | [`mir_pass_stage_recurrence_cache.cpp`](../src/mir/mir_pass_stage_recurrence_cache.cpp) | 显式实验；按零起点单位步长、唯一 scalar recurrence、循环不变 key 和循环后状态死亡证明物化 recurrence table。真实 A53 串行配对为约 `0.82x`，不在 O1 默认管线 |
 | `partitionable-recurrence` | [`mir_pass_stage_recurrence_cache.cpp`](../src/mir/mir_pass_stage_recurrence_cache.cpp) | 显式实验；证明非负模乘 recurrence 后，为静态分块 worker 用二进制模幂恢复块首状态，不建立 root table。2/4 路与高低阈值 A53 矩阵均无稳定净收益，默认关闭 |
 | `loop-unroll` | [`mir_pass_loop_unroll.cpp:134`](../src/mir/mir_pass_loop_unroll.cpp#L134) | [`constantTripCount`](../src/mir/mir_pass_loop_unroll.cpp#L24) 精确求 trip；[`unrollLoopsInBlock`](../src/mir/mir_pass_loop_unroll.cpp#L103) 受全函数代码量预算约束 |
