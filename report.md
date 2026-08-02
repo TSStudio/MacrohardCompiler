@@ -355,6 +355,30 @@ return/I/O/未知调用和逃逸内存反向追踪需求，保留能到达这些
 layout、NEON row block。项目通过 affine access 和 dependence proof 识别，而不是匹配某个
 函数名或 `N=700`。运行时维度、stride、别名或边界不满足时走通用版本。
 
+### 8.5 `1cd62b6` 后的增量合规审计
+
+本轮审计覆盖 `1cd62b690b61f4b6b8e91ece9f39355d2d751d17..75a2eb1`。逐提交
+核对触发条件、证明消费者、fallback 和代码生成，并对受影响 optimizer 源码扫描样例路径、
+benchmark 名称、输入模式、固定大维度、源函数名比较和 raw statement-count 指纹。结论如下：
+
+| 类别 | 提交 | 审计结论 |
+| --- | --- | --- |
+| MemorySSA、map-reduce 与展开成本 | `0b91e92`, `3d003e9`, `1619f4a` | 依据别名、地址不变、IR 成本和精确 tail；通过 |
+| ABI copy coalescing | `22563bf` | 依据 liveness、interference、AArch64 ABI 和 move/spill 成本；通过 |
+| 私有全局局部化 | `6011ffd` | 依据唯一 owner、地址不逃逸、入口至多一次或支配初始化；通过 |
+| 数组/缓存收缩 | `3641909`, `dfe272a`, `3b3d690` | 依据闭世界观察、仿射距离、上游证书和单槽幂等编码；通过 |
+| 矩阵对称收缩 | `d13ed61` | 依据方阵同域和交换索引后逐项不变；完整镜像输出；通过 |
+| 仿射/区间 wavefront | `a7f845c`, `7487323`, `75a2eb1` | 依据依赖距离、严格子区间、tile 内原序和 frontier barrier；通过 |
+
+`b90cf3e`、`5674866`、`d6972ee` 只涉及审计文档、测试输入传输缓存和性能结果归档，不改变
+编译输出。扫描命中的名称比较仅包括语言入口 `main`、SysY I/O ABI `putarray`、Apple
+可变参数 ABI `putf`、pass 名和 compiler runtime 符号；这些名称均不用于判断测试身份。
+
+几项高收益变换虽然要求语义角色完整覆盖，但不要求原始 block 恰好有固定 child 数量。
+透明 `Block`/`Nop` 会被展平；真实额外副作用、别名写或可观察读取导致拒绝，是等价性证明的
+必要边界，不是样例轮廓指纹。矩阵收缩允许针对工程常见范式识别，但维度、变量名和输入均不
+参与匹配。
+
 ## 9. SSA CFG 优化
 
 MacroIR 降为 SSA 后，`CfgOptimizationPipeline` 运行以下通用优化：
@@ -495,7 +519,7 @@ Clang/宿主指纹和超时配置；仅历史成功结果可复用。性能消�
 | --- | --- |
 | CMake clean build | 通过 |
 | 静态 optimizer compliance | 通过 |
-| O1 compliance 定向用例 | 86/86 |
+| O1 compliance 定向用例 | 91/91 |
 | O0 functional + h_functional | 140/140 |
 | O1 functional + h_functional | 140/140 |
 | O1 performance 输出正确性 | 60/60 |
@@ -530,8 +554,8 @@ child 位置改成语义角色匹配没有造成性能退步，也没有偷偷�
 | `sl` | 7.664 | 该官方提交仍包含高同步实验造成的退化 |
 | `h-5` | 21.065 | 该官方提交仍包含 frontier/barrier 负优化，不代表当前默认 O1 |
 
-官方文件对应 `4463b4b`，而当前代码随后已在 `84cbef0` 将当时直接作用于完整数组的
-`lexicographic-wavefront`、`triangular-frontier` 等高同步变换移出默认 O1。真实 A53 的该次
+官方文件对应 `4463b4b`，而当前代码随后已在 `84cbef0` 将当时直接作用于完整数组的旧
+`lexicographic-wavefront` 和 `triangular-frontier` 等高同步变换移出默认 O1。真实 A53 的该次
 默认配置定向记录 `round_154_default_no_sync_frontiers_a53.csv` 中，`h-5-01/02/03` 分别约
 3.177/3.193/3.152 秒，`sl2/sl3` 约 2.087/0.939 秒，均 3 次取样且输出一致。这些数据来自
 不同运行环境，不能直接替换官方时间，但足以确认旧榜单中的同步退化已被定位并移除。

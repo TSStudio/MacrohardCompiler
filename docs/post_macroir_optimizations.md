@@ -7,6 +7,9 @@
 
 本文描述当前 `main` 的真实实现。O0 仍要完成 CFG 构造、指令选择、phi 消除、寄存器
 分配和汇编发射；O1 在这些必需阶段之间增加 CFG、MachineIR 和 A53 调度优化。
+本文已复核 `1cd62b690b61f4b6b8e91ece9f39355d2d751d17..75a2eb1` 中所有
+MacroIR 之后的改动；该范围的后端决策只依赖 SSA/MachineIR、liveness、目标 ABI、证明
+metadata 和统一成本模型，没有样例名、输入或固定维度触发。
 
 ## 1. 后半段总体架构
 
@@ -242,6 +245,11 @@ MacroIR 已证明的 vector/parallel 节点在 CFG 中保留专用 opcode，指�
 `VectorDotI32`、`VectorCopyI32`、`VectorStencil2DI32`、`ParallelFor` 等 MachineIR
 pseudo-op。指令选择不重新猜测数组算法；证明 metadata 和运行时 guard 一并传给 emitter。
 
+并行模加归约在 CFG lowering 时区分两种证明契约。若 MacroIR 已证明每个 partial 都在
+`[0,M)`，两个 partial 的和只可能落在 `[0,2M)`，则生成 `add + compare + select(sub)`；
+signed 或范围未知的归约继续生成 `srem`。该选择来自 reduction metadata 和正模范围，不按
+调用者或常量值的身份特判。
+
 ## 5. 寄存器分配前的 MachineIR 优化
 
 入口为 `src/machine/machine_optimizations.cpp::optimizeAArch64Machine()`。
@@ -307,12 +315,25 @@ preference partner 的物理寄存器，实现保守 copy coalescing。
 它比较 spill 数、加权 spill cost、需要保存的寄存器和可消除 copy，选择更低成本方案；
 跨 call 活跃值不会错误分到被调用者可破坏的寄存器。
 
+当前分配图还记录 AArch64 ABI 颜色偏好：入口参数偏好其 `x0..x7`/`v0..v7` 来向，调用
+实参偏好对应传参颜色，返回值偏好颜色 0。偏好只在候选颜色不与任何 live 值干涉且符合
+live-across-call 限制时采用；同一值收到冲突 ABI 偏好时取消偏好。分配器比较 caller-saved
+和 callee-saved 方案时，把无法合并的 ABI move 数作为 spill 成本相同后的次级指标，因此
+不会为了少一条 move 制造额外 spill。
+
 ### 6.3 spill 与栈帧
 
 未着色值获得按类型大小和对齐分配的 spill slot。stack object、spill slot、callee-saved
 保存区和 frame record 共同布局，最终 frame size 对齐到 AArch64 ABI 的 16 字节边界。
 emitter 在读 spilled operand 时装入 scratch，定义后写回；包含 spilled operand 的指令被
 post-RA scheduler 视为 barrier，防止隐藏的装卸被错误重排。
+
+### 6.4 调用实参的并行复制
+
+调用点不能把 `x0 <- x1, x1 <- x0` 顺序发射成两条普通 move。emitter 先收集所有寄存器
+实参复制，删除源目标相同项，再发射其目标不再被其他复制读取的无环项；遇到置换环时选取
+未参与复制的 ABI scratch 保存一个源并断环。栈实参在寄存器复制前保存需要的源值，避免
+后续 move 覆盖。该算法只实现 ABI 并行复制语义，与函数身份无关。
 
 ## 7. Cortex-A53 post-RA 调度
 
@@ -405,6 +426,11 @@ MacroIR 根本不会产生该 pseudo-op；运行时 guard 失败则执行等价 
 整数向量运算保持 32 位 wrapping；浮点归约只有在允许改变结合顺序的 pass 契约下进入
 对应 kernel。
 
+`aarch64_emit_vector_map_reduce.cpp` 对同一条已证明纯 map 表达式建立两套向量寄存器映射，
+每轮交错处理两个四元素向量并分别累加到宽 `i64` lane。生成前比较两套表达式指令序列的
+结构长度，寄存器预算不足或表达式不支持时拒绝 pseudo-op；奇数向量和标量尾部走单实例
+路径。双流展开打断 A53 的 map/reduction 依赖链，不改变元素集合或整数回绕规则。
+
 ### 8.5 pthread 并行运行时
 
 `ParallelFor` 由 `aarch64_emit_call.cpp` 生成上下文、顺序 fallback、dispatch 和 reduction
@@ -419,6 +445,12 @@ MacroIR 根本不会产生该 pseudo-op；运行时 guard 失败则执行等价 
 
 并行资格已经在 MacroIR 的 affine dependence、private scalar、alias 和 reduction proof 中
 确定。后端只消费契约，不依据函数名或数组尺寸猜测并行性。
+
+对非负模加 reduction，线程局部结果和合并前累计值均由上游证明落在 `[0,M)`；因此每次
+合并使用一次条件减法。signed remainder 契约仍保留 `sdiv/msub`，不会把可能为负的 C `%`
+错误规范成非负模。affine state cache 使用的普通对齐 i32 load/store 也只来自经过结构验证、
+单槽完整且同 state 幂等的 compiler-private cache；pthread 任务发布/完成本身仍使用
+acquire/release 原子同步。
 
 ## 9. 内部 i64 的贯通
 
@@ -448,3 +480,17 @@ MacroIR、CFG、MachineIR、寄存器分配和 AArch64 emitter 支持内部 `i64
 | 寄存器分配 | `allocateAArch64Registers` | `src/machine/register_allocation.cpp` |
 | post-RA | `scheduleAArch64Machine` | `src/machine/machine_opt_scheduler.cpp` |
 | 汇编发射 | `writeAArch64Assembly` | `src/backend/aarch64/*.cpp` |
+
+## 12. `1cd62b6` 后的后端增量审计
+
+| 提交 | 层级 | 改动与通用触发依据 | 结论 |
+| --- | --- | --- | --- |
+| `0b91e92` | AArch64 emitter | 纯 map DAG 的双流 NEON 展开；寄存器预算和统一 tail | 通过 |
+| `22563bf` | RA / emitter | ABI 颜色偏好、move 成本比较和调用实参并行复制 | 通过 |
+| `3b3d690` | CFG / emitter | `[0,M)` 证明下的单次条件减法；signed 情况保留余数路径 | 通过 |
+| `a7f845c`, `7487323`, `75a2eb1` | parallel lowering | 只消费 MacroIR dependence/barrier 契约，线程数和 tile 为统一成本常量 | 通过 |
+
+其余范围提交只改 MacroIR、测试或文档，没有新增 post-MacroIR 决策。源码扫描确认该范围后端
+只比较语言/目标 ABI 名称（例如 Apple `putf` 可变参数规则）和 compiler 自身 opcode；没有
+性能样例名称、路径、运行输入、历史成绩或固定测试尺寸。构建后由 `verifyCfg()`、MachineIR
+契约检查、O0 functional 与 O1 performance 回归共同验证代码生成。
