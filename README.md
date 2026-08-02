@@ -2,6 +2,8 @@
 
 面向 2026 编译系统设计赛 ARM 赛道的 SysY 编译器项目。
 
+详细文档请查阅 [Report](report.md)。
+
 规划管线：
 
 ```text
