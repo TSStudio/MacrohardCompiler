@@ -43,7 +43,7 @@ MacroIR pass，以及基线时已经存在、但后来发生了实质修改的 p
 | `affine-cache-fastpath` | 是 | 为已证明的 affine state cache 建立命中包装器 | `mir_pass_affine_cache_fastpath.cpp` |
 | `symmetric-contraction` | 是 | 只计算可证明对称的矩阵收缩上三角并镜像写回 | `mir_pass_symmetric_contraction.cpp` |
 | `interval-dp-wavefront` | 是 | 将严格子区间依赖的二维 DP 改为分块副对角线 wavefront | `mir_pass_interval_wavefront*.cpp` |
-| `piecewise-affine-floor-sum` | 是 | 对等差序列上的分段仿射有符号模归约构造精确闭式状态转移 | `mir_pass_affine_floor_sum.cpp` |
+| `piecewise-affine-floor-sum` | 是 | 对等差序列上的一般分段仿射 signed-mod 归约及普通 affine floor-sum 构造精确闭式 | `mir_piecewise_affine.cpp`、`mir_pass_affine_floor_sum.cpp` |
 
 `lexicographic-wavefront` 现已默认启用：它先分析任意秩规范仿射 sweep，并自动选择调度轴
 及正整数权重。可由首两轴调度的常见情形在 `affine-array-contraction` 生成有限环形存储后
@@ -334,7 +334,7 @@ interior 使用 NEON，边界保留精确零填充标量路径。输入输出可
 | `affine-cache-fastpath` | 每次都进入状态解析器后才检查缓存 | 入口先做范围检查和单槽 load；未命中才调用原 resolver |
 | `symmetric-contraction` | 方阵的 `(i,j)` 与 `(j,i)` 执行同一双线性归约 | 只计算上三角并镜像 store，完整物化原输出矩阵 |
 | `interval-dp-wavefront` | 按左端点递减、右端点递增串行计算区间 DP | 按区间长度 tile 建 barrier frontier，tile 内保持原字典序 |
-| `piecewise-affine-floor-sum` | `acc=(acc+(u+floor(A*u/D)*S)%P+bias)%M` 在等差 `u` 上逐项执行 | 按 wrapping、商和贡献符号分段，以 floor-sum 计算每段并精确组合 signed remainder |
+| `piecewise-affine-floor-sum` | signed-mod 映射或 `acc += floor((a*i+b)/m)` 在等差 `i` 上逐项执行 | 合成 `AffineSegment`，按 segment/wrapping/商/符号分段，以 floor-sum 精确合并 |
 
 这些例子中的对象名、函数名和常量都不是 matcher 条件。插入透明 block/空语句后仍应命中；
 插入未知 call、别名写或额外可观察读取后应拒绝或进入原始 fallback。
@@ -409,21 +409,32 @@ tile 宽度来自统一并行成本常量。正例、同长度反例和非包含
 ### 3.27 `piecewise-affine-floor-sum`
 
 **识别。** Pass 从 canonical `<` 循环的 def-use 角色寻找唯一归纳更新与唯一标量归约，允许
-透明 block 和任意无副作用累加初值。纯贡献须可写成
-`(u + (u*A/D)*S) % P + bias`，其中 `u=max(i,C-i)`；递归的互补 max 只有在区间证明其一侧
-恒被前一级结果支配时才删除。常数、函数名、参数名和 statement 数量都不是身份条件；统一
-成本范围只用于限制编译时间和 `i64` 中间值。
+透明 block 和任意无副作用累加初值。`matchPiecewiseAffine` 先把安全 affine leaf 写成
+`a*i+b`，再对 select 表示的 `max` 求交点并产生有序 `vector<AffineSegment>`；每段记录
+`[lower,upper)`、slope 和 intercept。于是 `i`、`C-i`、`max(i,C-i)`、`K-f(i)` 以及嵌套
+piecewise max 不需要独立 matcher。signed-mod 贡献须可写成
+`(u + (u*A/D)*S) % P + bias`，两处 `u` 必须得到相同 segment 证明。另一条 consumer 识别
+普通 `acc += (a*i+b)/m`，其中 numerator 可以由常量、`i`、常量乘法和加减法组成，
+`m>0`；因此正、负斜率都由同一个仿射证明处理。
 
-**变换。** 先生成运行时版本守卫：累加初值位于 `(-M,M)`、起点非负、步长为正、循环非空
-且最后一次归纳更新不会越过 `INT_MAX`。bound 和 step 的全部读取还必须在循环内不被写。
-fast path 把等差序列按互补 max 的单调分支、`i32` 乘法/加法 wrapping
-bucket、内层余数商区间和贡献正负区间切段。每段用 Euclidean floor-sum 计算仿射整除总和，
-再按原段顺序组合 C 向零截断的 signed remainder。guard 失败完整执行原循环。
+**变换。** 公共 guard 证明起点非负、步长为正、循环非空且归纳更新不越过 `INT_MAX`。
+signed-mod 路径还验证累加初值位于 `(-M,M)`，按 affine segment、`i32` wrapping bucket、内层
+余数商区间和贡献正负区间切段，再按原段顺序组合 C signed remainder。普通 floor-sum 路径
+用首末迭代点验证所有 affine 中间项不溢出 i32，并验证最终 numerator 非负；只有此时 C
+截断除法等于数学 floor，随后直接调用同一 Euclidean floor-sum CFG 算法。guard 失败完整
+执行原循环。
 
-这不是把 `%` 改成非负数学模：初值和贡献都可以为负，跨零时会拆段，结果与逐项 C `%`
-一致。实现不引入专用 runtime 或 MachineOpcode，MacroIR 的证明节点在 CFG 中展开为普通
-`i64` SSA 算术、比较、phi 和分支。合规正例改用了另一组常数、负 bias 和非零初值；反例
-加入额外可观察 store 后必须拒绝。
+signed-mod 变换不是把 `%` 改成非负数学模：初值和贡献都可以为负，跨零时会拆段，结果与
+逐项 C `%` 一致。普通 floor-sum 也不会把负数 C `/` 当作 floor：运行时会检查表达式树
+中每个算术中间值在首末迭代点均处于 i32 范围，并证明最终 numerator 在整个区间非负；
+证明失败时执行原循环。
+实现不引入专用 runtime 或 MachineOpcode，MacroIR 证明节点在 CFG 中展开为普通 `i64` SSA
+算术、比较、phi 和分支。合规用例覆盖一段递增、一段递减、两段 max、普通 affine quotient、
+负起点 fallback、非仿射 numerator 拒绝和额外可观察 store 拒绝。
+
+CFG lowering 依据 segment 证书识别下降 `C-i` 与上升 `i` 构成的常见双段 max，并复用紧凑
+两段 lowering；这只是已证明 piecewise function 的后端特化，不读取原 statement 形状。该路径
+使既有双段程序的 A53 汇编与泛化前逐字一致，其余有限 segment 数继续走通用求交算法。
 
 ## 4. 基线后修改的既有 pass
 

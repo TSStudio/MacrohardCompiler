@@ -413,6 +413,9 @@ CfgValue FunctionLowerer::lowerExpr(const MirExpr& expr) {
             if (expr.op == "piecewise-affine-signed-mod-sum") {
                 return lowerPiecewiseAffineSignedModSum(expr);
             }
+            if (expr.op == "affine-floor-sum") {
+                return lowerAffineFloorSum(expr);
+            }
             if (expr.operands.size() != 2) {
                 throw std::runtime_error(
                     "ArithmeticRecurrence expects state and iteration count");

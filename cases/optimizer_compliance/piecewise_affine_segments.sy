@@ -1,0 +1,34 @@
+int reduce_direct(int begin, int end, int step, int initial) {
+    int total = initial;
+    int cursor = begin;
+    while (cursor < end) {
+        total =
+            (total + (cursor + cursor * 7 / 991 * 992) % 17000003 - 23) %
+            1000000007;
+        cursor = cursor + step;
+    }
+    return total;
+}
+
+int reduce_descending(int begin, int end, int step, int initial) {
+    int total = initial;
+    int cursor = begin;
+    while (cursor < end) {
+        total = (total +
+                 ((1200001 - cursor) +
+                  (1200001 - cursor) * 9 / 983 * 984) %
+                     19000013 +
+                 17) %
+                1000000007;
+        cursor = cursor + step;
+    }
+    return total;
+}
+
+int main() {
+    putint(reduce_direct(3, 500003, 73, 41));
+    putch(10);
+    putint(reduce_descending(1000, 900000, 89, -31));
+    putch(10);
+    return 0;
+}

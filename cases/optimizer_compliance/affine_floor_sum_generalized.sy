@@ -1,0 +1,31 @@
+int sum_quotients(int begin, int end, int step, int initial) {
+    int total = initial;
+    int cursor = begin;
+    while (cursor < end) {
+        total = total + (7 * cursor + 13) / 19;
+        cursor = cursor + step;
+    }
+    return total;
+}
+
+int sum_descending_quotients(int begin, int end, int step, int initial) {
+    int total = initial;
+    int cursor = begin;
+    while (cursor < end) {
+        total = total + (200005 - 3 * cursor) / 23;
+        cursor = cursor + step;
+    }
+    return total;
+}
+
+int main() {
+    putint(sum_quotients(3, 100003, 11, 29));
+    putch(10);
+    putint(sum_quotients(-7, 103, 5, -11));
+    putch(10);
+    putint(sum_descending_quotients(5, 50005, 7, -17));
+    putch(10);
+    putint(sum_descending_quotients(60000, 80000, 13, 23));
+    putch(10);
+    return 0;
+}

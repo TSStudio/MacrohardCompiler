@@ -1,5 +1,8 @@
 #include "mir_pass_support.h"
 
+#include "mir_piecewise_affine.h"
+
+#include <algorithm>
 #include <cstdlib>
 #include <limits>
 #include <optional>
@@ -14,7 +17,7 @@ struct FloorSumPattern {
     MirExprPtr end;
     MirExprPtr step;
     MirExprPtr initialAccumulator;
-    std::int64_t complement = 0;
+    std::vector<AffineSegment> segments;
     std::int64_t multiply = 0;
     std::int64_t divisor = 0;
     std::int64_t scale = 0;
@@ -23,99 +26,24 @@ struct FloorSumPattern {
     std::int64_t outerModulus = 0;
 };
 
-bool sameExpr(const MirExpr& lhs, const MirExpr& rhs) {
-    return exprSummary(lhs) == exprSummary(rhs);
-}
+struct AffineQuotientPattern {
+    std::string induction;
+    std::string accumulator;
+    MirExprPtr begin;
+    MirExprPtr end;
+    MirExprPtr step;
+    MirExprPtr initialAccumulator;
+    AffineForm numerator;
+    std::vector<AffineForm> arithmeticValues;
+    std::int64_t divisor = 0;
+};
 
-bool matchMaximum(const MirExpr& expression, const MirExpr*& lhs,
-                  const MirExpr*& rhs) {
-    if (expression.kind != MirExprKind::Select ||
-        expression.operands.size() != 3) {
-        return false;
-    }
-    const MirExpr& condition = *expression.operands[0];
-    if (condition.kind != MirExprKind::Binary ||
-        condition.operands.size() != 2) {
-        return false;
-    }
-    const MirExpr* first = condition.operands[0].get();
-    const MirExpr* second = condition.operands[1].get();
-    const MirExpr* selected = expression.operands[1].get();
-    const MirExpr* rejected = expression.operands[2].get();
-    const bool maximumOnTrue = condition.op == "<" || condition.op == "<=";
-    const bool maximumOnFalse = condition.op == ">" || condition.op == ">=";
-    if (maximumOnTrue && sameExpr(*selected, *second) &&
-        sameExpr(*rejected, *first)) {
-        lhs = first;
-        rhs = second;
-        return true;
-    }
-    if (maximumOnFalse && sameExpr(*selected, *first) &&
-        sameExpr(*rejected, *second)) {
-        lhs = first;
-        rhs = second;
-        return true;
-    }
-    return false;
-}
-
-bool matchConstMinus(const MirExpr& expression, const MirExpr& value,
-                     std::int64_t& constant) {
-    if (expression.kind != MirExprKind::Binary || expression.op != "-" ||
-        expression.operands.size() != 2 ||
-        !isScalarConst(*expression.operands[0]) ||
-        !sameExpr(*expression.operands[1], value)) {
-        return false;
-    }
-    constant = intValue(*expression.operands[0]);
-    return true;
-}
-
-bool matchComplementaryMaximum(const MirExpr& expression,
-                               const std::string& induction,
-                               std::int64_t& complement,
-                               std::int64_t& lowerBound) {
-    const MirExpr* lhs = nullptr;
-    const MirExpr* rhs = nullptr;
-    if (!matchMaximum(expression, lhs, rhs)) return false;
-
-    const std::string* lhsName = scalarLoadName(lhs);
-    const std::string* rhsName = scalarLoadName(rhs);
-    std::int64_t constant = 0;
-    if (lhsName && *lhsName == induction &&
-        matchConstMinus(*rhs, *lhs, constant)) {
-        complement = constant;
-        lowerBound = (constant + 1) / 2;
-        return constant >= 0;
-    }
-    if (rhsName && *rhsName == induction &&
-        matchConstMinus(*lhs, *rhs, constant)) {
-        complement = constant;
-        lowerBound = (constant + 1) / 2;
-        return constant >= 0;
-    }
-
-    const MirExpr* nested = nullptr;
-    const MirExpr* other = nullptr;
-    std::int64_t nestedConstant = 0;
-    if (matchConstMinus(*rhs, *lhs, nestedConstant)) {
-        nested = lhs;
-        other = rhs;
-    } else if (matchConstMinus(*lhs, *rhs, nestedConstant)) {
-        nested = rhs;
-        other = lhs;
-    }
-    if (!nested || !other) return false;
-    std::int64_t nestedLower = 0;
-    if (!matchComplementaryMaximum(*nested, induction, complement,
-                                   nestedLower)) {
-        return false;
-    }
-    // max(y, K-y) is y whenever analysis has y >= ceil(K/2).
-    if (nestedLower < (nestedConstant + 1) / 2) return false;
-    lowerBound = nestedLower;
-    return true;
-}
+struct CanonicalReductionLoop {
+    std::string induction;
+    const MirStmt* reduction = nullptr;
+    MirExprPtr step;
+    SourceLocation loc;
+};
 
 bool matchConstMultiply(const MirExpr& expression, const MirExpr*& value,
                         std::int64_t& constant) {
@@ -145,10 +73,8 @@ bool matchMappedValue(const MirExpr& expression, const std::string& induction,
     for (std::size_t selectedSide = 0; selectedSide < 2; ++selectedSide) {
         const MirExpr& selected = *expression.operands[selectedSide];
         const MirExpr& scaled = *expression.operands[1 - selectedSide];
-        std::int64_t complement = 0;
-        std::int64_t lowerBound = 0;
-        if (!matchComplementaryMaximum(selected, induction, complement,
-                                       lowerBound)) {
+        std::vector<AffineSegment> segments;
+        if (!matchPiecewiseAffine(selected, induction, segments)) {
             continue;
         }
         const MirExpr* quotient = nullptr;
@@ -165,15 +91,12 @@ bool matchMappedValue(const MirExpr& expression, const std::string& induction,
             !multiplied) {
             continue;
         }
-        std::int64_t repeatedComplement = 0;
-        std::int64_t repeatedLowerBound = 0;
-        if (!matchComplementaryMaximum(*multiplied, induction,
-                                       repeatedComplement,
-                                       repeatedLowerBound) ||
-            repeatedComplement != complement) {
+        std::vector<AffineSegment> repeatedSegments;
+        if (!matchPiecewiseAffine(*multiplied, induction, repeatedSegments) ||
+            !sameAffineSegments(segments, repeatedSegments)) {
             continue;
         }
-        pattern.complement = complement;
+        pattern.segments = std::move(segments);
         pattern.multiply = multiply;
         pattern.divisor = intValue(*quotient->operands[1]);
         pattern.scale = scale;
@@ -310,15 +233,78 @@ bool readAfter(const MirStmt& block, std::size_t loopIndex,
     return false;
 }
 
+bool matchCanonicalReductionLoop(const MirStmt& block, std::size_t loopIndex,
+                                 CanonicalReductionLoop& match) {
+    const MirStmt& loop = *block.statements[loopIndex];
+    if (loop.kind != MirStmtKind::While || !loop.body ||
+        loop.metadata.find("canonical") == loop.metadata.end() ||
+        loop.metadata.at("canonical") != "true" || !loop.condition ||
+        loop.condition->kind != MirExprKind::Binary ||
+        loop.condition->op != "<" || loop.condition->operands.size() != 2) {
+        return false;
+    }
+    const auto induction = loop.metadata.find("induction");
+    if (induction == loop.metadata.end() || induction->second.empty() ||
+        !isLoadOf(loop.condition->operands[0].get(), induction->second)) {
+        return false;
+    }
+    match.induction = induction->second;
+    match.loc = loop.loc;
+
+    std::vector<const MirStmt*> leaves;
+    if (!collectLoopLeaves(*loop.body, leaves)) return false;
+    for (const MirStmt* leaf : leaves) {
+        MirExprPtr candidateStep;
+        if (matchInductionStore(*leaf, match.induction, candidateStep)) {
+            if (match.step) return false;
+            match.step = std::move(candidateStep);
+        } else if (!match.reduction) {
+            match.reduction = leaf;
+        } else {
+            return false;
+        }
+    }
+    if (!match.reduction || !match.step ||
+        readAfter(block, loopIndex, match.induction) ||
+        !precedingInitialization(block, loopIndex, match.induction) ||
+        exprHasSideEffects(*loop.condition->operands[1])) {
+        return false;
+    }
+
+    std::set<std::string> bodyReads;
+    std::set<std::string> bodyWrites;
+    collectStmtReadsWrites(*loop.body, bodyReads, bodyWrites);
+    for (const MirExpr* invariant : {loop.condition->operands[1].get(),
+                                     match.step.get()}) {
+        std::set<std::string> reads;
+        collectExprReads(*invariant, reads);
+        for (const std::string& read : reads) {
+            if (bodyWrites.count(read)) return false;
+        }
+    }
+    return true;
+}
+
 bool staticallySafeConstants(const FloorSumPattern& pattern) {
     using Limits = std::numeric_limits<std::int32_t>;
-    if (pattern.complement < 0 || pattern.complement > Limits::max() ||
+    if (pattern.segments.empty() || pattern.segments.size() > 16 ||
         pattern.multiply <= 0 || pattern.multiply > 4096 ||
         pattern.divisor <= 1 || pattern.divisor > 4096 || pattern.scale < 0 ||
         pattern.scale > pattern.divisor + 1 || pattern.innerModulus < (1 << 20) ||
         pattern.innerModulus > Limits::max() || pattern.outerModulus <= 1 ||
         pattern.outerModulus > Limits::max() ||
         std::llabs(pattern.bias) >= pattern.innerModulus) {
+        return false;
+    }
+    std::int64_t expectedLower = 0;
+    for (const AffineSegment& segment : pattern.segments) {
+        if (segment.lowerInclusive != expectedLower ||
+            segment.lowerInclusive >= segment.upperExclusive) {
+            return false;
+        }
+        expectedLower = segment.upperExclusive;
+    }
+    if (expectedLower != static_cast<std::int64_t>(Limits::max()) + 1) {
         return false;
     }
     const std::int64_t maximumStepSum =
@@ -329,72 +315,171 @@ bool staticallySafeConstants(const FloorSumPattern& pattern) {
 
 bool matchLoop(const MirStmt& block, std::size_t loopIndex,
                FloorSumPattern& pattern) {
+    CanonicalReductionLoop match;
+    if (!matchCanonicalReductionLoop(block, loopIndex, match)) return false;
     const MirStmt& loop = *block.statements[loopIndex];
-    if (loop.kind != MirStmtKind::While || !loop.body ||
-        loop.metadata.find("canonical") == loop.metadata.end() ||
-        loop.metadata.at("canonical") != "true" || !loop.condition ||
-        loop.condition->kind != MirExprKind::Binary ||
-        loop.condition->op != "<" || loop.condition->operands.size() != 2) {
+    pattern.induction = match.induction;
+    if (!matchReductionStore(*match.reduction, pattern.induction, pattern)) {
         return false;
     }
-    const auto induction = loop.metadata.find("induction");
-    if (induction == loop.metadata.end()) return false;
-    pattern.induction = induction->second;
-    if (pattern.induction.empty() ||
-        !isLoadOf(loop.condition->operands[0].get(), pattern.induction)) {
-        return false;
-    }
-
-    std::vector<const MirStmt*> leaves;
-    if (!collectLoopLeaves(*loop.body, leaves)) return false;
-    const MirStmt* reduction = nullptr;
-    MirExprPtr step;
-    for (const MirStmt* leaf : leaves) {
-        MirExprPtr candidateStep;
-        if (matchInductionStore(*leaf, pattern.induction, candidateStep)) {
-            if (step) return false;
-            step = std::move(candidateStep);
-        } else if (!reduction) {
-            reduction = leaf;
-        } else {
-            return false;
-        }
-    }
-    if (!reduction || !step ||
-        !matchReductionStore(*reduction, pattern.induction, pattern) ||
-        readAfter(block, loopIndex, pattern.induction)) {
-        return false;
-    }
-    const MirExpr* begin =
-        precedingInitialization(block, loopIndex, pattern.induction);
     const MirExpr* initialAccumulator =
         precedingInitialization(block, loopIndex, pattern.accumulator);
-    if (!begin || !initialAccumulator ||
-        exprHasSideEffects(*loop.condition->operands[1])) {
-        return false;
-    }
-    std::set<std::string> bodyReads;
-    std::set<std::string> bodyWrites;
-    collectStmtReadsWrites(*loop.body, bodyReads, bodyWrites);
-    for (const MirExpr* invariant : {loop.condition->operands[1].get(),
-                                     step.get()}) {
-        std::set<std::string> reads;
-        collectExprReads(*invariant, reads);
-        for (const std::string& read : reads) {
-            if (bodyWrites.count(read)) return false;
-        }
-    }
+    if (!initialAccumulator) return false;
     pattern.begin =
         makeScalarLoad(loop.loc, pattern.induction, Type::intType());
     pattern.end = cloneMirExpr(*loop.condition->operands[1]);
-    pattern.step = std::move(step);
+    pattern.step = std::move(match.step);
     pattern.initialAccumulator =
         makeScalarLoad(loop.loc, pattern.accumulator, Type::intType());
     return staticallySafeConstants(pattern);
 }
 
+bool affineEvaluationFitsI64(const AffineForm& affine) {
+    using WideInteger = __int128_t;
+    const WideInteger first = affine.intercept;
+    const WideInteger last =
+        static_cast<WideInteger>(affine.slope) *
+            std::numeric_limits<std::int32_t>::max() +
+        affine.intercept;
+    const WideInteger minimum = std::min(first, last);
+    const WideInteger maximum = std::max(first, last);
+    return minimum >= std::numeric_limits<std::int64_t>::min() &&
+           maximum <= std::numeric_limits<std::int64_t>::max();
+}
+
+bool collectAffineArithmeticValues(const MirExpr& expression,
+                                   const std::string& induction,
+                                   std::vector<AffineForm>& values,
+                                   AffineForm& affine) {
+    if (!matchAffineExpression(expression, induction, affine) ||
+        !affineEvaluationFitsI64(affine)) {
+        return false;
+    }
+    if (isScalarConst(expression) || scalarLoadName(&expression)) return true;
+
+    if (expression.kind == MirExprKind::Unary && expression.op == "-" &&
+        expression.operands.size() == 1) {
+        AffineForm operand;
+        if (!collectAffineArithmeticValues(*expression.operands[0], induction,
+                                           values, operand)) {
+            return false;
+        }
+    } else if (expression.kind == MirExprKind::Binary &&
+               expression.operands.size() == 2 &&
+               (expression.op == "+" || expression.op == "-")) {
+        AffineForm lhs;
+        AffineForm rhs;
+        if (!collectAffineArithmeticValues(*expression.operands[0], induction,
+                                           values, lhs) ||
+            !collectAffineArithmeticValues(*expression.operands[1], induction,
+                                           values, rhs)) {
+            return false;
+        }
+    } else if (expression.kind == MirExprKind::Binary &&
+               expression.operands.size() == 2 && expression.op == "*") {
+        const MirExpr* variable = nullptr;
+        if (isScalarConst(*expression.operands[0])) {
+            variable = expression.operands[1].get();
+        } else if (isScalarConst(*expression.operands[1])) {
+            variable = expression.operands[0].get();
+        }
+        AffineForm operand;
+        if (!variable || !collectAffineArithmeticValues(
+                             *variable, induction, values, operand)) {
+            return false;
+        }
+    } else {
+        return false;
+    }
+    values.push_back(affine);
+    return true;
+}
+
+bool matchAffineQuotientReduction(const MirStmt& statement,
+                                  const std::string& induction,
+                                  AffineQuotientPattern& pattern) {
+    if (statement.kind != MirStmtKind::Store || !statement.address ||
+        !statement.address->indices.empty() || !statement.expr ||
+        statement.expr->kind != MirExprKind::Binary ||
+        statement.expr->op != "+" || statement.expr->operands.size() != 2) {
+        return false;
+    }
+    const MirExpr* quotient = nullptr;
+    for (std::size_t side = 0; side < 2; ++side) {
+        if (isLoadOf(statement.expr->operands[side].get(),
+                     statement.address->name)) {
+            quotient = statement.expr->operands[1 - side].get();
+            break;
+        }
+    }
+    if (!quotient || quotient->kind != MirExprKind::Binary ||
+        quotient->op != "/" || quotient->operands.size() != 2 ||
+        !isScalarConst(*quotient->operands[1])) {
+        return false;
+    }
+    const std::int64_t divisor = intValue(*quotient->operands[1]);
+    AffineForm numerator;
+    std::vector<AffineForm> arithmeticValues;
+    if (divisor <= 0 ||
+        !collectAffineArithmeticValues(*quotient->operands[0], induction,
+                                       arithmeticValues, numerator)) {
+        return false;
+    }
+    pattern.accumulator = statement.address->name;
+    pattern.numerator = numerator;
+    pattern.arithmeticValues = std::move(arithmeticValues);
+    pattern.divisor = divisor;
+    return true;
+}
+
+bool matchAffineQuotientLoop(const MirStmt& block, std::size_t loopIndex,
+                             AffineQuotientPattern& pattern) {
+    CanonicalReductionLoop match;
+    if (!matchCanonicalReductionLoop(block, loopIndex, match) ||
+        !matchAffineQuotientReduction(*match.reduction, match.induction,
+                                      pattern)) {
+        return false;
+    }
+    const MirStmt& loop = *block.statements[loopIndex];
+    const MirExpr* initialAccumulator =
+        precedingInitialization(block, loopIndex, pattern.accumulator);
+    if (!initialAccumulator) return false;
+    pattern.induction = match.induction;
+    pattern.begin =
+        makeScalarLoad(loop.loc, pattern.induction, Type::intType());
+    pattern.end = cloneMirExpr(*loop.condition->operands[1]);
+    pattern.step = std::move(match.step);
+    pattern.initialAccumulator =
+        makeScalarLoad(loop.loc, pattern.accumulator, Type::intType());
+    return true;
+}
+
 MirExprPtr i64(SourceLocation loc, MirExprPtr expression) {
     return makeCastExpr(loc, "sext", Type::int64Type(), std::move(expression));
+}
+
+MirExprPtr buildProgressionGuard(const MirExpr& begin, const MirExpr& end,
+                                 const MirExpr& step, SourceLocation loc) {
+    MirExprPtr beginNonnegative = makeBinaryExpr(
+        loc, ">=", cloneMirExpr(begin), makeIntConst(loc, 0));
+    MirExprPtr positiveStep = makeBinaryExpr(
+        loc, ">", cloneMirExpr(step), makeIntConst(loc, 0));
+    MirExprPtr nonempty = makeBinaryExpr(
+        loc, "<", cloneMirExpr(begin), cloneMirExpr(end));
+    MirExprPtr finalIncrement = makeBinaryExpr(
+        loc, "-",
+        makeBinaryExpr(loc, "+", i64(loc, cloneMirExpr(end)),
+                       i64(loc, cloneMirExpr(step))),
+        makeInt64Const(loc, 1));
+    MirExprPtr noInductionOverflow = makeBinaryExpr(
+        loc, "<=", std::move(finalIncrement),
+        makeInt64Const(loc, std::numeric_limits<std::int32_t>::max()));
+    return makeBinaryExpr(
+        loc, "&&",
+        makeBinaryExpr(loc, "&&", std::move(beginNonnegative),
+                       std::move(positiveStep)),
+        makeBinaryExpr(loc, "&&", std::move(nonempty),
+                       std::move(noInductionOverflow)));
 }
 
 MirExprPtr buildGuard(const FloorSumPattern& pattern, SourceLocation loc) {
@@ -431,6 +516,77 @@ MirExprPtr buildGuard(const FloorSumPattern& pattern, SourceLocation loc) {
                        std::move(noInductionOverflow)));
 }
 
+MirExprPtr affineValue64(SourceLocation loc, const AffineForm& affine,
+                         MirExprPtr induction) {
+    return makeBinaryExpr(
+        loc, "+",
+        makeBinaryExpr(loc, "*", makeInt64Const(loc, affine.slope),
+                       i64(loc, std::move(induction))),
+        makeInt64Const(loc, affine.intercept));
+}
+
+MirExprPtr affineInI32Range(SourceLocation loc, const AffineForm& affine,
+                            const MirExpr& firstInduction,
+                            const MirExpr& lastInduction,
+                            bool requireNonnegative) {
+    MirExprPtr first =
+        affineValue64(loc, affine, cloneMirExpr(firstInduction));
+    MirExprPtr last = affineValue64(loc, affine, cloneMirExpr(lastInduction));
+    const std::int64_t lower =
+        requireNonnegative ? 0 : std::numeric_limits<std::int32_t>::min();
+    const std::int64_t upper = std::numeric_limits<std::int32_t>::max();
+    return makeBinaryExpr(
+        loc, "&&",
+        makeBinaryExpr(
+            loc, "&&",
+            makeBinaryExpr(loc, ">=", cloneMirExpr(*first),
+                           makeInt64Const(loc, lower)),
+            makeBinaryExpr(loc, "<=", std::move(first),
+                           makeInt64Const(loc, upper))),
+        makeBinaryExpr(
+            loc, "&&",
+            makeBinaryExpr(loc, ">=", cloneMirExpr(*last),
+                           makeInt64Const(loc, lower)),
+            makeBinaryExpr(loc, "<=", std::move(last),
+                           makeInt64Const(loc, upper))));
+}
+
+MirExprPtr buildAffineQuotientGuard(const AffineQuotientPattern& pattern,
+                                    SourceLocation loc) {
+    MirExprPtr count = makeBinaryExpr(
+        loc, "/",
+        makeBinaryExpr(
+            loc, "-",
+            makeBinaryExpr(
+                loc, "+",
+                makeBinaryExpr(loc, "-", i64(loc, cloneMirExpr(*pattern.end)),
+                               i64(loc, cloneMirExpr(*pattern.begin))),
+                i64(loc, cloneMirExpr(*pattern.step))),
+            makeInt64Const(loc, 1)),
+        i64(loc, cloneMirExpr(*pattern.step)));
+    MirExprPtr lastInduction = makeBinaryExpr(
+        loc, "+", i64(loc, cloneMirExpr(*pattern.begin)),
+        makeBinaryExpr(
+            loc, "*",
+            makeBinaryExpr(loc, "-", cloneMirExpr(*count),
+                           makeInt64Const(loc, 1)),
+            i64(loc, cloneMirExpr(*pattern.step))));
+    MirExprPtr arithmeticInRange = makeIntConst(loc, 1);
+    for (const AffineForm& value : pattern.arithmeticValues) {
+        arithmeticInRange = makeBinaryExpr(
+            loc, "&&", std::move(arithmeticInRange),
+            affineInI32Range(loc, value, *pattern.begin, *lastInduction,
+                             false));
+    }
+    MirExprPtr numeratorInRange = affineInI32Range(
+        loc, pattern.numerator, *pattern.begin, *lastInduction, true);
+    return makeBinaryExpr(
+        loc, "&&",
+        buildProgressionGuard(*pattern.begin, *pattern.end, *pattern.step, loc),
+        makeBinaryExpr(loc, "&&", std::move(arithmeticInRange),
+                       std::move(numeratorInRange)));
+}
+
 MirExprPtr buildRecurrence(const FloorSumPattern& pattern,
                            SourceLocation loc) {
     auto recurrence = std::make_unique<MirExpr>();
@@ -439,18 +595,48 @@ MirExprPtr buildRecurrence(const FloorSumPattern& pattern,
     recurrence->type = Type::intType();
     recurrence->op = "piecewise-affine-signed-mod-sum";
     recurrence->metadata["proof_kind"] =
-        "canonical-ap;complementary-max;exact-signed-transition";
+        "canonical-ap;piecewise-affine-segments;exact-signed-transition";
+    recurrence->metadata["affine_segment_count"] =
+        std::to_string(pattern.segments.size());
     recurrence->operands.push_back(cloneMirExpr(*pattern.initialAccumulator));
     recurrence->operands.push_back(cloneMirExpr(*pattern.begin));
     recurrence->operands.push_back(cloneMirExpr(*pattern.end));
     recurrence->operands.push_back(cloneMirExpr(*pattern.step));
-    recurrence->operands.push_back(makeIntConst(loc, pattern.complement));
+    for (const AffineSegment& segment : pattern.segments) {
+        recurrence->operands.push_back(
+            makeInt64Const(loc, segment.lowerInclusive));
+        recurrence->operands.push_back(
+            makeInt64Const(loc, segment.upperExclusive));
+        recurrence->operands.push_back(makeInt64Const(loc, segment.value.slope));
+        recurrence->operands.push_back(
+            makeInt64Const(loc, segment.value.intercept));
+    }
     recurrence->operands.push_back(makeIntConst(loc, pattern.multiply));
     recurrence->operands.push_back(makeIntConst(loc, pattern.divisor));
     recurrence->operands.push_back(makeIntConst(loc, pattern.scale));
     recurrence->operands.push_back(makeIntConst(loc, pattern.innerModulus));
     recurrence->operands.push_back(makeIntConst(loc, pattern.bias));
     recurrence->operands.push_back(makeIntConst(loc, pattern.outerModulus));
+    return recurrence;
+}
+
+MirExprPtr buildAffineQuotientRecurrence(
+    const AffineQuotientPattern& pattern, SourceLocation loc) {
+    auto recurrence = std::make_unique<MirExpr>();
+    recurrence->kind = MirExprKind::ArithmeticRecurrence;
+    recurrence->loc = loc;
+    recurrence->type = Type::intType();
+    recurrence->op = "affine-floor-sum";
+    recurrence->metadata["proof_kind"] =
+        "canonical-ap;range-proven-nonnegative-affine-numerator;exact-floor-sum";
+    recurrence->operands.push_back(cloneMirExpr(*pattern.initialAccumulator));
+    recurrence->operands.push_back(cloneMirExpr(*pattern.begin));
+    recurrence->operands.push_back(cloneMirExpr(*pattern.end));
+    recurrence->operands.push_back(cloneMirExpr(*pattern.step));
+    recurrence->operands.push_back(makeInt64Const(loc, pattern.numerator.slope));
+    recurrence->operands.push_back(
+        makeInt64Const(loc, pattern.numerator.intercept));
+    recurrence->operands.push_back(makeInt64Const(loc, pattern.divisor));
     return recurrence;
 }
 
@@ -476,6 +662,27 @@ bool transformBlock(MirStmt& block) {
                     "runtime-versioned";
                 statement = std::move(version);
                 changed = true;
+            } else {
+                AffineQuotientPattern affinePattern;
+                if (matchAffineQuotientLoop(block, index, affinePattern)) {
+                    auto version = std::make_unique<MirStmt>();
+                    version->kind = MirStmtKind::If;
+                    version->loc = statement->loc;
+                    version->condition =
+                        buildAffineQuotientGuard(affinePattern, statement->loc);
+                    version->thenStmt = makeScalarStore(
+                        statement->loc, affinePattern.accumulator,
+                        Type::intType(), buildAffineQuotientRecurrence(affinePattern, statement->loc));
+                    version->thenStmt
+                        ->metadata["piecewise_affine_floor_sum"] = "fast";
+                    version->elseStmt = std::move(statement);
+                    version->elseStmt
+                        ->metadata["piecewise_affine_floor_sum"] = "fallback";
+                    version->metadata["piecewise_affine_floor_sum"] =
+                        "runtime-versioned";
+                    statement = std::move(version);
+                    changed = true;
+                }
             }
         }
         if (statement->thenStmt) changed |= transformBlock(*statement->thenStmt);
@@ -508,7 +715,7 @@ public:
         }
         if (changed) {
             module.metadata["piecewise_affine_floor_sum"] =
-                "exact-signed-transition-v1";
+                "piecewise-affine-and-floor-sum-v2";
         }
         return changed;
     }

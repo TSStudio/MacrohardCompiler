@@ -1,6 +1,7 @@
 #include "cfg_lowering_internal.h"
 
 #include <functional>
+#include <limits>
 #include <stdexcept>
 
 namespace mc::cfg_detail {
@@ -21,6 +22,33 @@ struct RuntimeMap {
     CfgValue scale;
 };
 
+struct AffineSegmentDescriptor {
+    std::int64_t lowerInclusive = 0;
+    std::int64_t upperExclusive = 0;
+    std::int64_t slope = 0;
+    std::int64_t intercept = 0;
+};
+
+bool complementaryMaximum(
+    const std::vector<AffineSegmentDescriptor>& segments,
+    std::int64_t& complement) {
+    if (segments.size() != 2) return false;
+    const AffineSegmentDescriptor& descending = segments[0];
+    const AffineSegmentDescriptor& ascending = segments[1];
+    if (descending.lowerInclusive != 0 ||
+        descending.upperExclusive != ascending.lowerInclusive ||
+        ascending.upperExclusive !=
+            static_cast<std::int64_t>(
+                std::numeric_limits<std::int32_t>::max()) +
+                1 ||
+        descending.slope != -1 || ascending.slope != 1 ||
+        ascending.intercept != 0 || descending.intercept < 0) {
+        return false;
+    }
+    complement = descending.intercept;
+    return descending.upperExclusive == (complement + 1) / 2;
+}
+
 }  // namespace
 
 class AffineFloorSumLowerer {
@@ -28,10 +56,11 @@ public:
     AffineFloorSumLowerer(FunctionLowerer& lowerer, SourceLocation loc)
         : lowerer_(lowerer), loc_(loc) {}
 
-    CfgValue run(const std::vector<CfgValue>& arguments) {
+    CfgValue runComplementaryMaximum(
+        const std::vector<CfgValue>& arguments) {
         if (arguments.size() != 11) {
             throw std::runtime_error(
-                "piecewise affine signed-mod sum expects 11 operands");
+                "complementary affine signed-mod sum expects 11 operands");
         }
         CfgValue initialAccumulator = arguments[0];
         CfgValue begin = arguments[1];
@@ -50,9 +79,9 @@ public:
         CfgValue threshold = divide(add(complement, constant(1)), constant(2));
         RuntimeVariable lowerCount = variable(constant(0));
         ifThen(compare("slt", begin, threshold), [&] {
-            CfgValue candidate =
-                divide(subtract(add(subtract(threshold, begin), step), constant(1)),
-                       step);
+            CfgValue candidate = divide(
+                subtract(add(subtract(threshold, begin), step), constant(1)),
+                step);
             store(lowerCount, candidate);
             ifThen(compare("sgt", load(lowerCount), count),
                    [&] { store(lowerCount, count); });
@@ -60,17 +89,82 @@ public:
 
         RuntimeVariable accumulator = variable(initialAccumulator);
         ifThen(compare("ne", load(lowerCount), constant(0)), [&] {
-            reduceLinearBranch(accumulator, subtract(complement, begin), negate(step),
-                               load(lowerCount), multiply, divisor, scale,
-                               innerModulus, bias, outerModulus, false);
+            reduceLinearBranch(accumulator, subtract(complement, begin),
+                               negate(step), load(lowerCount), multiply,
+                               divisor, scale, innerModulus, bias, outerModulus,
+                               false);
         });
         ifThen(compare("ne", load(lowerCount), count), [&] {
-            CfgValue upperBegin = add(begin, multiplyValues(load(lowerCount), step));
+            CfgValue upperBegin =
+                add(begin, multiplyValues(load(lowerCount), step));
             reduceLinearBranch(accumulator, upperBegin, step,
-                               subtract(count, load(lowerCount)), multiply, divisor,
-                               scale, innerModulus, bias, outerModulus, true);
+                               subtract(count, load(lowerCount)), multiply,
+                               divisor, scale, innerModulus, bias, outerModulus,
+                               true);
         });
         return truncate(load(accumulator));
+    }
+
+    CfgValue run(const std::vector<CfgValue>& arguments,
+                 const std::vector<AffineSegmentDescriptor>& segments) {
+        if (arguments.size() != 10 || segments.empty()) {
+            throw std::runtime_error(
+                "piecewise affine signed-mod sum has invalid operands");
+        }
+        CfgValue initialAccumulator = arguments[0];
+        CfgValue begin = arguments[1];
+        CfgValue end = arguments[2];
+        CfgValue step = arguments[3];
+        CfgValue multiply = arguments[4];
+        CfgValue divisor = arguments[5];
+        CfgValue scale = arguments[6];
+        CfgValue innerModulus = arguments[7];
+        CfgValue bias = arguments[8];
+        CfgValue outerModulus = arguments[9];
+
+        CfgValue count = divide(
+            subtract(add(subtract(end, begin), step), constant(1)), step);
+        RuntimeVariable accumulator = variable(initialAccumulator);
+        for (const AffineSegmentDescriptor& segment : segments) {
+            CfgValue first = progressionPrefixCount(
+                begin, step, count, constant(segment.lowerInclusive));
+            CfgValue finish = progressionPrefixCount(
+                begin, step, count, constant(segment.upperExclusive));
+            ifThen(compare("slt", first, finish), [&] {
+                CfgValue induction =
+                    add(begin, multiplyValues(first, step));
+                CfgValue value =
+                    add(multiplyValues(constant(segment.slope), induction),
+                        constant(segment.intercept));
+                CfgValue valueStep =
+                    multiplyValues(constant(segment.slope), step);
+                reduceLinearBranch(
+                    accumulator, value, valueStep, subtract(finish, first),
+                    multiply, divisor, scale, innerModulus, bias,
+                    outerModulus, segment.slope >= 0);
+            });
+        }
+        return truncate(load(accumulator));
+    }
+
+    CfgValue runAffineFloorSum(const std::vector<CfgValue>& arguments) {
+        if (arguments.size() != 7) {
+            throw std::runtime_error("affine floor sum expects 7 operands");
+        }
+        const CfgValue& initialAccumulator = arguments[0];
+        const CfgValue& begin = arguments[1];
+        const CfgValue& end = arguments[2];
+        const CfgValue& step = arguments[3];
+        const CfgValue& slope = arguments[4];
+        const CfgValue& intercept = arguments[5];
+        const CfgValue& divisor = arguments[6];
+        CfgValue count = divide(
+            subtract(add(subtract(end, begin), step), constant(1)), step);
+        CfgValue numerator = add(multiplyValues(slope, begin), intercept);
+        CfgValue numeratorStep = multiplyValues(slope, step);
+        CfgValue sum =
+            floorSumSigned(count, divisor, numeratorStep, numerator);
+        return truncate(add(initialAccumulator, sum));
     }
 
 private:
@@ -215,6 +309,20 @@ private:
         CfgValue residual = remainder(value, divisor);
         return subtract(quotient,
                         booleanI64(compare("slt", residual, constant(0))));
+    }
+
+    CfgValue progressionPrefixCount(CfgValue begin, CfgValue step,
+                                    CfgValue count, CfgValue boundary) {
+        RuntimeVariable prefix = variable(constant(0));
+        ifThen(compare("slt", begin, boundary), [&] {
+            CfgValue candidate = divide(
+                subtract(add(subtract(boundary, begin), step), constant(1)),
+                step);
+            store(prefix, candidate);
+            ifThen(compare("sgt", load(prefix), count),
+                   [&] { store(prefix, count); });
+        });
+        return load(prefix);
     }
 
     CfgValue floorSumUnsigned(CfgValue count, CfgValue modulus,
@@ -509,12 +617,65 @@ private:
 
 CfgValue FunctionLowerer::lowerPiecewiseAffineSignedModSum(
     const MirExpr& expr) {
+    if (expr.operands.size() < 14 ||
+        (expr.operands.size() - 10) % 4 != 0) {
+        throw std::runtime_error(
+            "piecewise affine signed-mod sum has malformed segment encoding");
+    }
+    const std::size_t segmentCount = (expr.operands.size() - 10) / 4;
+    std::vector<AffineSegmentDescriptor> segments;
+    segments.reserve(segmentCount);
+    for (std::size_t index = 0; index < segmentCount; ++index) {
+        const std::size_t base = 4 + index * 4;
+        for (std::size_t field = 0; field < 4; ++field) {
+            if (expr.operands[base + field]->kind != MirExprKind::Const) {
+                throw std::runtime_error(
+                    "piecewise affine segment descriptor must be constant");
+            }
+        }
+        segments.push_back(
+            {std::stoll(expr.operands[base]->value),
+             std::stoll(expr.operands[base + 1]->value),
+             std::stoll(expr.operands[base + 2]->value),
+             std::stoll(expr.operands[base + 3]->value)});
+    }
+
+    std::vector<CfgValue> arguments;
+    arguments.reserve(10);
+    for (std::size_t index = 0; index < 4; ++index) {
+        const MirExprPtr& operand = expr.operands[index];
+        arguments.push_back(castTo(lowerExpr(*operand), "i64", operand->loc));
+    }
+    const std::size_t tail = 4 + segmentCount * 4;
+    for (std::size_t index = tail; index < expr.operands.size(); ++index) {
+        const MirExprPtr& operand = expr.operands[index];
+        arguments.push_back(castTo(lowerExpr(*operand), "i64", operand->loc));
+    }
+    AffineFloorSumLowerer lowerer(*this, expr.loc);
+    std::int64_t complement = 0;
+    if (complementaryMaximum(segments, complement)) {
+        std::vector<CfgValue> specialized;
+        specialized.reserve(11);
+        specialized.insert(specialized.end(), arguments.begin(),
+                           arguments.begin() + 4);
+        specialized.push_back({"i64", std::to_string(complement)});
+        specialized.insert(specialized.end(), arguments.begin() + 4,
+                           arguments.end());
+        return lowerer.runComplementaryMaximum(specialized);
+    }
+    return lowerer.run(arguments, segments);
+}
+
+CfgValue FunctionLowerer::lowerAffineFloorSum(const MirExpr& expr) {
+    if (expr.operands.size() != 7) {
+        throw std::runtime_error("affine floor sum has malformed operands");
+    }
     std::vector<CfgValue> arguments;
     arguments.reserve(expr.operands.size());
     for (const MirExprPtr& operand : expr.operands) {
         arguments.push_back(castTo(lowerExpr(*operand), "i64", operand->loc));
     }
-    return AffineFloorSumLowerer(*this, expr.loc).run(arguments);
+    return AffineFloorSumLowerer(*this, expr.loc).runAffineFloorSum(arguments);
 }
 
 }  // namespace mc::cfg_detail

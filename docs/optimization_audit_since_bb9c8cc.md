@@ -127,6 +127,7 @@ consumer 验证所有普通 store 仅指向局部对象、原子访问只指向�
 | `vectorize-pure-map-reduction` | 已证明 worker 内纯 map | worker metadata、宽归约 | 保留 worker 标量循环 | 通用，默认 |
 | `parallel-reduction-unroll` | 已证明 worker 归约 | 唯一状态写、无控制逃逸 | 不展开 | 通用，默认 |
 | `partitioned-row-update` | 连续分区行更新 | partition/noalias、角色覆盖 | 保留原 worker | 通用矩阵范式，默认 |
+| `piecewise-affine-floor-sum` | 任意有限 `AffineSegment` 与普通 affine quotient reduction | segment 全域覆盖、正除数、i32 无溢出和效果闭包；双段 max 紧凑 lowering 只读 segment 证书 | 运行时 guard 后执行原循环 | 通用，默认 |
 | `algebraic-simplify` 增量 | complement min/max 后的比较 | wrapping-aware `i32` 区间 | 保留 select | 通用既有 pass 修改 |
 | `const-prop` 增量 | aggregate initializer 中的不可变标量 | 递归 init、未知效果屏障 | 清空环境 | 通用既有 pass 修改 |
 | pure-call cache effect | 编译器私有原子 memo cache | producer ownership + 结构化 effect proof | 普通 call-graph 分析 | 通用内部契约 |

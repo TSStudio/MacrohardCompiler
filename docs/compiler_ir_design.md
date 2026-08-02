@@ -535,7 +535,7 @@ terminator 和源码位置。LLVM IR 使用标准 `.ll` 文本，不包装为 XM
 - `loop-guard-clamp`
 - `fixed-point-loop-collapse`
 - `arithmetic-recurrence-collapse`
-- `piecewise-affine-floor-sum`（等差序列上的分段仿射整除与 signed 模归约闭式；带运行时守卫和原循环 fallback）
+- `piecewise-affine-floor-sum`（以 `vector<AffineSegment>` 表示等差序列上的一般分段仿射函数，闭式处理普通 `sum floor((a*i+b)/m)` 与 signed 模归约；带运行时守卫和原循环 fallback）
 - `loop-unroll`
 - `licm-lite`
 - `memory-cell-promote`

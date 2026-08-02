@@ -1,0 +1,15 @@
+int sum_nonlinear_quotients(int begin, int end, int step) {
+    int total = 0;
+    int cursor = begin;
+    while (cursor < end) {
+        total = total + (cursor * cursor + 31) / 17;
+        cursor = cursor + step;
+    }
+    return total;
+}
+
+int main() {
+    putint(sum_nonlinear_quotients(-10, 20, 3));
+    putch(10);
+    return 0;
+}

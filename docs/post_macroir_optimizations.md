@@ -253,10 +253,16 @@ signed 或范围未知的归约继续生成 `srem`。该选择来自 reduction m
 ### 4.6 分段仿射 floor-sum lowering
 
 `piecewise-affine-floor-sum` 产生的 `ArithmeticRecurrence` 不直接进入 MachineIR，也不调用
-运行库。`cfg_lowering_affine_floor_sum.cpp` 把它展开为普通内部 `i64` SSA CFG：二分寻找
-wrapping/商/符号分界，以 Euclidean floor-sum 计算每段总和，再用 `srem` 按原段顺序组合
-C signed remainder。无符号 floor-sum 的迭代次数是参数位数级，不随源循环 trip count 线性
+运行库。MIR 用 `[lower, upper, slope, intercept]` 编码任意数量的 `AffineSegment`；
+`cfg_lowering_affine_floor_sum.cpp` 先把等差迭代域与每段求交，再展开为普通内部 `i64` SSA
+CFG。signed-mod 形式二分寻找 wrapping/商/符号分界，以 Euclidean floor-sum 计算每段总和，
+再用 `srem` 按原段顺序组合 C signed remainder；普通 `affine-floor-sum` 直接计算
+`sum floor((a*i+b)/m)`。无符号 floor-sum 的迭代次数是参数位数级，不随源循环 trip count 线性
 增长。
+
+lowering 还会从 segment 描述本身识别两段 `max(i,C-i)`：下降段为 `C-i`、上升段为 `i`，
+交点由两段边界证明。该常见 piecewise 形态复用原有紧凑 CFG，避免通用逐段求交增加寄存器压力；
+资格判断只读取已经证明的 slope/intercept/domain，不回看源码结构。一般 segment 仍走统一路径。
 
 MacroIR 入口已经生成完整运行时守卫和原循环 fallback，因此 CFG 只负责实现证书指定的
 精确状态转移。`cfg_format.cpp` 的 `zext` 输出同时改为读取真实源/目标类型，使 `i1 -> i64`

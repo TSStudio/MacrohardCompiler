@@ -301,10 +301,26 @@ check_proof \
   "$root_dir/cases/optimizer_compliance/piecewise_affine_floor_sum_generalized.sy" \
   "$mir_dir/piecewise_affine_floor_sum_generalized.mir.xml" \
   'piecewise-affine-signed-mod-sum'
+check_proof \
+  "$root_dir/cases/optimizer_compliance/piecewise_affine_floor_sum_generalized.sy" \
+  "$mir_dir/piecewise_affine_floor_sum_generalized.mir.xml" \
+  'affine_segment_count="2"'
 check_proof_absent \
   "$root_dir/cases/optimizer_compliance/piecewise_affine_floor_sum_reject.sy" \
   "$mir_dir/piecewise_affine_floor_sum_reject.mir.xml" \
   'piecewise-affine-signed-mod-sum'
+check_proof \
+  "$root_dir/cases/optimizer_compliance/piecewise_affine_segments.sy" \
+  "$mir_dir/piecewise_affine_segments.mir.xml" \
+  'affine_segment_count="1"'
+check_proof \
+  "$root_dir/cases/optimizer_compliance/affine_floor_sum_generalized.sy" \
+  "$mir_dir/affine_floor_sum_generalized.mir.xml" \
+  'operation="affine-floor-sum"'
+check_proof_absent \
+  "$root_dir/cases/optimizer_compliance/affine_floor_sum_reject.sy" \
+  "$mir_dir/affine_floor_sum_reject.mir.xml" \
+  'operation="affine-floor-sum"'
 check_llvm_absent "$root_dir/cases/optimizer_compliance/arithmetic_recurrence_division.sy" \
   "$mir_dir/arithmetic_recurrence_division.ll" \
   '__macrohard.repeat.divrem.pow2'

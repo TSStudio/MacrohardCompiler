@@ -113,6 +113,7 @@ private:
 
     CfgValue lowerExpr(const MirExpr& expr);
     CfgValue lowerPiecewiseAffineSignedModSum(const MirExpr& expr);
+    CfgValue lowerAffineFloorSum(const MirExpr& expr);
     bool isSpeculatableIntegerExpr(const MirExpr& expr) const;
     CfgValue lowerBinary(const MirExpr& expr, CfgValue lhs);
     CfgValue lowerLogical(const MirExpr& expr, CfgValue lhs);
