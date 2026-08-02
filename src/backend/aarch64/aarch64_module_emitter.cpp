@@ -193,23 +193,29 @@ void writeParallelRuntime(std::ostream& out, const MachineModule& module) {
         module.parallelRegions.begin(), module.parallelRegions.end(),
         [](const MachineParallelRegion& region) { return region.persistent; });
     if (needsBarrier) {
-        std::string barrier =
-            moduleDataSymbol(module, "__macrohard_parallel_barrier");
+        std::string barrier = moduleDataSymbol(
+            module, "__macrohard_parallel_cooperative_barrier");
         std::string barrierRetry =
             (apple ? "L" : ".L") + std::string("mc_parallel_barrier_retry");
         std::string barrierWait =
             (apple ? "L" : ".L") + std::string("mc_parallel_barrier_wait");
+        std::string barrierPoll =
+            (apple ? "L" : ".L") + std::string("mc_parallel_barrier_poll");
         std::string barrierRelease =
             (apple ? "L" : ".L") + std::string("mc_parallel_barrier_release");
         out << (apple ? ".globl " : ".global ") << barrier << '\n';
         if (!apple) out << ".type " << barrier << ", %function\n";
         out << ".p2align 2\n"
             << barrier << ":\n";
+        out << "  sub sp, sp, #16\n";
+        out << "  str x30, [sp]\n";
         emitModuleAddress(out, module, "x9", pool);
         out << "  add x10, x9, #60\n";
         out << "  ldar w11, [x10]\n";
+        out << "  str w11, [sp, #8]\n";
         out << "  add x12, x9, #56\n";
         out << "  ldr w15, [x9, #64]\n";
+        out << "  mov w16, #64\n";
         out << barrierRetry << ":\n";
         out << "  ldaxr w13, [x12]\n";
         out << "  add w13, w13, #1\n";
@@ -219,18 +225,72 @@ void writeParallelRuntime(std::ostream& out, const MachineModule& module) {
         out << "  b.eq " << barrierRelease << '\n';
         out << barrierWait << ":\n";
         out << "  yield\n";
+        out << "  subs w16, w16, #1\n";
+        out << "  b.ne " << barrierPoll << '\n';
+        out << "  bl " << moduleDataSymbol(module, "sched_yield") << '\n';
+        emitModuleAddress(out, module, "x9", pool);
+        out << "  add x10, x9, #60\n";
+        out << "  mov w16, #64\n";
+        out << barrierPoll << ":\n";
         out << "  ldar w14, [x10]\n";
+        out << "  ldr w11, [sp, #8]\n";
         out << "  cmp w14, w11\n";
         out << "  b.eq " << barrierWait << '\n';
         out << "  mov w0, wzr\n";
+        out << "  ldr x30, [sp]\n";
+        out << "  add sp, sp, #16\n";
         out << "  ret\n";
         out << barrierRelease << ":\n";
         out << "  str wzr, [x12]\n";
         out << "  add w11, w11, #1\n";
         out << "  stlr w11, [x10]\n";
         out << "  mov w0, wzr\n";
+        out << "  ldr x30, [sp]\n";
+        out << "  add sp, sp, #16\n";
         out << "  ret\n";
         if (!apple) out << ".size " << barrier << ", .-" << barrier << '\n';
+        out << '\n';
+
+        std::string spinBarrier =
+            moduleDataSymbol(module, "__macrohard_parallel_barrier");
+        std::string spinRetry =
+            (apple ? "L" : ".L") + std::string("mc_parallel_spin_retry");
+        std::string spinWait =
+            (apple ? "L" : ".L") + std::string("mc_parallel_spin_wait");
+        std::string spinRelease =
+            (apple ? "L" : ".L") + std::string("mc_parallel_spin_release");
+        out << (apple ? ".globl " : ".global ") << spinBarrier << '\n';
+        if (!apple) out << ".type " << spinBarrier << ", %function\n";
+        out << ".p2align 2\n"
+            << spinBarrier << ":\n";
+        emitModuleAddress(out, module, "x9", pool);
+        out << "  add x10, x9, #60\n";
+        out << "  ldar w11, [x10]\n";
+        out << "  add x12, x9, #56\n";
+        out << "  ldr w15, [x9, #64]\n";
+        out << spinRetry << ":\n";
+        out << "  ldaxr w13, [x12]\n";
+        out << "  add w13, w13, #1\n";
+        out << "  stlxr w14, w13, [x12]\n";
+        out << "  cbnz w14, " << spinRetry << '\n';
+        out << "  cmp w13, w15\n";
+        out << "  b.eq " << spinRelease << '\n';
+        out << spinWait << ":\n";
+        out << "  yield\n";
+        out << "  ldar w14, [x10]\n";
+        out << "  cmp w14, w11\n";
+        out << "  b.eq " << spinWait << '\n';
+        out << "  mov w0, wzr\n";
+        out << "  ret\n";
+        out << spinRelease << ":\n";
+        out << "  str wzr, [x12]\n";
+        out << "  add w11, w11, #1\n";
+        out << "  stlr w11, [x10]\n";
+        out << "  mov w0, wzr\n";
+        out << "  ret\n";
+        if (!apple) {
+            out << ".size " << spinBarrier << ", .-" << spinBarrier << '\n';
+        }
         out << '\n';
     }
 }

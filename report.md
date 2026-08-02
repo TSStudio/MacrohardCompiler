@@ -278,6 +278,12 @@ O1 的顺序遵循“先改变复杂度，再建立范围与循环形式，再�
 
 运行时使用 libc pthread。主线程参与计算，最多四路静态分块，线程数在 `src/common/parallel_config.h` 配置。小循环和不满足 guard 的输入，则执行顺序版本，不并行化。持久 worker 通过 generation 和 acquire/release 原子同步，以提供复用；有序 map 每参与线程可使用的贡献缓冲预算为可调常量，当前为 128 MiB。
 
+同步策略由证明 pass 写入的 region metadata 选择，而不是全局固定。普通 interval-DP
+frontier 使用低开销纯自旋 barrier；高频 lexicographic wavefront 使用“先短暂 `yield`
+指令自旋、等待过久后调用 libc `sched_yield`”的 cooperative barrier。二者仍保持四个静态
+分区，不改变依赖证明。真实 A53 的 CPU2-3 亲和消融中，合作式等待使三组 affine sweep 的
+几何平均速度约提升 `1.99x`，而 interval-DP 不被迫承担函数调用式让出的成本。
+
 ## 8. 对于高层模式识别，是否属于样例特判？
 
 我们的观点是：若高层优化只匹配函数名、固定输入、固定 X 条语句或固定数组尺寸，以及非常固定的结构（如第一条语句是 A、第二条是 B ...，并且不是很常见的结构），它确实会构成不合规的样例指纹。本项目当前实现采用以下约束：
@@ -434,6 +440,10 @@ Clang/宿主指纹和超时配置；仅历史成功结果可复用。性能消�
 | O1 functional + h_functional | 140/140 |
 | O1 performance 输出正确性 | 60/60 |
 | 泛化前后 performance 汇编逐字节比较 | 60/60 完全一致 |
+
+最近的 split-barrier 轮次再次通过上述静态审计、91/91 O1 合规用例、140/140 O0 功能用例
+和 60/60 O1 性能用例；Apple 本地相对前一份全量报告的逆时间几何平均为 `1.1122x`。真实
+A53 的配对数据记录在 `docs/performance/local/round_237_split_barrier_summary.md`。
 
 逐样例 SHA-256 记录在 `docs/performance/local/audit_bb9c8cc_generalization_assembly_identity.csv`。
 

@@ -9,9 +9,9 @@ namespace mc {
 inline constexpr int kParallelThreadCount = 4;
 inline constexpr int kParallelWorkerCount = kParallelThreadCount - 1;
 
-// Keep barrier-capable regions on the same four-way pool. Profitability decides
-// whether a synchronized transform is enabled; it must not silently change the
-// global static partition count.
+// Keep barrier-capable regions on the same four-way pool. Transform-specific
+// metadata selects either a pure spin barrier or a bounded-spin cooperative
+// barrier without changing the proven static partition count.
 inline constexpr int kBarrierParallelThreadCount = kParallelThreadCount;
 
 // Affine wavefronts execute a square tile in source order before the next

@@ -200,7 +200,7 @@ MirStmtPtr makePersistentLoop(
     const std::string& innerUpper, const std::string& thread,
     const std::vector<ParameterInfo>& forwarded,
     std::size_t dynamicOuterCapture, int threadCount, bool parallel,
-    bool barrier) {
+    bool barrier, bool cooperativeBarrier) {
     auto block = std::make_unique<MirStmt>();
     block->kind = MirStmtKind::Block;
     block->loc = loc;
@@ -233,8 +233,11 @@ MirStmtPtr makePersistentLoop(
                           thread, forwarded, dynamicOuterCapture, threadCount,
                           parallel))));
     if (parallel && barrier) {
-        loop->body->statements.push_back(makeEval(
-            loc, makeCall(loc, "__macrohard_parallel_barrier", {})));
+        const std::string barrierName =
+            cooperativeBarrier ? "__macrohard_parallel_cooperative_barrier"
+                               : "__macrohard_parallel_barrier";
+        loop->body->statements.push_back(
+            makeEval(loc, makeCall(loc, barrierName, {})));
     }
     loop->body->statements.push_back(makeScalarStore(
         loc, outer, Type::intType(),
@@ -250,7 +253,7 @@ MirFunction makePersistentWorker(
     const std::vector<ParameterInfo>& captures,
     const std::vector<ParameterInfo>& forwarded,
     std::size_t dynamicOuterCapture, int threadCount, bool barrier,
-    std::set<std::string>& names) {
+    bool cooperativeBarrier, std::set<std::string>& names) {
     MirFunction worker;
     worker.loc = loc;
     worker.name = name;
@@ -264,6 +267,9 @@ MirFunction makePersistentWorker(
     worker.metadata["persistent_parallel_worker"] =
         barrier ? "ordered-outer-barrier-v1"
                 : "partition-independent-v1";
+    if (cooperativeBarrier) {
+        worker.metadata["parallel_barrier_wait"] = "cooperative";
+    }
     worker.metadata["persistent_outer_lower"] = "proven-zero";
 
     const std::string outer =
@@ -293,11 +299,11 @@ MirFunction makePersistentWorker(
     mode->thenStmt = makePersistentLoop(
         loc, originalWorker, outer, outerLower, outerUpper, innerLower,
         innerUpper, thread, forwarded, dynamicOuterCapture, threadCount, true,
-        barrier);
+        barrier, cooperativeBarrier);
     mode->elseStmt = makePersistentLoop(
         loc, originalWorker, outer, outerLower, outerUpper, innerLower,
         innerUpper, thread, forwarded, dynamicOuterCapture, threadCount, false,
-        false);
+        false, false);
     worker.body->statements.push_back(std::move(mode));
     worker.body->statements.push_back(makeReturnZero(loc));
     return worker;
@@ -753,6 +759,8 @@ bool fuseOuterLoop(MirStmtPtr& loopPtr, const MirStmt& initialization,
     auto distinct = distinctArrayParameters.find(worker->second->name);
     const bool requiresWavefrontBarrier =
         parallel.metadata["parallel_wavefront_barrier"] == "true";
+    const bool cooperativeBarrier =
+        parallel.metadata["parallel_barrier_wait"] == "cooperative";
     const int threadCount = parallelThreadCount(
         parallel, requiresWavefrontBarrier ? kBarrierParallelThreadCount
                                            : kParallelThreadCount);
@@ -850,7 +858,8 @@ bool fuseOuterLoop(MirStmtPtr& loopPtr, const MirStmt& initialization,
         freshName(names, workerStem + std::to_string(nextWorker++));
     generated.push_back(makePersistentWorker(
         loopPtr->loc, persistentName, workerName->second, captures, forwarded,
-        dynamicOuterCapture, threadCount, !partitionPreserving, names));
+        dynamicOuterCapture, threadCount, !partitionPreserving,
+        cooperativeBarrier, names));
 
     auto persistent = std::make_unique<MirStmt>();
     persistent->kind = MirStmtKind::ParallelFor;
@@ -1000,6 +1009,18 @@ public:
         if (!hasBarrier) {
             FunctionInfo barrier;
             barrier.name = "__macrohard_parallel_barrier";
+            barrier.returnType = Type::intType();
+            barrier.builtin = true;
+            module.externals.push_back(std::move(barrier));
+        }
+        bool hasCooperativeBarrier = false;
+        for (const FunctionInfo& external : module.externals) {
+            hasCooperativeBarrier |=
+                external.name == "__macrohard_parallel_cooperative_barrier";
+        }
+        if (!hasCooperativeBarrier) {
+            FunctionInfo barrier;
+            barrier.name = "__macrohard_parallel_cooperative_barrier";
             barrier.returnType = Type::intType();
             barrier.builtin = true;
             module.externals.push_back(std::move(barrier));

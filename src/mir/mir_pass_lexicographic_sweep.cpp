@@ -657,6 +657,7 @@ MirStmtPtr makeWavefrontSweep(MirFunction& function,
     taskLoop->metadata["parallel_wavefront_proof"] =
         "affine-distance-negative";
     taskLoop->metadata["parallel_wavefront_barrier"] = "true";
+    taskLoop->metadata["parallel_barrier_wait"] = "cooperative";
     taskLoop->metadata["parallel_wavefront_tile"] =
         std::to_string(tileSize);
     taskLoop->metadata["parallel_threads"] =

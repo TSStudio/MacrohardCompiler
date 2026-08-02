@@ -443,6 +443,12 @@ MacroIR 根本不会产生该 pseudo-op；运行时 guard 失败则执行等价 
 - reduction 按 MacroIR 记录的结合方式合并；
 - acquire/release 原子操作用于任务发布和完成同步。
 
+barrier lowering 保留两种通用 primitive。默认 barrier 只执行 AArch64 `yield` hint 和
+acquire load，适合参与线程都有独立核心的短 frontier；带
+`parallel_barrier_wait=cooperative` 契约的高频 wavefront 先做 64 次短自旋，仍未完成时
+调用 libc `sched_yield`，避免可运行线程数少于参与者时纯自旋者饿死尚未到达 barrier 的
+线程。该选择来自 MacroIR transform 类型和同步频率，不读取函数名、输入或数组尺寸。
+
 并行资格已经在 MacroIR 的 affine dependence、private scalar、alias 和 reduction proof 中
 确定。后端只消费契约，不依据函数名或数组尺寸猜测并行性。
 

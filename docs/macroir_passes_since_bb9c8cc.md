@@ -206,7 +206,9 @@ for (i = 0; i < n; ++i) sum += tmp[i];
 波前任务间写集合不相交。
 
 **变换。** 用 `wave = i + j` 一类 frontier 重编号，在每个 wave 内并行，wave 间同步。
-非空域使用运行时版本守卫，原循环是 fallback。A53 上频繁 barrier 代价过高，所以默认关闭。
+非空域使用运行时版本守卫，原循环是 fallback。该 pass 默认开启；物化前必须先完成未来读
+转发和 ring contraction。其高频 frontier 标记 cooperative wait，后端只在短暂自旋仍未
+完成时调用 `sched_yield`，避免超额订阅导致的 barrier 饥饿。
 
 ### 3.11 `lexicographic-sweep-forward`
 
