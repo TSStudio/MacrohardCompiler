@@ -166,7 +166,7 @@ O1 的顺序遵循“先改变复杂度，再建立范围与循环形式，再�
 
 ## 7. Structured MacroIR 优化
 
-下表覆盖当前注册的全部 78 个名称。状态“默认”表示 `-O1` 预设启用；“实验”表示实现保留但只可显式开启（这种大概率是启用后会更慢）；“别名”表示兼容旧 CLI 名称，不是独立算法。
+下表覆盖当前注册的全部 83 个名称。状态“默认”表示 `-O1` 预设启用；“实验”表示实现保留但只可显式开启（这种大概率是启用后会更慢）；“别名”表示兼容旧 CLI 名称，不是独立算法。
 
 ### 7.1 跨过程、递归与递推
 
@@ -188,6 +188,7 @@ O1 的顺序遵循“先改变复杂度，再建立范围与循环形式，再�
 | `bitwise-loop-idiom` | 默认 | 通过位级真值和归纳关系识别移位、掩码、ctz/clz 类循环 | 不依赖固定语句数；signed 输入和零输入均有显式边界 |
 | `arithmetic-recurrence` | 默认 | `ArithmeticRecurrenceProof` 识别 gcd、powmod、checksum、rolling hash、mulmod 等代数递推 | 用 def-use、代数身份和循环/递归终止证明，不检查函数名 |
 | `arithmetic-recurrence-collapse` | 默认 | 对已证明递推求闭式、数字提取或位操作形式，删除逐步循环 | 闭式必须覆盖所有输入域并保持 signed 截断和 wrapping 语义 |
+| `piecewise-affine-floor-sum` | 默认 | 将等差归纳变量上的互补最大值、仿射整除和双层有符号模归约分段求和 | 只按 def-use/表达式角色匹配；运行时验证初值为合法余数代表、非负起点、正步长和无归纳溢出，失败执行原循环；按符号段组合以精确保留 C `%` |
 | `modular-multiply-idiom` | 别名 | 兼容旧命令，实际创建 `arithmetic-recurrence` | 不存在单独的样例专用 matcher |
 | `stage-recurrence-cache` | 实验 | 缓存多个阶段复用的标量状态流 | 需要稳定 key、容量 guard 和原循环 fallback；A53 收益不稳定 |
 | `partitionable-recurrence` | 实验 | 标注满足幺半群结合关系的递推，供分区合并 | 只在单位元、精确宽乘模和非负域均证明时标注 |
@@ -435,7 +436,7 @@ Clang/宿主指纹和超时配置；仅历史成功结果可复用。性能消�
 | --- | --- |
 | CMake clean build | 通过 |
 | 静态 optimizer compliance | 通过 |
-| O1 compliance 定向用例 | 91/91 |
+| O1 compliance 定向用例 | 93/93 |
 | O0 functional + h_functional | 140/140 |
 | O1 functional + h_functional | 140/140 |
 | O1 performance 输出正确性 | 60/60 |
@@ -444,6 +445,11 @@ Clang/宿主指纹和超时配置；仅历史成功结果可复用。性能消�
 最近的 split-barrier 轮次再次通过上述静态审计、91/91 O1 合规用例、140/140 O0 功能用例
 和 60/60 O1 性能用例；Apple 本地相对前一份全量报告的逆时间几何平均为 `1.1122x`。真实
 A53 的配对数据记录在 `docs/performance/local/round_237_split_barrier_summary.md`。
+
+随后新增的 `piecewise-affine-floor-sum` 轮次通过 93/93 O1 合规、140/140 O0 功能和 60/60
+O1 性能回归。真实 A53 上三组命中用例均 AC，三次运行的代表时间为 `1.577 ms`、
+`2.530 ms` 和 `2.710 ms`，原始循环 fallback 仍保留。数据见
+`docs/performance/local/h4_piecewise_affine_floor_sum_a53.csv`。
 
 逐样例 SHA-256 记录在 `docs/performance/local/audit_bb9c8cc_generalization_assembly_identity.csv`。
 

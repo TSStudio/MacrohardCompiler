@@ -36,6 +36,7 @@ add_executable(compiler
   src/cfg/cfg_format.cpp
   src/cfg/cfg_ir.cpp
   src/cfg/cfg_lowering_expr.cpp
+  src/cfg/cfg_lowering_affine_floor_sum.cpp
   src/cfg/cfg_lowering_function.cpp
   src/cfg/cfg_lowering_module.cpp
   src/cfg/cfg_lowering_stmt.cpp
@@ -90,6 +91,7 @@ add_executable(compiler
   src/mir/mir_clone.cpp
   src/mir/mir_pass_algebra.cpp
   src/mir/mir_pass_affine_summary.cpp
+  src/mir/mir_pass_affine_floor_sum.cpp
   src/mir/mir_pass_affine_cache_fastpath.cpp
   src/mir/mir_pass_affine_storage.cpp
   src/mir/mir_pass_affine_storage_transform.cpp

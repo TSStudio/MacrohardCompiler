@@ -1,0 +1,37 @@
+int greater(int left, int right) {
+    if (left < right) {
+        return right;
+    } else {
+        return left;
+    }
+}
+
+int mapped_term(int value) {
+    int selected = greater(value, 2000000001 - value);
+    int dominated = greater(selected, 500000000 - selected);
+    return (dominated + dominated * 5 / 997 * 998) % 16000001;
+}
+
+int reduce_progression(int begin, int end, int step, int initial) {
+    int total = initial;
+    int cursor = begin;
+    while (cursor < end) {
+        total = (total + mapped_term(cursor) - 37) % 1000000007;
+        cursor = cursor + step;
+    }
+    return total;
+}
+
+int main() {
+    putint(reduce_progression(0, 100000, 97, 31));
+    putch(10);
+    putint(reduce_progression(550000, 950000, 101, -77));
+    putch(10);
+    putint(reduce_progression(-5, 50, 3, 11));
+    putch(10);
+    putint(reduce_progression(100, 100, 1, 19));
+    putch(10);
+    putint(reduce_progression(3, 40, 5, 1000000007));
+    putch(10);
+    return 0;
+}

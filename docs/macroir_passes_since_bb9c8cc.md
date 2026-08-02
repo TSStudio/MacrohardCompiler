@@ -41,6 +41,7 @@ MacroIR pass，以及基线时已经存在、但后来发生了实质修改的 p
 | `affine-cache-fastpath` | 是 | 为已证明的 affine state cache 建立命中包装器 | `mir_pass_affine_cache_fastpath.cpp` |
 | `symmetric-contraction` | 是 | 只计算可证明对称的矩阵收缩上三角并镜像写回 | `mir_pass_symmetric_contraction.cpp` |
 | `interval-dp-wavefront` | 是 | 将严格子区间依赖的二维 DP 改为分块副对角线 wavefront | `mir_pass_interval_wavefront*.cpp` |
+| `piecewise-affine-floor-sum` | 是 | 对等差序列上的分段仿射有符号模归约构造精确闭式状态转移 | `mir_pass_affine_floor_sum.cpp` |
 
 `lexicographic-wavefront` 现已默认启用：它先分析一般二维仿射 sweep，再在
 `affine-array-contraction` 生成有限环形存储后第二次运行，只有后者提供的生命周期证明足以
@@ -59,8 +60,10 @@ MacroIR pass，以及基线时已经存在、但后来发生了实质修改的 p
 5. `lexicographic-wavefront -> lexicographic-sweep-forward -> affine-array-contraction ->
    lexicographic-wavefront` 先确定依赖，再压缩存储，最后消费环形生命周期证明。
 6. `interval-dp-wavefront`、对称收缩、copy、dot、AXPY 等变换消费规范循环和对象证明。
-7. `parallel-mark` 完成一般依赖证明后，有序 map、outline、归约展开和行更新才运行。
-8. `affine-cache-fastpath` 最后运行，避免后续 outline 或 inline 再复制 resolver 热路径。
+7. `piecewise-affine-floor-sum` 在 `parallel-mark` 前尝试消除可闭式计算的顺序归约；运行时
+   guard 失败的原循环仍可继续接受普通并行分析。
+8. `parallel-mark` 完成一般依赖证明后，有序 map、outline、归约展开和行更新才运行。
+9. `affine-cache-fastpath` 最后运行，避免后续 outline 或 inline 再复制 resolver 热路径。
 
 `fixed-point-loop-collapse` 仍在 O1 默认管线中，位置在
 `loop-guard-clamp` 之后、第二轮 `loop-canon` 之前。
@@ -314,6 +317,7 @@ interior 使用 NEON，边界保留精确零填充标量路径。输入输出可
 | `affine-cache-fastpath` | 每次都进入状态解析器后才检查缓存 | 入口先做范围检查和单槽 load；未命中才调用原 resolver |
 | `symmetric-contraction` | 方阵的 `(i,j)` 与 `(j,i)` 执行同一双线性归约 | 只计算上三角并镜像 store，完整物化原输出矩阵 |
 | `interval-dp-wavefront` | 按左端点递减、右端点递增串行计算区间 DP | 按区间长度 tile 建 barrier frontier，tile 内保持原字典序 |
+| `piecewise-affine-floor-sum` | `acc=(acc+(u+floor(A*u/D)*S)%P+bias)%M` 在等差 `u` 上逐项执行 | 按 wrapping、商和贡献符号分段，以 floor-sum 计算每段并精确组合 signed remainder |
 
 这些例子中的对象名、函数名和常量都不是 matcher 条件。插入透明 block/空语句后仍应命中；
 插入未知 call、别名写或额外可观察读取后应拒绝或进入原始 fallback。
@@ -384,6 +388,25 @@ store 和 latch；透明 block/Nop 可自由插入，其他可观察语句会使
 **变换。** 以区间长度 tile 作为 wavefront，frontier 间 barrier，同一 tile 内保留原来的
 row-descending/column-ascending 顺序以满足 tile 内依赖。短 frontier 仍走顺序路径，线程数和
 tile 宽度来自统一并行成本常量。正例、同长度反例和非包含反例均有独立 compliance 用例。
+
+### 3.27 `piecewise-affine-floor-sum`
+
+**识别。** Pass 从 canonical `<` 循环的 def-use 角色寻找唯一归纳更新与唯一标量归约，允许
+透明 block 和任意无副作用累加初值。纯贡献须可写成
+`(u + (u*A/D)*S) % P + bias`，其中 `u=max(i,C-i)`；递归的互补 max 只有在区间证明其一侧
+恒被前一级结果支配时才删除。常数、函数名、参数名和 statement 数量都不是身份条件；统一
+成本范围只用于限制编译时间和 `i64` 中间值。
+
+**变换。** 先生成运行时版本守卫：累加初值位于 `(-M,M)`、起点非负、步长为正、循环非空
+且最后一次归纳更新不会越过 `INT_MAX`。bound 和 step 的全部读取还必须在循环内不被写。
+fast path 把等差序列按互补 max 的单调分支、`i32` 乘法/加法 wrapping
+bucket、内层余数商区间和贡献正负区间切段。每段用 Euclidean floor-sum 计算仿射整除总和，
+再按原段顺序组合 C 向零截断的 signed remainder。guard 失败完整执行原循环。
+
+这不是把 `%` 改成非负数学模：初值和贡献都可以为负，跨零时会拆段，结果与逐项 C `%`
+一致。实现不引入专用 runtime 或 MachineOpcode，MacroIR 的证明节点在 CFG 中展开为普通
+`i64` SSA 算术、比较、phi 和分支。合规正例改用了另一组常数、负 bias 和非零初值；反例
+加入额外可观察 store 后必须拒绝。
 
 ## 4. 基线后修改的既有 pass
 

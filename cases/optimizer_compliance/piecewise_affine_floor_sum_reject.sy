@@ -1,0 +1,34 @@
+int trace;
+
+int greater_with_trace(int left, int right) {
+    if (left < right) {
+        return right;
+    } else {
+        return left;
+    }
+}
+
+int mapped_with_trace(int value) {
+    int selected = greater_with_trace(value, 1700000001 - value);
+    return (selected + selected * 3 / 701 * 702) % 12000001;
+}
+
+int observed_reduction(int begin, int end, int step) {
+    int total = 0;
+    int cursor = begin;
+    while (cursor < end) {
+        total = (total + mapped_with_trace(cursor) + 5) % 1000000007;
+        trace = trace + cursor;
+        cursor = cursor + step;
+    }
+    return total;
+}
+
+int main() {
+    trace = 0;
+    putint(observed_reduction(1, 100, 7));
+    putch(10);
+    putint(trace);
+    putch(10);
+    return 0;
+}

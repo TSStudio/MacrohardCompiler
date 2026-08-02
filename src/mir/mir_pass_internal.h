@@ -261,6 +261,7 @@ MC_DECLARE_MIR_PASS_FACTORY(InlineTailRecursivePass);
 MC_DECLARE_MIR_PASS_FACTORY(NonzeroPropPass);
 MC_DECLARE_MIR_PASS_FACTORY(ArithmeticRecurrencePass);
 MC_DECLARE_MIR_PASS_FACTORY(ArithmeticRecurrenceCollapsePass);
+MC_DECLARE_MIR_PASS_FACTORY(PiecewiseAffineFloorSumPass);
 MC_DECLARE_MIR_PASS_FACTORY(NonnegativeRangePropPass);
 MC_DECLARE_MIR_PASS_FACTORY(InlineModularMultiplyFastPathPass);
 MC_DECLARE_MIR_PASS_FACTORY(RecursiveModularRangePass);

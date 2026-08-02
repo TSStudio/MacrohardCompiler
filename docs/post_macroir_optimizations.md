@@ -250,6 +250,18 @@ pseudo-op。指令选择不重新猜测数组算法；证明 metadata 和运行�
 signed 或范围未知的归约继续生成 `srem`。该选择来自 reduction metadata 和正模范围，不按
 调用者或常量值的身份特判。
 
+### 4.6 分段仿射 floor-sum lowering
+
+`piecewise-affine-floor-sum` 产生的 `ArithmeticRecurrence` 不直接进入 MachineIR，也不调用
+运行库。`cfg_lowering_affine_floor_sum.cpp` 把它展开为普通内部 `i64` SSA CFG：二分寻找
+wrapping/商/符号分界，以 Euclidean floor-sum 计算每段总和，再用 `srem` 按原段顺序组合
+C signed remainder。无符号 floor-sum 的迭代次数是参数位数级，不随源循环 trip count 线性
+增长。
+
+MacroIR 入口已经生成完整运行时守卫和原循环 fallback，因此 CFG 只负责实现证书指定的
+精确状态转移。`cfg_format.cpp` 的 `zext` 输出同时改为读取真实源/目标类型，使 `i1 -> i64`
+和既有 `i1 -> i32` 都生成合法 LLVM IR；这是一项通用类型修复，不改变优化资格。
+
 ## 5. 寄存器分配前的 MachineIR 优化
 
 入口为 `src/machine/machine_optimizations.cpp::optimizeAArch64Machine()`。

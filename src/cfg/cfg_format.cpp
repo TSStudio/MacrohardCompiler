@@ -187,7 +187,9 @@ std::string formatCfgInstruction(const CfgInstruction& instruction) {
     } else if (instruction.opcode == "fptosi") {
         out << "fptosi float " << instruction.operands.at(0).name << " to i32";
     } else if (instruction.opcode == "zext") {
-        out << "zext i1 " << instruction.operands.at(0).name << " to i32";
+        out << "zext " << instruction.operands.at(0).type << ' '
+            << instruction.operands.at(0).name << " to "
+            << instruction.resultValue.type;
     } else if (instruction.opcode == "fpext") {
         out << "fpext float " << instruction.operands.at(0).name << " to double";
     } else if (instruction.opcode == "sext") {

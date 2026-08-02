@@ -13,6 +13,7 @@ std::vector<std::string> passRegistry() {
             "repeat-reduction", "repeat-modular-add",
             "bitwise-loop-idiom",
             "arithmetic-recurrence", "arithmetic-recurrence-collapse",
+            "piecewise-affine-floor-sum",
             "modular-multiply-idiom",
             "nonnegative-range-prop",
             "inline-modular-multiply-fastpath",
@@ -142,6 +143,7 @@ std::vector<std::string> optimizedPassSchedule() {
                                      "ordered-recurrence-unroll",
                                      "const-fold",
                                      "algebraic-simplify", "cf-simplify", "dce", "loop-canon",
+                                     "piecewise-affine-floor-sum",
                                      "parallel-mark",
                                      "modular-add-strength-reduce",
                                      "partial-unroll", "const-fold",
@@ -197,6 +199,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
     }
     if (name == "arithmetic-recurrence-collapse") {
         return createArithmeticRecurrenceCollapsePass();
+    }
+    if (name == "piecewise-affine-floor-sum") {
+        return createPiecewiseAffineFloorSumPass();
     }
     if (name == "nonnegative-range-prop") {
         return createNonnegativeRangePropPass();
