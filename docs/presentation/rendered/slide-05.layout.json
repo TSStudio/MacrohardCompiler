@@ -1,0 +1,1609 @@
+{
+  "schema": "openai.presentation.layout/v4",
+  "unit": "px",
+  "slide": {
+    "aid": "sl/c4m150",
+    "id": "c4m150",
+    "slide": 5,
+    "layoutId": "bcaa9b53-a1cc-4f58-a0eb-22de583263dc",
+    "layoutName": "Title Slide",
+    "layoutType": "title",
+    "masterLayoutId": "fdc599ab-f1ea-4c9f-a46f-77128c66998d",
+    "masterLayoutName": "Master",
+    "backgroundColor": "#FFFFFF",
+    "frame": {
+      "left": 0,
+      "top": 0,
+      "width": 1280,
+      "height": 720
+    }
+  },
+  "theme": {
+    "colorSchemeName": "ChatGPT",
+    "colors": {
+      "accent1": "#156082",
+      "accent2": "#E97132",
+      "accent3": "#196B24",
+      "accent4": "#0F9ED5",
+      "accent5": "#A02B93",
+      "accent6": "#4EA72E",
+      "bg1": "#FFFFFF",
+      "bg2": "#000000",
+      "tx1": "#1F1F1F",
+      "tx2": "#FFFFFF",
+      "dk1": "#000000",
+      "lt1": "#FFFFFF",
+      "dk2": "#0E2841",
+      "lt2": "#E8E8E8",
+      "hlink": "#467886",
+      "folHlink": "#96607D"
+    },
+    "typefaces": [
+      "PingFang SC"
+    ]
+  },
+  "inheritedLayers": [
+    {
+      "scope": "layout",
+      "id": "bcaa9b53-a1cc-4f58-a0eb-22de583263dc",
+      "name": "Title Slide",
+      "type": "title",
+      "parentLayoutId": "fdc599ab-f1ea-4c9f-a46f-77128c66998d",
+      "elements": []
+    },
+    {
+      "scope": "master",
+      "id": "fdc599ab-f1ea-4c9f-a46f-77128c66998d",
+      "name": "Master",
+      "type": "master",
+      "elements": []
+    }
+  ],
+  "elements": [
+    {
+      "order": 1,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/y14b6xg3",
+      "id": "1",
+      "name": "eyebrow",
+      "bbox": [
+        42,
+        28,
+        500,
+        24
+      ],
+      "geometry": "rect",
+      "text": "HISTORY & EVIDENCE",
+      "textPreview": "HISTORY & EVIDENCE",
+      "resolvedFontSize": 14,
+      "resolvedTextStyle": {
+        "anchor": 1,
+        "fontSize": 14,
+        "typeface": "PingFang SC",
+        "color": "#3D8DFF",
+        "bold": true,
+        "alignment": "left",
+        "verticalAlignment": "top",
+        "autoFit": "shrinkText",
+        "autoFitScale": 1,
+        "insets": {
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "left": 0
+        }
+      },
+      "textLayout": {
+        "lineCount": 1,
+        "lines": [
+          {
+            "index": 1,
+            "text": "HISTORY & EVIDENCE"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "HISTORY & EVIDENCE",
+          "resolvedTextStyle": {
+            "fontSize": 14,
+            "typeface": "PingFang SC",
+            "color": "#3D8DFF",
+            "bold": true,
+            "alignment": "left"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "HISTORY & EVIDENCE",
+              "fontSize": 14,
+              "typeface": "PingFang SC",
+              "color": "#3D8DFF",
+              "bold": true,
+              "alignment": "left"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 2,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/l4va1cfu",
+      "id": "2",
+      "name": "title",
+      "bbox": [
+        42,
+        58,
+        1195,
+        64
+      ],
+      "geometry": "rect",
+      "text": "历史记录显示：收益最大的变化发生在“算法层”和“目标机层”",
+      "textPreview": "历史记录显示：收益最大的变化发生在“算法层”和“目标机层”",
+      "resolvedFontSize": 35,
+      "resolvedTextStyle": {
+        "anchor": 2,
+        "fontSize": 35,
+        "typeface": "PingFang SC",
+        "color": "#0D1117",
+        "bold": true,
+        "alignment": "left",
+        "verticalAlignment": "middle",
+        "autoFit": "none",
+        "insets": {
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "left": 0
+        }
+      },
+      "textLayout": {
+        "lineCount": 1,
+        "lines": [
+          {
+            "index": 1,
+            "text": "历史记录显示：收益最大的变化发生在“算法层”和“目标机层”"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "历史记录显示：收益最大的变化发生在“算法层”和“目标机层”",
+          "resolvedTextStyle": {
+            "fontSize": 35,
+            "typeface": "PingFang SC",
+            "color": "#0D1117",
+            "bold": true,
+            "alignment": "left"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "历史记录显示：收益最大的变化发生在“算法层”和“目标机层”",
+              "fontSize": 35,
+              "typeface": "PingFang SC",
+              "color": "#0D1117",
+              "bold": true,
+              "alignment": "left"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 3,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/03mt87y9",
+      "id": "3",
+      "name": "title-rule",
+      "bbox": [
+        42,
+        132,
+        1195,
+        1
+      ],
+      "geometry": "rect",
+      "fillColor": "#B8BCC4",
+      "lineColor": "#B8BCC4",
+      "lineWidth": 0
+    },
+    {
+      "order": 4,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/n6ds3mx0",
+      "id": "4",
+      "name": "history-intro",
+      "bbox": [
+        42,
+        155,
+        1160,
+        36
+      ],
+      "geometry": "rect",
+      "text": "本次答辩以三类代表为例：数量级算法折叠、闭式归约、以及针对 A53 的调度策略。",
+      "textPreview": "本次答辩以三类代表为例：数量级算法折叠、闭式归约、以及针对 A53 的调度策略。",
+      "resolvedFontSize": 20,
+      "resolvedTextStyle": {
+        "anchor": 1,
+        "fontSize": 20,
+        "typeface": "PingFang SC",
+        "color": "#59636E",
+        "alignment": "left",
+        "verticalAlignment": "top",
+        "autoFit": "shrinkText",
+        "autoFitScale": 1,
+        "insets": {
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "left": 0
+        }
+      },
+      "textLayout": {
+        "lineCount": 1,
+        "lines": [
+          {
+            "index": 1,
+            "text": "本次答辩以三类代表为例：数量级算法折叠、闭式归约、以及针对 A53 的调度策略。"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "本次答辩以三类代表为例：数量级算法折叠、闭式归约、以及针对 A53 的调度策略。",
+          "resolvedTextStyle": {
+            "fontSize": 20,
+            "typeface": "PingFang SC",
+            "color": "#59636E",
+            "alignment": "left"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "本次答辩以三类代表为例：数量级算法折叠、闭式归约、以及针对 A53 的调度策略。",
+              "fontSize": 20,
+              "typeface": "PingFang SC",
+              "color": "#59636E",
+              "alignment": "left"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 5,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/m54bahgf",
+      "id": "5",
+      "name": "timeline",
+      "bbox": [
+        96,
+        326,
+        1080,
+        3
+      ],
+      "geometry": "rect",
+      "fillColor": "#B8BCC4",
+      "lineColor": "#B8BCC4",
+      "lineWidth": 0
+    },
+    {
+      "order": 6,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/98va5wfq",
+      "id": "6",
+      "name": "milestone-dot",
+      "bbox": [
+        111,
+        316,
+        18,
+        18
+      ],
+      "geometry": "roundRect",
+      "fillColor": "#6DCBF4",
+      "lineColor": "#6DCBF4",
+      "lineWidth": 1
+    },
+    {
+      "order": 7,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/87mtcryl",
+      "id": "7",
+      "name": "milestone-label",
+      "bbox": [
+        60,
+        252,
+        120,
+        28
+      ],
+      "geometry": "rect",
+      "text": "Run 04",
+      "textPreview": "Run 04",
+      "resolvedFontSize": 15,
+      "resolvedTextStyle": {
+        "anchor": 1,
+        "fontSize": 15,
+        "typeface": "PingFang SC",
+        "color": "#123B68",
+        "bold": true,
+        "alignment": "center",
+        "verticalAlignment": "top",
+        "autoFit": "none",
+        "insets": {
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "left": 0
+        }
+      },
+      "textLayout": {
+        "lineCount": 1,
+        "lines": [
+          {
+            "index": 1,
+            "text": "Run 04"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "Run 04",
+          "resolvedTextStyle": {
+            "fontSize": 15,
+            "typeface": "PingFang SC",
+            "color": "#123B68",
+            "bold": true,
+            "alignment": "center"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "Run 04",
+              "fontSize": 15,
+              "typeface": "PingFang SC",
+              "color": "#123B68",
+              "bold": true,
+              "alignment": "center"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 8,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/3atsrihg",
+      "id": "8",
+      "name": "milestone-body",
+      "bbox": [
+        42,
+        360,
+        156,
+        70
+      ],
+      "geometry": "rect",
+      "text": "A53 backend + NEON\n01_mm ≈ 5.6s",
+      "textPreview": "A53 backend + NEON | 01_mm ≈ 5.6s",
+      "resolvedFontSize": 15,
+      "resolvedTextStyle": {
+        "anchor": 1,
+        "fontSize": 15,
+        "typeface": "PingFang SC",
+        "color": "#0D1117",
+        "alignment": "center",
+        "verticalAlignment": "top",
+        "autoFit": "shrinkText",
+        "autoFitScale": 1,
+        "insets": {
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "left": 0
+        }
+      },
+      "textLayout": {
+        "lineCount": 3,
+        "lines": [
+          {
+            "index": 1,
+            "text": "A53 backend +"
+          },
+          {
+            "index": 2,
+            "text": "NEON"
+          },
+          {
+            "index": 3,
+            "text": "01_mm ≈ 5.6s"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "A53 backend + NEON",
+          "resolvedTextStyle": {
+            "fontSize": 15,
+            "typeface": "PingFang SC",
+            "color": "#0D1117",
+            "alignment": "center"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "A53 backend + NEON",
+              "fontSize": 15,
+              "typeface": "PingFang SC",
+              "color": "#0D1117",
+              "alignment": "center"
+            }
+          ],
+          "marginLeft": 0
+        },
+        {
+          "index": 2,
+          "text": "01_mm ≈ 5.6s",
+          "resolvedTextStyle": {
+            "fontSize": 15,
+            "typeface": "PingFang SC",
+            "color": "#0D1117",
+            "alignment": "center"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "01_mm ≈ 5.6s",
+              "fontSize": 15,
+              "typeface": "PingFang SC",
+              "color": "#0D1117",
+              "alignment": "center"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 9,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/290rydgb",
+      "id": "9",
+      "name": "milestone-dot",
+      "bbox": [
+        311,
+        316,
+        18,
+        18
+      ],
+      "geometry": "roundRect",
+      "fillColor": "#6DCBF4",
+      "lineColor": "#6DCBF4",
+      "lineWidth": 1
+    },
+    {
+      "order": 10,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/kvq1gvqp",
+      "id": "10",
+      "name": "milestone-label",
+      "bbox": [
+        260,
+        252,
+        120,
+        28
+      ],
+      "geometry": "rect",
+      "text": "Run 06",
+      "textPreview": "Run 06",
+      "resolvedFontSize": 15,
+      "resolvedTextStyle": {
+        "anchor": 1,
+        "fontSize": 15,
+        "typeface": "PingFang SC",
+        "color": "#123B68",
+        "bold": true,
+        "alignment": "center",
+        "verticalAlignment": "top",
+        "autoFit": "none",
+        "insets": {
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "left": 0
+        }
+      },
+      "textLayout": {
+        "lineCount": 1,
+        "lines": [
+          {
+            "index": 1,
+            "text": "Run 06"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "Run 06",
+          "resolvedTextStyle": {
+            "fontSize": 15,
+            "typeface": "PingFang SC",
+            "color": "#123B68",
+            "bold": true,
+            "alignment": "center"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "Run 06",
+              "fontSize": 15,
+              "typeface": "PingFang SC",
+              "color": "#123B68",
+              "bold": true,
+              "alignment": "center"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 11,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/5wz2907a",
+      "id": "11",
+      "name": "milestone-body",
+      "bbox": [
+        242,
+        360,
+        156,
+        70
+      ],
+      "geometry": "rect",
+      "text": "60/60 AC\n16 类别领先",
+      "textPreview": "60/60 AC | 16 类别领先",
+      "resolvedFontSize": 15,
+      "resolvedTextStyle": {
+        "anchor": 1,
+        "fontSize": 15,
+        "typeface": "PingFang SC",
+        "color": "#0D1117",
+        "alignment": "center",
+        "verticalAlignment": "top",
+        "autoFit": "shrinkText",
+        "autoFitScale": 1,
+        "insets": {
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "left": 0
+        }
+      },
+      "textLayout": {
+        "lineCount": 2,
+        "lines": [
+          {
+            "index": 1,
+            "text": "60/60 AC"
+          },
+          {
+            "index": 2,
+            "text": "16 类别领先"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "60/60 AC",
+          "resolvedTextStyle": {
+            "fontSize": 15,
+            "typeface": "PingFang SC",
+            "color": "#0D1117",
+            "alignment": "center"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "60/60 AC",
+              "fontSize": 15,
+              "typeface": "PingFang SC",
+              "color": "#0D1117",
+              "alignment": "center"
+            }
+          ],
+          "marginLeft": 0
+        },
+        {
+          "index": 2,
+          "text": "16 类别领先",
+          "resolvedTextStyle": {
+            "fontSize": 15,
+            "typeface": "PingFang SC",
+            "color": "#0D1117",
+            "alignment": "center"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "16 类别领先",
+              "fontSize": 15,
+              "typeface": "PingFang SC",
+              "color": "#0D1117",
+              "alignment": "center"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 12,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/i98je58j",
+      "id": "12",
+      "name": "milestone-dot",
+      "bbox": [
+        511,
+        316,
+        18,
+        18
+      ],
+      "geometry": "roundRect",
+      "fillColor": "#3D8DFF",
+      "lineColor": "#3D8DFF",
+      "lineWidth": 1
+    },
+    {
+      "order": 13,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/juhk7qp4",
+      "id": "13",
+      "name": "milestone-label",
+      "bbox": [
+        460,
+        252,
+        120,
+        28
+      ],
+      "geometry": "rect",
+      "text": "Round 63",
+      "textPreview": "Round 63",
+      "resolvedFontSize": 15,
+      "resolvedTextStyle": {
+        "anchor": 1,
+        "fontSize": 15,
+        "typeface": "PingFang SC",
+        "color": "#123B68",
+        "bold": true,
+        "alignment": "center",
+        "verticalAlignment": "top",
+        "autoFit": "none",
+        "insets": {
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "left": 0
+        }
+      },
+      "textLayout": {
+        "lineCount": 1,
+        "lines": [
+          {
+            "index": 1,
+            "text": "Round 63"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "Round 63",
+          "resolvedTextStyle": {
+            "fontSize": 15,
+            "typeface": "PingFang SC",
+            "color": "#123B68",
+            "bold": true,
+            "alignment": "center"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "Round 63",
+              "fontSize": 15,
+              "typeface": "PingFang SC",
+              "color": "#123B68",
+              "bold": true,
+              "alignment": "center"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 14,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/sza1kfq1",
+      "id": "14",
+      "name": "milestone-body",
+      "bbox": [
+        442,
+        360,
+        156,
+        70
+      ],
+      "geometry": "rect",
+      "text": "fixed-point\nHuffman 446–786×",
+      "textPreview": "fixed-point | Huffman 446–786×",
+      "resolvedFontSize": 15,
+      "resolvedTextStyle": {
+        "anchor": 1,
+        "fontSize": 15,
+        "typeface": "PingFang SC",
+        "color": "#0D1117",
+        "alignment": "center",
+        "verticalAlignment": "top",
+        "autoFit": "shrinkText",
+        "autoFitScale": 1,
+        "insets": {
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "left": 0
+        }
+      },
+      "textLayout": {
+        "lineCount": 2,
+        "lines": [
+          {
+            "index": 1,
+            "text": "fixed-point"
+          },
+          {
+            "index": 2,
+            "text": "Huffman 446–786×"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "fixed-point",
+          "resolvedTextStyle": {
+            "fontSize": 15,
+            "typeface": "PingFang SC",
+            "color": "#0D1117",
+            "alignment": "center"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "fixed-point",
+              "fontSize": 15,
+              "typeface": "PingFang SC",
+              "color": "#0D1117",
+              "alignment": "center"
+            }
+          ],
+          "marginLeft": 0
+        },
+        {
+          "index": 2,
+          "text": "Huffman 446–786×",
+          "resolvedTextStyle": {
+            "fontSize": 15,
+            "typeface": "PingFang SC",
+            "color": "#0D1117",
+            "alignment": "center"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "Huffman 446–786×",
+              "fontSize": 15,
+              "typeface": "PingFang SC",
+              "color": "#0D1117",
+              "alignment": "center"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 15,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/t0j2dk7m",
+      "id": "15",
+      "name": "milestone-dot",
+      "bbox": [
+        711,
+        316,
+        18,
+        18
+      ],
+      "geometry": "roundRect",
+      "fillColor": "#6DCBF4",
+      "lineColor": "#6DCBF4",
+      "lineWidth": 1
+    },
+    {
+      "order": 16,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/6x8ji58v",
+      "id": "16",
+      "name": "milestone-label",
+      "bbox": [
+        660,
+        252,
+        120,
+        28
+      ],
+      "geometry": "rect",
+      "text": "Round 214",
+      "textPreview": "Round 214",
+      "resolvedFontSize": 15,
+      "resolvedTextStyle": {
+        "anchor": 1,
+        "fontSize": 15,
+        "typeface": "PingFang SC",
+        "color": "#123B68",
+        "bold": true,
+        "alignment": "center",
+        "verticalAlignment": "top",
+        "autoFit": "none",
+        "insets": {
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "left": 0
+        }
+      },
+      "textLayout": {
+        "lineCount": 1,
+        "lines": [
+          {
+            "index": 1,
+            "text": "Round 214"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "Round 214",
+          "resolvedTextStyle": {
+            "fontSize": 15,
+            "typeface": "PingFang SC",
+            "color": "#123B68",
+            "bold": true,
+            "alignment": "center"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "Round 214",
+              "fontSize": 15,
+              "typeface": "PingFang SC",
+              "color": "#123B68",
+              "bold": true,
+              "alignment": "center"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 17,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/7y1kbapg",
+      "id": "17",
+      "name": "milestone-body",
+      "bbox": [
+        642,
+        360,
+        156,
+        70
+      ],
+      "geometry": "rect",
+      "text": "SL tile-4\n2.189× vs serial",
+      "textPreview": "SL tile-4 | 2.189× vs serial",
+      "resolvedFontSize": 15,
+      "resolvedTextStyle": {
+        "anchor": 1,
+        "fontSize": 15,
+        "typeface": "PingFang SC",
+        "color": "#0D1117",
+        "alignment": "center",
+        "verticalAlignment": "top",
+        "autoFit": "shrinkText",
+        "autoFitScale": 1,
+        "insets": {
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "left": 0
+        }
+      },
+      "textLayout": {
+        "lineCount": 2,
+        "lines": [
+          {
+            "index": 1,
+            "text": "SL tile-4"
+          },
+          {
+            "index": 2,
+            "text": "2.189× vs serial"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "SL tile-4",
+          "resolvedTextStyle": {
+            "fontSize": 15,
+            "typeface": "PingFang SC",
+            "color": "#0D1117",
+            "alignment": "center"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "SL tile-4",
+              "fontSize": 15,
+              "typeface": "PingFang SC",
+              "color": "#0D1117",
+              "alignment": "center"
+            }
+          ],
+          "marginLeft": 0
+        },
+        {
+          "index": 2,
+          "text": "2.189× vs serial",
+          "resolvedTextStyle": {
+            "fontSize": 15,
+            "typeface": "PingFang SC",
+            "color": "#0D1117",
+            "alignment": "center"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "2.189× vs serial",
+              "fontSize": 15,
+              "typeface": "PingFang SC",
+              "color": "#0D1117",
+              "alignment": "center"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 18,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/83618bqh",
+      "id": "18",
+      "name": "milestone-dot",
+      "bbox": [
+        911,
+        316,
+        18,
+        18
+      ],
+      "geometry": "roundRect",
+      "fillColor": "#6DCBF4",
+      "lineColor": "#6DCBF4",
+      "lineWidth": 1
+    },
+    {
+      "order": 19,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/94f21gr2",
+      "id": "19",
+      "name": "milestone-label",
+      "bbox": [
+        860,
+        252,
+        120,
+        28
+      ],
+      "geometry": "rect",
+      "text": "Round 221",
+      "textPreview": "Round 221",
+      "resolvedFontSize": 15,
+      "resolvedTextStyle": {
+        "anchor": 1,
+        "fontSize": 15,
+        "typeface": "PingFang SC",
+        "color": "#123B68",
+        "bold": true,
+        "alignment": "center",
+        "verticalAlignment": "top",
+        "autoFit": "none",
+        "insets": {
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "left": 0
+        }
+      },
+      "textLayout": {
+        "lineCount": 1,
+        "lines": [
+          {
+            "index": 1,
+            "text": "Round 221"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "Round 221",
+          "resolvedTextStyle": {
+            "fontSize": 15,
+            "typeface": "PingFang SC",
+            "color": "#123B68",
+            "bold": true,
+            "alignment": "center"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "Round 221",
+              "fontSize": 15,
+              "typeface": "PingFang SC",
+              "color": "#123B68",
+              "bold": true,
+              "alignment": "center"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 20,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/p07i5cj6",
+      "id": "20",
+      "name": "milestone-body",
+      "bbox": [
+        842,
+        360,
+        156,
+        70
+      ],
+      "geometry": "rect",
+      "text": "h-8 tile-16\n1.947× on A53",
+      "textPreview": "h-8 tile-16 | 1.947× on A53",
+      "resolvedFontSize": 15,
+      "resolvedTextStyle": {
+        "anchor": 1,
+        "fontSize": 15,
+        "typeface": "PingFang SC",
+        "color": "#0D1117",
+        "alignment": "center",
+        "verticalAlignment": "top",
+        "autoFit": "shrinkText",
+        "autoFitScale": 1,
+        "insets": {
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "left": 0
+        }
+      },
+      "textLayout": {
+        "lineCount": 2,
+        "lines": [
+          {
+            "index": 1,
+            "text": "h-8 tile-16"
+          },
+          {
+            "index": 2,
+            "text": "1.947× on A53"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "h-8 tile-16",
+          "resolvedTextStyle": {
+            "fontSize": 15,
+            "typeface": "PingFang SC",
+            "color": "#0D1117",
+            "alignment": "center"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "h-8 tile-16",
+              "fontSize": 15,
+              "typeface": "PingFang SC",
+              "color": "#0D1117",
+              "alignment": "center"
+            }
+          ],
+          "marginLeft": 0
+        },
+        {
+          "index": 2,
+          "text": "1.947× on A53",
+          "resolvedTextStyle": {
+            "fontSize": 15,
+            "typeface": "PingFang SC",
+            "color": "#0D1117",
+            "alignment": "center"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "1.947× on A53",
+              "fontSize": 15,
+              "typeface": "PingFang SC",
+              "color": "#0D1117",
+              "alignment": "center"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 21,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/ozyhc7il",
+      "id": "21",
+      "name": "milestone-dot",
+      "bbox": [
+        1111,
+        316,
+        18,
+        18
+      ],
+      "geometry": "roundRect",
+      "fillColor": "#3D8DFF",
+      "lineColor": "#3D8DFF",
+      "lineWidth": 1
+    },
+    {
+      "order": 22,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/nyp03210",
+      "id": "22",
+      "name": "milestone-label",
+      "bbox": [
+        1060,
+        252,
+        120,
+        28
+      ],
+      "geometry": "rect",
+      "text": "2026-08-02",
+      "textPreview": "2026-08-02",
+      "resolvedFontSize": 15,
+      "resolvedTextStyle": {
+        "anchor": 1,
+        "fontSize": 15,
+        "typeface": "PingFang SC",
+        "color": "#123B68",
+        "bold": true,
+        "alignment": "center",
+        "verticalAlignment": "top",
+        "autoFit": "none",
+        "insets": {
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "left": 0
+        }
+      },
+      "textLayout": {
+        "lineCount": 1,
+        "lines": [
+          {
+            "index": 1,
+            "text": "2026-08-02"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "2026-08-02",
+          "resolvedTextStyle": {
+            "fontSize": 15,
+            "typeface": "PingFang SC",
+            "color": "#123B68",
+            "bold": true,
+            "alignment": "center"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "2026-08-02",
+              "fontSize": 15,
+              "typeface": "PingFang SC",
+              "color": "#123B68",
+              "bold": true,
+              "alignment": "center"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 23,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/2xgzax0f",
+      "id": "23",
+      "name": "milestone-body",
+      "bbox": [
+        1042,
+        360,
+        156,
+        70
+      ],
+      "geometry": "rect",
+      "text": "floor-sum\n泛化 + fallback",
+      "textPreview": "floor-sum | 泛化 + fallback",
+      "resolvedFontSize": 15,
+      "resolvedTextStyle": {
+        "anchor": 1,
+        "fontSize": 15,
+        "typeface": "PingFang SC",
+        "color": "#0D1117",
+        "alignment": "center",
+        "verticalAlignment": "top",
+        "autoFit": "shrinkText",
+        "autoFitScale": 1,
+        "insets": {
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "left": 0
+        }
+      },
+      "textLayout": {
+        "lineCount": 2,
+        "lines": [
+          {
+            "index": 1,
+            "text": "floor-sum"
+          },
+          {
+            "index": 2,
+            "text": "泛化 + fallback"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "floor-sum",
+          "resolvedTextStyle": {
+            "fontSize": 15,
+            "typeface": "PingFang SC",
+            "color": "#0D1117",
+            "alignment": "center"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "floor-sum",
+              "fontSize": 15,
+              "typeface": "PingFang SC",
+              "color": "#0D1117",
+              "alignment": "center"
+            }
+          ],
+          "marginLeft": 0
+        },
+        {
+          "index": 2,
+          "text": "泛化 + fallback",
+          "resolvedTextStyle": {
+            "fontSize": 15,
+            "typeface": "PingFang SC",
+            "color": "#0D1117",
+            "alignment": "center"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "泛化 + fallback",
+              "fontSize": 15,
+              "typeface": "PingFang SC",
+              "color": "#0D1117",
+              "alignment": "center"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 24,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/xori9cj2",
+      "id": "24",
+      "name": "history-callout",
+      "bbox": [
+        42,
+        514,
+        1196,
+        103
+      ],
+      "geometry": "roundRect",
+      "fillColor": "#EAF5FB",
+      "lineColor": "#EAF5FB",
+      "lineWidth": 1
+    },
+    {
+      "order": 25,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/cnihgrih",
+      "id": "25",
+      "name": "history-callout-text",
+      "bbox": [
+        66,
+        536,
+        1140,
+        58
+      ],
+      "geometry": "rect",
+      "text": "另外，此前也有部分无效优化或负优化的案例，其表明，理论上让指令数减少或计算更少的优化，未必实际上能明显加速，实际性能必须同时考虑依赖、缓存、寄存器分配压力与多核同步成本。",
+      "textPreview": "另外，此前也有部分无效优化或负优化的案例，其表明，理论上让指令数减少或计算更少的优化，未必实际上能明显加速，实际性能必须同时考虑依赖、缓存、寄存器分配压力与多核同步成本。",
+      "resolvedFontSize": 21,
+      "resolvedTextStyle": {
+        "anchor": 1,
+        "fontSize": 21,
+        "typeface": "PingFang SC",
+        "color": "#123B68",
+        "bold": true,
+        "alignment": "left",
+        "verticalAlignment": "top",
+        "autoFit": "shrinkText",
+        "autoFitScale": 1,
+        "insets": {
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "left": 0
+        }
+      },
+      "textLayout": {
+        "lineCount": 2,
+        "lines": [
+          {
+            "index": 1,
+            "text": "另外，此前也有部分无效优化或负优化的案例，其表明，理论上让指令数减少或计算更少的优化，未必实际上能明显加速"
+          },
+          {
+            "index": 2,
+            "text": "，实际性能必须同时考虑依赖、缓存、寄存器分配压力与多核同步成本。"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "另外，此前也有部分无效优化或负优化的案例，其表明，理论上让指令数减少或计算更少的优化，未必实际上能明显加速，实际性能必须同时考虑依赖、缓存、寄存器分配压力与多核同步成本。",
+          "resolvedTextStyle": {
+            "fontSize": 21,
+            "typeface": "PingFang SC",
+            "color": "#123B68",
+            "bold": true,
+            "alignment": "left"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "另外，此前也有部分无效优化或负优化的案例，其表明，理论上让指令数减少或计算更少的优化，未必实际上能明显加速，实际性能必须同时考虑依赖、缓存、寄存器分配压力与多核同步成本。",
+              "fontSize": 21,
+              "typeface": "PingFang SC",
+              "color": "#123B68",
+              "bold": true,
+              "alignment": "left"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 26,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/b2p07m1w",
+      "id": "26",
+      "name": "footer-left",
+      "bbox": [
+        42,
+        681,
+        520,
+        18
+      ],
+      "geometry": "rect",
+      "text": "Macrohard Compiler · SysY · AArch64",
+      "textPreview": "Macrohard Compiler · SysY · AArch64",
+      "resolvedFontSize": 11,
+      "resolvedTextStyle": {
+        "anchor": 1,
+        "fontSize": 11,
+        "typeface": "PingFang SC",
+        "color": "#59636E",
+        "alignment": "left",
+        "verticalAlignment": "top",
+        "autoFit": "none",
+        "insets": {
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "left": 0
+        }
+      },
+      "textLayout": {
+        "lineCount": 1,
+        "lines": [
+          {
+            "index": 1,
+            "text": "Macrohard Compiler · SysY · AArch64"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "Macrohard Compiler · SysY · AArch64",
+          "resolvedTextStyle": {
+            "fontSize": 11,
+            "typeface": "PingFang SC",
+            "color": "#59636E",
+            "alignment": "left"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "Macrohard Compiler · SysY · AArch64",
+              "fontSize": 11,
+              "typeface": "PingFang SC",
+              "color": "#59636E",
+              "alignment": "left"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 27,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/a1gzeh0b",
+      "id": "27",
+      "name": "footer-right",
+      "bbox": [
+        1150,
+        681,
+        87,
+        18
+      ],
+      "geometry": "rect",
+      "text": "05",
+      "textPreview": "05",
+      "resolvedFontSize": 12,
+      "resolvedTextStyle": {
+        "anchor": 1,
+        "fontSize": 12,
+        "typeface": "PingFang SC",
+        "color": "#59636E",
+        "alignment": "right",
+        "verticalAlignment": "top",
+        "autoFit": "none",
+        "insets": {
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "left": 0
+        }
+      },
+      "textLayout": {
+        "lineCount": 1,
+        "lines": [
+          {
+            "index": 1,
+            "text": "05"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "05",
+          "resolvedTextStyle": {
+            "fontSize": 12,
+            "typeface": "PingFang SC",
+            "color": "#59636E",
+            "alignment": "right"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "05",
+              "fontSize": 12,
+              "typeface": "PingFang SC",
+              "color": "#59636E",
+              "alignment": "right"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    }
+  ],
+  "composeRuns": []
+}

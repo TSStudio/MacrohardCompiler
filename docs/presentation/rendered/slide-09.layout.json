@@ -1,0 +1,1203 @@
+{
+  "schema": "openai.presentation.layout/v4",
+  "unit": "px",
+  "slide": {
+    "aid": "sl/wp72hn",
+    "id": "wp72hn",
+    "slide": 9,
+    "layoutId": "bcaa9b53-a1cc-4f58-a0eb-22de583263dc",
+    "layoutName": "Title Slide",
+    "layoutType": "title",
+    "masterLayoutId": "fdc599ab-f1ea-4c9f-a46f-77128c66998d",
+    "masterLayoutName": "Master",
+    "backgroundColor": "#FFFFFF",
+    "frame": {
+      "left": 0,
+      "top": 0,
+      "width": 1280,
+      "height": 720
+    }
+  },
+  "theme": {
+    "colorSchemeName": "ChatGPT",
+    "colors": {
+      "accent1": "#156082",
+      "accent2": "#E97132",
+      "accent3": "#196B24",
+      "accent4": "#0F9ED5",
+      "accent5": "#A02B93",
+      "accent6": "#4EA72E",
+      "bg1": "#FFFFFF",
+      "bg2": "#000000",
+      "tx1": "#1F1F1F",
+      "tx2": "#FFFFFF",
+      "dk1": "#000000",
+      "lt1": "#FFFFFF",
+      "dk2": "#0E2841",
+      "lt2": "#E8E8E8",
+      "hlink": "#467886",
+      "folHlink": "#96607D"
+    },
+    "typefaces": [
+      "PingFang SC"
+    ]
+  },
+  "inheritedLayers": [
+    {
+      "scope": "layout",
+      "id": "bcaa9b53-a1cc-4f58-a0eb-22de583263dc",
+      "name": "Title Slide",
+      "type": "title",
+      "parentLayoutId": "fdc599ab-f1ea-4c9f-a46f-77128c66998d",
+      "elements": []
+    },
+    {
+      "scope": "master",
+      "id": "fdc599ab-f1ea-4c9f-a46f-77128c66998d",
+      "name": "Master",
+      "type": "master",
+      "elements": []
+    }
+  ],
+  "elements": [
+    {
+      "order": 1,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/2hwbmd4f",
+      "id": "1",
+      "name": "eyebrow",
+      "bbox": [
+        42,
+        28,
+        500,
+        24
+      ],
+      "geometry": "rect",
+      "text": "TARGET PLATFORM / CORTEX-A53",
+      "textPreview": "TARGET PLATFORM / CORTEX-A53",
+      "resolvedFontSize": 14,
+      "resolvedTextStyle": {
+        "anchor": 1,
+        "fontSize": 14,
+        "typeface": "PingFang SC",
+        "color": "#3D8DFF",
+        "bold": true,
+        "alignment": "left",
+        "verticalAlignment": "top",
+        "autoFit": "shrinkText",
+        "autoFitScale": 1,
+        "insets": {
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "left": 0
+        }
+      },
+      "textLayout": {
+        "lineCount": 1,
+        "lines": [
+          {
+            "index": 1,
+            "text": "TARGET PLATFORM / CORTEX-A53"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "TARGET PLATFORM / CORTEX-A53",
+          "resolvedTextStyle": {
+            "fontSize": 14,
+            "typeface": "PingFang SC",
+            "color": "#3D8DFF",
+            "bold": true,
+            "alignment": "left"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "TARGET PLATFORM / CORTEX-A53",
+              "fontSize": 14,
+              "typeface": "PingFang SC",
+              "color": "#3D8DFF",
+              "bold": true,
+              "alignment": "left"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 2,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/pknux836",
+      "id": "2",
+      "name": "title",
+      "bbox": [
+        42,
+        58,
+        1195,
+        64
+      ],
+      "geometry": "rect",
+      "text": "Cortex-A53 的特性：顺序双发射，缓存和同步都很敏感",
+      "textPreview": "Cortex-A53 的特性：顺序双发射，缓存和同步都很敏感",
+      "resolvedFontSize": 35,
+      "resolvedTextStyle": {
+        "anchor": 2,
+        "fontSize": 35,
+        "typeface": "PingFang SC",
+        "color": "#0D1117",
+        "bold": true,
+        "alignment": "left",
+        "verticalAlignment": "middle",
+        "autoFit": "none",
+        "insets": {
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "left": 0
+        }
+      },
+      "textLayout": {
+        "lineCount": 1,
+        "lines": [
+          {
+            "index": 1,
+            "text": "Cortex-A53 的特性：顺序双发射，缓存和同步都很敏感"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "Cortex-A53 的特性：顺序双发射，缓存和同步都很敏感",
+          "resolvedTextStyle": {
+            "fontSize": 35,
+            "typeface": "PingFang SC",
+            "color": "#0D1117",
+            "bold": true,
+            "alignment": "left"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "Cortex-A53 的特性：顺序双发射，缓存和同步都很敏感",
+              "fontSize": 35,
+              "typeface": "PingFang SC",
+              "color": "#0D1117",
+              "bold": true,
+              "alignment": "left"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 3,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/ojeto3ml",
+      "id": "3",
+      "name": "title-rule",
+      "bbox": [
+        42,
+        132,
+        1195,
+        1
+      ],
+      "geometry": "rect",
+      "fillColor": "#B8BCC4",
+      "lineColor": "#B8BCC4",
+      "lineWidth": 0
+    },
+    {
+      "order": 4,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/fu5sryl4",
+      "id": "4",
+      "name": "a53-intro",
+      "bbox": [
+        42,
+        155,
+        1160,
+        42
+      ],
+      "geometry": "rect",
+      "text": "某个优化在本机（Mac）上测试更快，不代表在 A53 上更快；A53 的瓶颈更接近“依赖、访存、寄存器、同步”的组合。",
+      "textPreview": "某个优化在本机（Mac）上测试更快，不代表在 A53 上更快；A53 的瓶颈更接近“依赖、访存、寄存器、同步”的组合。",
+      "resolvedFontSize": 20,
+      "resolvedTextStyle": {
+        "anchor": 1,
+        "fontSize": 20,
+        "typeface": "PingFang SC",
+        "color": "#123B68",
+        "bold": true,
+        "alignment": "left",
+        "verticalAlignment": "top",
+        "autoFit": "shrinkText",
+        "autoFitScale": 1,
+        "insets": {
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "left": 0
+        }
+      },
+      "textLayout": {
+        "lineCount": 1,
+        "lines": [
+          {
+            "index": 1,
+            "text": "某个优化在本机（Mac）上测试更快，不代表在 A53 上更快；A53 的瓶颈更接近“依赖、访存、寄存器、同步”的组合。"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "某个优化在本机（Mac）上测试更快，不代表在 A53 上更快；A53 的瓶颈更接近“依赖、访存、寄存器、同步”的组合。",
+          "resolvedTextStyle": {
+            "fontSize": 20,
+            "typeface": "PingFang SC",
+            "color": "#123B68",
+            "bold": true,
+            "alignment": "left"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "某个优化在本机（Mac）上测试更快，不代表在 A53 上更快；A53 的瓶颈更接近“依赖、访存、寄存器、同步”的组合。",
+              "fontSize": 20,
+              "typeface": "PingFang SC",
+              "color": "#123B68",
+              "bold": true,
+              "alignment": "left"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 5,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/etwbit4j",
+      "id": "5",
+      "name": "trait",
+      "bbox": [
+        42,
+        240,
+        1196,
+        68
+      ],
+      "geometry": "roundRect",
+      "fillColor": "#F0F2F4",
+      "lineColor": "#F0F2F4",
+      "lineWidth": 1
+    },
+    {
+      "order": 6,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/1gnut83a",
+      "id": "6",
+      "name": "trait-accent",
+      "bbox": [
+        42,
+        240,
+        8,
+        68
+      ],
+      "geometry": "rect",
+      "fillColor": "#3D8DFF",
+      "lineColor": "#3D8DFF",
+      "lineWidth": 0
+    },
+    {
+      "order": 7,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/0fetk3mp",
+      "id": "7",
+      "name": "trait-title",
+      "bbox": [
+        74,
+        255,
+        300,
+        28
+      ],
+      "geometry": "rect",
+      "text": "双发射 + 顺序执行",
+      "textPreview": "双发射 + 顺序执行",
+      "resolvedFontSize": 22,
+      "resolvedTextStyle": {
+        "anchor": 1,
+        "fontSize": 22,
+        "typeface": "PingFang SC",
+        "color": "#123B68",
+        "bold": true,
+        "alignment": "left",
+        "verticalAlignment": "top",
+        "autoFit": "none",
+        "insets": {
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "left": 0
+        }
+      },
+      "textLayout": {
+        "lineCount": 1,
+        "lines": [
+          {
+            "index": 1,
+            "text": "双发射 + 顺序执行"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "双发射 + 顺序执行",
+          "resolvedTextStyle": {
+            "fontSize": 22,
+            "typeface": "PingFang SC",
+            "color": "#123B68",
+            "bold": true,
+            "alignment": "left"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "双发射 + 顺序执行",
+              "fontSize": 22,
+              "typeface": "PingFang SC",
+              "color": "#123B68",
+              "bold": true,
+              "alignment": "left"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 8,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/rqlsnyls",
+      "id": "8",
+      "name": "trait-body",
+      "bbox": [
+        390,
+        257,
+        790,
+        32
+      ],
+      "geometry": "rect",
+      "text": "没有乱序执行来隐藏 load-use 延迟；编译器需要承担指令重排序工作；临近指令依赖、连续访存导致气泡。",
+      "textPreview": "没有乱序执行来隐藏 load-use 延迟；编译器需要承担指令重排序工作；临近指令依赖、连续访存导致气泡。",
+      "resolvedFontSize": 17,
+      "resolvedTextStyle": {
+        "anchor": 1,
+        "fontSize": 17,
+        "typeface": "PingFang SC",
+        "color": "#0D1117",
+        "alignment": "left",
+        "verticalAlignment": "top",
+        "autoFit": "none",
+        "insets": {
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "left": 0
+        }
+      },
+      "textLayout": {
+        "lineCount": 2,
+        "lines": [
+          {
+            "index": 1,
+            "text": "没有乱序执行来隐藏 load-use"
+          },
+          {
+            "index": 2,
+            "text": "延迟；编译器需要承担指令重排序工作；临近指令依赖、连续访存导致气泡。"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "没有乱序执行来隐藏 load-use 延迟；编译器需要承担指令重排序工作；临近指令依赖、连续访存导致气泡。",
+          "resolvedTextStyle": {
+            "fontSize": 17,
+            "typeface": "PingFang SC",
+            "color": "#0D1117",
+            "alignment": "left"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "没有乱序执行来隐藏 load-use 延迟；编译器需要承担指令重排序工作；临近指令依赖、连续访存导致气泡。",
+              "fontSize": 17,
+              "typeface": "PingFang SC",
+              "color": "#0D1117",
+              "alignment": "left"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 9,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/6pcbet4n",
+      "id": "9",
+      "name": "trait",
+      "bbox": [
+        42,
+        332,
+        1196,
+        68
+      ],
+      "geometry": "roundRect",
+      "fillColor": "#EAF5FB",
+      "lineColor": "#EAF5FB",
+      "lineWidth": 1
+    },
+    {
+      "order": 10,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/8va10b61",
+      "id": "10",
+      "name": "trait-accent",
+      "bbox": [
+        42,
+        332,
+        8,
+        68
+      ],
+      "geometry": "rect",
+      "fillColor": "#6DCBF4",
+      "lineColor": "#6DCBF4",
+      "lineWidth": 0
+    },
+    {
+      "order": 11,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/9w329g7m",
+      "id": "11",
+      "name": "trait-title",
+      "bbox": [
+        74,
+        347,
+        300,
+        28
+      ],
+      "geometry": "rect",
+      "text": "32 KiB L1D / 64 B cache line",
+      "textPreview": "32 KiB L1D / 64 B cache line",
+      "resolvedFontSize": 22,
+      "resolvedTextStyle": {
+        "anchor": 1,
+        "fontSize": 22,
+        "typeface": "PingFang SC",
+        "color": "#123B68",
+        "bold": true,
+        "alignment": "left",
+        "verticalAlignment": "top",
+        "autoFit": "none",
+        "insets": {
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "left": 0
+        }
+      },
+      "textLayout": {
+        "lineCount": 2,
+        "lines": [
+          {
+            "index": 1,
+            "text": "32 KiB L1D / 64 B cache"
+          },
+          {
+            "index": 2,
+            "text": "line"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "32 KiB L1D / 64 B cache line",
+          "resolvedTextStyle": {
+            "fontSize": 22,
+            "typeface": "PingFang SC",
+            "color": "#123B68",
+            "bold": true,
+            "alignment": "left"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "32 KiB L1D / 64 B cache line",
+              "fontSize": 22,
+              "typeface": "PingFang SC",
+              "color": "#123B68",
+              "bold": true,
+              "alignment": "left"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 12,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/m9sjy1ov",
+      "id": "12",
+      "name": "trait-body",
+      "bbox": [
+        390,
+        349,
+        790,
+        32
+      ],
+      "geometry": "rect",
+      "text": "大 stride 或过大的工作集的控制流优势会被 cache miss 抵消。",
+      "textPreview": "大 stride 或过大的工作集的控制流优势会被 cache miss 抵消。",
+      "resolvedFontSize": 17,
+      "resolvedTextStyle": {
+        "anchor": 1,
+        "fontSize": 17,
+        "typeface": "PingFang SC",
+        "color": "#0D1117",
+        "alignment": "left",
+        "verticalAlignment": "top",
+        "autoFit": "none",
+        "insets": {
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "left": 0
+        }
+      },
+      "textLayout": {
+        "lineCount": 1,
+        "lines": [
+          {
+            "index": 1,
+            "text": "大 stride 或过大的工作集的控制流优势会被 cache miss 抵消。"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "大 stride 或过大的工作集的控制流优势会被 cache miss 抵消。",
+          "resolvedTextStyle": {
+            "fontSize": 17,
+            "typeface": "PingFang SC",
+            "color": "#0D1117",
+            "alignment": "left"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "大 stride 或过大的工作集的控制流优势会被 cache miss 抵消。",
+              "fontSize": 17,
+              "typeface": "PingFang SC",
+              "color": "#0D1117",
+              "alignment": "left"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 13,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/nu1k76pg",
+      "id": "13",
+      "name": "trait",
+      "bbox": [
+        42,
+        424,
+        1196,
+        68
+      ],
+      "geometry": "roundRect",
+      "fillColor": "#F0F2F4",
+      "lineColor": "#F0F2F4",
+      "lineWidth": 1
+    },
+    {
+      "order": 14,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/07a1wr65",
+      "id": "14",
+      "name": "trait-accent",
+      "bbox": [
+        42,
+        424,
+        8,
+        68
+      ],
+      "geometry": "rect",
+      "fillColor": "#3D8DFF",
+      "lineColor": "#3D8DFF",
+      "lineWidth": 0
+    },
+    {
+      "order": 15,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/l8j25w7a",
+      "id": "15",
+      "name": "trait-title",
+      "bbox": [
+        74,
+        439,
+        300,
+        28
+      ],
+      "geometry": "rect",
+      "text": "128-bit NEON",
+      "textPreview": "128-bit NEON",
+      "resolvedFontSize": 22,
+      "resolvedTextStyle": {
+        "anchor": 1,
+        "fontSize": 22,
+        "typeface": "PingFang SC",
+        "color": "#123B68",
+        "bold": true,
+        "alignment": "left",
+        "verticalAlignment": "top",
+        "autoFit": "none",
+        "insets": {
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "left": 0
+        }
+      },
+      "textLayout": {
+        "lineCount": 1,
+        "lines": [
+          {
+            "index": 1,
+            "text": "128-bit NEON"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "128-bit NEON",
+          "resolvedTextStyle": {
+            "fontSize": 22,
+            "typeface": "PingFang SC",
+            "color": "#123B68",
+            "bold": true,
+            "alignment": "left"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "128-bit NEON",
+              "fontSize": 22,
+              "typeface": "PingFang SC",
+              "color": "#123B68",
+              "bold": true,
+              "alignment": "left"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 16,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/y5sju1oz",
+      "id": "16",
+      "name": "trait-body",
+      "bbox": [
+        390,
+        441,
+        790,
+        32
+      ],
+      "geometry": "rect",
+      "text": "连续 i32 访问适合 4-lane 向量主循环。",
+      "textPreview": "连续 i32 访问适合 4-lane 向量主循环。",
+      "resolvedFontSize": 17,
+      "resolvedTextStyle": {
+        "anchor": 1,
+        "fontSize": 17,
+        "typeface": "PingFang SC",
+        "color": "#0D1117",
+        "alignment": "left",
+        "verticalAlignment": "top",
+        "autoFit": "none",
+        "insets": {
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "left": 0
+        }
+      },
+      "textLayout": {
+        "lineCount": 1,
+        "lines": [
+          {
+            "index": 1,
+            "text": "连续 i32 访问适合 4-lane 向量主循环。"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "连续 i32 访问适合 4-lane 向量主循环。",
+          "resolvedTextStyle": {
+            "fontSize": 17,
+            "typeface": "PingFang SC",
+            "color": "#0D1117",
+            "alignment": "left"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "连续 i32 访问适合 4-lane 向量主循环。",
+              "fontSize": 17,
+              "typeface": "PingFang SC",
+              "color": "#0D1117",
+              "alignment": "left"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 17,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/z61k36pk",
+      "id": "17",
+      "name": "trait",
+      "bbox": [
+        42,
+        516,
+        1196,
+        68
+      ],
+      "geometry": "roundRect",
+      "fillColor": "#EAF5FB",
+      "lineColor": "#EAF5FB",
+      "lineWidth": 1
+    },
+    {
+      "order": 18,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/k3ul8v69",
+      "id": "18",
+      "name": "trait-accent",
+      "bbox": [
+        42,
+        516,
+        8,
+        68
+      ],
+      "geometry": "rect",
+      "fillColor": "#6DCBF4",
+      "lineColor": "#6DCBF4",
+      "lineWidth": 0
+    },
+    {
+      "order": 19,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/54n2h07u",
+      "id": "19",
+      "name": "trait-title",
+      "bbox": [
+        74,
+        531,
+        300,
+        28
+      ],
+      "geometry": "rect",
+      "text": "四核 但有同步成本",
+      "textPreview": "四核 但有同步成本",
+      "resolvedFontSize": 22,
+      "resolvedTextStyle": {
+        "anchor": 1,
+        "fontSize": 22,
+        "typeface": "PingFang SC",
+        "color": "#123B68",
+        "bold": true,
+        "alignment": "left",
+        "verticalAlignment": "top",
+        "autoFit": "none",
+        "insets": {
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "left": 0
+        }
+      },
+      "textLayout": {
+        "lineCount": 1,
+        "lines": [
+          {
+            "index": 1,
+            "text": "四核 但有同步成本"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "四核 但有同步成本",
+          "resolvedTextStyle": {
+            "fontSize": 22,
+            "typeface": "PingFang SC",
+            "color": "#123B68",
+            "bold": true,
+            "alignment": "left"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "四核 但有同步成本",
+              "fontSize": 22,
+              "typeface": "PingFang SC",
+              "color": "#123B68",
+              "bold": true,
+              "alignment": "left"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 20,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/tkj210zy",
+      "id": "20",
+      "name": "trait-body",
+      "bbox": [
+        390,
+        533,
+        790,
+        32
+      ],
+      "geometry": "rect",
+      "text": "并行需慎重：任务粒度、persistent worker、barrier 频率需测试调参。",
+      "textPreview": "并行需慎重：任务粒度、persistent worker、barrier 频率需测试调参。",
+      "resolvedFontSize": 17,
+      "resolvedTextStyle": {
+        "anchor": 1,
+        "fontSize": 17,
+        "typeface": "PingFang SC",
+        "color": "#0D1117",
+        "alignment": "left",
+        "verticalAlignment": "top",
+        "autoFit": "none",
+        "insets": {
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "left": 0
+        }
+      },
+      "textLayout": {
+        "lineCount": 1,
+        "lines": [
+          {
+            "index": 1,
+            "text": "并行需慎重：任务粒度、persistent worker、barrier 频率需测试调参。"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "并行需慎重：任务粒度、persistent worker、barrier 频率需测试调参。",
+          "resolvedTextStyle": {
+            "fontSize": 17,
+            "typeface": "PingFang SC",
+            "color": "#0D1117",
+            "alignment": "left"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "并行需慎重：任务粒度、persistent worker、barrier 频率需测试调参。",
+              "fontSize": 17,
+              "typeface": "PingFang SC",
+              "color": "#0D1117",
+              "alignment": "left"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 21,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/sja1svyd",
+      "id": "21",
+      "name": "a53-takeaway",
+      "bbox": [
+        42,
+        625,
+        1196,
+        40
+      ],
+      "geometry": "roundRect",
+      "fillColor": "#D8EEFF",
+      "lineColor": "#D8EEFF",
+      "lineWidth": 1
+    },
+    {
+      "order": 22,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/rihkzqhs",
+      "id": "22",
+      "name": "a53-takeaway-text",
+      "bbox": [
+        60,
+        634,
+        1160,
+        22
+      ],
+      "geometry": "rect",
+      "text": "A53 优化应让“独立指令”足够多、让“工作集”正好放入缓存、让“同步”足够少。",
+      "textPreview": "A53 优化应让“独立指令”足够多、让“工作集”正好放入缓存、让“同步”足够少。",
+      "resolvedFontSize": 18,
+      "resolvedTextStyle": {
+        "anchor": 1,
+        "fontSize": 18,
+        "typeface": "PingFang SC",
+        "color": "#123B68",
+        "bold": true,
+        "alignment": "center",
+        "verticalAlignment": "top",
+        "autoFit": "none",
+        "insets": {
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "left": 0
+        }
+      },
+      "textLayout": {
+        "lineCount": 1,
+        "lines": [
+          {
+            "index": 1,
+            "text": "A53 优化应让“独立指令”足够多、让“工作集”正好放入缓存、让“同步”足够少。"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "A53 优化应让“独立指令”足够多、让“工作集”正好放入缓存、让“同步”足够少。",
+          "resolvedTextStyle": {
+            "fontSize": 18,
+            "typeface": "PingFang SC",
+            "color": "#123B68",
+            "bold": true,
+            "alignment": "center"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "A53 优化应让“独立指令”足够多、让“工作集”正好放入缓存、让“同步”足够少。",
+              "fontSize": 18,
+              "typeface": "PingFang SC",
+              "color": "#123B68",
+              "bold": true,
+              "alignment": "center"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 23,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/6h8jqlg7",
+      "id": "23",
+      "name": "footer-left",
+      "bbox": [
+        42,
+        681,
+        520,
+        18
+      ],
+      "geometry": "rect",
+      "text": "Macrohard Compiler · SysY · AArch64",
+      "textPreview": "Macrohard Compiler · SysY · AArch64",
+      "resolvedFontSize": 11,
+      "resolvedTextStyle": {
+        "anchor": 1,
+        "fontSize": 11,
+        "typeface": "PingFang SC",
+        "color": "#59636E",
+        "alignment": "left",
+        "verticalAlignment": "top",
+        "autoFit": "none",
+        "insets": {
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "left": 0
+        }
+      },
+      "textLayout": {
+        "lineCount": 1,
+        "lines": [
+          {
+            "index": 1,
+            "text": "Macrohard Compiler · SysY · AArch64"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "Macrohard Compiler · SysY · AArch64",
+          "resolvedTextStyle": {
+            "fontSize": 11,
+            "typeface": "PingFang SC",
+            "color": "#59636E",
+            "alignment": "left"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "Macrohard Compiler · SysY · AArch64",
+              "fontSize": 11,
+              "typeface": "PingFang SC",
+              "color": "#59636E",
+              "alignment": "left"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    },
+    {
+      "order": 24,
+      "kind": "shape",
+      "scope": "slide",
+      "aid": "sh/5gz2xgzm",
+      "id": "24",
+      "name": "footer-right",
+      "bbox": [
+        1150,
+        681,
+        87,
+        18
+      ],
+      "geometry": "rect",
+      "text": "09",
+      "textPreview": "09",
+      "resolvedFontSize": 12,
+      "resolvedTextStyle": {
+        "anchor": 1,
+        "fontSize": 12,
+        "typeface": "PingFang SC",
+        "color": "#59636E",
+        "alignment": "right",
+        "verticalAlignment": "top",
+        "autoFit": "none",
+        "insets": {
+          "top": 0,
+          "right": 0,
+          "bottom": 0,
+          "left": 0
+        }
+      },
+      "textLayout": {
+        "lineCount": 1,
+        "lines": [
+          {
+            "index": 1,
+            "text": "09"
+          }
+        ]
+      },
+      "paragraphs": [
+        {
+          "index": 1,
+          "text": "09",
+          "resolvedTextStyle": {
+            "fontSize": 12,
+            "typeface": "PingFang SC",
+            "color": "#59636E",
+            "alignment": "right"
+          },
+          "runs": [
+            {
+              "index": 1,
+              "text": "09",
+              "fontSize": 12,
+              "typeface": "PingFang SC",
+              "color": "#59636E",
+              "alignment": "right"
+            }
+          ],
+          "marginLeft": 0
+        }
+      ],
+      "lineWidth": 0
+    }
+  ],
+  "composeRuns": []
+}

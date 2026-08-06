@@ -1,0 +1,27 @@
+Deck source: docs/presentation/build_defense_deck.mjs
+
+Primary project sources:
+- README.md
+- src/mir/mir_pass_registry.cpp
+- src/mir/mir_pass_fixed_point.cpp
+- src/mir/mir_pass_affine_floor_sum.cpp
+- src/mir/mir_piecewise_affine.cpp
+- src/cfg/cfg_lowering_affine_floor_sum.cpp
+- src/machine/machine_opt_scheduler.cpp
+- docs/compiler_ir_design.md
+- docs/post_macroir_optimizations.md
+- docs/macroir_passes_since_bb9c8cc.md
+- docs/optimization_reference.md
+- docs/optimization_compliance.md
+
+Performance evidence:
+- docs/performance/README.md
+- docs/performance/local/round_63_fixed_point_huffman.csv
+- docs/performance/local/round_214_sl_tiled_wavefront_summary.md
+- docs/performance/local/round_221_h8_interval_tile16_summary.md
+- docs/performance/local/round_227_h8_contained_interval_a53.csv
+- docs/performance/local/round_228_interval_wavefront_contained_full.csv
+- docs/performance/local/round_13_a53_backend_checkpoint.md
+- docs/performance/a53_optimization_analysis_round04.md
+- docs/performance/official_run_10_analysis.md
+- docs/performance/official_run_14_analysis.md
