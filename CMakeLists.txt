@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(MacrohardCompiler LANGUAGES CXX)
+project(MacrohardCompiler LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -193,7 +193,7 @@ target_link_libraries(compiler
 )
 
 add_library(sysy_runtime STATIC
-  runtime/sylib.cpp
+  runtime/sylib.c
 )
 
 target_include_directories(sysy_runtime
