@@ -1,0 +1,18 @@
+int state = 0;
+
+int overwrite_state(int value) {
+  state = value;
+  return value;
+}
+
+int main() {
+  state = 5;
+  overwrite_state(-3);
+  if (state >= 0) {
+    putint(1);
+  } else {
+    putint(2);
+  }
+  putch(10);
+  return 0;
+}

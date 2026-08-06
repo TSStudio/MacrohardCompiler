@@ -6,305 +6,300 @@
 namespace mc::mir_detail {
 namespace {
 
-struct RecursiveCoverage {
+struct RegionEffect {
+    std::string function;
+    std::size_t arrayParameter = 0;
+    std::size_t offsetParameter = 0;
+    std::size_t extentParameter = 0;
+    modular_domain::Proof proof;
+    const MirStmt* establishingLoop = nullptr;
+};
+
+struct RegionFact {
     std::string array;
     std::string offset;
     std::string extent;
+    std::int64_t lower = 0;
+    std::int64_t upper = 0;
 };
 
-bool isScalarLoadNamed(const MirExpr& expression, const std::string& name) {
-    return expression.kind == MirExprKind::Load && expression.address &&
-           expression.address->indices.empty() && expression.address->name == name;
-}
+using Effects = std::unordered_map<std::string, std::vector<RegionEffect>>;
 
-bool isIntegerConstant(const MirExpr& expression, std::int64_t value) {
-    return isScalarConst(expression) && intValue(expression) == value;
+bool isAddressValue(const MirExpr& expression, std::string& name) {
+    if (expression.kind != MirExprKind::Address || !expression.address ||
+        !expression.address->indices.empty()) {
+        return false;
+    }
+    name = expression.address->name;
+    return true;
 }
 
 std::optional<std::int64_t> constantValue(
     const MirExpr& expression,
     const std::unordered_map<std::string, std::int64_t>& constants) {
     if (isScalarConst(expression)) return intValue(expression);
-    if (expression.kind == MirExprKind::Load && expression.address &&
-        expression.address->indices.empty()) {
-        auto found = constants.find(expression.address->name);
-        if (found != constants.end()) return found->second;
-    }
-    return std::nullopt;
+    const std::string* name = scalarLoadName(&expression);
+    if (!name) return std::nullopt;
+    const auto found = constants.find(*name);
+    return found == constants.end()
+               ? std::optional<std::int64_t>{}
+               : std::optional<std::int64_t>{found->second};
 }
 
-MirExprPtr extentHalf(SourceLocation location, const std::string& extent) {
+std::optional<std::int64_t> consistentStoredModulus(
+    const MirStmt& loop, const std::string& array,
+    const std::unordered_map<std::string, std::int64_t>& constants) {
+    if (loop.kind != MirStmtKind::While || !loop.body ||
+        loop.body->kind != MirStmtKind::Block) {
+        return std::nullopt;
+    }
+    std::int64_t modulus = 0;
+    std::size_t stores = 0;
+    for (const MirStmtPtr& statement : loop.body->statements) {
+        if (statement->kind != MirStmtKind::Store || !statement->address ||
+            statement->address->name != array ||
+            statement->address->indices.empty()) {
+            continue;
+        }
+        if (!statement->expr || statement->expr->kind != MirExprKind::Binary ||
+            statement->expr->op != "%" ||
+            statement->expr->operands.size() != 2) {
+            return std::nullopt;
+        }
+        const std::optional<std::int64_t> candidate =
+            constantValue(*statement->expr->operands[1], constants);
+        if (!candidate || *candidate <= 0 ||
+            *candidate > std::numeric_limits<std::int32_t>::max() ||
+            (modulus != 0 && modulus != *candidate)) {
+            return std::nullopt;
+        }
+        modulus = *candidate;
+        ++stores;
+    }
+    return stores >= 2 && modulus > 0
+               ? std::optional<std::int64_t>{modulus}
+               : std::optional<std::int64_t>{};
+}
+
+void collectLoops(const MirStmt* statement, std::vector<const MirStmt*>& loops) {
+    if (!statement) return;
+    if (statement->kind == MirStmtKind::While) loops.push_back(statement);
+    collectLoops(statement->thenStmt.get(), loops);
+    collectLoops(statement->elseStmt.get(), loops);
+    collectLoops(statement->body.get(), loops);
+    for (const MirStmtPtr& child : statement->statements) {
+        collectLoops(child.get(), loops);
+    }
+}
+
+std::vector<RegionEffect> discoverRegionEffects(
+    const MirFunction& function,
+    const std::unordered_map<std::string, std::int64_t>& constants,
+    const std::set<std::string>& names, std::size_t nextTemporary) {
+    std::vector<RegionEffect> result;
+    std::vector<const MirStmt*> loops;
+    collectLoops(function.body.get(), loops);
+    for (const MirStmt* loop : loops) {
+        for (std::size_t arrayParameter = 0;
+             arrayParameter < function.params.size(); ++arrayParameter) {
+            if (!function.params[arrayParameter].type.isArray()) continue;
+            const std::string& array = function.params[arrayParameter].name;
+            const std::optional<std::int64_t> modulus =
+                consistentStoredModulus(*loop, array, constants);
+            if (!modulus) continue;
+            for (std::size_t offsetParameter = 0;
+                 offsetParameter < function.params.size(); ++offsetParameter) {
+                if (offsetParameter == arrayParameter ||
+                    !function.params[offsetParameter].type.isScalar()) {
+                    continue;
+                }
+                for (std::size_t extentParameter = 0;
+                     extentParameter < function.params.size(); ++extentParameter) {
+                    if (extentParameter == arrayParameter ||
+                        extentParameter == offsetParameter ||
+                        !function.params[extentParameter].type.isScalar()) {
+                        continue;
+                    }
+                    modular_domain::Proof proof{
+                        "array_region_postcondition", "paired_contiguous_halves",
+                        "positive_power_of_two_extent", array,
+                        function.params[offsetParameter].name,
+                        function.params[extentParameter].name, *modulus};
+                    if (!modular_domain::canReduceLoop(*loop, proof, constants, names,
+                                                       nextTemporary)) {
+                        continue;
+                    }
+                    result.push_back({function.name, arrayParameter, offsetParameter,
+                                      extentParameter, std::move(proof), loop});
+                }
+            }
+        }
+    }
+    return result;
+}
+
+const MirExpr* directCall(const MirStmt& statement) {
+    const MirExpr* expression = nullptr;
+    if (statement.kind == MirStmtKind::Eval) {
+        expression = statement.expr.get();
+    } else if (statement.kind == MirStmtKind::Local && statement.local.init &&
+               statement.local.init->kind == MirInitKind::Expr) {
+        expression = statement.local.init->expr.get();
+    } else if (statement.kind == MirStmtKind::Store) {
+        expression = statement.expr.get();
+    }
+    return expression && expression->kind == MirExprKind::Call ? expression
+                                                               : nullptr;
+}
+
+std::vector<RegionFact> instantiateEffects(const MirExpr& call,
+                                           const Effects& effects) {
+    std::vector<RegionFact> facts;
+    const auto found = effects.find(call.callee);
+    if (found == effects.end()) return facts;
+    for (const RegionEffect& effect : found->second) {
+        const std::size_t largest = std::max(
+            {effect.arrayParameter, effect.offsetParameter,
+             effect.extentParameter});
+        if (call.operands.size() <= largest) continue;
+        std::string array;
+        if (!isAddressValue(*call.operands[effect.arrayParameter], array)) continue;
+        facts.push_back({array, exprSummary(*call.operands[effect.offsetParameter]),
+                         exprSummary(*call.operands[effect.extentParameter]),
+                         -effect.proof.modulus + 1,
+                         effect.proof.modulus - 1});
+    }
+    return facts;
+}
+
+MirExprPtr halfExtent(SourceLocation location, const std::string& extent) {
     return makeBinaryExpr(location, "/",
                           makeScalarLoad(location, extent, Type::intType()),
                           makeIntConst(location, 2));
 }
 
-MirExprPtr offsetHalf(SourceLocation location, const std::string& offset,
-                      const std::string& extent) {
+MirExprPtr upperOffset(SourceLocation location, const std::string& offset,
+                       const std::string& extent) {
     return makeBinaryExpr(
         location, "+", makeScalarLoad(location, offset, Type::intType()),
-        extentHalf(location, extent));
+        halfExtent(location, extent));
 }
 
-bool isAddressValue(const MirExpr& expression, const std::string& name) {
-    return expression.kind == MirExprKind::Address && expression.address &&
-           expression.address->name == name && expression.address->indices.empty();
+bool containsRegion(const std::vector<RegionFact>& facts,
+                    const std::string& array, const MirExpr& offset,
+                    const MirExpr& extent, std::int64_t modulus) {
+    const std::string offsetText = exprSummary(offset);
+    const std::string extentText = exprSummary(extent);
+    return std::any_of(facts.begin(), facts.end(), [&](const RegionFact& fact) {
+        return fact.array == array && fact.offset == offsetText &&
+               fact.extent == extentText && fact.lower >= -modulus + 1 &&
+               fact.upper <= modulus - 1;
+    });
 }
 
-bool containsReturn(const MirStmt& statement) {
-    if (statement.kind == MirStmtKind::Return) return true;
-    if (statement.thenStmt && containsReturn(*statement.thenStmt)) return true;
-    if (statement.elseStmt && containsReturn(*statement.elseStmt)) return true;
-    if (statement.body && containsReturn(*statement.body)) return true;
-    for (const MirStmtPtr& child : statement.statements) {
-        if (containsReturn(*child)) return true;
-    }
-    return false;
+bool hasInputPostconditions(const RegionEffect& effect,
+                            const std::vector<RegionFact>& facts) {
+    MirExprPtr half = halfExtent(effect.establishingLoop->loc,
+                                 effect.proof.extent);
+    MirExprPtr lower = makeScalarLoad(effect.establishingLoop->loc,
+                                      effect.proof.offset, Type::intType());
+    MirExprPtr upper = upperOffset(effect.establishingLoop->loc,
+                                   effect.proof.offset, effect.proof.extent);
+    return containsRegion(facts, effect.proof.array, *lower, *half,
+                          effect.proof.modulus) &&
+           containsRegion(facts, effect.proof.array, *upper, *half,
+                          effect.proof.modulus);
 }
 
-bool hasUnitBaseCase(const MirFunction& function, const std::string& extent) {
-    if (!function.body || function.body->kind != MirStmtKind::Block) return false;
-    for (const MirStmtPtr& statement : function.body->statements) {
-        if (statement->kind != MirStmtKind::If || !statement->condition ||
-            !statement->thenStmt || !containsReturn(*statement->thenStmt)) {
-            continue;
-        }
-        const MirExpr& condition = *statement->condition;
-        if (condition.kind != MirExprKind::Binary || condition.op != "==" ||
-            condition.operands.size() != 2) {
-            continue;
-        }
-        if ((isScalarLoadNamed(*condition.operands[0], extent) &&
-             isIntegerConstant(*condition.operands[1], 1)) ||
-            (isScalarLoadNamed(*condition.operands[1], extent) &&
-             isIntegerConstant(*condition.operands[0], 1))) {
-            return true;
-        }
-    }
-    return false;
+void invalidateWrittenRegions(const MirStmt& statement,
+                              std::vector<RegionFact>& facts) {
+    std::set<std::string> reads;
+    std::set<std::string> writes;
+    collectStmtReadsWrites(statement, reads, writes);
+    facts.erase(std::remove_if(facts.begin(), facts.end(),
+                               [&](const RegionFact& fact) {
+                                   return writes.find(fact.array) != writes.end();
+                               }),
+                facts.end());
 }
 
-const MirExpr* directCall(const MirStmt& statement,
-                          const std::string& callee) {
-    if (statement.kind != MirStmtKind::Eval || !statement.expr ||
-        statement.expr->kind != MirExprKind::Call ||
-        statement.expr->callee != callee) {
-        return nullptr;
-    }
-    return statement.expr.get();
+bool isTerminatingGuard(const MirStmt& statement) {
+    return statement.kind == MirStmtKind::If && statement.thenStmt &&
+           !statement.elseStmt && stmtTerminates(*statement.thenStmt) &&
+           statement.condition && !exprHasSideEffects(*statement.condition);
 }
 
-bool callMatchesHalf(const MirExpr& call, std::size_t arrayParameter,
-                     std::size_t offsetParameter, std::size_t extentParameter,
-                     const RecursiveCoverage& coverage, bool upperHalf) {
-    if (call.operands.size() <=
-        std::max({arrayParameter, offsetParameter, extentParameter})) {
-        return false;
-    }
-    if (!isAddressValue(*call.operands[arrayParameter], coverage.array)) {
-        return false;
-    }
-    MirExprPtr expectedExtent = extentHalf(call.loc, coverage.extent);
-    if (!sameVectorExpr(*call.operands[extentParameter], *expectedExtent)) {
-        return false;
-    }
-    MirExprPtr expectedOffset =
-        upperHalf ? offsetHalf(call.loc, coverage.offset, coverage.extent)
-                  : makeScalarLoad(call.loc, coverage.offset, Type::intType());
-    return sameVectorExpr(*call.operands[offsetParameter], *expectedOffset);
-}
-
-bool noUnsafeStatementBetween(const MirStmt& statement,
-                              const std::string& array) {
-    if (statement.kind == MirStmtKind::Store && statement.address &&
-        statement.address->name == array && !statement.address->indices.empty()) {
-        return false;
-    }
-    auto addressHasEffects = [](const MirAddress* address) {
-        return address &&
-               std::any_of(address->indices.begin(), address->indices.end(),
-                           [](const MirExprPtr& index) {
-                               return exprHasSideEffects(*index);
-                           });
-    };
-    if (addressHasEffects(statement.address.get()) ||
-        addressHasEffects(statement.sourceAddress.get()) ||
-        addressHasEffects(statement.coefficientAddress.get())) {
-        return false;
-    }
-    if ((statement.expr && exprHasSideEffects(*statement.expr)) ||
-        (statement.secondaryExpr &&
-         exprHasSideEffects(*statement.secondaryExpr)) ||
-        (statement.condition && exprHasSideEffects(*statement.condition)) ||
-        (statement.local.init && statement.local.init->expr &&
-         exprHasSideEffects(*statement.local.init->expr))) {
-        return false;
-    }
-    if (statement.thenStmt &&
-        !noUnsafeStatementBetween(*statement.thenStmt, array)) {
-        return false;
-    }
-    if (statement.elseStmt &&
-        !noUnsafeStatementBetween(*statement.elseStmt, array)) {
-        return false;
-    }
-    if (statement.body && !noUnsafeStatementBetween(*statement.body, array)) {
-        return false;
-    }
-    return std::all_of(
-        statement.statements.begin(), statement.statements.end(),
-        [&](const MirStmtPtr& child) {
-            return noUnsafeStatementBetween(*child, array);
-        });
-}
-
-bool annotateCoveredLoopInStatement(
-    MirStmtPtr& statement, const RecursiveCoverage& coverage,
-    const std::unordered_map<std::string, std::int64_t>& constants,
-    const std::set<std::string>& names, std::size_t nextTemporary) {
-    if (!statement) return false;
-    if (statement->kind == MirStmtKind::While && statement->body &&
-        statement->body->kind == MirStmtKind::Block) {
-        std::int64_t modulus = 0;
-        bool consistent = true;
-        for (const MirStmtPtr& child : statement->body->statements) {
-            if (child->kind != MirStmtKind::Store || !child->address ||
-                child->address->name != coverage.array ||
-                child->address->indices.empty()) {
+bool annotateRegionConsumers(MirStmt& statement,
+                             const std::vector<RegionEffect>& localEffects,
+                             const Effects& effects,
+                             std::vector<RegionFact>& facts) {
+    bool changed = false;
+    if (statement.kind == MirStmtKind::Block) {
+        for (MirStmtPtr& child : statement.statements) {
+            if (isTerminatingGuard(*child)) continue;
+            if (const MirExpr* call = directCall(*child)) {
+                std::vector<RegionFact> produced = instantiateEffects(*call, effects);
+                invalidateWrittenRegions(*child, facts);
+                facts.insert(facts.end(), produced.begin(), produced.end());
                 continue;
             }
-            if (!child->expr || child->expr->kind != MirExprKind::Binary ||
-                child->expr->op != "%" || child->expr->operands.size() != 2) {
-                consistent = false;
-                break;
+            if (child->kind == MirStmtKind::While) {
+                for (const RegionEffect& effect : localEffects) {
+                    if (effect.establishingLoop == child.get() &&
+                        hasInputPostconditions(effect, facts)) {
+                        modular_domain::attachProof(*child, effect.proof);
+                        changed = true;
+                    }
+                }
             }
-            std::optional<std::int64_t> value =
-                constantValue(*child->expr->operands[1], constants);
-            if (!value || *value <= 0 ||
-                *value > std::numeric_limits<std::int32_t>::max() ||
-                (modulus != 0 && *value != modulus)) {
-                consistent = false;
-                break;
+            if (child->kind == MirStmtKind::Block) {
+                changed |= annotateRegionConsumers(*child, localEffects, effects,
+                                                   facts);
+            } else {
+                invalidateWrittenRegions(*child, facts);
             }
-            modulus = *value;
         }
-        if (!consistent || modulus == 0) return false;
-
-        modular_domain::Proof proof{
-            "divide_conquer_disjoint_halves", "paired_contiguous_halves",
-            "positive_power_of_two_extent", coverage.array, coverage.offset,
-            coverage.extent, modulus};
-        if (!modular_domain::canReduceLoop(*statement, proof, constants, names,
-                                           nextTemporary)) {
-            return false;
-        }
-        modular_domain::attachProof(*statement, proof);
-        return true;
+        return changed;
     }
-    if (statement->kind == MirStmtKind::Block) {
-        for (MirStmtPtr& child : statement->statements) {
-            if (annotateCoveredLoopInStatement(child, coverage, constants, names,
-                                               nextTemporary)) {
-                return true;
-            }
-            if (!noUnsafeStatementBetween(*child, coverage.array)) return false;
-        }
-        return false;
-    }
-    if (statement->kind == MirStmtKind::If) {
-        if (!statement->condition || exprHasSideEffects(*statement->condition)) {
-            return false;
-        }
-        if (annotateCoveredLoopInStatement(statement->thenStmt, coverage,
-                                           constants, names, nextTemporary)) {
-            return true;
-        }
-        return annotateCoveredLoopInStatement(statement->elseStmt, coverage,
-                                              constants, names, nextTemporary);
-    }
-    return false;
+    invalidateWrittenRegions(statement, facts);
+    return changed;
 }
 
-bool findCoverageAndAnnotate(
-    MirFunction& function,
-    const std::unordered_map<std::string, std::int64_t>& constants,
-    const std::set<std::string>& names, std::size_t nextTemporary) {
-    if (!function.body || function.body->kind != MirStmtKind::Block) return false;
-    for (std::size_t arrayParameter = 0;
-         arrayParameter < function.params.size(); ++arrayParameter) {
-        if (!function.params[arrayParameter].type.isArray()) continue;
-        for (std::size_t extentParameter = 0;
-             extentParameter < function.params.size(); ++extentParameter) {
-            if (extentParameter == arrayParameter ||
-                !function.params[extentParameter].type.isScalar()) {
-                continue;
-            }
-            const std::string& extent = function.params[extentParameter].name;
-            if (!hasUnitBaseCase(function, extent)) continue;
-            for (std::size_t offsetParameter = 0;
-                 offsetParameter < function.params.size(); ++offsetParameter) {
-                if (offsetParameter == arrayParameter ||
-                    offsetParameter == extentParameter ||
-                    !function.params[offsetParameter].type.isScalar()) {
-                    continue;
-                }
-                RecursiveCoverage coverage{function.params[arrayParameter].name,
-                                           function.params[offsetParameter].name,
-                                           extent};
-                std::size_t lowerCall = function.body->statements.size();
-                std::size_t upperCall = function.body->statements.size();
-                for (std::size_t index = 0;
-                     index < function.body->statements.size(); ++index) {
-                    const MirExpr* call = directCall(
-                        *function.body->statements[index], function.name);
-                    if (!call) continue;
-                    if (callMatchesHalf(*call, arrayParameter, offsetParameter,
-                                        extentParameter, coverage, false)) {
-                        lowerCall = index;
-                    }
-                    if (callMatchesHalf(*call, arrayParameter, offsetParameter,
-                                        extentParameter, coverage, true)) {
-                        upperCall = index;
-                    }
-                }
-                if (lowerCall == function.body->statements.size() ||
-                    upperCall == function.body->statements.size()) {
-                    continue;
-                }
-                const std::size_t lastCall = std::max(lowerCall, upperCall);
-                for (std::size_t loopIndex = lastCall + 1;
-                     loopIndex < function.body->statements.size(); ++loopIndex) {
-                    bool safeGap = true;
-                    for (std::size_t gap = lastCall + 1; gap < loopIndex; ++gap) {
-                        safeGap &= noUnsafeStatementBetween(
-                            *function.body->statements[gap], coverage.array);
-                    }
-                    if (!safeGap) break;
-                    if (annotateCoveredLoopInStatement(
-                            function.body->statements[loopIndex], coverage,
-                            constants, names, nextTemporary)) {
-                        function.metadata["modular_domain_producer"] =
-                            "divide-conquer-modular-domain";
-                        return true;
-                    }
-                }
-            }
-        }
-    }
-    return false;
-}
-
-bool annotateDivideConquerDomains(MirModule& module) {
+bool annotateArrayRegionDomains(MirModule& module) {
     const auto constants = modular_domain::collectIntegerConstants(module);
     const auto names = modular_domain::collectModuleNames(module);
-    bool changed = false;
+    Effects effects;
     std::size_t nextTemporary = 0;
+    for (const MirFunction& function : module.functions) {
+        std::vector<RegionEffect> discovered = discoverRegionEffects(
+            function, constants, names, nextTemporary);
+        if (!discovered.empty()) effects[function.name] = std::move(discovered);
+    }
+
+    bool changed = false;
     for (MirFunction& function : module.functions) {
-        changed |= findCoverageAndAnnotate(function, constants, names,
-                                           nextTemporary);
+        const auto found = effects.find(function.name);
+        if (found == effects.end() || !function.body) continue;
+        std::vector<RegionFact> facts;
+        const bool functionChanged = annotateRegionConsumers(
+            *function.body, found->second, effects, facts);
+        if (functionChanged) {
+            function.metadata["modular_domain_producer"] =
+                "array-region-range-prop";
+        }
+        changed |= functionChanged;
     }
     return changed;
 }
+
+class ArrayRegionRangePropPass final : public MirPass {
+public:
+    std::string name() const override { return "array-region-range-prop"; }
+
+    bool run(MirModule& module) override {
+        return annotateArrayRegionDomains(module);
+    }
+};
 
 class DivideConquerModularDomainPass final : public MirPass {
 public:
@@ -313,19 +308,16 @@ public:
     }
 
     bool run(MirModule& module) override {
-        return annotateDivideConquerDomains(module);
+        return annotateArrayRegionDomains(module);
     }
 };
 
-// Compatibility entry point for existing command lines.  O1 schedules the
-// producer and consumer independently, but explicitly requesting the old pass
-// still performs the same complete transformation.
 class RecursiveModularRangePass final : public MirPass {
 public:
     std::string name() const override { return "recursive-modular-range"; }
 
     bool run(MirModule& module) override {
-        const bool produced = annotateDivideConquerDomains(module);
+        const bool produced = annotateArrayRegionDomains(module);
         const auto constants = modular_domain::collectIntegerConstants(module);
         auto names = modular_domain::collectModuleNames(module);
         std::size_t nextTemporary = 0;
@@ -337,6 +329,7 @@ public:
 
 }  // namespace
 
+MC_DEFINE_MIR_PASS_FACTORY(ArrayRegionRangePropPass)
 MC_DEFINE_MIR_PASS_FACTORY(DivideConquerModularDomainPass)
 MC_DEFINE_MIR_PASS_FACTORY(RecursiveModularRangePass)
 

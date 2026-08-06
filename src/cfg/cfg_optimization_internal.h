@@ -47,6 +47,7 @@ void rewriteFunction(
 bool eliminateTrivialPhis(CfgFunction& function);
 bool rebuildEdges(CfgFunction& function);
 bool runSccp(CfgFunction& function);
+bool runRangePropagation(CfgFunction& function);
 bool runAlgebraicSimplify(CfgFunction& function);
 bool runStrengthReduction(CfgFunction& function);
 bool runRemainderTestSimplify(CfgFunction& function);

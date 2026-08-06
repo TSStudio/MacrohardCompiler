@@ -15,8 +15,10 @@ std::vector<std::string> passRegistry() {
             "arithmetic-recurrence", "arithmetic-recurrence-collapse",
             "piecewise-affine-floor-sum",
             "modular-multiply-idiom",
+            "integer-range-prop",
             "nonnegative-range-prop",
             "inline-modular-multiply-fastpath",
+            "array-region-range-prop",
             "divide-conquer-modular-domain",
             "bounded-remainder-reduce",
             "recursive-modular-range",
@@ -69,9 +71,9 @@ std::vector<std::string> passRegistry() {
 }
 
 void appendScalarCleanup(std::vector<std::string>& schedule) {
-    schedule.insert(schedule.end(), {"const-fold", "algebraic-simplify", "const-prop",
-                                     "const-fold", "algebraic-simplify", "cf-simplify",
-                                     "dce"});
+    schedule.insert(schedule.end(), {"const-fold", "algebraic-simplify",
+                                     "const-prop", "const-fold",
+                                     "algebraic-simplify", "cf-simplify", "dce"});
 }
 
 std::vector<std::string> optimizedPassSchedule() {
@@ -82,16 +84,19 @@ std::vector<std::string> optimizedPassSchedule() {
         "memoize-pure-recursion",
         "repeat-reduction", "repeat-modular-add",
         "bitwise-loop-idiom",
-        "arithmetic-recurrence", "nonnegative-range-prop",
+        "arithmetic-recurrence", "integer-range-prop",
         "inline-modular-multiply-fastpath",
-        "divide-conquer-modular-domain", "bounded-remainder-reduce",
+        "array-region-range-prop",
         "inline-tail-recursive", "pure-call-cse",
         "recursive-base-inline",
         "pure-call-cse", "nonzero-prop", "exact-divisibility",
         "tail-recursion",
         "guarded-recurrence-batching",
         "inline-simple",
-        "wrap-affine"};
+        "wrap-affine",
+        "loop-canon",
+        "integer-range-prop",
+        "piecewise-affine-floor-sum"};
 
     // Scalar propagation and simplification expose work for each other. Three bounded rounds
     // approach a fixed point without making compile time depend on arbitrary source convergence.
@@ -115,7 +120,7 @@ std::vector<std::string> optimizedPassSchedule() {
     schedule.insert(schedule.end(), {"pure-call-licm", "pure-call-licm", "licm-lite",
                                      "licm-lite", "licm-lite", "const-prop", "const-fold",
                                      "algebraic-simplify", "cf-simplify", "dce",
-                                     "nonnegative-range-prop",
+                                     "integer-range-prop",
                                      "inline-modular-multiply-fastpath",
                                      "loop-canon",
                                      "lexicographic-wavefront",
@@ -125,7 +130,8 @@ std::vector<std::string> optimizedPassSchedule() {
 
     schedule.insert(schedule.end(), {"arithmetic-recurrence-collapse",
                                      "loop-unroll", "const-prop",
-                                     "const-fold", "algebraic-simplify", "cf-simplify", "dce",
+                                     "const-fold", "algebraic-simplify",
+                                     "cf-simplify", "dce",
                                      "loop-canon", "triangular-frontier",
                                      "interval-dp-wavefront",
                                      "row-update-interchange",
@@ -143,9 +149,11 @@ std::vector<std::string> optimizedPassSchedule() {
                                      "axis-swap-conditional-dot",
                                      "symmetric-contraction", "unroll-and-jam",
                                      "ordered-recurrence-unroll",
-                                     "const-fold",
-                                     "algebraic-simplify", "cf-simplify", "dce", "loop-canon",
+                                     "const-fold", "algebraic-simplify",
+                                     "cf-simplify", "dce", "loop-canon",
+                                     "integer-range-prop",
                                      "piecewise-affine-floor-sum",
+                                     "bounded-remainder-reduce",
                                      "parallel-mark",
                                      "modular-add-strength-reduce",
                                      "partial-unroll", "const-fold",
@@ -163,7 +171,8 @@ std::vector<std::string> optimizedPassSchedule() {
                                      "parallel-worker-unroll",
                                      "parallel-row-interchange",
                                      "partitioned-row-recurrence-block",
-                                     "affine-cache-fastpath"});
+                                     "affine-cache-fastpath",
+                                     "integer-range-prop"});
     return schedule;
 }
 
@@ -208,6 +217,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
     if (name == "nonnegative-range-prop") {
         return createNonnegativeRangePropPass();
     }
+    if (name == "integer-range-prop") {
+        return createIntegerRangePropPass();
+    }
     if (name == "stage-recurrence-cache") {
         return createStageRecurrenceCachePass();
     }
@@ -219,6 +231,9 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
     }
     if (name == "divide-conquer-modular-domain") {
         return createDivideConquerModularDomainPass();
+    }
+    if (name == "array-region-range-prop") {
+        return createArrayRegionRangePropPass();
     }
     if (name == "bounded-remainder-reduce") {
         return createBoundedRemainderReducePass();

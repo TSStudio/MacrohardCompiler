@@ -296,7 +296,8 @@ bool staticallySafeConstants(const FloorSumPattern& pattern) {
         std::llabs(pattern.bias) >= pattern.innerModulus) {
         return false;
     }
-    std::int64_t expectedLower = 0;
+    std::int64_t expectedLower = pattern.segments.front().lowerInclusive;
+    if (expectedLower < 0) return false;
     for (const AffineSegment& segment : pattern.segments) {
         if (segment.lowerInclusive != expectedLower ||
             segment.lowerInclusive >= segment.upperExclusive) {
@@ -304,7 +305,7 @@ bool staticallySafeConstants(const FloorSumPattern& pattern) {
         }
         expectedLower = segment.upperExclusive;
     }
-    if (expectedLower != static_cast<std::int64_t>(Limits::max()) + 1) {
+    if (expectedLower > static_cast<std::int64_t>(Limits::max()) + 1) {
         return false;
     }
     const std::int64_t maximumStepSum =

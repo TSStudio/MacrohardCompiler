@@ -1,0 +1,6 @@
+case,status,run_seconds,exit_code,output_match,repetitions
+h-1-02,AC,0.567233,0,true,3
+h-4-01,AC,0.001579,0,true,3
+h-4-03,AC,0.002706,0,true,3
+h-8-01,AC,2.168493,0,true,3
+many_mat_cal-1,AC,1.147396,0,true,3

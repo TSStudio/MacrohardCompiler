@@ -49,11 +49,13 @@ add_executable(compiler
   src/cfg/cfg_opt_loop_analysis.cpp
   src/cfg/cfg_opt_loop_strength.cpp
   src/cfg/cfg_opt_memory.cpp
+  src/cfg/cfg_opt_range.cpp
   src/cfg/cfg_opt_scalar.cpp
   src/cfg/cfg_opt_sccp.cpp
   src/cfg/cfg_optimizations.cpp
   src/cfg/cfg_xml.cpp
   src/common/diagnostic.cpp
+  src/common/integer_range.cpp
   src/common/type.cpp
   src/common/xml_writer.cpp
   src/frontend/ast.cpp
@@ -91,6 +93,7 @@ add_executable(compiler
   src/mir/mir_clone.cpp
   src/mir/mir_affine_wavefront_schedule.cpp
   src/mir/mir_piecewise_affine.cpp
+  src/mir/mir_range_analysis.cpp
   src/mir/mir_pass_algebra.cpp
   src/mir/mir_pass_affine_summary.cpp
   src/mir/mir_pass_affine_floor_sum.cpp

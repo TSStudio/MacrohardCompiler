@@ -1,0 +1,23 @@
+int clamp_to_domain(int value) {
+  if (value < 0) {
+    return 0;
+  }
+  if (value > 10) {
+    return 10;
+  }
+  return value;
+}
+
+int main() {
+  int input = getint();
+  int bounded = clamp_to_domain(input);
+  putint(bounded % 11);
+  putch(10);
+  if (input >= 0 && input < 16) {
+    putint(input % 16 + input % 16);
+  } else {
+    putint(-1);
+  }
+  putch(10);
+  return 0;
+}

@@ -524,8 +524,7 @@ bool markPartitionableRecurrencesInBlock(
         } else if (rhs && *rhs == match.state && lhs && *lhs == match.key) {
             key = match.update->operands[0].get();
         }
-        if (!key || key->metadata.find("proven_nonnegative") ==
-                        key->metadata.end()) {
+        if (!key || !integerRangeOf(*key).isNonnegative()) {
             continue;
         }
         loopStmt.metadata["partition_recurrence"] =

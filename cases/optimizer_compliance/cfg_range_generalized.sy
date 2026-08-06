@@ -1,0 +1,6 @@
+int main() {
+  int value = getint();
+  putint((value % 16) % 16);
+  putch(10);
+  return 0;
+}

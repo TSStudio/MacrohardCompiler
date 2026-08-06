@@ -21,8 +21,10 @@ MacroIR pass，以及基线时已经存在、但后来发生了实质修改的 p
 | `closed-container-repartition` | 是 | 在封闭整数容器上扩大桶域并移除冲突链 | `mir_pass_hash_widen.cpp` |
 | `demand-driven-affine-replay` | 是 | 只重放最终可观察下标所需的仿射更新 | `mir_pass_sparse_array_*.cpp` |
 | `affine-aggregate-propagation` | 是 | 跨纯函数传播“和的仿射变化量”摘要 | `mir_pass_affine_aggregate.cpp` |
-| `nonnegative-range-prop` | 是 | 传播非负和模域区间事实 | `mir_pass_nonnegative_range.cpp` |
-| `divide-conquer-modular-domain` | 是 | 从分治覆盖关系产生显式数组切片模域 proof | `mir_pass_recursive_modular_range.cpp` |
+| `integer-range-prop` | 是 | 在统一整数区间格上传播 i1/i32/i64、路径和跨过程事实 | `mir_range_analysis.cpp`、`integer_range.cpp` |
+| `nonnegative-range-prop` | 否，兼容别名 | 调用完整 `integer-range-prop`，兼容旧 CLI | `mir_pass_nonnegative_range.cpp` |
+| `array-region-range-prop` | 是 | 从一般数组区域变换产生显式切片值域 proof | `mir_pass_recursive_modular_range.cpp` |
+| `divide-conquer-modular-domain` | 否，兼容别名 | 调用 `array-region-range-prop`，兼容旧 CLI | `mir_pass_recursive_modular_range.cpp` |
 | `bounded-remainder-reduce` | 是 | 消费模域 proof，将有界 signed `% M` 化为条件修正 | `mir_pass_modular_domain.cpp` |
 | `recursive-modular-range` | 否，兼容别名 | 顺序执行上述 producer 和 consumer | `mir_pass_recursive_modular_range.cpp` |
 | `stage-recurrence-cache` | 否 | 缓存按阶段重复使用的标量递推流 | `mir_pass_stage_recurrence_cache.cpp` |
@@ -59,7 +61,7 @@ MacroIR pass，以及基线时已经存在、但后来发生了实质修改的 p
 1. 仿射状态、代表节点聚合和封闭容器重分区在早期运行，先改变算法复杂度。
 2. 标量清理和 `loop-canon` 建立规范循环与值域事实。
 3. `affine-aggregate-propagation`、`vectorize-stencil` 和 LICM 消除跨函数及循环冗余。
-4. `nonnegative-range-prop`、递归模域版本和 sweep 分析建立数值或依赖证明。
+4. `integer-range-prop`、数组区域效果和 sweep 分析建立数值或依赖证明。
 5. `lexicographic-wavefront -> lexicographic-sweep-forward -> affine-array-contraction ->
    lexicographic-wavefront` 先确定依赖，再压缩存储，最后消费环形生命周期证明。
 6. `interval-dp-wavefront`、对称收缩、copy、dot、AXPY 等变换消费规范循环和对象证明。
@@ -165,26 +167,39 @@ for (i = 0; i < n; ++i) sum += tmp[i];
 变成 `sum += sum(src) + n * c`。若临时数组逃逸、被非聚合消费者读取或中间有未知调用，
 则拒绝。
 
-### 3.6 `nonnegative-range-prop`
+### 3.6 `integer-range-prop`
 
-**识别。** 用区间格传播 `Unknown`、已知上下界和模域事实。来源包括常量、比较守卫、
-规范循环边界、非负 `% M` 结果、已证明的宽乘模节点和选择表达式。
+**格与类型。** `src/common/integer_range.*` 定义 `Empty / Bounded[l,u] / Top` 三类元素，
+统一支持内部 `i1/i32/i64`。转移函数覆盖加减乘、向零除法和余数、移位、位运算、比较、
+交与并；若有符号中间值不能在相应位宽内证明，结果回到 `Top`，不会依赖宿主机溢出。
 
-**变换。** 本 pass 主要写 metadata，并消除由区间证明恒真的 `select`/检查。后续模加减、
-递归模域和并行归约消费这些事实。
+**结构化分析。** `src/mir/mir_range_analysis.cpp` 对 `if` 的真假路径分别收窄，对 `select`
+分别求值再合流，对 `while` 计算有界 fixed point 并在增长时 widening。内部函数返回摘要从
+`Empty` 开始求最小不动点，使递归基例能够逐轮扩张；未知外部调用才回到 `Top`，并杀死可变
+全局的事实。调用图先汇总各调用点实参，再迭代返回值摘要。若 callee 的通用模乘证明给出
+正模数 `M`，且两个实例化实参都非负，调用表达式直接得到 `[0,M-1]`。分析结果写为
+`range_lower/range_upper/range_bits`，并兼容生成 `proven_nonnegative/proven_nonzero`。
 
-例如 `0 <= x,y < M` 时，`(x + y) % M` 可由后续 pass 变为一次加法和条件减法。若任一
-输入可能为负，不能套用非负模语义。
+**消费。** `algebraic-simplify` 每轮先建立新快照，再证明比较、`select`、冗余 `%`、小范围
+除法和掩码；模乘内联、模域、并行访问和 stage recurrence 读取同一 API。查询模式会把当前
+数据流结果与同一节点上仍然有效的区域 metadata 求交，因此调用摘要、循环状态和数组切片
+事实可以组合，而不是互相覆盖。任何改写型 pass 之后，pass manager 清除旧区间 metadata。
+循环 guard 的根比较不由区间直接替成常量：循环头事实描述“进入迭代时”的状态，不能删除
+负责退出的条件；常量 `while(0)` 仍由常量折叠处理。
 
-### 3.7 `divide-conquer-modular-domain` 与 `bounded-remainder-reduce`
+例如已证明 `0 <= x < 11` 时，`x % 11` 直接成为 `x`；若 `x` 可能为负，仍保留 C 的 signed
+余数语义。`nonnegative-range-prop` 只是旧命令名的兼容别名，不再维护第二套推断器。
 
-原 `recursive-modular-range` 已拆成独立 producer/consumer；旧名称仅保留为 CLI 组合别名。
+### 3.7 `array-region-range-prop` 与 `bounded-remainder-reduce`
 
-**Producer 识别。** `divide-conquer-modular-domain` 寻找单位基例、同一数组切片上的两个
-半区间调用、调用后的规范合并循环和统一正模数。它证明子区间互不重叠、调用与合并之间
-没有目标数组 clobber，并把 `paired_contiguous_halves` access pattern、
-`positive_power_of_two_extent` version guard、对象、offset、extent 和 modulus 写成 proof。
-本 pass 不替换任何 `%`。
+旧的 `recursive-modular-range` 已拆成 producer/consumer；`divide-conquer-modular-domain` 和
+`recursive-modular-range` 仅保留 CLI 兼容映射，O1 使用规范名 `array-region-range-prop`。
+
+**Producer 识别。** `array-region-range-prop` 从任意函数中发现“两个连续子区域逐元素读出、
+按统一正模数计算、写入覆盖区域”的 `RegionEffect`。证明只依赖根数组、仿射 offset/extent、
+区域不重叠、写覆盖和调用间无 clobber；函数可以递归、迭代，或由普通 staged caller 连续
+调用。调用点把 callee 的区域效果实例化到实参地址，再按相邻区域组合 proof。本 pass 不
+替换 `%`，也不要求单位基例、固定调用数或函数自递归。
 
 **Consumer 变换。** `bounded-remainder-reduce` 不检查函数是否递归，也不读取调用图；它只
 消费完整 proof，用局部区间传播分别建立 signed `(-M,M)` 与 canonical `[0,M)` 路径，按
@@ -192,10 +207,9 @@ dividend 的上下界生成精确次数的条件加减。guard 不成立时保�
 proof 协议显式携带布局和 guard，后续迭代 stage、入口 range guard 等 producer 可以复用同一
 consumer，而不需要复制余数 lowering。
 
-**合规性。** producer 不读取函数名、源码位置、参数个数或固定常数；consumer 与递归完全
-解耦，只依赖语义 proof。递归区间重叠、模数非正、未知写、无法建立 signed range 或未知
-proof contract 均拒绝。默认 O1 顺序运行两个 pass，且 295 个现有 O1 A53 汇编在拆分前后
-逐字节一致。
+**合规性。** producer 不读取函数名、源码位置、参数个数、递归身份或固定常数；consumer
+只依赖显式 proof。区域重叠、模数非正、未知写、无法建立 signed range 或未知 contract 均
+拒绝。合规用例同时包含递归 producer、非递归 staged producer 和写屏障反例。
 
 ### 3.8 `stage-recurrence-cache`（显式启用）
 
@@ -314,8 +328,8 @@ interior 使用 NEON，边界保留精确零填充标量路径。输入输出可
 | `closed-container-repartition` | 封闭整数 key 经链式桶插入、查询 | 按已证明 key range 使用直接/宽桶，范围外走 fallback |
 | `demand-driven-affine-replay` | 更新整个 `a[0..n]`，最终只读 `a[n]` | 标量重放到 `n` 所需的 transfer，删除不被观察的数组写 |
 | `affine-aggregate-propagation` | 先生成 `tmp[i]=src[i]+c`，再完整遍历 `sum(tmp)` | 组合为 `sum(src) + n*c`，不物化 `tmp` |
-| `nonnegative-range-prop` | `% M` 结果和循环 guard 的范围互不关联 | 节点携带 `[0,M)`/上下界 metadata，恒真检查被删除 |
-| `divide-conquer-modular-domain` + `bounded-remainder-reduce` | 每层分治合并执行一般 signed `% M` | producer 建立切片 proof；consumer 在 guard 成功时走条件加减，失败仍执行原版本 |
+| `integer-range-prop` | `% M`、比较、调用摘要和循环状态的范围互不关联 | 统一格传播 i1/i32/i64；消费者删除已证明冗余的算术，循环退出 guard 保留 |
+| `array-region-range-prop` + `bounded-remainder-reduce` | 区域合并执行一般 signed `% M` | producer 建立可组合切片 proof；consumer 在 guard 成功时走条件加减，失败仍执行原版本 |
 | `stage-recurrence-cache` | 每个 stage 从单位元重新生成同一状态流 | 以 `(stage,key)` 查询/填充 recurrence cache |
 | `partitionable-recurrence` | `state = wide_mul_mod(state, factor, M)` 顺序执行 | 标注可分区乘法幺半群，供后续分块和有序组合 |
 | `lexicographic-wavefront` | 任意秩 `cell[x...]` 依赖固定仿射邻居而串行推进 | 自动选择轴和权重并重编号为 frontier，frontier 内独立任务并行 |
@@ -487,9 +501,11 @@ upper bound。边界和原 bound 必须循环不变；若退出后的 `i` 可观
 `ordered-recurrence-unroll` 不再只接受一种状态表达式，而是识别纯、有序、单状态转移流，
 通过 guard 保持尾迭代语义。`unroll-and-jam` 和 `partial-unroll` 的嵌套循环识别改用循环元数据、
 依赖和成本，不使用函数名或固定样例形状。`partial-unroll` 进一步按表达式、地址、控制流和
-子 statement 递归计算复制成本：一般预算为 128，运行时整数除法可使用 384；预算约束的是
-新增 IR 成本 `bodyCost * (factor - 1)`，不是某个样例的语句数量。所有 main/tail 形式保留
-精确余数循环，guarded 形式在每个复制体之间重新检查原条件。
+子 statement 递归计算复制成本，并按后端代价加权：普通表达式为 1，短直接调用为 4，整数
+除余和算术递推为 8，宽模乘为 12。一般预算为 128，运行时整数除法可使用 384；预算约束的是
+新增 IR 成本 `bodyCost * (factor - 1)`，不是某个样例的语句数量。这样高成本 FFT 主体不会
+因机械展开放大，能被后续内联的短叶调用仍可 8 路展开。所有 main/tail 形式保留精确余数
+循环，guarded 形式在每个复制体之间重新检查原条件。
 
 ### 4.6 模运算与范围
 
@@ -573,7 +589,7 @@ stage/partition recurrence 保留为显式 opt-in。历史提交中曾短暂缩�
 | Metadata | 生产者 | 消费者 |
 | --- | --- | --- |
 | `canonical`, `induction`, `step`, `bound_op` | `loop-canon` | 展开、向量、并行 pass |
-| `proven_nonnegative` / 模域信息 | `nonnegative-range-prop` | 模加减、递归模域、递推分区 |
+| `range_lower/range_upper` / 模域信息 | `integer-range-prop` | 代数化简、模加减、数组区域、递推分区 |
 | `parallel_candidate` / reduction 信息 | `parallel-mark` | outline、ordered map、worker pass |
 | `parallel_worker` | `parallel-outline` | worker unroll、map reduction、row update |
 | noalias / partition metadata | alias 与 partition proof | fusion、row block、shadow 更新 |

@@ -1,4 +1,5 @@
 #include "mir_pass_internal.h"
+#include "mir_range_analysis.h"
 
 #include <sstream>
 #include <utility>
@@ -39,8 +40,15 @@ MirPassPipeline::MirPassPipeline(MirPassConfig config) : config_(std::move(confi
         disabled.insert("arithmetic-recurrence");
     }
     if (disabled.find("recursive-modular-range") != disabled.end()) {
+        disabled.insert("array-region-range-prop");
         disabled.insert("divide-conquer-modular-domain");
         disabled.insert("bounded-remainder-reduce");
+    }
+    if (disabled.find("nonnegative-range-prop") != disabled.end()) {
+        disabled.insert("integer-range-prop");
+    }
+    if (disabled.find("integer-range-prop") != disabled.end()) {
+        disabled.insert("nonnegative-range-prop");
     }
     std::vector<std::string> schedule;
     if (!config_.pipeline.empty()) {
@@ -66,8 +74,13 @@ MirPassPipeline::MirPassPipeline(MirPassConfig config) : config_(std::move(confi
 
 void MirPassPipeline::run(MirModule& module) {
     for (auto& pass : passes_) {
-        if (pass->run(module)) {
+        const bool changed = pass->run(module);
+        if (changed) {
             module.metadata["optimized"] = "true";
+            if (pass->name() != "integer-range-prop" &&
+                pass->name() != "nonnegative-range-prop") {
+                clearMirIntegerRanges(module);
+            }
         }
     }
     if (!passes_.empty()) {

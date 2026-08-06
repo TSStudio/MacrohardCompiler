@@ -207,9 +207,11 @@ O1 的顺序遵循“先改变复杂度，再建立范围与循环形式，再�
 | `localize-entry-globals` | 默认 | 把单一函数私有使用的标量全局降为局部，使后续 SSA 和寄存器分配可见 | 地址不逃逸，且函数从入口至多执行一次，或存在支配全部使用的无条件初始化；递归和同名遮蔽时拒绝 |
 | `local-array-init` | 默认 | 把局部数组清零延后到 guard 后，并只初始化可能读前未写的下标区间 | read-before-write 与逃逸分析；高地址未读区才可裁剪 |
 | `copy-store-back` | 默认 | 转发临时副本中的写并删除无必要 copy-back/load | 对象、区间、方向和别名必须证明，重叠时保留原序 |
-| `nonnegative-range-prop` | 默认 | 在区间格上传播非负、上下界和 `[0,M)` 模域 metadata | signed 边界不明时回到 unknown，不把 C 负余数改成欧几里得余数 |
+| `integer-range-prop` | 默认 | 用共享 `Empty/Bounded/Top` 格传播 i1/i32/i64、真假路径、循环 fixed point、调用实参和返回摘要；已证明的宽模乘向调用点传播 `[0,M)` | 内部函数从 `Empty` 求最小不动点；溢出或未知 call 回到 `Top`；写 pass 后清除旧快照；不以循环头事实删除 `while` 的退出 guard |
+| `nonnegative-range-prop` | 兼容别名 | 调用完整 `integer-range-prop`，兼容旧 CLI | 不再存在独立、较弱的非负推断器 |
 | `inline-modular-multiply-fastpath` | 默认 | 将已证明非负的宽乘模内联，去掉函数调用和多余检查 | 使用内部 `i64` 精确乘积、正模数和范围证明；否则原调用 |
-| `divide-conquer-modular-domain` | 默认 | 从二分分治覆盖关系产生数组切片模域证明，并声明 paired-halves 访问布局和二次幂 guard | 只证明基例、两个不交半区间调用、安全间隔和正模数；不改写 `%` |
+| `array-region-range-prop` | 默认 | 总结函数对连续数组子区域的值域效果，在递归、迭代或 staged 调用点组合切片 proof | 依赖仿射地址、覆盖、不相交区域、正模数和无 clobber；不要求函数递归、固定语句数或固定调用数 |
+| `divide-conquer-modular-domain` | 兼容别名 | 调用 `array-region-range-prop`，兼容旧 CLI | 不在 O1 中作为另一套识别器重复执行 |
 | `bounded-remainder-reduce` | 默认 | 消费任意 producer 附加的模域 proof，把范围有限的 signed `% M` 改为有限次条件加减 | 不检查递归或函数名；区间、目标地址、布局和 guard contract 均须完整，失败保留原 `%` |
 | `recursive-modular-range` | 兼容别名 | 依次执行上述 producer 与 consumer，兼容旧 CLI | 不在 O1 schedule 中重复运行；禁用旧名会同时禁用二者 |
 | `modular-add-strength-reduce` | 默认 | 将有界 `(x+y)%M` 或 `(x-y+M)%M` 改成一次加减和条件修正 | 区间证明决定修正次数，并保持负余数语义 |
@@ -233,7 +235,7 @@ O1 的顺序遵循“先改变复杂度，再建立范围与循环形式，再�
 | `interval-dp-wavefront` | 默认 | 将按左端点递减、右端点递增求值的区间 DP 改为分块副对角线 wavefront | 每个目标写必须唯一，所有同表读取必须是当前单元或被当前区间包含的严格子区间；tile 内保留原序，frontier 间 barrier，证明失败保留串行循环 |
 | `triangular-frontier` | 实验 | 把三角域改写为 frontier 推进并并行同一前沿 | 证明正确但同步成本过高，默认关闭 |
 | `loop-unroll` | 默认 | 对小常量或成本合适的规范循环完整/定长展开 | 控制逃逸、代码膨胀和寄存器压力受限 |
-| `partial-unroll` | 默认 | 对一般规范循环生成定长展开主体和余数循环 | 动态 trip count 保留精确 remainder 路径 |
+| `partial-unroll` | 默认 | 对一般规范循环生成定长展开主体和余数循环；按目标 lowering 成本估算 call、除余、宽模乘和向量节点的复制代价 | 动态 trip count 保留精确 remainder 路径；高成本主体受代码增长预算约束，短直接调用仍允许后续内联和展开 |
 | `ordered-recurrence-unroll` | 默认 | 对有顺序状态依赖的纯递推做多步组合，保留迭代顺序 | 不把非结合状态重排，尾部逐次执行 |
 | `unroll-and-jam` | 默认 | 依据嵌套循环、地址和依赖证明展开外层并合并内层 | 不要求固定语句数；别名、跨迭代依赖或压力过高即拒绝 |
 | `annihilator-recurrence-skip` | 默认 | 当状态进入代数吸收元后跳过后续无效果迭代 | 必须证明吸收性质和后续无其他可观察作用 |
@@ -330,10 +332,11 @@ MacroIR 降为 SSA 后，`CfgOptimizationPipeline` 运行以下通用优化：
 
 1. **模块级常量与内联**：传播只初始化一次的标量全局；受成本模型限制地内联热叶函数和常量实参调用点。
 2. **SCCP**：每个 SSA 值使用 `unknown -> constant -> overdefined` lattice，同时传播可达 CFG 边；收敛后替换常量、删除不可达块并修复 phi。
-3. **标量 fixed point**：平凡 phi、代数化简、常数乘除强度削减、余数测试简化、局部 CSE、单前驱 CSE、load/store forwarding、小 diamond if-conversion 和 DCE。
-4. **纯度与全局本地化**：调用图 fixed point 证明无写函数；将安全函数内频繁全局标量提升为 SSA 局部值，在可观察边界写回。
-5. **自然循环与 LICM**：基于 dominator 和 backedge 构造自然循环，只外提纯且内存安全的指令。
-6. **归纳变量强度削减**：把 `base+i*stride` 转为派生 phi 的逐轮加法；GEP 转为指针 phi，减少循环中的乘法和地址物化。
+3. **SSA 整数区间**：在 phi 和循环上迭代 i1/i32/i64 区间，消除冗余 `srem`、安全的 2 次幂余数和已覆盖掩码；控制流常量化仍只交给带可达边证明的 SCCP。
+4. **标量 fixed point**：平凡 phi、代数化简、常数乘除强度削减、余数测试简化、局部 CSE、单前驱 CSE、load/store forwarding、小 diamond if-conversion 和 DCE。
+5. **纯度与全局本地化**：调用图 fixed point 证明无写函数；将安全函数内频繁全局标量提升为 SSA 局部值，在可观察边界写回。
+6. **自然循环与 LICM**：基于 dominator 和 backedge 构造自然循环，只外提纯且内存安全的指令。
+7. **归纳变量强度削减**：把 `base+i*stride` 转为派生 phi 的逐轮加法；GEP 转为指针 phi，减少循环中的乘法和地址物化。
 
 不变量有符号除法的 reciprocal+correction 存在，但 A53 默认关闭，因为实测中 `sdiv` 对当前循环比展开序列更快。
 
@@ -432,26 +435,33 @@ Emitter 覆盖：
 Apple 汇编测试使用 SQLite 持久缓存。缓存 key 包括完整 `.s`、输入、期望输出、runtime、
 Clang/宿主指纹和超时配置；仅历史成功结果可复用。性能消融不使用缓存，以免复用旧计时。
 
-最近一次通用性重构后的验证结果：
+本轮统一整数区间重构后的验证结果：
 
 | 验证项 | 结果 |
 | --- | --- |
 | CMake clean build | 通过 |
 | 静态 optimizer compliance | 通过 |
-| O1 compliance 定向用例 | 99/99 |
+| O1 compliance 定向用例 | 103/103 |
 | O0 functional + h_functional | 140/140 |
-| O1 functional + h_functional | 140/140 |
-| O1 performance 输出正确性 | 60/60 |
-| 泛化前后 performance 汇编逐字节比较 | 60/60 完全一致 |
+| 上一高风险检查点 O1 functional + h_functional | 140/140 |
+| 上一全量检查点 O1 performance 输出正确性 | 60/60 |
 
 最近的 split-barrier 轮次再次通过上述静态审计、91/91 O1 合规用例、140/140 O0 功能用例
 和 60/60 O1 性能用例；Apple 本地相对前一份全量报告的逆时间几何平均为 `1.1122x`。真实
 A53 的配对数据记录在 `docs/performance/local/round_237_split_barrier_summary.md`。
 
-当前扩展后的 `piecewise-affine-floor-sum` 轮次通过 99/99 O1 合规、140/140 O0 功能和 60/60
+此前扩展 `piecewise-affine-floor-sum` 的轮次通过 99/99 O1 合规、140/140 O0 功能和 60/60
 O1 性能回归。真实 A53 上三组命中用例均 AC，三次运行的代表时间为 `1.577 ms`、
 `2.530 ms` 和 `2.710 ms`，原始循环 fallback 仍保留。数据见
 `docs/performance/local/h4_piecewise_affine_floor_sum_a53.csv`。
+
+统一整数区间与通用数组区域摘要重构后，真实 A53 定向验证全部 AC。三次运行取最小值的
+代表时间为 `fft0=0.330145 s`、`h-1-02=0.565433 s`、`h-4-01=0.001579 s`、
+`h-4-03=0.002706 s`、`h-8-01=2.113621 s`、`many_mat_cal-1=1.147396 s`。与提交
+`cff1c60` 的五个可配对样例相比，逆时间几何平均为 `1.0014x`，没有超过 5% 的退化。
+加权展开成本将一度膨胀到 1988 行的 FFT 汇编压到 1428 行，并把同轮 A53 时间从
+`0.339110 s` 降到 `0.330145 s`；短叶调用的中等成本又保留了 8 路有序展开。原始数据、
+冷却策略和逐项比较见 `docs/performance/local/a53_integer_range_summary.md`。
 
 逐样例 SHA-256 记录在 `docs/performance/local/audit_bb9c8cc_generalization_assembly_identity.csv`。
 

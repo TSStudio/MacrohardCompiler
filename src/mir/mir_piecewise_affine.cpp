@@ -4,6 +4,7 @@
 #include <limits>
 
 #include "mir_pass_support.h"
+#include "mir_range_analysis.h"
 
 namespace mc::mir_detail {
 namespace {
@@ -46,9 +47,10 @@ WideInteger evaluate(const AffineForm& affine, std::int64_t induction) {
            affine.intercept;
 }
 
-bool globallySafeI32(const AffineForm& affine) {
-    const WideInteger first = evaluate(affine, kDomainLower);
-    const WideInteger last = evaluate(affine, kDomainUpper - 1);
+bool globallySafeI32(const AffineForm& affine, std::int64_t domainLower,
+                     std::int64_t domainUpper) {
+    const WideInteger first = evaluate(affine, domainLower);
+    const WideInteger last = evaluate(affine, domainUpper - 1);
     const WideInteger minimum = std::min(first, last);
     const WideInteger maximum = std::max(first, last);
     return minimum >= std::numeric_limits<std::int32_t>::min() &&
@@ -57,9 +59,11 @@ bool globallySafeI32(const AffineForm& affine) {
 
 bool matchGloballySafeAffine(const MirExpr& expression,
                              const std::string& induction,
+                             std::int64_t domainLower,
+                             std::int64_t domainUpper,
                              AffineForm& affine) {
     if (!matchAffineExpression(expression, induction, affine) ||
-        !globallySafeI32(affine)) {
+        !globallySafeI32(affine, domainLower, domainUpper)) {
         return false;
     }
     if (expression.kind != MirExprKind::Binary ||
@@ -69,9 +73,9 @@ bool matchGloballySafeAffine(const MirExpr& expression,
     AffineForm ignored;
     if (expression.op == "+" || expression.op == "-") {
         return matchGloballySafeAffine(*expression.operands[0], induction,
-                                       ignored) &&
+                                       domainLower, domainUpper, ignored) &&
                matchGloballySafeAffine(*expression.operands[1], induction,
-                                       ignored);
+                                       domainLower, domainUpper, ignored);
     }
     if (expression.op != "*") return true;
     const MirExpr* variable = nullptr;
@@ -80,7 +84,9 @@ bool matchGloballySafeAffine(const MirExpr& expression,
     } else if (isScalarConst(*expression.operands[1])) {
         variable = expression.operands[0].get();
     }
-    return variable && matchGloballySafeAffine(*variable, induction, ignored);
+    return variable &&
+           matchGloballySafeAffine(*variable, induction, domainLower,
+                                   domainUpper, ignored);
 }
 
 bool sameExpression(const MirExpr& lhs, const MirExpr& rhs) {
@@ -177,6 +183,7 @@ void appendMaximumOnInterval(std::vector<AffineSegment>& result,
 
 bool mergeMaximum(const std::vector<AffineSegment>& lhs,
                   const std::vector<AffineSegment>& rhs,
+                  std::int64_t domainLower, std::int64_t domainUpper,
                   std::vector<AffineSegment>& result) {
     std::size_t left = 0;
     std::size_t right = 0;
@@ -190,8 +197,8 @@ bool mergeMaximum(const std::vector<AffineSegment>& lhs,
         if (lhs[left].upperExclusive == upper) ++left;
         if (rhs[right].upperExclusive == upper) ++right;
     }
-    return !result.empty() && result.front().lowerInclusive == kDomainLower &&
-           result.back().upperExclusive == kDomainUpper;
+    return !result.empty() && result.front().lowerInclusive == domainLower &&
+           result.back().upperExclusive == domainUpper;
 }
 
 bool transformSegments(const std::vector<AffineSegment>& input,
@@ -225,8 +232,16 @@ bool transformSegments(const std::vector<AffineSegment>& input,
     return !output.empty();
 }
 
+bool matchPiecewiseAffineInDomain(const MirExpr& expression,
+                                  const std::string& induction,
+                                  std::int64_t domainLower,
+                                  std::int64_t domainUpper,
+                                  std::vector<AffineSegment>& segments);
+
 bool matchPiecewiseTransform(const MirExpr& expression,
                              const std::string& induction,
+                             std::int64_t domainLower,
+                             std::int64_t domainUpper,
                              std::vector<AffineSegment>& segments) {
     const MirExpr* source = nullptr;
     std::int64_t scale = 1;
@@ -262,8 +277,75 @@ bool matchPiecewiseTransform(const MirExpr& expression,
     }
     if (!source) return false;
     std::vector<AffineSegment> sourceSegments;
-    return matchPiecewiseAffine(*source, induction, sourceSegments) &&
+    return matchPiecewiseAffineInDomain(*source, induction, domainLower,
+                                        domainUpper, sourceSegments) &&
            transformSegments(sourceSegments, scale, offset, segments);
+}
+
+void collectInductionRange(const MirExpr& expression,
+                           const std::string& induction,
+                           IntegerRange& range, bool& found) {
+    const std::string* scalar = scalarLoadName(&expression);
+    if (scalar && *scalar == induction) {
+        IntegerRange loadRange = integerRangeFromMetadata(expression);
+        if (!loadRange.isEmpty() && !loadRange.isTop()) {
+            range = found ? intersectIntegerRanges(range, loadRange)
+                          : loadRange;
+            found = true;
+        }
+    }
+    for (const MirExprPtr& operand : expression.operands) {
+        collectInductionRange(*operand, induction, range, found);
+    }
+}
+
+bool inductionDomain(const MirExpr& expression, const std::string& induction,
+                     std::int64_t& lower, std::int64_t& upper) {
+    IntegerRange range = IntegerRange::top(32);
+    bool found = false;
+    collectInductionRange(expression, induction, range, found);
+    range = intersectIntegerRanges(
+        range, IntegerRange::bounded(32, kDomainLower, kDomainUpper - 1));
+    if (range.isEmpty()) return false;
+    lower = range.lower;
+    upper = range.upper + 1;
+    return upper > lower;
+}
+
+bool matchPiecewiseAffineInDomain(const MirExpr& expression,
+                                  const std::string& induction,
+                                  std::int64_t domainLower,
+                                  std::int64_t domainUpper,
+                                  std::vector<AffineSegment>& segments) {
+    AffineForm affine;
+    if (matchGloballySafeAffine(expression, induction, domainLower,
+                                domainUpper, affine)) {
+        segments = {{domainLower, domainUpper, affine}};
+        return true;
+    }
+    if (matchPiecewiseTransform(expression, induction, domainLower,
+                                domainUpper, segments)) {
+        return true;
+    }
+
+    const MirExpr* lhs = nullptr;
+    const MirExpr* rhs = nullptr;
+    if (!matchMaximum(expression, lhs, rhs)) return false;
+    std::vector<AffineSegment> leftSegments;
+    std::vector<AffineSegment> rightSegments;
+    if (!matchPiecewiseAffineInDomain(*lhs, induction, domainLower,
+                                      domainUpper, leftSegments) ||
+        !matchPiecewiseAffineInDomain(*rhs, induction, domainLower,
+                                      domainUpper, rightSegments)) {
+        return false;
+    }
+    std::vector<AffineSegment> merged;
+    if (!mergeMaximum(leftSegments, rightSegments, domainLower, domainUpper,
+                      merged)) {
+        return false;
+    }
+    segments = std::move(merged);
+    return true;
 }
 
 }  // namespace
@@ -321,26 +403,13 @@ bool matchAffineExpression(const MirExpr& expression,
 bool matchPiecewiseAffine(const MirExpr& expression,
                           const std::string& induction,
                           std::vector<AffineSegment>& segments) {
-    AffineForm affine;
-    if (matchGloballySafeAffine(expression, induction, affine)) {
-        segments = {{kDomainLower, kDomainUpper, affine}};
-        return true;
-    }
-    if (matchPiecewiseTransform(expression, induction, segments)) return true;
-
-    const MirExpr* lhs = nullptr;
-    const MirExpr* rhs = nullptr;
-    if (!matchMaximum(expression, lhs, rhs)) return false;
-    std::vector<AffineSegment> leftSegments;
-    std::vector<AffineSegment> rightSegments;
-    if (!matchPiecewiseAffine(*lhs, induction, leftSegments) ||
-        !matchPiecewiseAffine(*rhs, induction, rightSegments)) {
+    std::int64_t domainLower = kDomainLower;
+    std::int64_t domainUpper = kDomainUpper;
+    if (!inductionDomain(expression, induction, domainLower, domainUpper)) {
         return false;
     }
-    std::vector<AffineSegment> merged;
-    if (!mergeMaximum(leftSegments, rightSegments, merged)) return false;
-    segments = std::move(merged);
-    return true;
+    return matchPiecewiseAffineInDomain(expression, induction, domainLower,
+                                        domainUpper, segments);
 }
 
 bool sameAffineSegments(const std::vector<AffineSegment>& lhs,

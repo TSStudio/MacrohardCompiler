@@ -46,7 +46,7 @@ bool inlineModularMultiplyExpr(
     MirExprPtr modulus =
         makeScalarLoad(loc, match->second.modulus, Type::intType());
     std::vector<MirExprPtr> checks;
-    if (multiplier->metadata["proven_nonnegative"] != "true") {
+    if (!integerRangeOf(*multiplier).isNonnegative()) {
         checks.push_back(makeBinaryExpr(
             loc, ">=", cloneMirExpr(*multiplier), makeIntConst(loc, 0)));
     }

@@ -103,84 +103,16 @@ bool intervalForExpression(
     const std::unordered_map<std::string, Interval>& scalarRanges,
     const std::unordered_map<std::string, std::int64_t>& constants,
     Interval& result) {
-    if (std::optional<std::int64_t> value =
-            constantValue(expression, constants)) {
-        result = {*value, *value};
-        return true;
+    MirScalarRanges facts;
+    for (const auto& [name, range] : scalarRanges) {
+        facts[name] = IntegerRange::bounded(32, range.lower, range.upper);
     }
-    if (expression.kind == MirExprKind::Load && expression.address &&
-        expression.address->indices.empty()) {
-        auto found = scalarRanges.find(expression.address->name);
-        if (found == scalarRanges.end()) return false;
-        result = found->second;
-        return true;
+    for (const auto& [name, value] : constants) {
+        facts[name] = IntegerRange::constant(32, value);
     }
-    if (expression.kind == MirExprKind::WideMulMod &&
-        expression.operands.size() == 3) {
-        std::optional<std::int64_t> value =
-            constantValue(*expression.operands[2], constants);
-        if (!value) return false;
-        const std::int64_t modulus = std::abs(*value);
-        if (modulus == 0) return false;
-        auto operandNonnegative = [&](const MirExpr& operand) {
-            if (operand.metadata.find("proven_nonnegative") !=
-                    operand.metadata.end() &&
-                operand.metadata.at("proven_nonnegative") == "true") {
-                return true;
-            }
-            Interval operandRange;
-            return intervalForExpression(operand, scalarRanges, constants,
-                                         operandRange) &&
-                   operandRange.lower >= 0;
-        };
-        const bool nonnegative =
-            *value > 0 && operandNonnegative(*expression.operands[0]) &&
-            operandNonnegative(*expression.operands[1]);
-        result = {nonnegative ? 0 : -modulus + 1, modulus - 1};
-        return true;
-    }
-    if (expression.kind == MirExprKind::Select &&
-        expression.operands.size() == 3) {
-        Interval thenRange;
-        Interval elseRange;
-        if (!intervalForExpression(*expression.operands[1], scalarRanges,
-                                   constants, thenRange) ||
-            !intervalForExpression(*expression.operands[2], scalarRanges,
-                                   constants, elseRange)) {
-            return false;
-        }
-        result = {std::min(thenRange.lower, elseRange.lower),
-                  std::max(thenRange.upper, elseRange.upper)};
-        return true;
-    }
-    if (expression.kind != MirExprKind::Binary ||
-        expression.operands.size() != 2) {
-        return false;
-    }
-    if (expression.op == "%") {
-        std::optional<std::int64_t> value =
-            constantValue(*expression.operands[1], constants);
-        if (!value) return false;
-        const std::int64_t modulus = std::abs(*value);
-        if (modulus == 0) return false;
-        result = {-modulus + 1, modulus - 1};
-        return true;
-    }
-    if (expression.op != "+" && expression.op != "-") return false;
-    Interval lhs;
-    Interval rhs;
-    if (!intervalForExpression(*expression.operands[0], scalarRanges, constants,
-                               lhs) ||
-        !intervalForExpression(*expression.operands[1], scalarRanges, constants,
-                               rhs)) {
-        return false;
-    }
-    if (expression.op == "+") {
-        result = {lhs.lower + rhs.lower, lhs.upper + rhs.upper};
-    } else {
-        result = {lhs.lower - rhs.upper, lhs.upper - rhs.lower};
-    }
-    // Source i32 overflow is outside the language's defined execution domain.
+    const IntegerRange range = integerRangeOf(expression, facts);
+    if (!range.isBounded()) return false;
+    result = {range.lower, range.upper};
     return true;
 }
 

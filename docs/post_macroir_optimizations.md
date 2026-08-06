@@ -99,14 +99,15 @@ phi 合并多个返回。成本模型限制代码膨胀；递归、过大函数�
 
 1. `eliminateTrivialPhis`
 2. `runSccp`
-3. `runAlgebraicSimplify`
-4. `runStrengthReduction`
-5. `runRemainderTestSimplify`
-6. `runLocalCse`
-7. `runLocalMemoryForwarding`
-8. `runSinglePredecessorCse`
-9. `runSmallDiamondIfConversion`
-10. `runDce`
+3. `runIntegerRangePropagation`
+4. `runAlgebraicSimplify`
+5. `runStrengthReduction`
+6. `runRemainderTestSimplify`
+7. `runLocalCse`
+8. `runLocalMemoryForwarding`
+9. `runSinglePredecessorCse`
+10. `runSmallDiamondIfConversion`
+11. `runDce`
 
 每轮只有发生改变才继续，避免固定次数造成不必要编译开销。
 
@@ -127,6 +128,20 @@ br %c, yes, no
 ```
 
 会得到 `%x = 4`，只保留 `yes` 边。
+
+#### SSA 整数区间传播
+
+实现：`src/cfg/cfg_opt_range.cpp`，格运算复用 `src/common/integer_range.*`。
+
+分析为每个 SSA 值传播 i1/i32/i64 的 `Empty / Bounded / Top`，与 MacroIR 共用同一组格运算，
+避免两层对有符号溢出、除余和位运算采用不同语义。常量、算术、比较、cast 和 phi 都有转移
+函数；phi/backedge 从 `Empty` 求最小 fixed point，并在增长时 widening。当前消费者只执行局部
+等价改写：删除已证明 dividend 落在余数域内的 `srem`，把非负 2 次幂 `srem` 改为掩码，
+把小于正除数的非负 `sdiv` 改为零，并删除覆盖完整已知范围的掩码。
+
+本分析不根据普通区间结果删除 CFG 分支，也不把任意“推得常量”的 SSA 指令统一替换；控制
+流可达性和 phi incoming 的常量化仍由 SCCP 完成。这样避免把循环迭代入口事实误当成退出边
+永不可达，同时保留数值约简收益。
 
 #### 代数化简、强度削减与余数测试
 

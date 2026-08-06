@@ -204,18 +204,48 @@ bool tryMainTailUnrollLoop(MirStmt& stmt, std::size_t factor,
     return true;
 }
 
+std::size_t partialUnrollExpressionCost(const MirExpr& expression) {
+    std::size_t cost = 1;
+    if (expression.kind == MirExprKind::WideMulMod) {
+        cost = 12;
+    } else if (expression.kind == MirExprKind::Call) {
+        // Small direct callees are commonly inlined after MacroIR.  Charge enough
+        // to avoid treating a call as a scalar leaf, while leaving expensive
+        // arithmetic intrinsics and division as the dominant growth constraints.
+        cost = 4;
+    } else if (expression.kind == MirExprKind::ArithmeticRecurrence ||
+               expression.kind == MirExprKind::VectorMapReduce) {
+        cost = 8;
+    } else if (expression.kind == MirExprKind::Select) {
+        cost = 2;
+    } else if (expression.kind == MirExprKind::Binary &&
+               (expression.op == "/" || expression.op == "%")) {
+        cost = 8;
+    }
+    if (expression.address) {
+        for (const MirExprPtr& index : expression.address->indices) {
+            cost += partialUnrollExpressionCost(*index);
+        }
+    }
+    for (const MirExprPtr& operand : expression.operands) {
+        cost += partialUnrollExpressionCost(*operand);
+    }
+    return cost;
+}
+
 std::size_t partialUnrollAddressCost(const MirAddress* address) {
     if (!address) return 0;
     std::size_t cost = 1;
     for (const MirExprPtr& index : address->indices) {
-        cost += expressionCost(*index);
+        cost += partialUnrollExpressionCost(*index);
     }
     return cost;
 }
 
 std::size_t partialUnrollInitCost(const MirInit* init) {
     if (!init) return 0;
-    std::size_t cost = init->expr ? expressionCost(*init->expr) : 0;
+    std::size_t cost =
+        init->expr ? partialUnrollExpressionCost(*init->expr) : 0;
     for (const MirInitPtr& child : init->children) {
         cost += partialUnrollInitCost(child.get());
     }
@@ -229,10 +259,10 @@ std::size_t partialUnrollCost(const MirStmt& stmt) {
                        partialUnrollInitCost(stmt.local.init.get());
     for (const MirExpr* expr :
          {stmt.expr.get(), stmt.secondaryExpr.get(), stmt.condition.get()}) {
-        if (expr) cost += expressionCost(*expr);
+        if (expr) cost += partialUnrollExpressionCost(*expr);
     }
     for (const MirExprPtr& operand : stmt.operands) {
-        cost += expressionCost(*operand);
+        cost += partialUnrollExpressionCost(*operand);
     }
     if (stmt.thenStmt) cost += partialUnrollCost(*stmt.thenStmt);
     if (stmt.elseStmt) cost += partialUnrollCost(*stmt.elseStmt);

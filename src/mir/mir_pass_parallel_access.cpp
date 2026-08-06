@@ -112,44 +112,11 @@ MirExprPtr modularReductionContribution(const MirStmt& stmt, const std::string& 
 
 bool integerExpressionRange(const MirExpr& expr, std::int64_t& lower,
                             std::int64_t& upper) {
-    if (isScalarConst(expr)) {
-        lower = upper = intValue(expr);
-        return true;
-    }
-    if (expr.kind == MirExprKind::Select && expr.operands.size() == 3) {
-        std::int64_t thenLower = 0;
-        std::int64_t thenUpper = 0;
-        std::int64_t elseLower = 0;
-        std::int64_t elseUpper = 0;
-        if (!integerExpressionRange(*expr.operands[1], thenLower, thenUpper) ||
-            !integerExpressionRange(*expr.operands[2], elseLower, elseUpper)) {
-            return false;
-        }
-        lower = std::min(thenLower, elseLower);
-        upper = std::max(thenUpper, elseUpper);
-        return true;
-    }
-    if (expr.kind != MirExprKind::Binary || expr.operands.size() != 2) return false;
-    if (expr.op == "%" && isScalarConst(*expr.operands[1])) {
-        std::int64_t modulus = std::abs(intValue(*expr.operands[1]));
-        if (modulus == 0) return false;
-        lower = -modulus + 1;
-        upper = modulus - 1;
-        return true;
-    }
-    if (expr.op != "+" && expr.op != "-") return false;
-    std::int64_t lhsLower = 0;
-    std::int64_t lhsUpper = 0;
-    std::int64_t rhsLower = 0;
-    std::int64_t rhsUpper = 0;
-    if (!integerExpressionRange(*expr.operands[0], lhsLower, lhsUpper) ||
-        !integerExpressionRange(*expr.operands[1], rhsLower, rhsUpper)) {
-        return false;
-    }
-    lower = expr.op == "+" ? lhsLower + rhsLower : lhsLower - rhsUpper;
-    upper = expr.op == "+" ? lhsUpper + rhsUpper : lhsUpper - rhsLower;
-    return lower >= std::numeric_limits<std::int32_t>::min() &&
-           upper <= std::numeric_limits<std::int32_t>::max();
+    const IntegerRange range = integerRangeOf(expr);
+    if (!range.isBounded()) return false;
+    lower = range.lower;
+    upper = range.upper;
+    return true;
 }
 
 void guardModularReductionStores(MirStmtPtr& stmt, const std::string& reduction,
@@ -613,6 +580,10 @@ void collectParallelExprAccesses(const MirExpr& expr, std::vector<ParallelAccess
 
 bool collectParallelStmtAccesses(const MirStmt& stmt,
                                  std::vector<ParallelAccess>& accesses) {
+    // An already outlined parallel loop hides its worker's memory accesses.
+    // Re-parallelizing an enclosing loop without an inter-worker effect summary
+    // can both oversubscribe the runtime and miss loop-carried dependences.
+    if (stmt.kind == MirStmtKind::ParallelFor) return false;
     if (stmt.kind == MirStmtKind::VectorMulAdd) {
         if (!stmt.address || !stmt.sourceAddress) return false;
         auto mode = stmt.metadata.find("mode");

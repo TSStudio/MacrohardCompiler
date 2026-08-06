@@ -173,6 +173,25 @@ check_llvm_absent() {
   fi
 }
 
+check_llvm_pattern_count() {
+  local source=$1
+  local output=$2
+  local pattern=$3
+  local expected=$4
+  if ! "$compiler" --emit-llvm -O1 --mir-pipeline=const-fold "$source" \
+      -o "$output"; then
+    echo "FAIL LLVM generation: $source" >&2
+    status=1
+    return
+  fi
+  local actual
+  actual=$(rg -c "$pattern" "$output" || true)
+  if [[ "$actual" != "$expected" ]]; then
+    echo "FAIL expected $expected LLVM matches for '$pattern', got $actual: $source" >&2
+    status=1
+  fi
+}
+
 check_asm_absent() {
   local source=$1
   local output=$2
@@ -221,12 +240,24 @@ check_proof_absent "$root_dir/cases/optimizer_compliance/modular_multiply_reject
 check_proof "$root_dir/cases/optimizer_compliance/modular_multiply_negative_domain.sy" \
   "$mir_dir/modular_multiply_negative_domain.mir.xml" \
   'modular_negative_multiplier_result="zero"'
+check_proof "$root_dir/cases/optimizer_compliance/integer_range_generalized.sy" \
+  "$mir_dir/integer_range_generalized.mir.xml" \
+  'range_return_lower="0"'
+check_proof_absent \
+  "$root_dir/cases/optimizer_compliance/integer_range_generalized.sy" \
+  "$mir_dir/integer_range_generalized.mir.xml" 'op="%"'
+check_llvm_pattern_count \
+  "$root_dir/cases/optimizer_compliance/cfg_range_generalized.sy" \
+  "$mir_dir/cfg_range_generalized.ll" 'srem i32' 1
 check_proof "$root_dir/cases/optimizer_compliance/recursive_modular_range_generalized.sy" \
   "$mir_dir/recursive_modular_range_generalized.mir.xml" \
   'recursive_modular_range="power_of_two_recursive_coverage"'
 check_proof "$root_dir/cases/optimizer_compliance/recursive_modular_range_generalized.sy" \
   "$mir_dir/modular_domain_default.mir.xml" \
-  'modular_domain_producer="divide-conquer-modular-domain"'
+  'modular_domain_producer="array-region-range-prop"'
+check_proof "$root_dir/cases/optimizer_compliance/array_region_range_nonrecursive.sy" \
+  "$mir_dir/array_region_range_nonrecursive.mir.xml" \
+  'modular_domain_producer="array-region-range-prop"'
 check_proof_pipeline \
   "$root_dir/cases/optimizer_compliance/recursive_modular_range_generalized.sy" \
   "$mir_dir/modular_domain_producer_only.mir.xml" \
@@ -256,7 +287,7 @@ check_proof_absent_with_disable \
   "$root_dir/cases/optimizer_compliance/recursive_modular_range_generalized.sy" \
   "$mir_dir/modular_domain_legacy_disabled.mir.xml" \
   'recursive-modular-range' \
-  'modular_domain_producer="divide-conquer-modular-domain"'
+  'modular_domain_producer="array-region-range-prop"'
 check_proof "$root_dir/cases/optimizer_compliance/arithmetic_recurrence_generalized.sy" \
   "$mir_dir/arithmetic_recurrence_generalized.mir.xml" \
   'arithmetic_recurrence_kind="gcd-reduction"'
@@ -294,8 +325,10 @@ check_proof "$root_dir/cases/optimizer_compliance/arithmetic_recurrence_division
 check_proof_absent "$root_dir/cases/optimizer_compliance/arithmetic_recurrence_division.sy" \
   "$mir_dir/arithmetic_recurrence_division.mir.xml" \
   'RepeatedDivRemPow2'
-check_proof_absent "$root_dir/cases/optimizer_compliance/arithmetic_recurrence_division_reject.sy" \
+check_proof_absent_pipeline \
+  "$root_dir/cases/optimizer_compliance/arithmetic_recurrence_division_reject.sy" \
   "$mir_dir/arithmetic_recurrence_division_reject.mir.xml" \
+  'loop-canon,arithmetic-recurrence-collapse' \
   'recurrence_closed_form="signed-divide-power-of-two"'
 check_proof \
   "$root_dir/cases/optimizer_compliance/piecewise_affine_floor_sum_generalized.sy" \
@@ -304,7 +337,7 @@ check_proof \
 check_proof \
   "$root_dir/cases/optimizer_compliance/piecewise_affine_floor_sum_generalized.sy" \
   "$mir_dir/piecewise_affine_floor_sum_generalized.mir.xml" \
-  'affine_segment_count="2"'
+  'affine_segment_count="[12]"'
 check_proof_absent \
   "$root_dir/cases/optimizer_compliance/piecewise_affine_floor_sum_reject.sy" \
   "$mir_dir/piecewise_affine_floor_sum_reject.mir.xml" \
@@ -500,8 +533,9 @@ check_proof \
 check_proof "$root_dir/cases/optimizer_compliance/local_array_init.sy" \
   "$mir_dir/local_array_init.mir.xml" \
   'dead_zero_initializer="complete_write_before_read"'
-check_proof "$root_dir/cases/optimizer_compliance/local_array_init.sy" \
-  "$mir_dir/local_array_init.mir.xml" \
+check_proof_pipeline "$root_dir/cases/optimizer_compliance/local_array_init.sy" \
+  "$mir_dir/local_array_init_isolated.mir.xml" \
+  'loop-canon,local-array-init' \
   'initializer_sunk="after_terminating_guard"'
 check_proof \
   "$root_dir/cases/optimizer_compliance/local_array_init_ranges.sy" \

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "mir_pass_internal.h"
+#include "mir_range_analysis.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -18,4 +19,4 @@
 #include <vector>
 
 #define MC_DEFINE_MIR_PASS_FACTORY(Pass) \
-  std::unique_ptr<MirPass> create##Pass() { return std::make_unique<Pass>(); }
+    std::unique_ptr<MirPass> create##Pass() { return std::make_unique<Pass>(); }
