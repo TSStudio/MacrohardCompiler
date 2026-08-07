@@ -2,13 +2,13 @@
   "schema": "openai.presentation.layout/v4",
   "unit": "px",
   "slide": {
-    "aid": "sl/c4m150",
-    "id": "c4m150",
+    "aid": "sl/avhtm9",
+    "id": "avhtm9",
     "slide": 5,
-    "layoutId": "bcaa9b53-a1cc-4f58-a0eb-22de583263dc",
+    "layoutId": "d4733ccc-35d9-4b85-aa4e-3a8840ce6d24",
     "layoutName": "Title Slide",
     "layoutType": "title",
-    "masterLayoutId": "fdc599ab-f1ea-4c9f-a46f-77128c66998d",
+    "masterLayoutId": "87ba267e-66e5-4b8e-82ca-7316fbf42d61",
     "masterLayoutName": "Master",
     "backgroundColor": "#FFFFFF",
     "frame": {
@@ -45,15 +45,15 @@
   "inheritedLayers": [
     {
       "scope": "layout",
-      "id": "bcaa9b53-a1cc-4f58-a0eb-22de583263dc",
+      "id": "d4733ccc-35d9-4b85-aa4e-3a8840ce6d24",
       "name": "Title Slide",
       "type": "title",
-      "parentLayoutId": "fdc599ab-f1ea-4c9f-a46f-77128c66998d",
+      "parentLayoutId": "87ba267e-66e5-4b8e-82ca-7316fbf42d61",
       "elements": []
     },
     {
       "scope": "master",
-      "id": "fdc599ab-f1ea-4c9f-a46f-77128c66998d",
+      "id": "87ba267e-66e5-4b8e-82ca-7316fbf42d61",
       "name": "Master",
       "type": "master",
       "elements": []
@@ -64,7 +64,7 @@
       "order": 1,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/y14b6xg3",
+      "aid": "sh/hwfex87y",
       "id": "1",
       "name": "eyebrow",
       "bbox": [
@@ -134,7 +134,7 @@
       "order": 2,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/l4va1cfu",
+      "aid": "sh/u9ov2d87",
       "id": "2",
       "name": "title",
       "bbox": [
@@ -203,7 +203,7 @@
       "order": 3,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/03mt87y9",
+      "aid": "sh/fuxwvips",
       "id": "3",
       "name": "title-rule",
       "bbox": [
@@ -221,7 +221,7 @@
       "order": 4,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/n6ds3mx0",
+      "aid": "sh/s7md03qh",
       "id": "4",
       "name": "history-intro",
       "bbox": [
@@ -288,7 +288,7 @@
       "order": 5,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/m54bahgf",
+      "aid": "sh/t8fet87m",
       "id": "5",
       "name": "timeline",
       "bbox": [
@@ -306,7 +306,7 @@
       "order": 6,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/98va5wfq",
+      "aid": "sh/654vyt8b",
       "id": "6",
       "name": "milestone-dot",
       "bbox": [
@@ -324,7 +324,7 @@
       "order": 7,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/87mtcryl",
+      "aid": "sh/76dwrypw",
       "id": "7",
       "name": "milestone-label",
       "bbox": [
@@ -393,7 +393,7 @@
       "order": 8,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/3atsrihg",
+      "aid": "sh/c3qxc7ql",
       "id": "8",
       "name": "milestone-body",
       "bbox": [
@@ -489,7 +489,7 @@
       "order": 9,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/290rydgb",
+      "aid": "sh/d4ze5s76",
       "id": "9",
       "name": "milestone-dot",
       "bbox": [
@@ -507,7 +507,7 @@
       "order": 10,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/kvq1gvqp",
+      "aid": "sh/l0zatwjq",
       "id": "10",
       "name": "milestone-label",
       "bbox": [
@@ -576,7 +576,7 @@
       "order": 11,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/5wz2907a",
+      "aid": "sh/0zqt0b2l",
       "id": "11",
       "name": "milestone-body",
       "bbox": [
@@ -668,7 +668,7 @@
       "order": 12,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/i98je58j",
+      "aid": "sh/zyxsr610",
       "id": "12",
       "name": "milestone-dot",
       "bbox": [
@@ -686,7 +686,7 @@
       "order": 13,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/juhk7qp4",
+      "aid": "sh/yxoby1kf",
       "id": "13",
       "name": "milestone-label",
       "bbox": [
@@ -755,7 +755,7 @@
       "order": 14,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/sza1kfq1",
+      "aid": "sh/dwfapwju",
       "id": "14",
       "name": "milestone-body",
       "bbox": [
@@ -847,7 +847,7 @@
       "order": 15,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/t0j2dk7m",
+      "aid": "sh/cv6twr29",
       "id": "15",
       "name": "milestone-dot",
       "bbox": [
@@ -865,7 +865,7 @@
       "order": 16,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/6x8ji58v",
+      "aid": "sh/baxsnm1o",
       "id": "16",
       "name": "milestone-label",
       "bbox": [
@@ -934,7 +934,7 @@
       "order": 17,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/7y1kbapg",
+      "aid": "sh/q9obuhk3",
       "id": "17",
       "name": "milestone-body",
       "bbox": [
@@ -1026,7 +1026,7 @@
       "order": 18,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/83618bqh",
+      "aid": "sh/hsju1gjy",
       "id": "18",
       "name": "milestone-dot",
       "bbox": [
@@ -1044,7 +1044,7 @@
       "order": 19,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/94f21gr2",
+      "aid": "sh/wrat8v2t",
       "id": "19",
       "name": "milestone-label",
       "bbox": [
@@ -1113,7 +1113,7 @@
       "order": 20,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/p07i5cj6",
+      "aid": "sh/gnilkje1",
       "id": "20",
       "name": "milestone-body",
       "bbox": [
@@ -1205,7 +1205,7 @@
       "order": 21,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/ozyhc7il",
+      "aid": "sh/1obmtovm",
       "id": "21",
       "name": "milestone-dot",
       "bbox": [
@@ -1223,7 +1223,7 @@
       "order": 22,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/nyp03210",
+      "aid": "sh/el03itwv",
       "id": "22",
       "name": "milestone-label",
       "bbox": [
@@ -1292,7 +1292,7 @@
       "order": 23,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/2xgzax0f",
+      "aid": "sh/fm94rydg",
       "id": "23",
       "name": "milestone-body",
       "bbox": [
@@ -1384,7 +1384,7 @@
       "order": 24,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/xori9cj2",
+      "aid": "sh/sjilgje5",
       "id": "24",
       "name": "history-callout",
       "bbox": [
@@ -1402,7 +1402,7 @@
       "order": 25,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/cnihgrih",
+      "aid": "sh/tkrmpova",
       "id": "25",
       "name": "history-callout-text",
       "bbox": [
@@ -1416,13 +1416,13 @@
       "textPreview": "另外，此前也有部分无效优化或负优化的案例，其表明，理论上让指令数减少或计算更少的优化，未必实际上能明显加速，实际性能必须同时考虑依赖、缓存、寄存器分配压力与多核同步成本。",
       "resolvedFontSize": 21,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 21,
         "typeface": "PingFang SC",
         "color": "#123B68",
         "bold": true,
         "alignment": "left",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "shrinkText",
         "autoFitScale": 1,
         "insets": {
@@ -1476,7 +1476,7 @@
       "order": 26,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/b2p07m1w",
+      "aid": "sh/6h03e9wz",
       "id": "26",
       "name": "footer-left",
       "bbox": [
@@ -1542,7 +1542,7 @@
       "order": 27,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/a1gzeh0b",
+      "aid": "sh/ri94nedk",
       "id": "27",
       "name": "footer-right",
       "bbox": [

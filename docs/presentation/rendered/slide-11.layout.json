@@ -2,13 +2,13 @@
   "schema": "openai.presentation.layout/v4",
   "unit": "px",
   "slide": {
-    "aid": "sl/cgm2gb",
-    "id": "cgm2gb",
+    "aid": "sl/15kcz3",
+    "id": "15kcz3",
     "slide": 11,
-    "layoutId": "bcaa9b53-a1cc-4f58-a0eb-22de583263dc",
+    "layoutId": "d4733ccc-35d9-4b85-aa4e-3a8840ce6d24",
     "layoutName": "Title Slide",
     "layoutType": "title",
-    "masterLayoutId": "fdc599ab-f1ea-4c9f-a46f-77128c66998d",
+    "masterLayoutId": "87ba267e-66e5-4b8e-82ca-7316fbf42d61",
     "masterLayoutName": "Master",
     "backgroundColor": "#FFFFFF",
     "frame": {
@@ -45,15 +45,15 @@
   "inheritedLayers": [
     {
       "scope": "layout",
-      "id": "bcaa9b53-a1cc-4f58-a0eb-22de583263dc",
+      "id": "d4733ccc-35d9-4b85-aa4e-3a8840ce6d24",
       "name": "Title Slide",
       "type": "title",
-      "parentLayoutId": "fdc599ab-f1ea-4c9f-a46f-77128c66998d",
+      "parentLayoutId": "87ba267e-66e5-4b8e-82ca-7316fbf42d61",
       "elements": []
     },
     {
       "scope": "master",
-      "id": "fdc599ab-f1ea-4c9f-a46f-77128c66998d",
+      "id": "87ba267e-66e5-4b8e-82ca-7316fbf42d61",
       "name": "Master",
       "type": "master",
       "elements": []
@@ -64,7 +64,7 @@
       "order": 1,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/ihsva1k3",
+      "aid": "sh/7eh07ypw",
       "id": "1",
       "name": "eyebrow",
       "bbox": [
@@ -134,7 +134,7 @@
       "order": 2,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/5k3ulgju",
+      "aid": "sh/8fqh03qh",
       "id": "2",
       "name": "title",
       "bbox": [
@@ -203,7 +203,7 @@
       "order": 3,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/4judcb29",
+      "aid": "sh/tgzi987m",
       "id": "3",
       "name": "title-rule",
       "bbox": [
@@ -221,7 +221,7 @@
       "order": 4,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/ve1cfm1s",
+      "aid": "sh/uh8z2t87",
       "id": "4",
       "name": "correctness-card",
       "bbox": [
@@ -239,7 +239,7 @@
       "order": 5,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/udsv6hk7",
+      "aid": "sh/vih0byps",
       "id": "5",
       "name": "correctness-accent",
       "bbox": [
@@ -257,7 +257,7 @@
       "order": 6,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/hgjuhwji",
+      "aid": "sh/gjah43qd",
       "id": "6",
       "name": "correctness-title",
       "bbox": [
@@ -271,13 +271,13 @@
       "textPreview": "语义证明",
       "resolvedFontSize": 24,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 24,
         "typeface": "PingFang SC",
         "color": "#123B68",
         "bold": true,
         "alignment": "left",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "none",
         "insets": {
           "top": 0,
@@ -326,7 +326,7 @@
       "order": 7,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/wfad8r2x",
+      "aid": "sh/h4jid87y",
       "id": "7",
       "name": "correctness-body",
       "bbox": [
@@ -340,12 +340,12 @@
       "textPreview": "按值关系、控制流、对象身份、别名、效果与范围建立资格条件。 | 不匹配函数名（除了 main）、路径、输入或期望输出。",
       "resolvedFontSize": 17,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 17,
         "typeface": "PingFang SC",
         "color": "#0D1117",
         "alignment": "left",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "shrinkText",
         "autoFitScale": 1,
         "insets": {
@@ -426,7 +426,7 @@
       "order": 8,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/fa5crq1w",
+      "aid": "sh/alozq983",
       "id": "8",
       "name": "correctness-card",
       "bbox": [
@@ -444,7 +444,7 @@
       "order": 9,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/e9cvilkb",
+      "aid": "sh/bmxgzepo",
       "id": "9",
       "name": "correctness-accent",
       "bbox": [
@@ -462,7 +462,7 @@
       "order": 10,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/83id0rm1",
+      "aid": "sh/rapwbqhk",
       "id": "10",
       "name": "correctness-title",
       "bbox": [
@@ -476,13 +476,13 @@
       "textPreview": "版本化/运行时 guard",
       "resolvedFontSize": 24,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 24,
         "typeface": "PingFang SC",
         "color": "#123B68",
         "bold": true,
         "alignment": "left",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "none",
         "insets": {
           "top": 0,
@@ -531,7 +531,7 @@
       "order": 11,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/94re9w3m",
+      "aid": "sh/69gvi50f",
       "id": "11",
       "name": "correctness-body",
       "bbox": [
@@ -545,12 +545,12 @@
       "textPreview": "无法静态证明的优化条件变成 guard；fast path 与原始循环并存。 | 失败即使用原算法，不改变结果。",
       "resolvedFontSize": 17,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 17,
         "typeface": "PingFang SC",
         "color": "#0D1117",
         "alignment": "left",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "shrinkText",
         "autoFitScale": 1,
         "insets": {
@@ -627,7 +627,7 @@
       "order": 12,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/mh0vyh4v",
+      "aid": "sh/tc7ed0zq",
       "id": "12",
       "name": "correctness-card",
       "bbox": [
@@ -645,7 +645,7 @@
       "order": 13,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/7i9w7mlg",
+      "aid": "sh/sbydkvy5",
       "id": "13",
       "name": "correctness-accent",
       "bbox": [
@@ -663,7 +663,7 @@
       "order": 14,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/kfydw7mp",
+      "aid": "sh/jm5c7qho",
       "id": "14",
       "name": "correctness-title",
       "bbox": [
@@ -677,13 +677,13 @@
       "textPreview": "验证与消融",
       "resolvedFontSize": 24,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 24,
         "typeface": "PingFang SC",
         "color": "#123B68",
         "bold": true,
         "alignment": "left",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "none",
         "insets": {
           "top": 0,
@@ -732,7 +732,7 @@
       "order": 15,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/lg7e5c3a",
+      "aid": "sh/ilwvel03",
       "id": "15",
       "name": "correctness-body",
       "bbox": [
@@ -746,12 +746,12 @@
       "textPreview": "每个优化 pass 必须可以独立关闭。",
       "resolvedFontSize": 17,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 17,
         "typeface": "PingFang SC",
         "color": "#0D1117",
         "alignment": "left",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "shrinkText",
         "autoFitScale": 1,
         "insets": {
@@ -799,7 +799,7 @@
       "order": 16,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/ydgvux4j",
+      "aid": "sh/587e90zu",
       "id": "16",
       "name": "metric-box",
       "bbox": [
@@ -817,7 +817,7 @@
       "order": 17,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/zepw32l4",
+      "aid": "sh/47ydgvi9",
       "id": "17",
       "name": "metric-value",
       "bbox": [
@@ -831,13 +831,13 @@
       "textPreview": "140 / 140",
       "resolvedFontSize": 42,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 42,
         "typeface": "PingFang SC",
         "color": "#3D8DFF",
         "bold": true,
         "alignment": "left",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "none",
         "insets": {
           "top": 0,
@@ -886,7 +886,7 @@
       "order": 18,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/cbyds7mt",
+      "aid": "sh/vi5c36hc",
       "id": "18",
       "name": "metric-label",
       "bbox": [
@@ -900,12 +900,12 @@
       "textPreview": "O0 functional + h_functional",
       "resolvedFontSize": 13.33,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 17,
         "typeface": "PingFang SC",
         "color": "#0D1117",
         "alignment": "left",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "shrinkText",
         "autoFitScale": 0.78,
         "insets": {
@@ -953,7 +953,7 @@
       "order": 19,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/xc7e1c3e",
+      "aid": "sh/uhwval07",
       "id": "19",
       "name": "metric-box",
       "bbox": [
@@ -971,7 +971,7 @@
       "order": 20,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/d8zu5of2",
+      "aid": "sh/ydcvm1kz",
       "id": "20",
       "name": "metric-value",
       "bbox": [
@@ -985,13 +985,13 @@
       "textPreview": "60 / 60",
       "resolvedFontSize": 42,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 42,
         "typeface": "PingFang SC",
         "color": "#1B8A5A",
         "bold": true,
         "alignment": "left",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "none",
         "insets": {
           "top": 0,
@@ -1040,7 +1040,7 @@
       "order": 21,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/s7qtwjeh",
+      "aid": "sh/zelwv61k",
       "id": "21",
       "name": "metric-label",
       "bbox": [
@@ -1054,12 +1054,12 @@
       "textPreview": "O1 performance",
       "resolvedFontSize": 13.33,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 17,
         "typeface": "PingFang SC",
         "color": "#0D1117",
         "alignment": "left",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "shrinkText",
         "autoFitScale": 0.78,
         "insets": {
@@ -1107,7 +1107,7 @@
       "order": 22,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/r6hc3yxw",
+      "aid": "sh/kfexob25",
       "id": "22",
       "name": "metric-box",
       "bbox": [
@@ -1125,7 +1125,7 @@
       "order": 23,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/q58butwb",
+      "aid": "sh/lgnexgja",
       "id": "23",
       "name": "metric-value",
       "bbox": [
@@ -1139,13 +1139,13 @@
       "textPreview": "91 / 91",
       "resolvedFontSize": 42,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 42,
         "typeface": "PingFang SC",
         "color": "#D9822B",
         "bold": true,
         "alignment": "left",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "none",
         "insets": {
           "top": 0,
@@ -1194,7 +1194,7 @@
       "order": 24,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/54fu1of6",
+      "aid": "sh/mhwfqlkv",
       "id": "24",
       "name": "metric-label",
       "bbox": [
@@ -1208,12 +1208,12 @@
       "textPreview": "典型 checkpoint compliance",
       "resolvedFontSize": 13.33,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 17,
         "typeface": "PingFang SC",
         "color": "#0D1117",
         "alignment": "left",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "shrinkText",
         "autoFitScale": 0.78,
         "insets": {
@@ -1261,7 +1261,7 @@
       "order": 25,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/436tsjel",
+      "aid": "sh/7i5wzq1g",
       "id": "25",
       "name": "footer-left",
       "bbox": [
@@ -1327,7 +1327,7 @@
       "order": 26,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/32xszex0",
+      "aid": "sh/8jexsv21",
       "id": "26",
       "name": "footer-right",
       "bbox": [

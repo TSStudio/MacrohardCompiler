@@ -1,355 +1,361 @@
-{"kind":"deck","id":"pr/udfolz","name":"Deck"}
-{"kind":"layout","layoutId":"fdc599ab-f1ea-4c9f-a46f-77128c66998d","name":"Master","type":"master"}
-{"kind":"layout","layoutId":"bcaa9b53-a1cc-4f58-a0eb-22de583263dc","name":"Title Slide","type":"title"}
-{"kind":"slide","id":"sl/vl5dow","slide":1,"title":"2026 编译系统设计赛 · ARM 赛道","textShapes":16}
-{"kind":"textbox","id":"sh/18fitk3q","slide":1,"name":"cover-eyebrow","text":"2026 编译系统设计赛 · ARM 赛道","textPreview":"2026 编译系统设计赛 · ARM 赛道","textChars":21,"textLines":1,"bbox":[42,42,540,28]}
-{"kind":"textbox","id":"sh/elozy54f","slide":1,"name":"cover-title","text":"Macrohard Compiler","textPreview":"Macrohard Compiler","textChars":18,"textLines":1,"bbox":[42,148,650,150]}
-{"kind":"textbox","id":"sh/zmxgral0","slide":1,"name":"cover-subtitle","text":"面向 Cortex-A53 的\nSysY/C 编译器","textPreview":"面向 Cortex-A53 的 | SysY/C 编译器","textChars":26,"textLines":2,"bbox":[46,318,580,92]}
-{"kind":"shape","id":"sh/cjmhwfm9","slide":1,"name":"cover-rule","bbox":[46,444,410,4]}
-{"kind":"textbox","id":"sh/dkvypk3u","slide":1,"name":"cover-tag","text":"复旦大学 佟铭洋","textPreview":"复旦大学 佟铭洋","textChars":8,"textLines":1,"bbox":[46,470,560,58]}
-{"kind":"shape","id":"sh/qh4zu543","slide":1,"name":"cover-visual","bbox":[760,70,456,555]}
-{"kind":"textbox","id":"sh/ridgnalo","slide":1,"name":"cover-visual-label","text":"PROOF → CODEGEN → TARGET","textPreview":"PROOF → CODEGEN → TARGET","textChars":24,"textLines":1,"bbox":[804,100,320,26]}
-{"kind":"shape","id":"sh/wfqh8zmd","slide":1,"name":"cover-layer","bbox":[804,164,330,54]}
-{"kind":"textbox","id":"sh/xgzi143y","slide":1,"name":"cover-layer-title","text":"SysY","textPreview":"SysY","textChars":4,"textLines":1,"bbox":[824,174,130,24]}
-{"kind":"textbox","id":"sh/9g32tgni","slide":1,"name":"cover-layer-body","text":"语法 / 语义","textPreview":"语法 / 语义","textChars":7,"textLines":1,"bbox":[972,176,142,20]}
-{"kind":"shape","id":"sh/ofu1kb6x","slide":1,"name":"cover-layer","bbox":[804,242,330,54]}
-{"kind":"textbox","id":"sh/nelkr65s","slide":1,"name":"cover-layer-title","text":"MacroIR","textPreview":"MacroIR","textChars":7,"textLines":1,"bbox":[824,252,130,24]}
-{"kind":"textbox","id":"sh/mdcji1o7","slide":1,"name":"cover-layer-body","text":"结构化循环 + 证明","textPreview":"结构化循环 + 证明","textChars":10,"textLines":1,"bbox":[972,254,142,20]}
-{"kind":"shape","id":"sh/1c32pwnm","slide":1,"name":"cover-layer","bbox":[804,320,330,54]}
-{"kind":"textbox","id":"sh/0bu1gr61","slide":1,"name":"cover-layer-title","text":"CFG · SSA","textPreview":"CFG · SSA","textChars":9,"textLines":1,"bbox":[824,330,130,24]}
-{"kind":"textbox","id":"sh/zal0n65g","slide":1,"name":"cover-layer-body","text":"事实收敛 + lowering","textPreview":"事实收敛 + lowering","textChars":15,"textLines":1,"bbox":[972,332,142,20]}
-{"kind":"shape","id":"sh/epsje1ov","slide":1,"name":"cover-layer","bbox":[804,398,330,54]}
-{"kind":"textbox","id":"sh/l8n2l0nq","slide":1,"name":"cover-layer-title","text":"MachineIR","textPreview":"MachineIR","textChars":9,"textLines":1,"bbox":[824,408,130,24]}
-{"kind":"textbox","id":"sh/k7e1sv65","slide":1,"name":"cover-layer-body","text":"寄存器与访存","textPreview":"寄存器与访存","textChars":6,"textLines":1,"bbox":[972,410,142,20]}
-{"kind":"shape","id":"sh/436d43it","slide":1,"name":"cover-layer","bbox":[804,476,330,54]}
-{"kind":"textbox","id":"sh/pofud8ze","slide":1,"name":"cover-layer-title","text":"A53 .s","textPreview":"A53 .s","textChars":6,"textLines":1,"bbox":[824,486,130,24]}
-{"kind":"textbox","id":"sh/21ov2t0n","slide":1,"name":"cover-layer-body","text":"NEON · cache · 调度","textPreview":"NEON · cache · 调度","textChars":17,"textLines":1,"bbox":[972,488,142,20]}
-{"kind":"textbox","id":"sh/32xcbyh8","slide":1,"name":"cover-footer","text":"答辩汇报 · 基于仓库当前 main（2026-08-02 floor-sum 泛化后）","textPreview":"答辩汇报 · 基于仓库当前 main（2026-08-02 floor-sum 泛化后）","textChars":44,"textLines":1,"bbox":[42,674,550,20]}
-{"kind":"notes","id":"nt/vl5dow","slide":1,"text":"[Sources]\nREADME.md\ndocs/compiler_ir_design.md\ndocs/macroir_passes_since_bb9c8cc.md"}
-{"kind":"slide","id":"sl/91egso","slide":2,"title":"PROJECT THESIS","textShapes":11}
-{"kind":"textbox","id":"sh/yt0ry98v","slide":2,"name":"eyebrow","text":"PROJECT THESIS","textPreview":"PROJECT THESIS","textChars":14,"textLines":1,"bbox":[42,28,500,24]}
-{"kind":"textbox","id":"sh/lwrqt4rm","slide":2,"name":"title","text":"测试结果：性能优化贡献以“算法级优化 + 并行/向量化 + A53 硬件针对性优化”","textPreview":"测试结果：性能优化贡献以“算法级优化 + 并行/向量化 + A53 硬件针对性优化”","textChars":42,"textLines":1,"bbox":[42,58,1195,64]}
-{"kind":"shape","id":"sh/0vi90jq1","slide":2,"name":"title-rule","bbox":[42,132,1195,1]}
-{"kind":"textbox","id":"sh/bqp8nu9k","slide":2,"name":"thesis","text":"通过代码模式匹配寻找优化点，根据运行时判断进行版本化以确保正确性","textPreview":"通过代码模式匹配寻找优化点，根据运行时判断进行版本化以确保正确性","textChars":32,"textLines":1,"bbox":[42,160,1160,76]}
-{"kind":"shape","id":"sh/qpg7up8z","slide":2,"name":"metric-box","bbox":[42,300,350,230]}
-{"kind":"textbox","id":"sh/ds7qp4rq","slide":2,"name":"metric-value","text":"140 / 140","textPreview":"140 / 140","textChars":9,"textLines":1,"bbox":[64,320,306,66]}
-{"kind":"textbox","id":"sh/crypwzq5","slide":2,"name":"metric-label","text":"O0 下 functional + h_functional 通过","textPreview":"O0 下 functional + h_functional 通过","textChars":33,"textLines":1,"bbox":[64,391,306,124]}
-{"kind":"shape","id":"sh/3mp8ju98","slide":2,"name":"metric-box","bbox":[465,300,350,230]}
-{"kind":"textbox","id":"sh/21g7qps3","slide":2,"name":"metric-value","text":"60 / 60","textPreview":"60 / 60","textChars":7,"textLines":1,"bbox":[487,320,306,66]}
-{"kind":"textbox","id":"sh/w72xcfip","slide":2,"name":"metric-label","text":"O1 下 performance 通过，无超时","textPreview":"O1 下 performance 通过，无超时","textChars":23,"textLines":1,"bbox":[487,391,306,124]}
-{"kind":"shape","id":"sh/h8ve5kza","slide":2,"name":"metric-box","bbox":[888,300,350,230]}
-{"kind":"textbox","id":"sh/u5kfap0j","slide":2,"name":"metric-value","text":"A53/Apple M","textPreview":"A53/Apple M","textChars":11,"textLines":1,"bbox":[910,320,306,66]}
-{"kind":"textbox","id":"sh/v6tw3uh4","slide":2,"name":"metric-label","text":"双目标平台生成，便于本地测试","textPreview":"双目标平台生成，便于本地测试","textChars":14,"textLines":1,"bbox":[910,391,306,124]}
-{"kind":"textbox","id":"sh/832x8fid","slide":2,"name":"footer-left","text":"Macrohard Compiler · SysY · AArch64","textPreview":"Macrohard Compiler · SysY · AArch64","textChars":35,"textLines":1,"bbox":[42,681,520,18]}
-{"kind":"textbox","id":"sh/94be1kzy","slide":2,"name":"footer-right","text":"02","textPreview":"02","textChars":2,"textLines":1,"bbox":[1150,681,87,18]}
-{"kind":"notes","id":"nt/91egso","slide":2,"text":"[Sources]\nREADME.md\ndocs/performance/README.md\ndocs/optimization_compliance.md"}
-{"kind":"slide","id":"sl/c24lyy","slide":3,"title":"COMPILER FLOW","textShapes":32}
-{"kind":"textbox","id":"sh/n6l4zapc","slide":3,"name":"eyebrow","text":"COMPILER FLOW","textPreview":"COMPILER FLOW","textChars":13,"textLines":1,"bbox":[42,28,500,24]}
-{"kind":"textbox","id":"sh/o7u58fqh","slide":3,"name":"title","text":"编译器整体流程：每一层都为下一层提供可验证事实","textPreview":"编译器整体流程：每一层都为下一层提供可验证事实","textChars":23,"textLines":1,"bbox":[42,58,1195,64]}
-{"kind":"shape","id":"sh/p83m1k72","slide":3,"name":"title-rule","bbox":[42,132,1195,1]}
-{"kind":"textbox","id":"sh/ehs3258f","slide":3,"name":"pipeline-intro","text":"从语言语义到目标指令，优化信息始终沿 IR 传递，而不是在后端重新猜测。","textPreview":"从语言语义到目标指令，优化信息始终沿 IR 传递，而不是在后端重新猜测。","textChars":36,"textLines":1,"bbox":[42,156,1150,36]}
-{"kind":"shape","id":"sh/fi14vqp0","slide":3,"name":"flow-node","bbox":[42,238,208,108]}
-{"kind":"shape","id":"sh/0jal4vql","slide":3,"name":"flow-accent","bbox":[42,238,6,108]}
-{"kind":"textbox","id":"sh/14jmx076","slide":3,"name":"flow-title","text":"前端","textPreview":"前端","textChars":2,"textLines":1,"bbox":[64,254,172,28]}
-{"kind":"textbox","id":"sh/ydwnep8z","slide":3,"name":"flow-body","text":"Lexer · Parser\nSemantic analysis","textPreview":"Lexer · Parser | Semantic analysis","textChars":32,"textLines":2,"bbox":[64,290,172,42]}
-{"kind":"textbox","id":"sh/ze547up4","slide":3,"name":"arrow","text":"→","textPreview":"→","textChars":1,"textLines":1,"bbox":[260,273,40,36]}
-{"kind":"shape","id":"sh/z6xkni58","slide":3,"name":"flow-node","bbox":[300,238,208,108]}
-{"kind":"shape","id":"sh/e5ojed4n","slide":3,"name":"flow-accent","bbox":[300,238,6,108]}
-{"kind":"textbox","id":"sh/18f2p8ne","slide":3,"name":"flow-title","text":"AST","textPreview":"AST","textChars":3,"textLines":1,"bbox":[322,254,172,28]}
-{"kind":"textbox","id":"sh/0761gnmt","slide":3,"name":"flow-body","text":"类型、作用域、数组\n初始化与控制流语义","textPreview":"类型、作用域、数组 | 初始化与控制流语义","textChars":19,"textLines":2,"bbox":[322,290,172,42]}
-{"kind":"textbox","id":"sh/naxkri5k","slide":3,"name":"arrow","text":"→","textPreview":"→","textChars":1,"textLines":1,"bbox":[520,273,40,36]}
-{"kind":"shape","id":"sh/m9ojid4z","slide":3,"name":"flow-node","bbox":[560,238,208,108]}
-{"kind":"shape","id":"sh/9cz2tsna","slide":3,"name":"flow-accent","bbox":[560,238,6,108]}
-{"kind":"textbox","id":"sh/obq1knmp","slide":3,"name":"flow-title","text":"MacroIR","textPreview":"MacroIR","textChars":7,"textLines":1,"bbox":[582,254,172,28]}
-{"kind":"textbox","id":"sh/behkv25g","slide":3,"name":"flow-body","text":"结构化 While / If\n对象、地址、metadata","textPreview":"结构化 While / If | 对象、地址、metadata","textChars":29,"textLines":2,"bbox":[582,290,172,42]}
-{"kind":"textbox","id":"sh/ad8jmx4v","slide":3,"name":"arrow","text":"→","textPreview":"→","textChars":1,"textLines":1,"bbox":[780,273,40,36]}
-{"kind":"shape","id":"sh/65cvalsf","slide":3,"name":"flow-node","bbox":[820,238,208,108]}
-{"kind":"shape","id":"sh/76lw3qt0","slide":3,"name":"flow-accent","bbox":[820,238,6,108]}
-{"kind":"textbox","id":"sh/s7edcval","slide":3,"name":"flow-title","text":"MacroIR O1","textPreview":"MacroIR O1","textChars":10,"textLines":1,"bbox":[842,254,172,28]}
-{"kind":"textbox","id":"sh/t8ne50bq","slide":3,"name":"flow-body","text":"算法级变换\n利用高层语义信息","textPreview":"算法级变换 | 利用高层语义信息","textChars":14,"textLines":2,"bbox":[842,290,172,42]}
-{"kind":"textbox","id":"sh/ihcv6ls3","slide":3,"name":"arrow","text":"→","textPreview":"→","textChars":1,"textLines":1,"bbox":[1040,273,40,36]}
-{"kind":"shape","id":"sh/jilczqto","slide":3,"name":"flow-node","bbox":[1080,238,158,108]}
-{"kind":"shape","id":"sh/kjud8ba9","slide":3,"name":"flow-accent","bbox":[1080,238,6,108]}
-{"kind":"textbox","id":"sh/5k3u1gbu","slide":3,"name":"flow-title","text":"CFG / SSA","textPreview":"CFG / SSA","textChars":9,"textLines":1,"bbox":[1102,254,122,28]}
-{"kind":"textbox","id":"sh/2dwvi5sn","slide":3,"name":"flow-body","text":"sealed-block\nSSA 构造","textPreview":"sealed-block | SSA 构造","textChars":19,"textLines":2,"bbox":[1102,290,122,42]}
-{"kind":"shape","id":"sh/3e5wbat8","slide":3,"name":"down-rule","bbox":[640,350,2,58]}
-{"kind":"textbox","id":"sh/d8ry14va","slide":3,"name":"down-arrow","text":"↓","textPreview":"↓","textChars":1,"textLines":1,"bbox":[622,404,40,32]}
-{"kind":"shape","id":"sh/c7ix8zup","slide":3,"name":"flow-node","bbox":[42,462,250,116]}
-{"kind":"shape","id":"sh/b6pgzed4","slide":3,"name":"flow-accent","bbox":[42,462,6,116]}
-{"kind":"textbox","id":"sh/q5gf69cj","slide":3,"name":"flow-title","text":"CFG O1 fixed point","textPreview":"CFG O1 fixed point","textChars":18,"textLines":1,"bbox":[64,478,214,28]}
-{"kind":"textbox","id":"sh/p47yx4vy","slide":3,"name":"flow-body","text":"SCCP · LICM · CSE\n归纳变量强度削减等","textPreview":"SCCP · LICM · CSE | 归纳变量强度削减等","textChars":27,"textLines":2,"bbox":[64,514,214,50]}
-{"kind":"textbox","id":"sh/o3yx4zut","slide":3,"name":"arrow","text":"→","textPreview":"→","textChars":1,"textLines":1,"bbox":[308,501,40,36]}
-{"kind":"shape","id":"sh/32pgvud8","slide":3,"name":"flow-node","bbox":[350,462,250,116]}
-{"kind":"shape","id":"sh/21gf2pcn","slide":3,"name":"flow-accent","bbox":[350,462,6,116]}
-{"kind":"textbox","id":"sh/90by9ovi","slide":3,"name":"flow-title","text":"AArch64 指令选择","textPreview":"AArch64 指令选择","textChars":12,"textLines":1,"bbox":[372,478,214,28]}
-{"kind":"textbox","id":"sh/8z2hgjux","slide":3,"name":"flow-body","text":"Select / MulAdd / NEON\n地址延迟物化","textPreview":"Select / MulAdd / NEON | 地址延迟物化","textChars":29,"textLines":2,"bbox":[372,514,214,50]}
-{"kind":"textbox","id":"sh/g76xkzqh","slide":3,"name":"arrow","text":"→","textPreview":"→","textChars":1,"textLines":1,"bbox":[616,501,40,36]}
-{"kind":"shape","id":"sh/hsfyd4r2","slide":3,"name":"flow-node","bbox":[658,462,250,116]}
-{"kind":"shape","id":"sh/u5ofip8b","slide":3,"name":"flow-accent","bbox":[658,462,6,116]}
-{"kind":"textbox","id":"sh/v6xgbu9w","slide":3,"name":"flow-title","text":"MachineIR + RA","textPreview":"MachineIR + RA","textChars":14,"textLines":1,"bbox":[680,478,214,28]}
-{"kind":"textbox","id":"sh/4v6xozqd","slide":3,"name":"flow-body","text":"liveness · interference\n图着色 · spill · phi 消除","textPreview":"liveness · interference | 图着色 · spill · phi 消除","textChars":44,"textLines":2,"bbox":[680,514,214,50]}
-{"kind":"textbox","id":"sh/5wzyh4ry","slide":3,"name":"arrow","text":"→","textPreview":"→","textChars":1,"textLines":1,"bbox":[924,501,40,36]}
-{"kind":"shape","id":"sh/itofm987","slide":3,"name":"flow-node","bbox":[966,462,272,116]}
-{"kind":"shape","id":"sh/3uxgfe9s","slide":3,"name":"flow-accent","bbox":[966,462,6,116]}
-{"kind":"textbox","id":"sh/szqxsjqp","slide":3,"name":"flow-title","text":"A53 后端","textPreview":"A53 后端","textChars":6,"textLines":1,"bbox":[988,478,236,28]}
-{"kind":"textbox","id":"sh/d0zyloru","slide":3,"name":"flow-body","text":"post-RA 调度 · ldp/stp\nNEON kernel · .s 发射","textPreview":"post-RA 调度 · ldp/stp | NEON kernel · .s 发射","textChars":40,"textLines":2,"bbox":[988,514,236,50]}
-{"kind":"textbox","id":"sh/n6ls7mxo","slide":3,"name":"pipeline-bottom","text":"最终产物：Cortex-A53 / AArch64 Linux 汇编（.s） 或 Apple Silicon  汇编（.s）","textPreview":"最终产物：Cortex-A53 / AArch64 Linux 汇编（.s） 或 Apple Silicon  汇编（.s）","textChars":62,"textLines":1,"bbox":[42,610,1160,34]}
-{"kind":"textbox","id":"sh/m5cryhw3","slide":3,"name":"footer-left","text":"Macrohard Compiler · SysY · AArch64","textPreview":"Macrohard Compiler · SysY · AArch64","textChars":35,"textLines":1,"bbox":[42,681,520,18]}
-{"kind":"textbox","id":"sh/983a9cfe","slide":3,"name":"footer-right","text":"03","textPreview":"03","textChars":2,"textLines":1,"bbox":[1150,681,87,18]}
-{"kind":"notes","id":"nt/c24lyy","slide":3,"text":"[Sources]\nREADME.md\ndocs/post_macroir_optimizations.md\ndocs/compiler_ir_design.md"}
-{"kind":"slide","id":"sl/mae667","slide":4,"title":"O1 PASS PIPELINE","textShapes":14}
-{"kind":"textbox","id":"sh/kj2d8fyh","slide":4,"name":"eyebrow","text":"O1 PASS PIPELINE","textPreview":"O1 PASS PIPELINE","textChars":16,"textLines":1,"bbox":[42,28,500,24]}
-{"kind":"textbox","id":"sh/zitwzaxw","slide":4,"name":"title","text":"O1 优化中的的两种 Pass","textPreview":"O1 优化中的的两种 Pass","textChars":15,"textLines":1,"bbox":[42,58,1195,64]}
-{"kind":"shape","id":"sh/yhkv65gr","slide":4,"name":"title-rule","bbox":[42,132,1195,1]}
-{"kind":"textbox","id":"sh/tove5kfe","slide":4,"name":"o1-intro","text":"O1 中一部分 Pass 负责发现并记录事实，另一部分 Pass 负责消费这些事实并改写代码。","textPreview":"O1 中一部分 Pass 负责发现并记录事实，另一部分 Pass 负责消费这些事实并改写代码。","textChars":47,"textLines":1,"bbox":[42,155,1160,36]}
-{"kind":"shape","id":"sh/8n2dcfyt","slide":4,"name":"producer-card","bbox":[42,232,526,324]}
-{"kind":"shape","id":"sh/7mtw3ax8","slide":4,"name":"producer-accent","bbox":[42,232,8,324]}
-{"kind":"textbox","id":"sh/mlkvapgn","slide":4,"name":"producer-kicker","text":"PRODUCER / PROOF","textPreview":"PRODUCER / PROOF","textChars":16,"textLines":1,"bbox":[72,255,220,24]}
-{"kind":"textbox","id":"sh/psret0fu","slide":4,"name":"producer-title","text":"仅打标记","textPreview":"仅打标记","textChars":4,"textLines":1,"bbox":[72,292,390,42]}
-{"kind":"textbox","id":"sh/orid0vy9","slide":4,"name":"producer-body","text":"只分析 IR，不直接改写主循环。\n\n• nonnegative-range-prop：记录值域\n• divide-conquer-modular-domain：记录模域证明\n• parallel-mark：记录可并行区域\n\n产物：metadata / certificate","textPreview":"只分析 IR，不直接改写主循环。 |  | • nonnegative-range-prop：记录值域 | • divide-conquer-modular-domain：记录模域证明 | • parallel-mark：记录可并行区域 |  | 产物：metadata /...","textChars":137,"textLines":7,"bbox":[72,354,440,170]}
-{"kind":"textbox","id":"sh/a1sza9wn","slide":4,"name":"arrow","text":"→","textPreview":"→","textChars":1,"textLines":1,"bbox":[595,360,40,36]}
-{"kind":"textbox","id":"sh/b21gjed8","slide":4,"name":"metadata-label","text":"metadata","textPreview":"metadata","textChars":8,"textLines":1,"bbox":[572,410,100,22]}
-{"kind":"shape","id":"sh/w3ahcjet","slide":4,"name":"consumer-card","bbox":[712,232,526,324]}
-{"kind":"shape","id":"sh/x4jilove","slide":4,"name":"consumer-accent","bbox":[712,232,8,324]}
-{"kind":"textbox","id":"sh/ypszetwz","slide":4,"name":"consumer-kicker","text":"CONSUMER / TRANSFORM","textPreview":"CONSUMER / TRANSFORM","textChars":20,"textLines":1,"bbox":[742,255,260,24]}
-{"kind":"textbox","id":"sh/jq10nydk","slide":4,"name":"consumer-title","text":"利用标记优化","textPreview":"利用标记优化","textChars":6,"textLines":1,"bbox":[742,292,390,42]}
-{"kind":"textbox","id":"sh/krahg3e5","slide":4,"name":"consumer-body","text":"消费已有证明，生成更快的代码。\n\n• bounded-remainder-reduce / floor-sum\n• parallel-outline / vectorize-*\n• A53 emitter：NEON、ldp/stp、调度\n\n产物：fast path + 原始 fallback","textPreview":"消费已有证明，生成更快的代码。 |  | • bounded-remainder-reduce / floor-sum | • parallel-outline / vectorize-* | • A53 emitter：NEON、ldp/stp、调度 |  | 产物：fa...","textChars":146,"textLines":7,"bbox":[742,354,440,170]}
-{"kind":"shape","id":"sh/ls3ipova","slide":4,"name":"o1-bottom","bbox":[42,592,1196,44]}
-{"kind":"textbox","id":"sh/6tczitwv","slide":4,"name":"o1-bottom-text","text":"好处：分析与变换解耦；同一份标记可被多个 Pass 消费，证明失败则不生成 fast path。","textPreview":"好处：分析与变换解耦；同一份标记可被多个 Pass 消费，证明失败则不生成 fast path。","textChars":48,"textLines":1,"bbox":[64,603,1150,22]}
-{"kind":"textbox","id":"sh/7ul0rydg","slide":4,"name":"footer-left","text":"Macrohard Compiler · SysY · AArch64","textPreview":"Macrohard Compiler · SysY · AArch64","textChars":35,"textLines":1,"bbox":[42,681,520,18]}
-{"kind":"textbox","id":"sh/3ylgzyto","slide":4,"name":"footer-right","text":"04","textPreview":"04","textChars":2,"textLines":1,"bbox":[1150,681,87,18]}
-{"kind":"notes","id":"nt/mae667","slide":4,"text":"[Sources]\nsrc/mir/mir_pass_registry.cpp\ndocs/macroir_passes_since_bb9c8cc.md\ndocs/optimization_reference.md"}
-{"kind":"slide","id":"sl/c4m150","slide":5,"title":"HISTORY & EVIDENCE","textShapes":18}
-{"kind":"textbox","id":"sh/y14b6xg3","slide":5,"name":"eyebrow","text":"HISTORY & EVIDENCE","textPreview":"HISTORY & EVIDENCE","textChars":18,"textLines":1,"bbox":[42,28,500,24]}
-{"kind":"textbox","id":"sh/l4va1cfu","slide":5,"name":"title","text":"历史记录显示：收益最大的变化发生在“算法层”和“目标机层”","textPreview":"历史记录显示：收益最大的变化发生在“算法层”和“目标机层”","textChars":29,"textLines":1,"bbox":[42,58,1195,64]}
-{"kind":"shape","id":"sh/03mt87y9","slide":5,"name":"title-rule","bbox":[42,132,1195,1]}
-{"kind":"textbox","id":"sh/n6ds3mx0","slide":5,"name":"history-intro","text":"本次答辩以三类代表为例：数量级算法折叠、闭式归约、以及针对 A53 的调度策略。","textPreview":"本次答辩以三类代表为例：数量级算法折叠、闭式归约、以及针对 A53 的调度策略。","textChars":40,"textLines":1,"bbox":[42,155,1160,36]}
-{"kind":"shape","id":"sh/m54bahgf","slide":5,"name":"timeline","bbox":[96,326,1080,3]}
-{"kind":"shape","id":"sh/98va5wfq","slide":5,"name":"milestone-dot","bbox":[111,316,18,18]}
-{"kind":"textbox","id":"sh/87mtcryl","slide":5,"name":"milestone-label","text":"Run 04","textPreview":"Run 04","textChars":6,"textLines":1,"bbox":[60,252,120,28]}
-{"kind":"textbox","id":"sh/3atsrihg","slide":5,"name":"milestone-body","text":"A53 backend + NEON\n01_mm ≈ 5.6s","textPreview":"A53 backend + NEON | 01_mm ≈ 5.6s","textChars":31,"textLines":2,"bbox":[42,360,156,70]}
-{"kind":"shape","id":"sh/290rydgb","slide":5,"name":"milestone-dot","bbox":[311,316,18,18]}
-{"kind":"textbox","id":"sh/kvq1gvqp","slide":5,"name":"milestone-label","text":"Run 06","textPreview":"Run 06","textChars":6,"textLines":1,"bbox":[260,252,120,28]}
-{"kind":"textbox","id":"sh/5wz2907a","slide":5,"name":"milestone-body","text":"60/60 AC\n16 类别领先","textPreview":"60/60 AC | 16 类别领先","textChars":16,"textLines":2,"bbox":[242,360,156,70]}
-{"kind":"shape","id":"sh/i98je58j","slide":5,"name":"milestone-dot","bbox":[511,316,18,18]}
-{"kind":"textbox","id":"sh/juhk7qp4","slide":5,"name":"milestone-label","text":"Round 63","textPreview":"Round 63","textChars":8,"textLines":1,"bbox":[460,252,120,28]}
-{"kind":"textbox","id":"sh/sza1kfq1","slide":5,"name":"milestone-body","text":"fixed-point\nHuffman 446–786×","textPreview":"fixed-point | Huffman 446–786×","textChars":28,"textLines":2,"bbox":[442,360,156,70]}
-{"kind":"shape","id":"sh/t0j2dk7m","slide":5,"name":"milestone-dot","bbox":[711,316,18,18]}
-{"kind":"textbox","id":"sh/6x8ji58v","slide":5,"name":"milestone-label","text":"Round 214","textPreview":"Round 214","textChars":9,"textLines":1,"bbox":[660,252,120,28]}
-{"kind":"textbox","id":"sh/7y1kbapg","slide":5,"name":"milestone-body","text":"SL tile-4\n2.189× vs serial","textPreview":"SL tile-4 | 2.189× vs serial","textChars":26,"textLines":2,"bbox":[642,360,156,70]}
-{"kind":"shape","id":"sh/83618bqh","slide":5,"name":"milestone-dot","bbox":[911,316,18,18]}
-{"kind":"textbox","id":"sh/94f21gr2","slide":5,"name":"milestone-label","text":"Round 221","textPreview":"Round 221","textChars":9,"textLines":1,"bbox":[860,252,120,28]}
-{"kind":"textbox","id":"sh/p07i5cj6","slide":5,"name":"milestone-body","text":"h-8 tile-16\n1.947× on A53","textPreview":"h-8 tile-16 | 1.947× on A53","textChars":25,"textLines":2,"bbox":[842,360,156,70]}
-{"kind":"shape","id":"sh/ozyhc7il","slide":5,"name":"milestone-dot","bbox":[1111,316,18,18]}
-{"kind":"textbox","id":"sh/nyp03210","slide":5,"name":"milestone-label","text":"2026-08-02","textPreview":"2026-08-02","textChars":10,"textLines":1,"bbox":[1060,252,120,28]}
-{"kind":"textbox","id":"sh/2xgzax0f","slide":5,"name":"milestone-body","text":"floor-sum\n泛化 + fallback","textPreview":"floor-sum | 泛化 + fallback","textChars":23,"textLines":2,"bbox":[1042,360,156,70]}
-{"kind":"shape","id":"sh/xori9cj2","slide":5,"name":"history-callout","bbox":[42,514,1196,103]}
-{"kind":"textbox","id":"sh/cnihgrih","slide":5,"name":"history-callout-text","text":"另外，此前也有部分无效优化或负优化的案例，其表明，理论上让指令数减少或计算更少的优化，未必实际上能明显加速，实际性能必须同时考虑依赖、缓存、寄存器分配压力与多核同步成本。","textPreview":"另外，此前也有部分无效优化或负优化的案例，其表明，理论上让指令数减少或计算更少的优化，未必实际上能明显加速，实际性能必须同时考虑依赖、缓存、寄存器分配压力与多核同步成本。","textChars":85,"textLines":1,"bbox":[66,536,1140,58]}
-{"kind":"textbox","id":"sh/b2p07m1w","slide":5,"name":"footer-left","text":"Macrohard Compiler · SysY · AArch64","textPreview":"Macrohard Compiler · SysY · AArch64","textChars":35,"textLines":1,"bbox":[42,681,520,18]}
-{"kind":"textbox","id":"sh/a1gzeh0b","slide":5,"name":"footer-right","text":"05","textPreview":"05","textChars":2,"textLines":1,"bbox":[1150,681,87,18]}
-{"kind":"notes","id":"nt/c4m150","slide":5,"text":"[Sources]\ndocs/performance/README.md\ndocs/performance/local/round_63_fixed_point_huffman.csv\ndocs/performance/local/round_214_sl_tiled_wavefront_summary.md\ndocs/performance/local/round_221_h8_interval_tile16_summary.md\ngit log --oneline"}
-{"kind":"slide","id":"sl/zn3cze","slide":6,"title":"OPTIMIZATION 01 / FIXED POINT","textShapes":21}
-{"kind":"textbox","id":"sh/7y903e5w","slide":6,"name":"eyebrow","text":"OPTIMIZATION 01 / FIXED POINT","textPreview":"OPTIMIZATION 01 / FIXED POINT","textChars":29,"textLines":1,"bbox":[42,28,500,24]}
-{"kind":"textbox","id":"sh/sz21cjmh","slide":6,"name":"title","text":"例 1｜不动点循环折叠：证明状态稳定后跳过剩余迭代","textPreview":"例 1｜不动点循环折叠：证明状态稳定后跳过剩余迭代","textChars":25,"textLines":1,"bbox":[42,58,1195,64]}
-{"kind":"shape","id":"sh/tkbi5on2","slide":6,"name":"title-rule","bbox":[42,132,1195,1]}
-{"kind":"textbox","id":"sh/yt0j694f","slide":6,"name":"fp-claim","text":"对确定性状态变换 F，验证连续两轮状态相同：S₂ = F(S₁) 且 S₂ = S₁ ⇒ 后续轮次不再变化。","textPreview":"对确定性状态变换 F，验证连续两轮状态相同：S₂ = F(S₁) 且 S₂ = S₁ ⇒ 后续轮次不再变化。","textChars":54,"textLines":1,"bbox":[42,154,770,45]}
-{"kind":"shape","id":"sh/ju90fe50","slide":6,"name":"fp-proof","bbox":[42,225,410,365]}
-{"kind":"textbox","id":"sh/kvi18jml","slide":6,"name":"fp-proof-title","text":"识别策略与条件","textPreview":"识别策略与条件","textChars":7,"textLines":1,"bbox":[68,248,340,28]}
-{"kind":"textbox","id":"sh/lwrih4n6","slide":6,"name":"fp-proof-body","text":"• 简单（不含 break/continue 等）循环 + 静态运行次数\n• 归纳变量（i），后续不使用\n• 闭世界效果不动点：拒绝外部 call（程序内可被分析的函数的调用是允许的） / 递归 / 数组形参别名\n• 完整比较持久标量与数组元素，不用哈希，避免碰撞\n• 任一证明失败：保留原循环","textPreview":"• 简单（不含 break/continue 等）循环 + 静态运行次数 | • 归纳变量（i），后续不使用 | • 闭世界效果不动点：拒绝外部 call（程序内可被分析的函数的调用是允许的） / 递归 / 数组形参别名 | • 完整比较持久标量与数组元素，不用哈希，避免碰...","textChars":147,"textLines":5,"bbox":[68,296,340,250]}
-{"kind":"textbox","id":"sh/2pkjit4j","slide":6,"name":"fp-before-label","text":"优化前","textPreview":"优化前","textChars":3,"textLines":1,"bbox":[478,215,318,26]}
-{"kind":"shape","id":"sh/3qt0by54","slide":6,"name":"code-box","bbox":[478,248,318,174]}
-{"kind":"shape","id":"sh/fu1czi9g","slide":6,"name":"code-accent","bbox":[478,248,5,174]}
-{"kind":"textbox","id":"sh/etsb6d8v","slide":6,"name":"code","text":"for (i = 0; i < T; i++) {\n  state = F(state);\n}","textPreview":"for (i = 0; i < T; i++) { |   state = F(state); | }","textChars":47,"textLines":3,"bbox":[500,266,282,146]}
-{"kind":"textbox","id":"sh/1gju1srm","slide":6,"name":"fp-after-label","text":"优化后：执行两轮，再判断是否继续","textPreview":"优化后：执行两轮，再判断是否继续","textChars":16,"textLines":1,"bbox":[838,215,350,26]}
-{"kind":"shape","id":"sh/0vad8nq1","slide":6,"name":"code-box","bbox":[838,248,360,174]}
-{"kind":"shape","id":"sh/ni1c329c","slide":6,"name":"code-accent","bbox":[838,248,5,174]}
-{"kind":"textbox","id":"sh/2hsvax87","slide":6,"name":"code","text":"state0 = state;\nstate1 = F(state0);       // 第 1 轮\nstate2 = F(state1);       // 第 2 轮\n\nif (state2 == state1) {\n  // 固定点：跳过剩余 T - 2 轮\n} else {\n  state = state2;\n  for (i = 2; i < T; i++)\n    state = F(state);      // 继续剩余轮次\n}","textPreview":"state0 = state; | state1 = F(state0);       // 第 1 轮 | state2 = F(state1);       // 第 2 轮 |  | if (state2 == state1) { |   // 固定点：跳过剩余 T ...","textChars":224,"textLines":11,"bbox":[860,266,324,146]}
-{"kind":"textbox","id":"sh/pkju5cri","slide":6,"name":"fp-steps-label","text":"运行时版本化路径","textPreview":"运行时版本化路径","textChars":8,"textLines":1,"bbox":[478,452,350,26]}
-{"kind":"shape","id":"sh/ojadc7qx","slide":6,"name":"fp-step","bbox":[478,488,166,92]}
-{"kind":"textbox","id":"sh/bmlc729o","slide":6,"name":"fp-step-title","text":"第 1 轮","textPreview":"第 1 轮","textChars":5,"textLines":1,"bbox":[492,500,134,24]}
-{"kind":"textbox","id":"sh/alcvex83","slide":6,"name":"fp-step-body","text":"执行原 body\n保存完整状态","textPreview":"执行原 body | 保存完整状态","textChars":15,"textLines":2,"bbox":[490,531,138,36]}
-{"kind":"shape","id":"sh/6tgnm5wn","slide":6,"name":"fp-step","bbox":[662,488,166,92]}
-{"kind":"textbox","id":"sh/7upovax8","slide":6,"name":"fp-step-title","text":"第 2 轮","textPreview":"第 2 轮","textChars":5,"textLines":1,"bbox":[676,500,134,24]}
-{"kind":"textbox","id":"sh/8vypofed","slide":6,"name":"fp-step-body","text":"再次执行原 body\n得到新状态","textPreview":"再次执行原 body | 得到新状态","textChars":16,"textLines":2,"bbox":[674,531,138,36]}
-{"kind":"shape","id":"sh/tw76x0fy","slide":6,"name":"fp-step","bbox":[846,488,166,92]}
-{"kind":"textbox","id":"sh/ypwnilwb","slide":6,"name":"fp-step-title","text":"比较","textPreview":"比较","textChars":2,"textLines":1,"bbox":[860,500,134,24]}
-{"kind":"textbox","id":"sh/jqporqxw","slide":6,"name":"fp-step-body","text":"逐标量 / 逐数组元素\n判断是否完全相同","textPreview":"逐标量 / 逐数组元素 | 判断是否完全相同","textChars":20,"textLines":2,"bbox":[858,531,138,36]}
-{"kind":"shape","id":"sh/kry5kveh","slide":6,"name":"fp-step","bbox":[1030,488,166,92]}
-{"kind":"textbox","id":"sh/ls76t0f2","slide":6,"name":"fp-step-title","text":"结果","textPreview":"结果","textChars":2,"textLines":1,"bbox":[1044,500,134,24]}
-{"kind":"textbox","id":"sh/il07upwv","slide":6,"name":"fp-step-body","text":"相同 → 跳过\n不同 → 继续剩余轮次","textPreview":"相同 → 跳过 | 不同 → 继续剩余轮次","textChars":19,"textLines":2,"bbox":[1042,531,138,36]}
-{"kind":"textbox","id":"sh/3m9o3ux0","slide":6,"name":"fp-evidence","text":"Huffman 三例：446× · 582× · 786×（本地 A53 实测）","textPreview":"Huffman 三例：446× · 582× · 786×（本地 A53 实测）","textChars":40,"textLines":1,"bbox":[478,606,720,40]}
-{"kind":"textbox","id":"sh/dgvqtozi","slide":6,"name":"footer-left","text":"Macrohard Compiler · SysY · AArch64","textPreview":"Macrohard Compiler · SysY · AArch64","textChars":35,"textLines":1,"bbox":[42,681,520,18]}
-{"kind":"textbox","id":"sh/cf29kjyx","slide":6,"name":"footer-right","text":"06","textPreview":"06","textChars":2,"textLines":1,"bbox":[1150,681,87,18]}
-{"kind":"notes","id":"nt/zn3cze","slide":6,"text":"[Sources]\nsrc/mir/mir_pass_fixed_point.cpp\ndocs/optimization_reference.md\ndocs/optimization_compliance.md\ndocs/performance/local/round_63_fixed_point_huffman.csv\ndocs/performance/official_run_14_analysis.md"}
-{"kind":"slide","id":"sl/9imuse","slide":7,"title":"OPTIMIZATION 02 / FLOOR SUM","textShapes":12}
-{"kind":"textbox","id":"sh/ixg7a9kf","slide":7,"name":"eyebrow","text":"OPTIMIZATION 02 / FLOOR SUM","textPreview":"OPTIMIZATION 02 / FLOOR SUM","textChars":27,"textLines":1,"bbox":[42,28,500,24]}
-{"kind":"textbox","id":"sh/507q5o36","slide":7,"name":"title","text":"例 2｜分段仿射 floor-sum：把逐项归约变成精确闭式","textPreview":"例 2｜分段仿射 floor-sum：把逐项归约变成精确闭式","textChars":30,"textLines":1,"bbox":[42,58,1195,64]}
-{"kind":"shape","id":"sh/kzypcj2l","slide":7,"name":"title-rule","bbox":[42,132,1195,1]}
-{"kind":"textbox","id":"sh/72p87elc","slide":7,"name":"floor-claim","text":"当循环归约项来自等差归纳变量上的仿射函数时，逐次计算 O(N) 可以被位宽级的 floor-sum 算法替代。","textPreview":"当循环归约项来自等差归纳变量上的仿射函数时，逐次计算 O(N) 可以被位宽级的 floor-sum 算法替代。","textChars":55,"textLines":1,"bbox":[42,154,1160,42]}
-{"kind":"shape","id":"sh/61g7etkr","slide":7,"name":"code-box","bbox":[42,224,380,142]}
-{"kind":"shape","id":"sh/torq9o32","slide":7,"name":"code-accent","bbox":[42,224,5,142]}
-{"kind":"textbox","id":"sh/s3y9gj2h","slide":7,"name":"code","text":"for (i = lo; i < hi; i++)\n  acc += (a * i + b) / m;\n\n→ sum floor((a*i+b)/m)","textPreview":"for (i = lo; i < hi; i++) |   acc += (a * i + b) / m; |  | → sum floor((a*i+b)/m)","textChars":75,"textLines":4,"bbox":[64,242,344,114]}
-{"kind":"shape","id":"sh/n658vuls","slide":7,"name":"floor-segments","bbox":[466,224,342,142]}
-{"kind":"textbox","id":"sh/m5w72pk7","slide":7,"name":"floor-segment-title","text":"统一证明对象：AffineSegment","textPreview":"统一证明对象：AffineSegment","textChars":20,"textLines":1,"bbox":[490,242,280,24]}
-{"kind":"textbox","id":"sh/g7a5s7uh","slide":7,"name":"floor-segment-body","text":"[lower, upper)\nslope = a · intercept = b\n支持 i、C−i、max(i,C−i) 及分段函数","textPreview":"[lower, upper) | slope = a · intercept = b | 支持 i、C−i、max(i,C−i) 及分段函数","textChars":66,"textLines":3,"bbox":[490,282,282,66]}
-{"kind":"shape","id":"sh/h836lcb2","slide":7,"name":"floor-output","bbox":[852,224,386,142]}
-{"kind":"textbox","id":"sh/u5snqxcb","slide":7,"name":"floor-output-title","text":"CFG lowering","textPreview":"CFG lowering","textChars":12,"textLines":1,"bbox":[880,243,330,24]}
-{"kind":"textbox","id":"sh/f61oj2tw","slide":7,"name":"floor-output-body","text":"segment 求交 → 自动切段\n逐段转换为 Euclidean floor-sum 算法","textPreview":"segment 求交 → 自动切段 | 逐段转换为 Euclidean floor-sum 算法","textChars":46,"textLines":2,"bbox":[880,282,330,66]}
-{"kind":"textbox","id":"sh/4bu5w7ud","slide":7,"name":"floor-guard-title","text":"正确性","textPreview":"正确性","textChars":3,"textLines":1,"bbox":[42,422,360,28]}
-{"kind":"textbox","id":"sh/pc36pcby","slide":7,"name":"floor-guard-body","text":"• guard 证明步长为正、循环非空、端点不溢出\n• 普通 floor-sum 路径额外证明 numerator 全程非负\n• signed-mod 路径按 wrapping / quotient / 符号分段，保持 C `%` 语义\n• guard 失败直接执行原循环","textPreview":"• guard 证明步长为正、循环非空、端点不溢出 | • 普通 floor-sum 路径额外证明 numerator 全程非负 | • signed-mod 路径按 wrapping / quotient / 符号分段，保持 C `%` 语义 | • guard 失败直接...","textChars":136,"textLines":4,"bbox":[42,462,520,122]}
-{"kind":"textbox","id":"sh/29cnuhcn","slide":7,"name":"footer-left","text":"Macrohard Compiler · SysY · AArch64","textPreview":"Macrohard Compiler · SysY · AArch64","textChars":35,"textLines":1,"bbox":[42,681,520,18]}
-{"kind":"textbox","id":"sh/3alon2t8","slide":7,"name":"footer-right","text":"07","textPreview":"07","textChars":2,"textLines":1,"bbox":[1150,681,87,18]}
-{"kind":"notes","id":"nt/9imuse","slide":7,"text":"[Sources]\nsrc/mir/mir_pass_affine_floor_sum.cpp\nsrc/mir/mir_piecewise_affine.cpp\nsrc/cfg/cfg_lowering_affine_floor_sum.cpp\ndocs/macroir_passes_since_bb9c8cc.md\ndocs/post_macroir_optimizations.md\ndocs/optimization_compliance.md"}
-{"kind":"slide","id":"sl/jkuaq7","slide":8,"title":"OPTIMIZATION 03 / INTERVAL DP","textShapes":16}
-{"kind":"textbox","id":"sh/5cfqhgnq","slide":8,"name":"eyebrow","text":"OPTIMIZATION 03 / INTERVAL DP","textPreview":"OPTIMIZATION 03 / INTERVAL DP","textChars":29,"textLines":1,"bbox":[42,28,500,24]}
-{"kind":"textbox","id":"sh/i9o76l4z","slide":8,"name":"title","text":"例 3｜区间 DP 分块 wavefront：并行依赖，同时控制同步与缓存","textPreview":"例 3｜区间 DP 分块 wavefront：并行依赖，同时控制同步与缓存","textChars":37,"textLines":1,"bbox":[42,58,1195,64]}
-{"kind":"shape","id":"sh/jax8fq5k","slide":8,"name":"title-rule","bbox":[42,132,1195,1]}
-{"kind":"textbox","id":"sh/w7mp4bmt","slide":8,"name":"wavefront-claim","text":"适合二维区间 DP：依赖只来自更短区间，因此同一 tile frontier 可并行；tile 内保持原有顺序，frontier 之间再同步。","textPreview":"适合二维区间 DP：依赖只来自更短区间，因此同一 tile frontier 可并行；tile 内保持原有顺序，frontier 之间再同步。","textChars":71,"textLines":1,"bbox":[42,154,1160,42]}
-{"kind":"textbox","id":"sh/h8vqdgne","slide":8,"name":"grid-title","text":"典型程序：区间 DP / 三角形状态域","textPreview":"典型程序：区间 DP / 三角形状态域","textChars":19,"textLines":1,"bbox":[42,226,390,24]}
-{"kind":"shape","id":"sh/ul472143","slide":8,"name":"code-box","bbox":[42,258,376,150]}
-{"kind":"shape","id":"sh/v6d8b65o","slide":8,"name":"code-accent","bbox":[42,258,5,150]}
-{"kind":"textbox","id":"sh/8jmp0bmx","slide":8,"name":"code","text":"for (i = N - 1; i >= 0; i--) {\n  for (j = i + 1; j < N; j++) {\n    dp[i][j] =\n      F(dp[i][j - 1],\n        dp[i + 1][j],\n        dp[i + 1][j - 1]);\n  }\n}","textPreview":"for (i = N - 1; i >= 0; i--) { |   for (j = i + 1; j < N; j++) { |     dp[i][j] = |       F(dp[i][j - 1], |         dp[i + 1][j], |      ...","textChars":154,"textLines":8,"bbox":[64,276,340,122]}
-{"kind":"textbox","id":"sh/9kvq9wni","slide":8,"name":"grid-note","text":"dp[i][j] 表示连续区间；常见于区间分割、字符串/括号 DP、矩阵链等问题。","textPreview":"dp[i][j] 表示连续区间；常见于区间分割、字符串/括号 DP、矩阵链等问题。","textChars":41,"textLines":1,"bbox":[42,420,376,42]}
-{"kind":"textbox","id":"sh/lwf6tojq","slide":8,"name":"grid-frontier-title","text":"严格更短区间 → 已完成 frontier","textPreview":"严格更短区间 → 已完成 frontier","textChars":21,"textLines":1,"bbox":[42,466,376,22]}
-{"kind":"shape","id":"sh/kv6p03il","slide":8,"name":"dp-cell","bbox":[56,496,21,21]}
-{"kind":"shape","id":"sh/juxory10","slide":8,"name":"dp-cell","bbox":[81,496,21,21]}
-{"kind":"shape","id":"sh/yt47yt0f","slide":8,"name":"dp-cell","bbox":[106,496,21,21]}
-{"kind":"shape","id":"sh/xsv6poju","slide":8,"name":"dp-cell","bbox":[131,496,21,21]}
-{"kind":"shape","id":"sh/wrmpwji9","slide":8,"name":"dp-cell","bbox":[156,496,21,21]}
-{"kind":"shape","id":"sh/bqdone1o","slide":8,"name":"dp-cell","bbox":[181,496,21,21]}
-{"kind":"shape","id":"sh/a547u903","slide":8,"name":"dp-cell","bbox":[56,521,21,21]}
-{"kind":"shape","id":"sh/94v6l4jy","slide":8,"name":"dp-cell","bbox":[81,521,21,21]}
-{"kind":"shape","id":"sh/o3m5sjid","slide":8,"name":"dp-cell","bbox":[106,521,21,21]}
-{"kind":"shape","id":"sh/0jqxo3u5","slide":8,"name":"dp-cell","bbox":[131,521,21,21]}
-{"kind":"shape","id":"sh/1kzyx8vq","slide":8,"name":"dp-cell","bbox":[156,521,21,21]}
-{"kind":"shape","id":"sh/eh8fmdwf","slide":8,"name":"dp-cell","bbox":[181,521,21,21]}
-{"kind":"shape","id":"sh/zihgvydk","slide":8,"name":"dp-cell","bbox":[56,546,21,21]}
-{"kind":"shape","id":"sh/cvqxk3e9","slide":8,"name":"dp-cell","bbox":[81,546,21,21]}
-{"kind":"shape","id":"sh/dwzyt8vu","slide":8,"name":"dp-cell","bbox":[106,546,21,21]}
-{"kind":"shape","id":"sh/qtofitw3","slide":8,"name":"dp-cell","bbox":[131,546,21,21]}
-{"kind":"shape","id":"sh/ruhgrydo","slide":8,"name":"dp-cell","bbox":[156,546,21,21]}
-{"kind":"shape","id":"sh/wrahwnud","slide":8,"name":"dp-cell","bbox":[181,546,21,21]}
-{"kind":"shape","id":"sh/xcjy5svy","slide":8,"name":"dp-cell","bbox":[56,571,21,21]}
-{"kind":"shape","id":"sh/7650vmx0","slide":8,"name":"dp-cell","bbox":[81,571,21,21]}
-{"kind":"shape","id":"sh/6lwj2hwf","slide":8,"name":"dp-cell","bbox":[106,571,21,21]}
-{"kind":"shape","id":"sh/t8nixwf6","slide":8,"name":"dp-cell","bbox":[131,571,21,21]}
-{"kind":"shape","id":"sh/87e14rel","slide":8,"name":"dp-cell","bbox":[156,571,21,21]}
-{"kind":"shape","id":"sh/fa50z6xc","slide":8,"name":"dp-cell","bbox":[181,571,21,21]}
-{"kind":"shape","id":"sh/u9wj61wr","slide":8,"name":"dp-cell","bbox":[56,596,21,21]}
-{"kind":"shape","id":"sh/hc721gfi","slide":8,"name":"dp-cell","bbox":[81,596,21,21]}
-{"kind":"shape","id":"sh/gbe18bex","slide":8,"name":"dp-cell","bbox":[106,596,21,21]}
-{"kind":"shape","id":"sh/bel0n2xs","slide":8,"name":"dp-cell","bbox":[131,596,21,21]}
-{"kind":"shape","id":"sh/adczuxgn","slide":8,"name":"dp-cell","bbox":[156,596,21,21]}
-{"kind":"shape","id":"sh/2xwjaho3","slide":8,"name":"dp-cell","bbox":[181,596,21,21]}
-{"kind":"shape","id":"sh/nyp03m5o","slide":8,"name":"dp-cell","bbox":[56,621,21,21]}
-{"kind":"shape","id":"sh/ozy1c769","slide":8,"name":"dp-cell","bbox":[81,621,21,21]}
-{"kind":"shape","id":"sh/p07i5cnu","slide":8,"name":"dp-cell","bbox":[106,621,21,21]}
-{"kind":"shape","id":"sh/a1gjehof","slide":8,"name":"dp-cell","bbox":[131,621,21,21]}
-{"kind":"shape","id":"sh/bmpk7m50","slide":8,"name":"dp-cell","bbox":[156,621,21,21]}
-{"kind":"shape","id":"sh/cny1gr6l","slide":8,"name":"dp-cell","bbox":[181,621,21,21]}
-{"kind":"textbox","id":"sh/xo729wnq","slide":8,"name":"grid-label","text":"同一距离层\n= 同一 frontier","textPreview":"同一距离层 | = 同一 frontier","textChars":19,"textLines":2,"bbox":[220,510,190,58]}
-{"kind":"textbox","id":"sh/yp0ji14b","slide":8,"name":"grid-foot","text":"tile 内保序 · frontier 之间 barrier","textPreview":"tile 内保序 · frontier 之间 barrier","textChars":30,"textLines":1,"bbox":[42,645,376,24]}
-{"kind":"shape","id":"sh/zq9kb65w","slide":8,"name":"wavefront-evidence","bbox":[460,226,778,378]}
-{"kind":"textbox","id":"sh/tkbm107e","slide":8,"name":"wavefront-evidence-title","text":"Pass 如何匹配：先证明依赖，再生成分块 wavefront","textPreview":"Pass 如何匹配：先证明依赖，再生成分块 wavefront","textChars":31,"textLines":1,"bbox":[490,252,690,28]}
-{"kind":"textbox","id":"sh/8j2l8vqt","slide":8,"name":"wavefront-match","text":"• 外层 i 单位递减，内层 j 从 i + 1 单位递增；边界必须是 canonical loop\n• 目标表只写当前单元 dp[i][j]，下标解析为归纳变量上的 affine form\n• 目标表读取必须是当前 cell，或被当前区间严格包含的更短子区间，即在左下角图例中，可读取每个格子严格左下的内容。\n• 如有 split 只接受 i < split < j，即类似 dp[i][j] = min(dp[i][split] + dp[split + 1][j]);","textPreview":"• 外层 i 单位递减，内层 j 从 i + 1 单位递增；边界必须是 canonical loop | • 目标表只写当前单元 dp[i][j]，下标解析为归纳变量上的 affine form | • 目标表读取必须是当前 cell，或被当前区间严格包含的更短子区间，即在...","textChars":237,"textLines":4,"bbox":[490,300,700,118]}
-{"kind":"textbox","id":"sh/7it4zqp8","slide":8,"name":"wavefront-reject","text":"拒绝：越出当前区间的读取、未知 call、额外写入、地址逃逸或无法证明 noalias。","textPreview":"拒绝：越出当前区间的读取、未知 call、额外写入、地址逃逸或无法证明 noalias。","textChars":44,"textLines":1,"bbox":[490,430,700,42]}
-{"kind":"shape","id":"sh/mhk36l8n","slide":8,"name":"wavefront-rule","bbox":[490,487,700,1]}
-{"kind":"textbox","id":"sh/hobm507a","slide":8,"name":"wavefront-transform","text":"变换：distance = j − i 按 16×16 tile 分组；同一 frontier 的 tile 并行，frontier 之间 barrier，tile 内仍按 i↓ / j↑ 原顺序执行。","textPreview":"变换：distance = j − i 按 16×16 tile 分组；同一 frontier 的 tile 并行，frontier 之间 barrier，tile 内仍按 i↓ / j↑ 原顺序执行。","textChars":101,"textLines":1,"bbox":[490,507,700,56]}
-{"kind":"textbox","id":"sh/gn2lcv6p","slide":8,"name":"wavefront-speed","text":"Cortex-A53：4.16s → 2.14s，三例几何平均 1.947×；tile=8 同步过多，tile=32 任务粒度过粗。","textPreview":"Cortex-A53：4.16s → 2.14s，三例几何平均 1.947×；tile=8 同步过多，tile=32 任务粒度过粗。","textChars":66,"textLines":1,"bbox":[490,570,700,24]}
-{"kind":"textbox","id":"sh/vmt43qp4","slide":8,"name":"footer-left","text":"Macrohard Compiler · SysY · AArch64","textPreview":"Macrohard Compiler · SysY · AArch64","textChars":35,"textLines":1,"bbox":[42,681,520,18]}
-{"kind":"textbox","id":"sh/ulk3a58j","slide":8,"name":"footer-right","text":"08","textPreview":"08","textChars":2,"textLines":1,"bbox":[1150,681,87,18]}
-{"kind":"notes","id":"nt/jkuaq7","slide":8,"text":"[Sources]\nsrc/mir/mir_pass_interval_wavefront.cpp\ndocs/performance/local/round_221_h8_interval_tile16_summary.md\ndocs/macroir_passes_since_bb9c8cc.md"}
-{"kind":"slide","id":"sl/wp72hn","slide":9,"title":"TARGET PLATFORM / CORTEX-A53","textShapes":14}
-{"kind":"textbox","id":"sh/2hwbmd4f","slide":9,"name":"eyebrow","text":"TARGET PLATFORM / CORTEX-A53","textPreview":"TARGET PLATFORM / CORTEX-A53","textChars":28,"textLines":1,"bbox":[42,28,500,24]}
-{"kind":"textbox","id":"sh/pknux836","slide":9,"name":"title","text":"Cortex-A53 的特性：顺序双发射，缓存和同步都很敏感","textPreview":"Cortex-A53 的特性：顺序双发射，缓存和同步都很敏感","textChars":30,"textLines":1,"bbox":[42,58,1195,64]}
-{"kind":"shape","id":"sh/ojeto3ml","slide":9,"name":"title-rule","bbox":[42,132,1195,1]}
-{"kind":"textbox","id":"sh/fu5sryl4","slide":9,"name":"a53-intro","text":"某个优化在本机（Mac）上测试更快，不代表在 A53 上更快；A53 的瓶颈更接近“依赖、访存、寄存器、同步”的组合。","textPreview":"某个优化在本机（Mac）上测试更快，不代表在 A53 上更快；A53 的瓶颈更接近“依赖、访存、寄存器、同步”的组合。","textChars":59,"textLines":1,"bbox":[42,155,1160,42]}
-{"kind":"shape","id":"sh/etwbit4j","slide":9,"name":"trait","bbox":[42,240,1196,68]}
-{"kind":"shape","id":"sh/1gnut83a","slide":9,"name":"trait-accent","bbox":[42,240,8,68]}
-{"kind":"textbox","id":"sh/0fetk3mp","slide":9,"name":"trait-title","text":"双发射 + 顺序执行","textPreview":"双发射 + 顺序执行","textChars":10,"textLines":1,"bbox":[74,255,300,28]}
-{"kind":"textbox","id":"sh/rqlsnyls","slide":9,"name":"trait-body","text":"没有乱序执行来隐藏 load-use 延迟；编译器需要承担指令重排序工作；临近指令依赖、连续访存导致气泡。","textPreview":"没有乱序执行来隐藏 load-use 延迟；编译器需要承担指令重排序工作；临近指令依赖、连续访存导致气泡。","textChars":53,"textLines":1,"bbox":[390,257,790,32]}
-{"kind":"shape","id":"sh/6pcbet4n","slide":9,"name":"trait","bbox":[42,332,1196,68]}
-{"kind":"shape","id":"sh/8va10b61","slide":9,"name":"trait-accent","bbox":[42,332,8,68]}
-{"kind":"textbox","id":"sh/9w329g7m","slide":9,"name":"trait-title","text":"32 KiB L1D / 64 B cache line","textPreview":"32 KiB L1D / 64 B cache line","textChars":28,"textLines":1,"bbox":[74,347,300,28]}
-{"kind":"textbox","id":"sh/m9sjy1ov","slide":9,"name":"trait-body","text":"大 stride 或过大的工作集的控制流优势会被 cache miss 抵消。","textPreview":"大 stride 或过大的工作集的控制流优势会被 cache miss 抵消。","textChars":39,"textLines":1,"bbox":[390,349,790,32]}
-{"kind":"shape","id":"sh/nu1k76pg","slide":9,"name":"trait","bbox":[42,424,1196,68]}
-{"kind":"shape","id":"sh/07a1wr65","slide":9,"name":"trait-accent","bbox":[42,424,8,68]}
-{"kind":"textbox","id":"sh/l8j25w7a","slide":9,"name":"trait-title","text":"128-bit NEON","textPreview":"128-bit NEON","textChars":12,"textLines":1,"bbox":[74,439,300,28]}
-{"kind":"textbox","id":"sh/y5sju1oz","slide":9,"name":"trait-body","text":"连续 i32 访问适合 4-lane 向量主循环。","textPreview":"连续 i32 访问适合 4-lane 向量主循环。","textChars":25,"textLines":1,"bbox":[390,441,790,32]}
-{"kind":"shape","id":"sh/z61k36pk","slide":9,"name":"trait","bbox":[42,516,1196,68]}
-{"kind":"shape","id":"sh/k3ul8v69","slide":9,"name":"trait-accent","bbox":[42,516,8,68]}
-{"kind":"textbox","id":"sh/54n2h07u","slide":9,"name":"trait-title","text":"四核 但有同步成本","textPreview":"四核 但有同步成本","textChars":9,"textLines":1,"bbox":[74,531,300,28]}
-{"kind":"textbox","id":"sh/tkj210zy","slide":9,"name":"trait-body","text":"并行需慎重：任务粒度、persistent worker、barrier 频率需测试调参。","textPreview":"并行需慎重：任务粒度、persistent worker、barrier 频率需测试调参。","textChars":45,"textLines":1,"bbox":[390,533,790,32]}
-{"kind":"shape","id":"sh/sja1svyd","slide":9,"name":"a53-takeaway","bbox":[42,625,1196,40]}
-{"kind":"textbox","id":"sh/rihkzqhs","slide":9,"name":"a53-takeaway-text","text":"A53 优化应让“独立指令”足够多、让“工作集”正好放入缓存、让“同步”足够少。","textPreview":"A53 优化应让“独立指令”足够多、让“工作集”正好放入缓存、让“同步”足够少。","textChars":40,"textLines":1,"bbox":[60,634,1160,22]}
-{"kind":"textbox","id":"sh/6h8jqlg7","slide":9,"name":"footer-left","text":"Macrohard Compiler · SysY · AArch64","textPreview":"Macrohard Compiler · SysY · AArch64","textChars":35,"textLines":1,"bbox":[42,681,520,18]}
-{"kind":"textbox","id":"sh/5gz2xgzm","slide":9,"name":"footer-right","text":"09","textPreview":"09","textChars":2,"textLines":1,"bbox":[1150,681,87,18]}
-{"kind":"notes","id":"nt/wp72hn","slide":9,"text":"[Sources]\ndocs/optimization_reference.md\ndocs/performance/a53_optimization_analysis_round04.md\ndocs/performance/official_run_10_analysis.md\ndocs/performance/local/round_13_a53_backend_checkpoint.md"}
-{"kind":"slide","id":"sl/pq199t","slide":10,"title":"TARGET-AWARE CODEGEN","textShapes":24}
-{"kind":"textbox","id":"sh/q98bmd4v","slide":10,"name":"eyebrow","text":"TARGET-AWARE CODEGEN","textPreview":"TARGET-AWARE CODEGEN","textChars":20,"textLines":1,"bbox":[42,28,500,24]}
-{"kind":"textbox","id":"sh/dwzuhsnm","slide":10,"name":"title","text":"针对 A53 的优化","textPreview":"针对 A53 的优化","textChars":10,"textLines":1,"bbox":[42,58,1195,64]}
-{"kind":"shape","id":"sh/cvqdonm1","slide":10,"name":"title-rule","bbox":[42,132,1195,1]}
-{"kind":"textbox","id":"sh/zyhcji5c","slide":10,"name":"strategy-intro","text":"考虑前文所述之成本。","textPreview":"考虑前文所述之成本。","textChars":10,"textLines":1,"bbox":[42,155,1160,36]}
-{"kind":"shape","id":"sh/ex8vqd47","slide":10,"name":"table-head","bbox":[42,225,1196,46]}
-{"kind":"textbox","id":"sh/10julsni","slide":10,"name":"head1","text":"A53 特性","textPreview":"A53 特性","textChars":6,"textLines":1,"bbox":[62,237,205,22]}
-{"kind":"textbox","id":"sh/0zadsnmx","slide":10,"name":"head2","text":"代码生成响应","textPreview":"代码生成响应","textChars":6,"textLines":1,"bbox":[290,237,510,22]}
-{"kind":"textbox","id":"sh/f2xc7y58","slide":10,"name":"head3","text":"收益 / 约束","textPreview":"收益 / 约束","textChars":7,"textLines":1,"bbox":[830,237,360,22]}
-{"kind":"shape","id":"sh/u1obet4n","slide":10,"name":"strategy-row","bbox":[42,271,1196,64]}
-{"kind":"textbox","id":"sh/8rmdgju1","slide":10,"name":"strategy-a","text":"load-use 延迟","textPreview":"load-use 延迟","textChars":11,"textLines":1,"bbox":[62,283,205,42]}
-{"kind":"textbox","id":"sh/9svepov6","slide":10,"name":"strategy-b","text":"16 条窗口的 post-RA DAG 调度；用整数指令插入连续访存","textPreview":"16 条窗口的 post-RA DAG 调度；用整数指令插入连续访存","textChars":34,"textLines":1,"bbox":[290,281,510,45]}
-{"kind":"textbox","id":"sh/m5kve9wv","slide":10,"name":"strategy-c","text":"减少依赖停顿，不改寄存器分配","textPreview":"减少依赖停顿，不改寄存器分配","textChars":14,"textLines":1,"bbox":[830,281,360,45]}
-{"kind":"shape","id":"sh/n6twnedg","slide":10,"name":"strategy-row","bbox":[42,339,1196,64]}
-{"kind":"textbox","id":"sh/wvmxk3ux","slide":10,"name":"strategy-a","text":"L1D / stride","textPreview":"L1D / stride","textChars":12,"textLines":1,"bbox":[62,351,205,42]}
-{"kind":"textbox","id":"sh/hwvet8vi","slide":10,"name":"strategy-b","text":"shadow、连续 row stream、16×i32 tile、ring contraction","textPreview":"shadow、连续 row stream、16×i32 tile、ring contraction","textChars":49,"textLines":1,"bbox":[290,349,510,45]}
-{"kind":"textbox","id":"sh/at4vitcr","slide":10,"name":"strategy-c","text":"把大 stride 变成可预测的连续访问","textPreview":"把大 stride 变成可预测的连续访问","textChars":20,"textLines":1,"bbox":[830,349,360,45]}
-{"kind":"shape","id":"sh/vudwrydc","slide":10,"name":"strategy-row","bbox":[42,407,1196,64]}
-{"kind":"textbox","id":"sh/cz2d8zet","slide":10,"name":"strategy-a","text":"NEON 128-bit","textPreview":"NEON 128-bit","textChars":12,"textLines":1,"bbox":[62,419,205,42]}
-{"kind":"textbox","id":"sh/d0beh4ve","slide":10,"name":"strategy-b","text":"VectorDot / AXPY / fill；4-lane 主循环 + scalar tail","textPreview":"VectorDot / AXPY / fill；4-lane 主循环 + scalar tail","textChars":48,"textLines":1,"bbox":[290,417,510,45]}
-{"kind":"textbox","id":"sh/dw3ul0n2","slide":10,"name":"strategy-c","text":"批量处理 4 个 i32，保留任意长度正确性","textPreview":"批量处理 4 个 i32，保留任意长度正确性","textChars":22,"textLines":1,"bbox":[830,417,360,45]}
-{"kind":"shape","id":"sh/svutcv6h","slide":10,"name":"strategy-row","bbox":[42,475,1196,64]}
-{"kind":"textbox","id":"sh/ru1cjq5w","slide":10,"name":"strategy-a","text":"四核 + barrier","textPreview":"四核 + barrier","textChars":12,"textLines":1,"bbox":[62,487,205,42]}
-{"kind":"textbox","id":"sh/qtsbalob","slide":10,"name":"strategy-b","text":"静态分块、persistent worker、frontier tile；短循环保留串行","textPreview":"静态分块、persistent worker、frontier tile；短循环保留串行","textChars":44,"textLines":1,"bbox":[290,485,510,45]}
-{"kind":"textbox","id":"sh/103up0ny","slide":10,"name":"strategy-c","text":"只在并行收益覆盖同步成本时启用","textPreview":"只在并行收益覆盖同步成本时启用","textChars":15,"textLines":1,"bbox":[830,485,360,45]}
-{"kind":"shape","id":"sh/0zutgv6d","slide":10,"name":"strategy-row","bbox":[42,543,1196,64]}
-{"kind":"textbox","id":"sh/fylcna58","slide":10,"name":"strategy-a","text":"除法成本","textPreview":"除法成本","textChars":4,"textLines":1,"bbox":[62,555,205,42]}
-{"kind":"textbox","id":"sh/excbe5on","slide":10,"name":"strategy-b","text":"常量除法用 magic / shift；运行时除数保留硬件 sdiv","textPreview":"常量除法用 magic / shift；运行时除数保留硬件 sdiv","textChars":34,"textLines":1,"bbox":[290,553,510,45]}
-{"kind":"textbox","id":"sh/ponutkna","slide":10,"name":"strategy-c","text":"以 A53 实测成本模型选择","textPreview":"以 A53 实测成本模型选择","textChars":14,"textLines":1,"bbox":[830,553,360,45]}
-{"kind":"textbox","id":"sh/onetkf6p","slide":10,"name":"strategy-foot","text":"h-8 tile-16 取得 1.947×，SL tile-4 相对收缩串行版本取得 2.189×。","textPreview":"h-8 tile-16 取得 1.947×，SL tile-4 相对收缩串行版本取得 2.189×。","textChars":50,"textLines":1,"bbox":[42,632,1190,28]}
-{"kind":"textbox","id":"sh/69oreh47","slide":10,"name":"footer-left","text":"Macrohard Compiler · SysY · AArch64","textPreview":"Macrohard Compiler · SysY · AArch64","textChars":35,"textLines":1,"bbox":[42,681,520,18]}
-{"kind":"textbox","id":"sh/7ax8nmls","slide":10,"name":"footer-right","text":"10","textPreview":"10","textChars":2,"textLines":1,"bbox":[1150,681,87,18]}
-{"kind":"notes","id":"nt/pq199t","slide":10,"text":"[Sources]\nsrc/machine/machine_opt_scheduler.cpp\ndocs/optimization_reference.md\ndocs/performance/local/round_13_a53_backend_checkpoint.md\ndocs/performance/local/round_214_sl_tiled_wavefront_summary.md\ndocs/performance/local/round_221_h8_interval_tile16_summary.md"}
-{"kind":"slide","id":"sl/cgm2gb","slide":11,"title":"CORRECTNESS & COMPLIANCE","textShapes":16}
-{"kind":"textbox","id":"sh/ihsva1k3","slide":11,"name":"eyebrow","text":"CORRECTNESS & COMPLIANCE","textPreview":"CORRECTNESS & COMPLIANCE","textChars":24,"textLines":1,"bbox":[42,28,500,24]}
-{"kind":"textbox","id":"sh/5k3ulgju","slide":11,"name":"title","text":"工程底线：每个激进变换都必须可证明、可回退、可消融","textPreview":"工程底线：每个激进变换都必须可证明、可回退、可消融","textChars":25,"textLines":1,"bbox":[42,58,1195,64]}
-{"kind":"shape","id":"sh/4judcb29","slide":11,"name":"title-rule","bbox":[42,132,1195,1]}
-{"kind":"shape","id":"sh/ve1cfm1s","slide":11,"name":"correctness-card","bbox":[42,200,365,270]}
-{"kind":"shape","id":"sh/udsv6hk7","slide":11,"name":"correctness-accent","bbox":[42,200,8,270]}
-{"kind":"textbox","id":"sh/hgjuhwji","slide":11,"name":"correctness-title","text":"语义证明","textPreview":"语义证明","textChars":4,"textLines":1,"bbox":[70,230,300,34]}
-{"kind":"textbox","id":"sh/wfad8r2x","slide":11,"name":"correctness-body","text":"按值关系、控制流、对象身份、别名、效果与范围建立资格条件。\n不匹配函数名（除了 main）、路径、输入或期望输出。","textPreview":"按值关系、控制流、对象身份、别名、效果与范围建立资格条件。 | 不匹配函数名（除了 main）、路径、输入或期望输出。","textChars":57,"textLines":2,"bbox":[70,290,300,130]}
-{"kind":"shape","id":"sh/fa5crq1w","slide":11,"name":"correctness-card","bbox":[440,200,365,270]}
-{"kind":"shape","id":"sh/e9cvilkb","slide":11,"name":"correctness-accent","bbox":[440,200,8,270]}
-{"kind":"textbox","id":"sh/83id0rm1","slide":11,"name":"correctness-title","text":"版本化/运行时 guard","textPreview":"版本化/运行时 guard","textChars":13,"textLines":1,"bbox":[468,230,300,34]}
-{"kind":"textbox","id":"sh/94re9w3m","slide":11,"name":"correctness-body","text":"无法静态证明的优化条件变成 guard；fast path 与原始循环并存。\n失败即使用原算法，不改变结果。","textPreview":"无法静态证明的优化条件变成 guard；fast path 与原始循环并存。 | 失败即使用原算法，不改变结果。","textChars":54,"textLines":2,"bbox":[468,290,300,130]}
-{"kind":"shape","id":"sh/mh0vyh4v","slide":11,"name":"correctness-card","bbox":[838,200,365,270]}
-{"kind":"shape","id":"sh/7i9w7mlg","slide":11,"name":"correctness-accent","bbox":[838,200,8,270]}
-{"kind":"textbox","id":"sh/kfydw7mp","slide":11,"name":"correctness-title","text":"验证与消融","textPreview":"验证与消融","textChars":5,"textLines":1,"bbox":[866,230,300,34]}
-{"kind":"textbox","id":"sh/lg7e5c3a","slide":11,"name":"correctness-body","text":"每个优化 pass 必须可以独立关闭。","textPreview":"每个优化 pass 必须可以独立关闭。","textChars":19,"textLines":1,"bbox":[866,290,300,130]}
-{"kind":"shape","id":"sh/ydgvux4j","slide":11,"name":"metric-box","bbox":[42,532,262,120]}
-{"kind":"textbox","id":"sh/zepw32l4","slide":11,"name":"metric-value","text":"140 / 140","textPreview":"140 / 140","textChars":9,"textLines":1,"bbox":[64,552,218,66]}
-{"kind":"textbox","id":"sh/cbyds7mt","slide":11,"name":"metric-label","text":"O0 functional + h_functional","textPreview":"O0 functional + h_functional","textChars":28,"textLines":1,"bbox":[64,623,218,16]}
-{"kind":"shape","id":"sh/xc7e1c3e","slide":11,"name":"metric-box","bbox":[330,532,262,120]}
-{"kind":"textbox","id":"sh/d8zu5of2","slide":11,"name":"metric-value","text":"60 / 60","textPreview":"60 / 60","textChars":7,"textLines":1,"bbox":[352,552,218,66]}
-{"kind":"textbox","id":"sh/s7qtwjeh","slide":11,"name":"metric-label","text":"O1 performance","textPreview":"O1 performance","textChars":14,"textLines":1,"bbox":[352,623,218,16]}
-{"kind":"shape","id":"sh/r6hc3yxw","slide":11,"name":"metric-box","bbox":[618,532,262,120]}
-{"kind":"textbox","id":"sh/q58butwb","slide":11,"name":"metric-value","text":"91 / 91","textPreview":"91 / 91","textChars":7,"textLines":1,"bbox":[640,552,218,66]}
-{"kind":"textbox","id":"sh/54fu1of6","slide":11,"name":"metric-label","text":"典型 checkpoint compliance","textPreview":"典型 checkpoint compliance","textChars":24,"textLines":1,"bbox":[640,623,218,16]}
-{"kind":"textbox","id":"sh/436tsjel","slide":11,"name":"footer-left","text":"Macrohard Compiler · SysY · AArch64","textPreview":"Macrohard Compiler · SysY · AArch64","textChars":35,"textLines":1,"bbox":[42,681,520,18]}
-{"kind":"textbox","id":"sh/32xszex0","slide":11,"name":"footer-right","text":"11","textPreview":"11","textChars":2,"textLines":1,"bbox":[1150,681,87,18]}
-{"kind":"notes","id":"nt/cgm2gb","slide":11,"text":"[Sources]\ndocs/optimization_compliance.md\ndocs/performance/local/round_227_h8_contained_interval_a53.csv\ndocs/performance/local/round_228_interval_wavefront_contained_full.csv\nREADME.md"}
-{"kind":"slide","id":"sl/qvb1hn","slide":12,"title":"TAKEAWAY","textShapes":4}
-{"kind":"textbox","id":"sh/2dof2l8z","slide":12,"name":"closing-eyebrow","text":"TAKEAWAY","textPreview":"TAKEAWAY","textChars":8,"textLines":1,"bbox":[42,48,500,26]}
-{"kind":"textbox","id":"sh/p0fyd07a","slide":12,"name":"closing-title","text":"算法与程序结合\n软件与硬件结合","textPreview":"算法与程序结合 | 软件与硬件结合","textChars":15,"textLines":2,"bbox":[42,130,1080,160]}
-{"kind":"shape","id":"sh/4z6x4vqp","slide":12,"name":"closing-rule","bbox":[46,350,430,4]}
-{"kind":"textbox","id":"sh/r2xgfapg","slide":12,"name":"closing-body","text":"谢谢，欢迎提问、批评、指正。","textPreview":"谢谢，欢迎提问、批评、指正。","textChars":14,"textLines":1,"bbox":[46,388,700,120]}
-{"kind":"textbox","id":"sh/q1of658v","slide":12,"name":"closing-footer","text":"MacrohardCompiler · 2026 编译系统设计赛 ARM 赛道","textPreview":"MacrohardCompiler · 2026 编译系统设计赛 ARM 赛道","textChars":39,"textLines":1,"bbox":[42,681,800,18]}
-{"kind":"notes","id":"nt/qvb1hn","slide":12,"text":"[Sources]\nREADME.md\ndocs/compiler_ir_design.md\ndocs/macroir_passes_since_bb9c8cc.md\ndocs/performance/README.md"}
+{"kind":"deck","id":"pr/thcaid","name":"Deck"}
+{"kind":"layout","layoutId":"87ba267e-66e5-4b8e-82ca-7316fbf42d61","name":"Master","type":"master"}
+{"kind":"layout","layoutId":"d4733ccc-35d9-4b85-aa4e-3a8840ce6d24","name":"Title Slide","type":"title"}
+{"kind":"slide","id":"sl/mqykp0","slide":1,"title":"2026 编译系统设计赛 · ARM 赛道","textShapes":16}
+{"kind":"textbox","id":"sh/k7elcji5","slide":1,"name":"cover-eyebrow","text":"2026 编译系统设计赛 · ARM 赛道","textPreview":"2026 编译系统设计赛 · ARM 赛道","textChars":21,"textLines":1,"bbox":[42,42,540,28]}
+{"kind":"textbox","id":"sh/j654je1k","slide":1,"name":"cover-title","text":"Macrohard Compiler","textPreview":"Macrohard Compiler","textChars":18,"textLines":1,"bbox":[42,148,650,150]}
+{"kind":"textbox","id":"sh/i5w3a90z","slide":1,"name":"cover-subtitle","text":"面向 Cortex-A53 的\nSysY/C 编译器","textPreview":"面向 Cortex-A53 的 | SysY/C 编译器","textChars":26,"textLines":2,"bbox":[46,318,580,92]}
+{"kind":"shape","id":"sh/tc7mpojm","slide":1,"name":"cover-rule","bbox":[46,444,410,4]}
+{"kind":"textbox","id":"sh/sbylg3ih","slide":1,"name":"cover-tag","text":"复旦大学 佟铭洋","textPreview":"复旦大学 佟铭洋","textChars":8,"textLines":1,"bbox":[46,470,560,58]}
+{"kind":"shape","id":"sh/7ap4ny1w","slide":1,"name":"cover-visual","bbox":[760,70,456,555]}
+{"kind":"textbox","id":"sh/69w3et0b","slide":1,"name":"cover-visual-label","text":"PROOF → CODEGEN → TARGET","textPreview":"PROOF → CODEGEN → TARGET","textChars":24,"textLines":1,"bbox":[804,100,320,26]}
+{"kind":"shape","id":"sh/9g3md4ji","slide":1,"name":"cover-layer","bbox":[804,164,330,54]}
+{"kind":"textbox","id":"sh/8ful4zix","slide":1,"name":"cover-layer-title","text":"SysY","textPreview":"SysY","textChars":4,"textLines":1,"bbox":[824,179,130,24]}
+{"kind":"textbox","id":"sh/ypwbm5kn","slide":1,"name":"cover-layer-body","text":"语法 / 语义","textPreview":"语法 / 语义","textChars":7,"textLines":1,"bbox":[972,181,142,20]}
+{"kind":"shape","id":"sh/zq5cfa18","slide":1,"name":"cover-layer","bbox":[804,242,330,54]}
+{"kind":"textbox","id":"sh/kbedof2t","slide":1,"name":"cover-layer-title","text":"MacroIR","textPreview":"MacroIR","textChars":7,"textLines":1,"bbox":[824,257,130,24]}
+{"kind":"textbox","id":"sh/lcnuh0jy","slide":1,"name":"cover-layer-body","text":"结构化循环 + 证明","textPreview":"结构化循环 + 证明","textChars":10,"textLines":1,"bbox":[972,259,142,20]}
+{"kind":"shape","id":"sh/mdwvq50j","slide":1,"name":"cover-layer","bbox":[804,320,330,54]}
+{"kind":"textbox","id":"sh/7e5cja14","slide":1,"name":"cover-layer-title","text":"CFG · SSA","textPreview":"CFG · SSA","textChars":9,"textLines":1,"bbox":[824,335,130,24]}
+{"kind":"textbox","id":"sh/8fydsfip","slide":1,"name":"cover-layer-body","text":"事实收敛 + lowering","textPreview":"事实收敛 + lowering","textChars":15,"textLines":1,"bbox":[972,337,142,20]}
+{"kind":"shape","id":"sh/9g7ulkja","slide":1,"name":"cover-layer","bbox":[804,398,330,54]}
+{"kind":"textbox","id":"sh/uhgvup0v","slide":1,"name":"cover-layer-title","text":"MachineIR","textPreview":"MachineIR","textChars":9,"textLines":1,"bbox":[824,413,130,24]}
+{"kind":"textbox","id":"sh/vipcnu1g","slide":1,"name":"cover-layer-body","text":"寄存器与访存","textPreview":"寄存器与访存","textChars":6,"textLines":1,"bbox":[972,415,142,20]}
+{"kind":"shape","id":"sh/rm9cbuh8","slide":1,"name":"cover-layer","bbox":[804,476,330,54]}
+{"kind":"textbox","id":"sh/6lgbipgn","slide":1,"name":"cover-layer-title","text":"A53 .s","textPreview":"A53 .s","textChars":6,"textLines":1,"bbox":[824,491,130,24]}
+{"kind":"textbox","id":"sh/t8rud4ze","slide":1,"name":"cover-layer-body","text":"NEON · cache · 调度","textPreview":"NEON · cache · 调度","textChars":17,"textLines":1,"bbox":[972,493,142,20]}
+{"kind":"textbox","id":"sh/snitkzyt","slide":1,"name":"cover-footer","text":"答辩汇报 · 基于仓库当前 main（2026-08-02 floor-sum 泛化后）","textPreview":"答辩汇报 · 基于仓库当前 main（2026-08-02 floor-sum 泛化后）","textChars":44,"textLines":1,"bbox":[42,674,550,20]}
+{"kind":"notes","id":"nt/mqykp0","slide":1,"text":"[Sources]\nREADME.md\ndocs/compiler_ir_design.md\ndocs/macroir_passes_since_bb9c8cc.md"}
+{"kind":"slide","id":"sl/66hvl5","slide":2,"title":"PROJECT THESIS","textShapes":11}
+{"kind":"textbox","id":"sh/ds7ad8j2","slide":2,"name":"eyebrow","text":"PROJECT THESIS","textPreview":"PROJECT THESIS","textChars":14,"textLines":1,"bbox":[42,28,500,24]}
+{"kind":"textbox","id":"sh/qpgr2d0b","slide":2,"name":"title","text":"测试结果：性能优化贡献以“算法级优化 + 并行/向量化 + A53 硬件针对性优化”","textPreview":"测试结果：性能优化贡献以“算法级优化 + 并行/向量化 + A53 硬件针对性优化”","textChars":42,"textLines":1,"bbox":[42,58,1195,64]}
+{"kind":"shape","id":"sh/rqpsbi1w","slide":2,"name":"title-rule","bbox":[42,132,1195,1]}
+{"kind":"textbox","id":"sh/4ny903il","slide":2,"name":"thesis","text":"通过代码模式匹配寻找优化点，根据运行时判断进行版本化以确保正确性","textPreview":"通过代码模式匹配寻找优化点，根据运行时判断进行版本化以确保正确性","textChars":32,"textLines":1,"bbox":[42,160,1160,76]}
+{"kind":"shape","id":"sh/5o7a98jq","slide":2,"name":"metric-box","bbox":[42,300,350,230]}
+{"kind":"textbox","id":"sh/ilwryt0f","slide":2,"name":"metric-value","text":"140 / 140","textPreview":"140 / 140","textChars":9,"textLines":1,"bbox":[64,320,306,66]}
+{"kind":"textbox","id":"sh/3mps7y10","slide":2,"name":"metric-label","text":"O0 下 functional + h_functional 通过","textPreview":"O0 下 functional + h_functional 通过","textChars":33,"textLines":1,"bbox":[64,391,306,124]}
+{"kind":"shape","id":"sh/ojitc7ip","slide":2,"name":"metric-box","bbox":[465,300,350,230]}
+{"kind":"textbox","id":"sh/pkralsja","slide":2,"name":"metric-value","text":"60 / 60","textPreview":"60 / 60","textChars":7,"textLines":1,"bbox":[487,320,306,66]}
+{"kind":"textbox","id":"sh/9w7i90zi","slide":2,"name":"metric-label","text":"O1 下 performance 通过，无超时","textPreview":"O1 下 performance 通过，无超时","textChars":23,"textLines":1,"bbox":[487,391,306,124]}
+{"kind":"shape","id":"sh/8vyh0vyd","slide":2,"name":"metric-box","bbox":[888,300,350,230]}
+{"kind":"textbox","id":"sh/nu507qhs","slide":2,"name":"metric-value","text":"A53/Apple M","textPreview":"A53/Apple M","textChars":11,"textLines":1,"bbox":[910,320,306,66]}
+{"kind":"textbox","id":"sh/mtwzy5g7","slide":2,"name":"metric-label","text":"双目标平台生成，便于本地测试","textPreview":"双目标平台生成，便于本地测试","textChars":14,"textLines":1,"bbox":[910,391,306,124]}
+{"kind":"textbox","id":"sh/l8ni50zm","slide":2,"name":"footer-left","text":"Macrohard Compiler · SysY · AArch64","textPreview":"Macrohard Compiler · SysY · AArch64","textChars":35,"textLines":1,"bbox":[42,681,520,18]}
+{"kind":"textbox","id":"sh/07ehwvy1","slide":2,"name":"footer-right","text":"02","textPreview":"02","textChars":2,"textLines":1,"bbox":[1150,681,87,18]}
+{"kind":"notes","id":"nt/66hvl5","slide":2,"text":"[Sources]\nREADME.md\ndocs/performance/README.md\ndocs/optimization_compliance.md"}
+{"kind":"slide","id":"sl/t2mghf","slide":3,"title":"COMPILER FLOW","textShapes":32}
+{"kind":"textbox","id":"sh/q903a1wz","slide":3,"name":"eyebrow","text":"COMPILER FLOW","textPreview":"COMPILER FLOW","textChars":13,"textLines":1,"bbox":[42,28,500,24]}
+{"kind":"textbox","id":"sh/dwr2lgvq","slide":3,"name":"title","text":"编译器整体流程：每一层都为下一层提供可验证事实","textPreview":"编译器整体流程：每一层都为下一层提供可验证事实","textChars":23,"textLines":1,"bbox":[42,58,1195,64]}
+{"kind":"shape","id":"sh/cvilcbu5","slide":3,"name":"title-rule","bbox":[42,132,1195,1]}
+{"kind":"textbox","id":"sh/369kf6do","slide":3,"name":"pipeline-intro","text":"从语言语义到目标指令，优化信息始终沿 IR 传递，而不是在后端重新猜测。","textPreview":"从语言语义到目标指令，优化信息始终沿 IR 传递，而不是在后端重新猜测。","textChars":36,"textLines":1,"bbox":[42,156,1150,36]}
+{"kind":"shape","id":"sh/25g361w3","slide":3,"name":"flow-node","bbox":[42,238,208,108]}
+{"kind":"shape","id":"sh/p8r2hwvu","slide":3,"name":"flow-accent","bbox":[42,238,6,108]}
+{"kind":"textbox","id":"sh/o7il8re9","slide":3,"name":"flow-title","text":"前端","textPreview":"前端","textChars":2,"textLines":1,"bbox":[64,254,172,28]}
+{"kind":"textbox","id":"sh/n2t4rqds","slide":3,"name":"flow-body","text":"Lexer · Parser\nSemantic analysis","textPreview":"Lexer · Parser | Semantic analysis","textChars":32,"textLines":2,"bbox":[64,290,172,42]}
+{"kind":"textbox","id":"sh/m1k3ilc7","slide":3,"name":"arrow","text":"→","textPreview":"→","textChars":1,"textLines":1,"bbox":[260,273,40,36]}
+{"kind":"shape","id":"sh/k7als3e1","slide":3,"name":"flow-node","bbox":[300,238,208,108]}
+{"kind":"shape","id":"sh/l8jm18vm","slide":3,"name":"flow-accent","bbox":[300,238,6,108]}
+{"kind":"textbox","id":"sh/y583qdwb","slide":3,"name":"flow-title","text":"AST","textPreview":"AST","textChars":3,"textLines":1,"bbox":[322,254,172,28]}
+{"kind":"textbox","id":"sh/z614zidw","slide":3,"name":"flow-body","text":"类型、作用域、数组\n初始化与控制流语义","textPreview":"类型、作用域、数组 | 初始化与控制流语义","textChars":19,"textLines":2,"bbox":[322,290,172,42]}
+{"kind":"textbox","id":"sh/c3qlo3e5","slide":3,"name":"arrow","text":"→","textPreview":"→","textChars":1,"textLines":1,"bbox":[520,273,40,36]}
+{"kind":"shape","id":"sh/x4zmx8vq","slide":3,"name":"flow-node","bbox":[560,238,208,108]}
+{"kind":"shape","id":"sh/ah83mtwz","slide":3,"name":"flow-accent","bbox":[560,238,6,108]}
+{"kind":"textbox","id":"sh/b2h4vydk","slide":3,"name":"flow-title","text":"MacroIR","textPreview":"MacroIR","textChars":7,"textLines":1,"bbox":[582,254,172,28]}
+{"kind":"textbox","id":"sh/ofqlkje9","slide":3,"name":"flow-body","text":"结构化 While / If\n对象、地址、metadata","textPreview":"结构化 While / If | 对象、地址、metadata","textChars":29,"textLines":2,"bbox":[582,290,172,42]}
+{"kind":"textbox","id":"sh/pgzmtove","slide":3,"name":"arrow","text":"→","textPreview":"→","textChars":1,"textLines":1,"bbox":[780,273,40,36]}
+{"kind":"shape","id":"sh/pwr2xkni","slide":3,"name":"flow-node","bbox":[820,238,208,108]}
+{"kind":"shape","id":"sh/4vi1of6x","slide":3,"name":"flow-accent","bbox":[820,238,6,108]}
+{"kind":"textbox","id":"sh/3apkva5c","slide":3,"name":"flow-title","text":"MacroIR O1","textPreview":"MacroIR O1","textChars":10,"textLines":1,"bbox":[842,254,172,28]}
+{"kind":"textbox","id":"sh/29gjm5or","slide":3,"name":"flow-body","text":"算法级变换\n利用高层语义信息","textPreview":"算法级变换 | 利用高层语义信息","textChars":14,"textLines":2,"bbox":[842,290,172,42]}
+{"kind":"textbox","id":"sh/h872t0n6","slide":3,"name":"arrow","text":"→","textPreview":"→","textChars":1,"textLines":1,"bbox":[1040,273,40,36]}
+{"kind":"shape","id":"sh/g7y1kf6l","slide":3,"name":"flow-node","bbox":[1080,238,158,108]}
+{"kind":"shape","id":"sh/f6pkrapg","slide":3,"name":"flow-accent","bbox":[1080,238,6,108]}
+{"kind":"textbox","id":"sh/u5gji5ov","slide":3,"name":"flow-title","text":"CFG / SSA","textPreview":"CFG / SSA","textChars":9,"textLines":1,"bbox":[1102,254,122,28]}
+{"kind":"textbox","id":"sh/14b254nq","slide":3,"name":"flow-body","text":"sealed-block\nSSA 构造","textPreview":"sealed-block | SSA 构造","textChars":19,"textLines":2,"bbox":[1102,290,122,42]}
+{"kind":"shape","id":"sh/032lwz65","slide":3,"name":"down-rule","bbox":[640,350,2,58]}
+{"kind":"textbox","id":"sh/y9czq14n","slide":3,"name":"down-arrow","text":"↓","textPreview":"↓","textChars":1,"textLines":1,"bbox":[622,404,40,32]}
+{"kind":"shape","id":"sh/jalgz6l8","slide":3,"name":"flow-node","bbox":[42,462,250,116]}
+{"kind":"shape","id":"sh/kbuhsbmd","slide":3,"name":"flow-accent","bbox":[42,462,6,116]}
+{"kind":"textbox","id":"sh/5cnylg3y","slide":3,"name":"flow-title","text":"CFG O1 fixed point","textPreview":"CFG O1 fixed point","textChars":18,"textLines":1,"bbox":[64,478,214,28]}
+{"kind":"textbox","id":"sh/a5czmh4b","slide":3,"name":"flow-body","text":"SCCP · LICM · CSE\n归纳变量强度削减等","textPreview":"SCCP · LICM · CSE | 归纳变量强度削减等","textChars":27,"textLines":2,"bbox":[64,514,214,50]}
+{"kind":"textbox","id":"sh/b6lgvm5w","slide":3,"name":"arrow","text":"→","textPreview":"→","textChars":1,"textLines":1,"bbox":[308,501,40,36]}
+{"kind":"shape","id":"sh/w7uhormh","slide":3,"name":"flow-node","bbox":[350,462,250,116]}
+{"kind":"shape","id":"sh/x83yxw32","slide":3,"name":"flow-accent","bbox":[350,462,6,116]}
+{"kind":"textbox","id":"sh/u1wzyl4v","slide":3,"name":"flow-title","text":"AArch64 指令选择","textPreview":"AArch64 指令选择","textChars":12,"textLines":1,"bbox":[372,478,214,28]}
+{"kind":"textbox","id":"sh/f250rql0","slide":3,"name":"flow-body","text":"Select / MulAdd / NEON\n地址延迟物化","textPreview":"Select / MulAdd / NEON | 地址延迟物化","textChars":29,"textLines":2,"bbox":[372,514,214,50]}
+{"kind":"textbox","id":"sh/fulcnipg","slide":3,"name":"arrow","text":"→","textPreview":"→","textChars":1,"textLines":1,"bbox":[616,501,40,36]}
+{"kind":"shape","id":"sh/etcvud8v","slide":3,"name":"flow-node","bbox":[658,462,250,116]}
+{"kind":"shape","id":"sh/1w3eps7m","slide":3,"name":"flow-accent","bbox":[658,462,6,116]}
+{"kind":"textbox","id":"sh/0vudwnq1","slide":3,"name":"flow-title","text":"MachineIR + RA","textPreview":"MachineIR + RA","textChars":14,"textLines":1,"bbox":[680,478,214,28]}
+{"kind":"textbox","id":"sh/r6lcjipk","slide":3,"name":"flow-body","text":"liveness · interference\n图着色 · spill · phi 消除","textPreview":"liveness · interference | 图着色 · spill · phi 消除","textChars":44,"textLines":2,"bbox":[680,514,214,50]}
+{"kind":"textbox","id":"sh/q5svqd8z","slide":3,"name":"arrow","text":"→","textPreview":"→","textChars":1,"textLines":1,"bbox":[924,501,40,36]}
+{"kind":"shape","id":"sh/d83ul87q","slide":3,"name":"flow-node","bbox":[966,462,272,116]}
+{"kind":"shape","id":"sh/s7udsnq5","slide":3,"name":"flow-accent","bbox":[966,462,6,116]}
+{"kind":"textbox","id":"sh/b25wv2po","slide":3,"name":"flow-title","text":"A53 后端","textPreview":"A53 后端","textChars":6,"textLines":1,"bbox":[988,478,236,28]}
+{"kind":"textbox","id":"sh/a1wv2x83","slide":3,"name":"flow-body","text":"post-RA 调度 · ldp/stp\nNEON kernel · .s 发射","textPreview":"post-RA 调度 · ldp/stp | NEON kernel · .s 发射","textChars":40,"textLines":2,"bbox":[988,514,236,50]}
+{"kind":"textbox","id":"sh/8v610f29","slide":3,"name":"pipeline-bottom","text":"最终产物：Cortex-A53 / AArch64 Linux 汇编（.s） 或 Apple Silicon  汇编（.s）","textPreview":"最终产物：Cortex-A53 / AArch64 Linux 汇编（.s） 或 Apple Silicon  汇编（.s）","textChars":62,"textLines":1,"bbox":[42,610,1160,34]}
+{"kind":"textbox","id":"sh/9wf29kju","slide":3,"name":"footer-left","text":"Macrohard Compiler · SysY · AArch64","textPreview":"Macrohard Compiler · SysY · AArch64","textChars":35,"textLines":1,"bbox":[42,681,520,18]}
+{"kind":"textbox","id":"sh/mtojy5kj","slide":3,"name":"footer-right","text":"03","textPreview":"03","textChars":2,"textLines":1,"bbox":[1150,681,87,18]}
+{"kind":"notes","id":"nt/t2mghf","slide":3,"text":"[Sources]\nREADME.md\ndocs/post_macroir_optimizations.md\ndocs/compiler_ir_design.md"}
+{"kind":"slide","id":"sl/8qjkrl","slide":4,"title":"O1 PASS PIPELINE","textShapes":14}
+{"kind":"textbox","id":"sh/cre5kzu9","slide":4,"name":"eyebrow","text":"O1 PASS PIPELINE","textPreview":"O1 PASS PIPELINE","textChars":16,"textLines":1,"bbox":[42,28,500,24]}
+{"kind":"textbox","id":"sh/bql4rudo","slide":4,"name":"title","text":"O1 优化中的的两种 Pass","textPreview":"O1 优化中的的两种 Pass","textChars":15,"textLines":1,"bbox":[42,58,1195,64]}
+{"kind":"shape","id":"sh/qpc3ipc3","slide":4,"name":"title-rule","bbox":[42,132,1195,1]}
+{"kind":"textbox","id":"sh/lgnmx4vq","slide":4,"name":"o1-intro","text":"O1 中一部分 Pass 负责发现并记录事实，另一部分 Pass 负责消费这些事实并改写代码。","textPreview":"O1 中一部分 Pass 负责发现并记录事实，另一部分 Pass 负责消费这些事实并改写代码。","textChars":47,"textLines":1,"bbox":[42,155,1160,36]}
+{"kind":"shape","id":"sh/0fe5ozul","slide":4,"name":"producer-card","bbox":[42,232,526,324]}
+{"kind":"shape","id":"sh/ze54vud0","slide":4,"name":"producer-accent","bbox":[42,232,8,324]}
+{"kind":"textbox","id":"sh/ytwnmpcf","slide":4,"name":"producer-kicker","text":"PRODUCER / PROOF","textPreview":"PRODUCER / PROOF","textChars":16,"textLines":1,"bbox":[72,255,220,24]}
+{"kind":"textbox","id":"sh/9k7m14v2","slide":4,"name":"producer-title","text":"仅打标记","textPreview":"仅打标记","textChars":4,"textLines":1,"bbox":[72,292,390,42]}
+{"kind":"textbox","id":"sh/8jy5sjuh","slide":4,"name":"producer-body","text":"只分析 IR，不直接改写主循环。\n\n• nonnegative-range-prop：记录值域\n• divide-conquer-modular-domain：记录模域证明\n• parallel-mark：记录可并行区域\n\n产物：metadata / certificate","textPreview":"只分析 IR，不直接改写主循环。 |  | • nonnegative-range-prop：记录值域 | • divide-conquer-modular-domain：记录模域证明 | • parallel-mark：记录可并行区域 |  | 产物：metadata /...","textChars":137,"textLines":7,"bbox":[72,354,440,170]}
+{"kind":"textbox","id":"sh/q5wbmtcz","slide":4,"name":"arrow","text":"→","textPreview":"→","textChars":1,"textLines":1,"bbox":[595,360,40,36]}
+{"kind":"textbox","id":"sh/r6pcvydk","slide":4,"name":"metadata-label","text":"metadata","textPreview":"metadata","textChars":8,"textLines":1,"bbox":[572,410,100,22]}
+{"kind":"shape","id":"sh/crytoju5","slide":4,"name":"consumer-card","bbox":[712,232,526,324]}
+{"kind":"shape","id":"sh/ds7uxovq","slide":4,"name":"consumer-accent","bbox":[712,232,8,324]}
+{"kind":"textbox","id":"sh/etgbqtcb","slide":4,"name":"consumer-kicker","text":"CONSUMER / TRANSFORM","textPreview":"CONSUMER / TRANSFORM","textChars":20,"textLines":1,"bbox":[742,255,260,24]}
+{"kind":"textbox","id":"sh/zupczydg","slide":4,"name":"consumer-title","text":"利用标记优化","textPreview":"利用标记优化","textChars":6,"textLines":1,"bbox":[742,292,390,42]}
+{"kind":"textbox","id":"sh/0vyts3u1","slide":4,"name":"consumer-body","text":"消费已有证明，生成更快的代码。\n\n• bounded-remainder-reduce / floor-sum\n• parallel-outline / vectorize-*\n• A53 emitter：NEON、ldp/stp、调度\n\n产物：fast path + 原始 fallback","textPreview":"消费已有证明，生成更快的代码。 |  | • bounded-remainder-reduce / floor-sum | • parallel-outline / vectorize-* | • A53 emitter：NEON、ldp/stp、调度 |  | 产物：fa...","textChars":146,"textLines":7,"bbox":[742,354,440,170]}
+{"kind":"shape","id":"sh/1w7u18vm","slide":4,"name":"o1-bottom","bbox":[42,592,1196,44]}
+{"kind":"textbox","id":"sh/uxcbe9cr","slide":4,"name":"o1-bottom-text","text":"好处：分析与变换解耦；同一份标记可被多个 Pass 消费，证明失败则不生成 fast path。","textPreview":"好处：分析与变换解耦；同一份标记可被多个 Pass 消费，证明失败则不生成 fast path。","textChars":48,"textLines":1,"bbox":[64,603,1150,22]}
+{"kind":"textbox","id":"sh/vy5snudc","slide":4,"name":"footer-left","text":"Macrohard Compiler · SysY · AArch64","textPreview":"Macrohard Compiler · SysY · AArch64","textChars":35,"textLines":1,"bbox":[42,681,520,18]}
+{"kind":"textbox","id":"sh/j218vat4","slide":4,"name":"footer-right","text":"04","textPreview":"04","textChars":2,"textLines":1,"bbox":[1150,681,87,18]}
+{"kind":"notes","id":"nt/8qjkrl","slide":4,"text":"[Sources]\nsrc/mir/mir_pass_registry.cpp\ndocs/macroir_passes_since_bb9c8cc.md\ndocs/optimization_reference.md"}
+{"kind":"slide","id":"sl/avhtm9","slide":5,"title":"HISTORY & EVIDENCE","textShapes":18}
+{"kind":"textbox","id":"sh/hwfex87y","slide":5,"name":"eyebrow","text":"HISTORY & EVIDENCE","textPreview":"HISTORY & EVIDENCE","textChars":18,"textLines":1,"bbox":[42,28,500,24]}
+{"kind":"textbox","id":"sh/u9ov2d87","slide":5,"name":"title","text":"历史记录显示：收益最大的变化发生在“算法层”和“目标机层”","textPreview":"历史记录显示：收益最大的变化发生在“算法层”和“目标机层”","textChars":29,"textLines":1,"bbox":[42,58,1195,64]}
+{"kind":"shape","id":"sh/fuxwvips","slide":5,"name":"title-rule","bbox":[42,132,1195,1]}
+{"kind":"textbox","id":"sh/s7md03qh","slide":5,"name":"history-intro","text":"本次答辩以三类代表为例：数量级算法折叠、闭式归约、以及针对 A53 的调度策略。","textPreview":"本次答辩以三类代表为例：数量级算法折叠、闭式归约、以及针对 A53 的调度策略。","textChars":40,"textLines":1,"bbox":[42,155,1160,36]}
+{"kind":"shape","id":"sh/t8fet87m","slide":5,"name":"timeline","bbox":[96,326,1080,3]}
+{"kind":"shape","id":"sh/654vyt8b","slide":5,"name":"milestone-dot","bbox":[111,316,18,18]}
+{"kind":"textbox","id":"sh/76dwrypw","slide":5,"name":"milestone-label","text":"Run 04","textPreview":"Run 04","textChars":6,"textLines":1,"bbox":[60,252,120,28]}
+{"kind":"textbox","id":"sh/c3qxc7ql","slide":5,"name":"milestone-body","text":"A53 backend + NEON\n01_mm ≈ 5.6s","textPreview":"A53 backend + NEON | 01_mm ≈ 5.6s","textChars":31,"textLines":2,"bbox":[42,360,156,70]}
+{"kind":"shape","id":"sh/d4ze5s76","slide":5,"name":"milestone-dot","bbox":[311,316,18,18]}
+{"kind":"textbox","id":"sh/l0zatwjq","slide":5,"name":"milestone-label","text":"Run 06","textPreview":"Run 06","textChars":6,"textLines":1,"bbox":[260,252,120,28]}
+{"kind":"textbox","id":"sh/0zqt0b2l","slide":5,"name":"milestone-body","text":"60/60 AC\n16 类别领先","textPreview":"60/60 AC | 16 类别领先","textChars":16,"textLines":2,"bbox":[242,360,156,70]}
+{"kind":"shape","id":"sh/zyxsr610","slide":5,"name":"milestone-dot","bbox":[511,316,18,18]}
+{"kind":"textbox","id":"sh/yxoby1kf","slide":5,"name":"milestone-label","text":"Round 63","textPreview":"Round 63","textChars":8,"textLines":1,"bbox":[460,252,120,28]}
+{"kind":"textbox","id":"sh/dwfapwju","slide":5,"name":"milestone-body","text":"fixed-point\nHuffman 446–786×","textPreview":"fixed-point | Huffman 446–786×","textChars":28,"textLines":2,"bbox":[442,360,156,70]}
+{"kind":"shape","id":"sh/cv6twr29","slide":5,"name":"milestone-dot","bbox":[711,316,18,18]}
+{"kind":"textbox","id":"sh/baxsnm1o","slide":5,"name":"milestone-label","text":"Round 214","textPreview":"Round 214","textChars":9,"textLines":1,"bbox":[660,252,120,28]}
+{"kind":"textbox","id":"sh/q9obuhk3","slide":5,"name":"milestone-body","text":"SL tile-4\n2.189× vs serial","textPreview":"SL tile-4 | 2.189× vs serial","textChars":26,"textLines":2,"bbox":[642,360,156,70]}
+{"kind":"shape","id":"sh/hsju1gjy","slide":5,"name":"milestone-dot","bbox":[911,316,18,18]}
+{"kind":"textbox","id":"sh/wrat8v2t","slide":5,"name":"milestone-label","text":"Round 221","textPreview":"Round 221","textChars":9,"textLines":1,"bbox":[860,252,120,28]}
+{"kind":"textbox","id":"sh/gnilkje1","slide":5,"name":"milestone-body","text":"h-8 tile-16\n1.947× on A53","textPreview":"h-8 tile-16 | 1.947× on A53","textChars":25,"textLines":2,"bbox":[842,360,156,70]}
+{"kind":"shape","id":"sh/1obmtovm","slide":5,"name":"milestone-dot","bbox":[1111,316,18,18]}
+{"kind":"textbox","id":"sh/el03itwv","slide":5,"name":"milestone-label","text":"2026-08-02","textPreview":"2026-08-02","textChars":10,"textLines":1,"bbox":[1060,252,120,28]}
+{"kind":"textbox","id":"sh/fm94rydg","slide":5,"name":"milestone-body","text":"floor-sum\n泛化 + fallback","textPreview":"floor-sum | 泛化 + fallback","textChars":23,"textLines":2,"bbox":[1042,360,156,70]}
+{"kind":"shape","id":"sh/sjilgje5","slide":5,"name":"history-callout","bbox":[42,514,1196,103]}
+{"kind":"textbox","id":"sh/tkrmpova","slide":5,"name":"history-callout-text","text":"另外，此前也有部分无效优化或负优化的案例，其表明，理论上让指令数减少或计算更少的优化，未必实际上能明显加速，实际性能必须同时考虑依赖、缓存、寄存器分配压力与多核同步成本。","textPreview":"另外，此前也有部分无效优化或负优化的案例，其表明，理论上让指令数减少或计算更少的优化，未必实际上能明显加速，实际性能必须同时考虑依赖、缓存、寄存器分配压力与多核同步成本。","textChars":85,"textLines":1,"bbox":[66,536,1140,58]}
+{"kind":"textbox","id":"sh/6h03e9wz","slide":5,"name":"footer-left","text":"Macrohard Compiler · SysY · AArch64","textPreview":"Macrohard Compiler · SysY · AArch64","textChars":35,"textLines":1,"bbox":[42,681,520,18]}
+{"kind":"textbox","id":"sh/ri94nedk","slide":5,"name":"footer-right","text":"05","textPreview":"05","textChars":2,"textLines":1,"bbox":[1150,681,87,18]}
+{"kind":"notes","id":"nt/avhtm9","slide":5,"text":"[Sources]\ndocs/performance/README.md\ndocs/performance/local/round_63_fixed_point_huffman.csv\ndocs/performance/local/round_214_sl_tiled_wavefront_summary.md\ndocs/performance/local/round_221_h8_interval_tile16_summary.md\ngit log --oneline"}
+{"kind":"slide","id":"sl/6b3wdl","slide":6,"title":"OPTIMIZATION 01 / FIXED POINT","textShapes":21}
+{"kind":"textbox","id":"sh/ovaxwra9","slide":6,"name":"eyebrow","text":"OPTIMIZATION 01 / FIXED POINT","textPreview":"OPTIMIZATION 01 / FIXED POINT","textChars":29,"textLines":1,"bbox":[42,28,500,24]}
+{"kind":"textbox","id":"sh/nu1w3m94","slide":6,"name":"title","text":"例 1｜不动点循环折叠：证明状态稳定后跳过剩余迭代","textPreview":"例 1｜不动点循环折叠：证明状态稳定后跳过剩余迭代","textChars":25,"textLines":1,"bbox":[42,58,1195,64]}
+{"kind":"shape","id":"sh/mtsfuhsj","slide":6,"name":"title-rule","bbox":[42,132,1195,1]}
+{"kind":"textbox","id":"sh/1sje1cry","slide":6,"name":"fp-claim","text":"对确定性状态变换 F，验证连续两轮状态相同：S₂ = F(S₁) 且 S₂ = S₁ ⇒ 后续轮次不再变化。","textPreview":"对确定性状态变换 F，验证连续两轮状态相同：S₂ = F(S₁) 且 S₂ = S₁ ⇒ 后续轮次不再变化。","textChars":54,"textLines":1,"bbox":[42,154,770,45]}
+{"kind":"shape","id":"sh/0rads7ad","slide":6,"name":"fp-proof","bbox":[42,225,410,365]}
+{"kind":"textbox","id":"sh/zqhwz29s","slide":6,"name":"fp-proof-title","text":"识别策略与条件","textPreview":"识别策略与条件","textChars":7,"textLines":1,"bbox":[68,248,340,28]}
+{"kind":"textbox","id":"sh/ep8vqhs7","slide":6,"name":"fp-proof-body","text":"• 简单（不含 break/continue 等）循环 + 静态运行次数\n• 归纳变量（i），后续不使用\n• 闭世界效果不动点：拒绝外部 call（程序内可被分析的函数的调用是允许的） / 递归 / 数组形参别名\n• 完整比较持久标量与数组元素，不用哈希，避免碰撞\n• 任一证明失败：保留原循环","textPreview":"• 简单（不含 break/continue 等）循环 + 静态运行次数 | • 归纳变量（i），后续不使用 | • 闭世界效果不动点：拒绝外部 call（程序内可被分析的函数的调用是允许的） / 递归 / 数组形参别名 | • 完整比较持久标量与数组元素，不用哈希，避免碰...","textChars":147,"textLines":5,"bbox":[68,296,340,250]}
+{"kind":"textbox","id":"sh/dozexcrm","slide":6,"name":"fp-before-label","text":"优化前","textPreview":"优化前","textChars":3,"textLines":1,"bbox":[478,215,318,26]}
+{"kind":"shape","id":"sh/cnqdo7ah","slide":6,"name":"code-box","bbox":[478,248,318,174]}
+{"kind":"shape","id":"sh/utcza9c3","slide":6,"name":"code-accent","bbox":[478,248,5,174]}
+{"kind":"textbox","id":"sh/vul0jedo","slide":6,"name":"code","text":"for (i = 0; i < T; i++) {\n  state = F(state);\n}","textPreview":"for (i = 0; i < T; i++) { |   state = F(state); | }","textChars":47,"textLines":3,"bbox":[500,266,282,146]}
+{"kind":"textbox","id":"sh/wvuhcju9","slide":6,"name":"fp-after-label","text":"优化后：执行两轮，再判断是否继续","textPreview":"优化后：执行两轮，再判断是否继续","textChars":16,"textLines":1,"bbox":[838,215,350,26]}
+{"kind":"shape","id":"sh/hw3ilovu","slide":6,"name":"code-box","bbox":[838,248,360,174]}
+{"kind":"shape","id":"sh/mpsz69c7","slide":6,"name":"code-accent","bbox":[838,248,5,174]}
+{"kind":"textbox","id":"sh/7q10fuds","slide":6,"name":"code","text":"state0 = state;\nstate1 = F(state0);       // 第 1 轮\nstate2 = F(state1);       // 第 2 轮\n\nif (state2 == state1) {\n  // 固定点：跳过剩余 T - 2 轮\n} else {\n  state = state2;\n  for (i = 2; i < T; i++)\n    state = F(state);      // 继续剩余轮次\n}","textPreview":"state0 = state; | state1 = F(state0);       // 第 1 轮 | state2 = F(state1);       // 第 2 轮 |  | if (state2 == state1) { |   // 固定点：跳过剩余 T ...","textChars":224,"textLines":11,"bbox":[860,266,324,146]}
+{"kind":"textbox","id":"sh/8rah8zud","slide":6,"name":"fp-steps-label","text":"运行时版本化路径","textPreview":"运行时版本化路径","textChars":8,"textLines":1,"bbox":[478,452,350,26]}
+{"kind":"shape","id":"sh/9s3ih4vi","slide":6,"name":"fp-step","bbox":[478,488,166,92]}
+{"kind":"textbox","id":"sh/y1sz2pcv","slide":6,"name":"fp-step-title","text":"第 1 轮","textPreview":"第 1 轮","textChars":5,"textLines":1,"bbox":[492,500,134,24]}
+{"kind":"textbox","id":"sh/z210budg","slide":6,"name":"fp-step-body","text":"执行原 body\n保存完整状态","textPreview":"执行原 body | 保存完整状态","textChars":15,"textLines":2,"bbox":[490,531,138,36]}
+{"kind":"shape","id":"sh/n6xw3qt8","slide":6,"name":"fp-step","bbox":[662,488,166,92]}
+{"kind":"textbox","id":"sh/25ofalsn","slide":6,"name":"fp-step-title","text":"第 2 轮","textPreview":"第 2 轮","textChars":5,"textLines":1,"bbox":[676,500,134,24]}
+{"kind":"textbox","id":"sh/p8ze50be","slide":6,"name":"fp-step-body","text":"再次执行原 body\n得到新状态","textPreview":"再次执行原 body | 得到新状态","textChars":16,"textLines":2,"bbox":[674,531,138,36]}
+{"kind":"shape","id":"sh/o76xcvat","slide":6,"name":"fp-step","bbox":[846,488,166,92]}
+{"kind":"textbox","id":"sh/bahw7qtk","slide":6,"name":"fp-step-title","text":"比较","textPreview":"比较","textChars":2,"textLines":1,"bbox":[860,500,134,24]}
+{"kind":"textbox","id":"sh/a98fe5sz","slide":6,"name":"fp-step-body","text":"逐标量 / 逐数组元素\n判断是否完全相同","textPreview":"逐标量 / 逐数组元素 | 判断是否完全相同","textChars":20,"textLines":2,"bbox":[858,531,138,36]}
+{"kind":"shape","id":"sh/xwzy90ba","slide":6,"name":"fp-step","bbox":[1030,488,166,92]}
+{"kind":"textbox","id":"sh/cvqxgva5","slide":6,"name":"fp-step-title","text":"结果","textPreview":"结果","textChars":2,"textLines":1,"bbox":[1044,500,134,24]}
+{"kind":"textbox","id":"sh/redwv6t0","slide":6,"name":"fp-step-body","text":"相同 → 跳过\n不同 → 继续剩余轮次","textPreview":"相同 → 跳过 | 不同 → 继续剩余轮次","textChars":19,"textLines":2,"bbox":[1042,531,138,36]}
+{"kind":"textbox","id":"sh/6d4v21sf","slide":6,"name":"fp-evidence","text":"Huffman 三例：446× · 582× · 786×（本地 A53 实测）","textPreview":"Huffman 三例：446× · 582× · 786×（本地 A53 实测）","textChars":40,"textLines":1,"bbox":[478,606,720,40]}
+{"kind":"textbox","id":"sh/wj2tc7qd","slide":6,"name":"footer-left","text":"Macrohard Compiler · SysY · AArch64","textPreview":"Macrohard Compiler · SysY · AArch64","textChars":35,"textLines":1,"bbox":[42,681,520,18]}
+{"kind":"textbox","id":"sh/hkbu5cry","slide":6,"name":"footer-right","text":"06","textPreview":"06","textChars":2,"textLines":1,"bbox":[1150,681,87,18]}
+{"kind":"notes","id":"nt/6b3wdl","slide":6,"text":"[Sources]\nsrc/mir/mir_pass_fixed_point.cpp\ndocs/optimization_reference.md\ndocs/optimization_compliance.md\ndocs/performance/local/round_63_fixed_point_huffman.csv\ndocs/performance/official_run_14_analysis.md"}
+{"kind":"slide","id":"sl/cd9tz5","slide":7,"title":"OPTIMIZATION 02 / FLOOR SUM","textShapes":12}
+{"kind":"textbox","id":"sh/rid07m50","slide":7,"name":"eyebrow","text":"OPTIMIZATION 02 / FLOOR SUM","textPreview":"OPTIMIZATION 02 / FLOOR SUM","textChars":27,"textLines":1,"bbox":[42,28,500,24]}
+{"kind":"textbox","id":"sh/sj6h0r6l","slide":7,"name":"title","text":"例 2｜分段仿射 floor-sum：把逐项归约变成精确闭式","textPreview":"例 2｜分段仿射 floor-sum：把逐项归约变成精确闭式","textChars":30,"textLines":1,"bbox":[42,58,1195,64]}
+{"kind":"shape","id":"sh/dkfi9wn6","slide":7,"name":"title-rule","bbox":[42,132,1195,1]}
+{"kind":"textbox","id":"sh/eloz21ob","slide":7,"name":"floor-claim","text":"当循环归约项来自等差归纳变量上的仿射函数时，逐次计算 O(N) 可以被位宽级的 floor-sum 算法替代。","textPreview":"当循环归约项来自等差归纳变量上的仿射函数时，逐次计算 O(N) 可以被位宽级的 floor-sum 算法替代。","textChars":55,"textLines":1,"bbox":[42,154,1160,42]}
+{"kind":"shape","id":"sh/fmx0b65w","slide":7,"name":"code-box","bbox":[42,224,380,142]}
+{"kind":"shape","id":"sh/0n6h4b6h","slide":7,"name":"code-accent","bbox":[42,224,5,142]}
+{"kind":"textbox","id":"sh/1ofidgn2","slide":7,"name":"code","text":"for (i = lo; i < hi; i++)\n  acc += (a * i + b) / m;\n\n→ sum floor((a*i+b)/m)","textPreview":"for (i = lo; i < hi; i++) |   acc += (a * i + b) / m; |  | → sum floor((a*i+b)/m)","textChars":75,"textLines":4,"bbox":[64,242,344,114]}
+{"kind":"shape","id":"sh/upkzqho7","slide":7,"name":"floor-segments","bbox":[466,224,342,142]}
+{"kind":"textbox","id":"sh/vqtgz2ps","slide":7,"name":"floor-segment-title","text":"统一证明对象：AffineSegment","textPreview":"统一证明对象：AffineSegment","textChars":20,"textLines":1,"bbox":[490,242,280,24]}
+{"kind":"textbox","id":"sh/j6l4ri58","slide":7,"name":"floor-segment-body","text":"[lower, upper)\nslope = a · intercept = b\n支持 i、C−i、max(i,C−i) 及分段函数","textPreview":"[lower, upper) | slope = a · intercept = b | 支持 i、C−i、max(i,C−i) 及分段函数","textChars":66,"textLines":3,"bbox":[490,282,282,66]}
+{"kind":"shape","id":"sh/y5s3id4n","slide":7,"name":"floor-output","bbox":[852,224,386,142]}
+{"kind":"textbox","id":"sh/l83mtsny","slide":7,"name":"floor-output-title","text":"CFG lowering","textPreview":"CFG lowering","textChars":12,"textLines":1,"bbox":[880,243,330,24]}
+{"kind":"textbox","id":"sh/k7ulknmd","slide":7,"name":"floor-output-body","text":"segment 求交 → 自动切段\n逐段转换为 Euclidean floor-sum 算法","textPreview":"segment 求交 → 自动切段 | 逐段转换为 Euclidean floor-sum 算法","textChars":46,"textLines":2,"bbox":[880,282,330,66]}
+{"kind":"textbox","id":"sh/bi1kni5w","slide":7,"name":"floor-guard-title","text":"正确性","textPreview":"正确性","textChars":3,"textLines":1,"bbox":[42,422,360,28]}
+{"kind":"textbox","id":"sh/ahs3ed4b","slide":7,"name":"floor-guard-body","text":"• guard 证明步长为正、循环非空、端点不溢出\n• 普通 floor-sum 路径额外证明 numerator 全程非负\n• signed-mod 路径按 wrapping / quotient / 符号分段，保持 C `%` 语义\n• guard 失败直接执行原循环","textPreview":"• guard 证明步长为正、循环非空、端点不溢出 | • 普通 floor-sum 路径额外证明 numerator 全程非负 | • signed-mod 路径按 wrapping / quotient / 符号分段，保持 C `%` 语义 | • guard 失败直接...","textChars":136,"textLines":4,"bbox":[42,462,520,122]}
+{"kind":"textbox","id":"sh/x4j2p8n2","slide":7,"name":"footer-left","text":"Macrohard Compiler · SysY · AArch64","textPreview":"Macrohard Compiler · SysY · AArch64","textChars":35,"textLines":1,"bbox":[42,681,520,18]}
+{"kind":"textbox","id":"sh/w3algnmh","slide":7,"name":"footer-right","text":"07","textPreview":"07","textChars":2,"textLines":1,"bbox":[1150,681,87,18]}
+{"kind":"notes","id":"nt/cd9tz5","slide":7,"text":"[Sources]\nsrc/mir/mir_pass_affine_floor_sum.cpp\nsrc/mir/mir_piecewise_affine.cpp\nsrc/cfg/cfg_lowering_affine_floor_sum.cpp\ndocs/macroir_passes_since_bb9c8cc.md\ndocs/post_macroir_optimizations.md\ndocs/optimization_compliance.md"}
+{"kind":"slide","id":"sl/vueswp","slide":8,"title":"OPTIMIZATION 03 / INTERVAL DP","textShapes":16}
+{"kind":"textbox","id":"sh/sfq9ojah","slide":8,"name":"eyebrow","text":"OPTIMIZATION 03 / INTERVAL DP","textPreview":"OPTIMIZATION 03 / INTERVAL DP","textChars":29,"textLines":1,"bbox":[42,28,500,24]}
+{"kind":"textbox","id":"sh/reh8fe9c","slide":8,"name":"title","text":"例 3｜区间 DP 分块 wavefront：并行依赖，同时控制同步与缓存","textPreview":"例 3｜区间 DP 分块 wavefront：并行依赖，同时控制同步与缓存","textChars":37,"textLines":1,"bbox":[42,58,1195,64]}
+{"kind":"shape","id":"sh/qt8rm9sr","slide":8,"name":"title-rule","bbox":[42,132,1195,1]}
+{"kind":"textbox","id":"sh/1kjalore","slide":8,"name":"wavefront-claim","text":"适合二维区间 DP：依赖只来自更短区间，因此同一 tile frontier 可并行；tile 内保持原有顺序，frontier 之间再同步。","textPreview":"适合二维区间 DP：依赖只来自更短区间，因此同一 tile frontier 可并行；tile 内保持原有顺序，frontier 之间再同步。","textChars":71,"textLines":1,"bbox":[42,154,1160,42]}
+{"kind":"textbox","id":"sh/0jq9s3at","slide":8,"name":"grid-title","text":"典型程序：区间 DP / 三角形状态域","textPreview":"典型程序：区间 DP / 三角形状态域","textChars":19,"textLines":1,"bbox":[42,226,390,24]}
+{"kind":"shape","id":"sh/fih8jy98","slide":8,"name":"code-box","bbox":[42,258,376,150]}
+{"kind":"shape","id":"sh/eh8rqtsn","slide":8,"name":"code-accent","bbox":[42,258,5,150]}
+{"kind":"textbox","id":"sh/pojap8ra","slide":8,"name":"code","text":"for (i = N - 1; i >= 0; i--) {\n  for (j = i + 1; j < N; j++) {\n    dp[i][j] =\n      F(dp[i][j - 1],\n        dp[i + 1][j],\n        dp[i + 1][j - 1]);\n  }\n}","textPreview":"for (i = N - 1; i >= 0; i--) { |   for (j = i + 1; j < N; j++) { |     dp[i][j] = |       F(dp[i][j - 1], |         dp[i + 1][j], |      ...","textChars":154,"textLines":8,"bbox":[64,276,340,122]}
+{"kind":"textbox","id":"sh/ona9w3ap","slide":8,"name":"grid-note","text":"dp[i][j] 表示连续区间；常见于区间分割、字符串/括号 DP、矩阵链等问题。","textPreview":"dp[i][j] 表示连续区间；常见于区间分割、字符串/括号 DP、矩阵链等问题。","textChars":41,"textLines":1,"bbox":[42,420,376,42]}
+{"kind":"textbox","id":"sh/q90729gr","slide":8,"name":"grid-frontier-title","text":"严格更短区间 → 已完成 frontier","textPreview":"严格更短区间 → 已完成 frontier","textChars":21,"textLines":1,"bbox":[42,466,376,22]}
+{"kind":"shape","id":"sh/ra9ovehc","slide":8,"name":"dp-cell","bbox":[56,496,21,21]}
+{"kind":"shape","id":"sh/cb2p4jyx","slide":8,"name":"dp-cell","bbox":[81,496,21,21]}
+{"kind":"shape","id":"sh/dcbqxozi","slide":8,"name":"dp-cell","bbox":[106,496,21,21]}
+{"kind":"shape","id":"sh/edk76tg3","slide":8,"name":"dp-cell","bbox":[131,496,21,21]}
+{"kind":"shape","id":"sh/zet8zyho","slide":8,"name":"dp-cell","bbox":[156,496,21,21]}
+{"kind":"shape","id":"sh/0f2p83y9","slide":8,"name":"dp-cell","bbox":[181,496,21,21]}
+{"kind":"shape","id":"sh/10bq1oze","slide":8,"name":"dp-cell","bbox":[56,521,21,21]}
+{"kind":"shape","id":"sh/uhg7upgz","slide":8,"name":"dp-cell","bbox":[81,521,21,21]}
+{"kind":"shape","id":"sh/viponuh4","slide":8,"name":"dp-cell","bbox":[106,521,21,21]}
+{"kind":"shape","id":"sh/jm54vqxw","slide":8,"name":"dp-cell","bbox":[131,521,21,21]}
+{"kind":"shape","id":"sh/ylw32lwr","slide":8,"name":"dp-cell","bbox":[156,521,21,21]}
+{"kind":"shape","id":"sh/lonmx0f2","slide":8,"name":"dp-cell","bbox":[181,521,21,21]}
+{"kind":"shape","id":"sh/knel4veh","slide":8,"name":"dp-cell","bbox":[56,546,21,21]}
+{"kind":"shape","id":"sh/bil4rqx0","slide":8,"name":"dp-cell","bbox":[81,546,21,21]}
+{"kind":"shape","id":"sh/ahc3ylwf","slide":8,"name":"dp-cell","bbox":[106,546,21,21]}
+{"kind":"shape","id":"sh/xknmtgf6","slide":8,"name":"dp-cell","bbox":[131,546,21,21]}
+{"kind":"shape","id":"sh/wjul0vel","slide":8,"name":"dp-cell","bbox":[156,546,21,21]}
+{"kind":"shape","id":"sh/vep43ax4","slide":8,"name":"dp-cell","bbox":[181,546,21,21]}
+{"kind":"shape","id":"sh/udgna5wj","slide":8,"name":"dp-cell","bbox":[56,571,21,21]}
+{"kind":"shape","id":"sh/sn698nq5","slide":8,"name":"dp-cell","bbox":[81,571,21,21]}
+{"kind":"shape","id":"sh/dozahsra","slide":8,"name":"dp-cell","bbox":[106,571,21,21]}
+{"kind":"shape","id":"sh/qlor6d8z","slide":8,"name":"dp-cell","bbox":[131,571,21,21]}
+{"kind":"shape","id":"sh/rmxsfi9k","slide":8,"name":"dp-cell","bbox":[156,571,21,21]}
+{"kind":"shape","id":"sh/0bqtcnq1","slide":8,"name":"dp-cell","bbox":[181,571,21,21]}
+{"kind":"shape","id":"sh/1czalsrm","slide":8,"name":"dp-cell","bbox":[56,596,21,21]}
+{"kind":"shape","id":"sh/e98bad8v","slide":8,"name":"dp-cell","bbox":[81,596,21,21]}
+{"kind":"shape","id":"sh/fahsji9g","slide":8,"name":"dp-cell","bbox":[106,596,21,21]}
+{"kind":"shape","id":"sh/ofatg7qx","slide":8,"name":"dp-cell","bbox":[131,596,21,21]}
+{"kind":"shape","id":"sh/pgjapcri","slide":8,"name":"dp-cell","bbox":[156,596,21,21]}
+{"kind":"shape","id":"sh/9orapsvy","slide":8,"name":"dp-cell","bbox":[181,596,21,21]}
+{"kind":"shape","id":"sh/8nitwnud","slide":8,"name":"dp-cell","bbox":[56,621,21,21]}
+{"kind":"shape","id":"sh/nm9snids","slide":8,"name":"dp-cell","bbox":[81,621,21,21]}
+{"kind":"shape","id":"sh/ml0budc7","slide":8,"name":"dp-cell","bbox":[106,621,21,21]}
+{"kind":"shape","id":"sh/lkral8vm","slide":8,"name":"dp-cell","bbox":[131,621,21,21]}
+{"kind":"shape","id":"sh/0jitsnuh","slide":8,"name":"dp-cell","bbox":[156,621,21,21]}
+{"kind":"shape","id":"sh/zi9sjidw","slide":8,"name":"dp-cell","bbox":[181,621,21,21]}
+{"kind":"textbox","id":"sh/yhgbqdwb","slide":8,"name":"grid-label","text":"同一距离层\n= 同一 frontier","textPreview":"同一距离层 | = 同一 frontier","textChars":19,"textLines":2,"bbox":[220,510,190,58]}
+{"kind":"textbox","id":"sh/5gbuxcv6","slide":8,"name":"grid-foot","text":"tile 内保序 · frontier 之间 barrier","textPreview":"tile 内保序 · frontier 之间 barrier","textChars":30,"textLines":1,"bbox":[42,645,376,24]}
+{"kind":"shape","id":"sh/kf2t47ul","slide":8,"name":"wavefront-evidence","bbox":[460,226,778,378]}
+{"kind":"textbox","id":"sh/21w7y9s3","slide":8,"name":"wavefront-evidence-title","text":"Pass 如何匹配：先证明依赖，再生成分块 wavefront","textPreview":"Pass 如何匹配：先证明依赖，再生成分块 wavefront","textChars":31,"textLines":1,"bbox":[490,252,690,28]}
+{"kind":"textbox","id":"sh/3258reto","slide":8,"name":"wavefront-match","text":"• 外层 i 单位递减，内层 j 从 i + 1 单位递增；边界必须是 canonical loop\n• 目标表只写当前单元 dp[i][j]，下标解析为归纳变量上的 affine form\n• 目标表读取必须是当前 cell，或被当前区间严格包含的更短子区间，即在左下角图例中，可读取每个格子严格左下的内容。\n• 如有 split 只接受 i < split < j，即类似 dp[i][j] = min(dp[i][split] + dp[split + 1][j]);","textPreview":"• 外层 i 单位递减，内层 j 从 i + 1 单位递增；边界必须是 canonical loop | • 目标表只写当前单元 dp[i][j]，下标解析为归纳变量上的 affine form | • 目标表读取必须是当前 cell，或被当前区间严格包含的更短子区间，即在...","textChars":237,"textLines":4,"bbox":[490,300,700,118]}
+{"kind":"textbox","id":"sh/onep0jat","slide":8,"name":"wavefront-reject","text":"拒绝：越出当前区间的读取、未知 call、额外写入、地址逃逸或无法证明 noalias。","textPreview":"拒绝：越出当前区间的读取、未知 call、额外写入、地址逃逸或无法证明 noalias。","textChars":44,"textLines":1,"bbox":[490,430,700,42]}
+{"kind":"shape","id":"sh/ponqtobe","slide":8,"name":"wavefront-rule","bbox":[490,487,700,1]}
+{"kind":"textbox","id":"sh/uxc7upcr","slide":8,"name":"wavefront-transform","text":"变换：distance = j − i 按 16×16 tile 分组；同一 frontier 的 tile 并行，frontier 之间 barrier，tile 内仍按 i↓ / j↑ 原顺序执行。","textPreview":"变换：distance = j − i 按 16×16 tile 分组；同一 frontier 的 tile 并行，frontier 之间 barrier，tile 内仍按 i↓ / j↑ 原顺序执行。","textChars":101,"textLines":1,"bbox":[490,507,700,56]}
+{"kind":"textbox","id":"sh/fyl8nutc","slide":8,"name":"wavefront-speed","text":"Cortex-A53：4.16s → 2.14s，三例几何平均 1.947×；tile=8 同步过多，tile=32 任务粒度过粗。","textPreview":"Cortex-A53：4.16s → 2.14s，三例几何平均 1.947×；tile=8 同步过多，tile=32 任务粒度过粗。","textChars":66,"textLines":1,"bbox":[490,570,700,24]}
+{"kind":"textbox","id":"sh/gzepwzux","slide":8,"name":"footer-left","text":"Macrohard Compiler · SysY · AArch64","textPreview":"Macrohard Compiler · SysY · AArch64","textChars":35,"textLines":1,"bbox":[42,681,520,18]}
+{"kind":"textbox","id":"sh/h0nqp4bi","slide":8,"name":"footer-right","text":"08","textPreview":"08","textChars":2,"textLines":1,"bbox":[1150,681,87,18]}
+{"kind":"notes","id":"nt/vueswp","slide":8,"text":"[Sources]\nsrc/mir/mir_pass_interval_wavefront.cpp\ndocs/performance/local/round_221_h8_interval_tile16_summary.md\ndocs/macroir_passes_since_bb9c8cc.md"}
+{"kind":"slide","id":"sl/b52eet","slide":9,"title":"TARGET PLATFORM / CORTEX-A53","textShapes":18}
+{"kind":"textbox","id":"sh/5wb6p4zi","slide":9,"name":"eyebrow","text":"TARGET PLATFORM / CORTEX-A53","textPreview":"TARGET PLATFORM / CORTEX-A53","textChars":28,"textLines":1,"bbox":[42,28,500,24]}
+{"kind":"textbox","id":"sh/itk7up07","slide":9,"name":"title","text":"Cortex-A53 的特性：顺序双发射，缓存和同步都很敏感","textPreview":"Cortex-A53 的特性：顺序双发射，缓存和同步都很敏感","textChars":30,"textLines":1,"bbox":[42,58,1195,64]}
+{"kind":"shape","id":"sh/jutonuhc","slide":9,"name":"title-rule","bbox":[42,132,1195,1]}
+{"kind":"textbox","id":"sh/sjmp0jy9","slide":9,"name":"a53-intro","text":"本机（Mac）快，不代表 A53 快；A53 的瓶颈更接近“依赖、访存、寄存器、同步”的组合。","textPreview":"本机（Mac）快，不代表 A53 快；A53 的瓶颈更接近“依赖、访存、寄存器、同步”的组合。","textChars":47,"textLines":1,"bbox":[42,155,780,58]}
+{"kind":"shape","id":"sh/tkvqt4zu","slide":9,"name":"a53-test-platform-card","bbox":[858,155,380,430]}
+{"kind":"textbox","id":"sh/6x47y9g3","slide":9,"name":"a53-test-platform-title","text":"本地测试平台","textPreview":"本地测试平台","textChars":6,"textLines":1,"bbox":[890,188,310,28]}
+{"kind":"shape","id":"sh/ridoreho","slide":9,"name":"a53-platform-rule","bbox":[890,232,310,3]}
+{"kind":"textbox","id":"sh/8nipofip","slide":9,"name":"a53-platform-device","text":"FriendlyElec\nNanoPi R2S","textPreview":"FriendlyElec | NanoPi R2S","textChars":23,"textLines":2,"bbox":[890,258,310,62]}
+{"kind":"textbox","id":"sh/9or6hkza","slide":9,"name":"a53-platform-specs","text":"SoC\nRockchip RK3328\nCPU\nQuad-core Cortex-A53\nMemory\nDDR4-2133 · 1 GB","textPreview":"SoC | Rockchip RK3328 | CPU | Quad-core Cortex-A53 | Memory | DDR4-2133 · 1 GB","textChars":68,"textLines":6,"bbox":[890,345,310,150]}
+{"kind":"textbox","id":"sh/donylgb2","slide":9,"name":"a53-platform-purpose","text":"用于本地正确性与 A53 性能测试","textPreview":"用于本地正确性与 A53 性能测试","textChars":17,"textLines":1,"bbox":[890,515,310,42]}
+{"kind":"shape","id":"sh/c3excvah","slide":9,"name":"trait","bbox":[42,240,780,68]}
+{"kind":"shape","id":"sh/b2lgjqtc","slide":9,"name":"trait-accent","bbox":[42,240,8,68]}
+{"kind":"textbox","id":"sh/q1cfalsr","slide":9,"name":"trait-title","text":"双发射 + 顺序执行","textPreview":"双发射 + 顺序执行","textChars":10,"textLines":1,"bbox":[74,255,220,28]}
+{"kind":"textbox","id":"sh/lsnyp0be","slide":9,"name":"trait-body","text":"没有乱序执行来隐藏 load-use 延迟；编译器需要承担指令重排序工作；临近指令依赖、连续访存导致气泡。","textPreview":"没有乱序执行来隐藏 load-use 延迟；编译器需要承担指令重排序工作；临近指令依赖、连续访存导致气泡。","textChars":53,"textLines":1,"bbox":[320,257,470,32]}
+{"kind":"shape","id":"sh/0rexgvat","slide":9,"name":"trait","bbox":[42,332,780,68]}
+{"kind":"shape","id":"sh/zq5gnqt8","slide":9,"name":"trait-accent","bbox":[42,332,8,68]}
+{"kind":"textbox","id":"sh/ypwfelsn","slide":9,"name":"trait-title","text":"32 KiB L1D / 64 B cache line","textPreview":"32 KiB L1D / 64 B cache line","textChars":28,"textLines":1,"bbox":[74,347,220,28]}
+{"kind":"textbox","id":"sh/9w7ytkba","slide":9,"name":"trait-body","text":"大 stride 或过大的工作集的控制流优势会被 cache miss 抵消。","textPreview":"大 stride 或过大的工作集的控制流优势会被 cache miss 抵消。","textChars":39,"textLines":1,"bbox":[320,349,470,32]}
+{"kind":"shape","id":"sh/8vyxkfap","slide":9,"name":"trait","bbox":[42,424,780,68]}
+{"kind":"shape","id":"sh/sz6hgji1","slide":9,"name":"trait-accent","bbox":[42,424,8,68]}
+{"kind":"textbox","id":"sh/t0fipozm","slide":9,"name":"trait-title","text":"128-bit NEON","textPreview":"128-bit NEON","textChars":12,"textLines":1,"bbox":[74,439,220,28]}
+{"kind":"textbox","id":"sh/6x4ze90v","slide":9,"name":"trait-body","text":"连续 i32 访问适合 4-lane 向量主循环。","textPreview":"连续 i32 访问适合 4-lane 向量主循环。","textChars":25,"textLines":1,"bbox":[320,441,470,32]}
+{"kind":"shape","id":"sh/7yx0nehg","slide":9,"name":"trait","bbox":[42,516,780,68]}
+{"kind":"shape","id":"sh/g36hkjix","slide":9,"name":"trait-accent","bbox":[42,516,8,68]}
+{"kind":"textbox","id":"sh/h4fitozi","slide":9,"name":"trait-title","text":"四核 但有同步成本","textPreview":"四核 但有同步成本","textChars":9,"textLines":1,"bbox":[74,531,220,28]}
+{"kind":"textbox","id":"sh/u1ozit07","slide":9,"name":"trait-body","text":"并行需慎重：任务粒度、persistent worker、barrier 频率需测试调参。","textPreview":"并行需慎重：任务粒度、persistent worker、barrier 频率需测试调参。","textChars":45,"textLines":1,"bbox":[320,533,470,32]}
+{"kind":"shape","id":"sh/f2x0ryhs","slide":9,"name":"a53-takeaway","bbox":[42,625,1196,40]}
+{"kind":"textbox","id":"sh/w7mh8zit","slide":9,"name":"a53-takeaway-text","text":"A53 优化应让“独立指令”足够多、让“工作集”正好放入缓存、让“同步”足够少。","textPreview":"A53 优化应让“独立指令”足够多、让“工作集”正好放入缓存、让“同步”足够少。","textChars":40,"textLines":1,"bbox":[60,634,1160,22]}
+{"kind":"textbox","id":"sh/x8vih4ze","slide":9,"name":"footer-left","text":"Macrohard Compiler · SysY · AArch64","textPreview":"Macrohard Compiler · SysY · AArch64","textChars":35,"textLines":1,"bbox":[42,681,520,18]}
+{"kind":"textbox","id":"sh/zylc3m58","slide":9,"name":"footer-right","text":"09","textPreview":"09","textChars":2,"textLines":1,"bbox":[1150,681,87,18]}
+{"kind":"notes","id":"nt/b52eet","slide":9,"text":"[Sources]\ndocs/optimization_reference.md\ndocs/performance/a53_optimization_analysis_round04.md\ndocs/performance/official_run_10_analysis.md\ndocs/performance/local/round_13_a53_backend_checkpoint.md\n用户提供的本地测试平台信息"}
+{"kind":"slide","id":"sl/yncsn6","slide":10,"title":"TARGET-AWARE CODEGEN","textShapes":24}
+{"kind":"textbox","id":"sh/103ypgju","slide":10,"name":"eyebrow","text":"TARGET-AWARE CODEGEN","textPreview":"TARGET-AWARE CODEGEN","textChars":20,"textLines":1,"bbox":[42,28,500,24]}
+{"kind":"textbox","id":"sh/uxsfe10j","slide":10,"name":"title","text":"针对 A53 的优化","textPreview":"针对 A53 的优化","textChars":10,"textLines":1,"bbox":[42,58,1195,64]}
+{"kind":"shape","id":"sh/fy1gn61o","slide":10,"name":"title-rule","bbox":[42,132,1195,1]}
+{"kind":"textbox","id":"sh/onuhkvil","slide":10,"name":"strategy-intro","text":"考虑前文所述之成本。","textPreview":"考虑前文所述之成本。","textChars":10,"textLines":1,"bbox":[42,155,1160,36]}
+{"kind":"shape","id":"sh/po3ytgj6","slide":10,"name":"table-head","bbox":[42,225,1196,46]}
+{"kind":"textbox","id":"sh/21cfil0f","slide":10,"name":"head1","text":"A53 特性","textPreview":"A53 特性","textChars":6,"textLines":1,"bbox":[62,237,205,22]}
+{"kind":"textbox","id":"sh/32lgrq10","slide":10,"name":"head2","text":"代码生成响应","textPreview":"代码生成响应","textChars":6,"textLines":1,"bbox":[290,237,510,22]}
+{"kind":"textbox","id":"sh/krqx8r21","slide":10,"name":"head3","text":"收益 / 约束","textPreview":"收益 / 约束","textChars":7,"textLines":1,"bbox":[830,237,360,22]}
+{"kind":"shape","id":"sh/5sjyhwjm","slide":10,"name":"strategy-row","bbox":[42,271,1196,64]}
+{"kind":"textbox","id":"sh/p0zu5oja","slide":10,"name":"strategy-a","text":"load-use 延迟","textPreview":"load-use 延迟","textChars":11,"textLines":1,"bbox":[62,283,205,42]}
+{"kind":"textbox","id":"sh/ozqdwjip","slide":10,"name":"strategy-b","text":"16 条窗口的 post-RA DAG 调度；用整数指令插入连续访存","textPreview":"16 条窗口的 post-RA DAG 调度；用整数指令插入连续访存","textChars":34,"textLines":1,"bbox":[290,281,510,45]}
+{"kind":"textbox","id":"sh/3yhc3e14","slide":10,"name":"strategy-c","text":"减少依赖停顿，不改寄存器分配","textPreview":"减少依赖停顿，不改寄存器分配","textChars":14,"textLines":1,"bbox":[830,281,360,45]}
+{"kind":"shape","id":"sh/2x8vu90z","slide":10,"name":"strategy-row","bbox":[42,339,1196,64]}
+{"kind":"textbox","id":"sh/dozu98jm","slide":10,"name":"strategy-a","text":"L1D / stride","textPreview":"L1D / stride","textChars":12,"textLines":1,"bbox":[62,351,205,42]}
+{"kind":"textbox","id":"sh/cnqd03i1","slide":10,"name":"strategy-b","text":"shadow、连续 row stream、16×i32 tile、ring contraction","textPreview":"shadow、连续 row stream、16×i32 tile、ring contraction","textChars":49,"textLines":1,"bbox":[290,349,510,45]}
+{"kind":"textbox","id":"sh/bmhc7y1g","slide":10,"name":"strategy-c","text":"把大 stride 变成可预测的连续访问","textPreview":"把大 stride 变成可预测的连续访问","textChars":20,"textLines":1,"bbox":[830,349,360,45]}
+{"kind":"shape","id":"sh/ql8vyt0v","slide":10,"name":"strategy-row","bbox":[42,407,1196,64]}
+{"kind":"textbox","id":"sh/lsjed8ji","slide":10,"name":"strategy-a","text":"NEON 128-bit","textPreview":"NEON 128-bit","textChars":12,"textLines":1,"bbox":[62,419,205,42]}
+{"kind":"textbox","id":"sh/0rad43ix","slide":10,"name":"strategy-b","text":"VectorDot / AXPY / fill；4-lane 主循环 + scalar tail","textPreview":"VectorDot / AXPY / fill；4-lane 主循环 + scalar tail","textChars":48,"textLines":1,"bbox":[290,417,510,45]}
+{"kind":"textbox","id":"sh/4725wbul","slide":10,"name":"strategy-c","text":"批量处理 4 个 i32，保留任意长度正确性","textPreview":"批量处理 4 个 i32，保留任意长度正确性","textChars":22,"textLines":1,"bbox":[830,417,360,45]}
+{"kind":"shape","id":"sh/58b6pgb6","slide":10,"name":"strategy-row","bbox":[42,475,1196,64]}
+{"kind":"textbox","id":"sh/i50nu1cf","slide":10,"name":"strategy-a","text":"四核 + barrier","textPreview":"四核 + barrier","textChars":12,"textLines":1,"bbox":[62,487,205,42]}
+{"kind":"textbox","id":"sh/j6ton6d0","slide":10,"name":"strategy-b","text":"静态分块、persistent worker、frontier tile；短循环保留串行","textPreview":"静态分块、persistent worker、frontier tile；短循环保留串行","textChars":44,"textLines":1,"bbox":[290,485,510,45]}
+{"kind":"textbox","id":"sh/sb2p0vuh","slide":10,"name":"strategy-c","text":"只在并行收益覆盖同步成本时启用","textPreview":"只在并行收益覆盖同步成本时启用","textChars":15,"textLines":1,"bbox":[830,485,360,45]}
+{"kind":"shape","id":"sh/tcb6tgb2","slide":10,"name":"strategy-row","bbox":[42,543,1196,64]}
+{"kind":"textbox","id":"sh/69knylcb","slide":10,"name":"strategy-a","text":"除法成本","textPreview":"除法成本","textChars":4,"textLines":1,"bbox":[62,555,205,42]}
+{"kind":"textbox","id":"sh/ratorqtw","slide":10,"name":"strategy-b","text":"常量除法用 magic / shift；运行时除数保留硬件 sdiv","textPreview":"常量除法用 magic / shift；运行时除数保留硬件 sdiv","textChars":34,"textLines":1,"bbox":[290,553,510,45]}
+{"kind":"textbox","id":"sh/8fi5orud","slide":10,"name":"strategy-c","text":"以 A53 实测成本模型选择","textPreview":"以 A53 实测成本模型选择","textChars":14,"textLines":1,"bbox":[830,553,360,45]}
+{"kind":"textbox","id":"sh/9gr6hwvy","slide":10,"name":"strategy-foot","text":"h-8 tile-16 取得 1.947×，SL tile-4 相对收缩串行版本取得 2.189×。","textPreview":"h-8 tile-16 取得 1.947×，SL tile-4 相对收缩串行版本取得 2.189×。","textChars":50,"textLines":1,"bbox":[42,632,1190,28]}
+{"kind":"textbox","id":"sh/bux8nudg","slide":10,"name":"footer-left","text":"Macrohard Compiler · SysY · AArch64","textPreview":"Macrohard Compiler · SysY · AArch64","textChars":35,"textLines":1,"bbox":[42,681,520,18]}
+{"kind":"textbox","id":"sh/qtorupwv","slide":10,"name":"footer-right","text":"10","textPreview":"10","textChars":2,"textLines":1,"bbox":[1150,681,87,18]}
+{"kind":"notes","id":"nt/yncsn6","slide":10,"text":"[Sources]\nsrc/machine/machine_opt_scheduler.cpp\ndocs/optimization_reference.md\ndocs/performance/local/round_13_a53_backend_checkpoint.md\ndocs/performance/local/round_214_sl_tiled_wavefront_summary.md\ndocs/performance/local/round_221_h8_interval_tile16_summary.md"}
+{"kind":"slide","id":"sl/15kcz3","slide":11,"title":"CORRECTNESS & COMPLIANCE","textShapes":16}
+{"kind":"textbox","id":"sh/7eh07ypw","slide":11,"name":"eyebrow","text":"CORRECTNESS & COMPLIANCE","textPreview":"CORRECTNESS & COMPLIANCE","textChars":24,"textLines":1,"bbox":[42,28,500,24]}
+{"kind":"textbox","id":"sh/8fqh03qh","slide":11,"name":"title","text":"工程底线：每个激进变换都必须可证明、可回退、可消融","textPreview":"工程底线：每个激进变换都必须可证明、可回退、可消融","textChars":25,"textLines":1,"bbox":[42,58,1195,64]}
+{"kind":"shape","id":"sh/tgzi987m","slide":11,"name":"title-rule","bbox":[42,132,1195,1]}
+{"kind":"shape","id":"sh/uh8z2t87","slide":11,"name":"correctness-card","bbox":[42,200,365,270]}
+{"kind":"shape","id":"sh/vih0byps","slide":11,"name":"correctness-accent","bbox":[42,200,8,270]}
+{"kind":"textbox","id":"sh/gjah43qd","slide":11,"name":"correctness-title","text":"语义证明","textPreview":"语义证明","textChars":4,"textLines":1,"bbox":[70,230,300,34]}
+{"kind":"textbox","id":"sh/h4jid87y","slide":11,"name":"correctness-body","text":"按值关系、控制流、对象身份、别名、效果与范围建立资格条件。\n不匹配函数名（除了 main）、路径、输入或期望输出。","textPreview":"按值关系、控制流、对象身份、别名、效果与范围建立资格条件。 | 不匹配函数名（除了 main）、路径、输入或期望输出。","textChars":57,"textLines":2,"bbox":[70,290,300,130]}
+{"kind":"shape","id":"sh/alozq983","slide":11,"name":"correctness-card","bbox":[440,200,365,270]}
+{"kind":"shape","id":"sh/bmxgzepo","slide":11,"name":"correctness-accent","bbox":[440,200,8,270]}
+{"kind":"textbox","id":"sh/rapwbqhk","slide":11,"name":"correctness-title","text":"版本化/运行时 guard","textPreview":"版本化/运行时 guard","textChars":13,"textLines":1,"bbox":[468,230,300,34]}
+{"kind":"textbox","id":"sh/69gvi50f","slide":11,"name":"correctness-body","text":"无法静态证明的优化条件变成 guard；fast path 与原始循环并存。\n失败即使用原算法，不改变结果。","textPreview":"无法静态证明的优化条件变成 guard；fast path 与原始循环并存。 | 失败即使用原算法，不改变结果。","textChars":54,"textLines":2,"bbox":[468,290,300,130]}
+{"kind":"shape","id":"sh/tc7ed0zq","slide":11,"name":"correctness-card","bbox":[838,200,365,270]}
+{"kind":"shape","id":"sh/sbydkvy5","slide":11,"name":"correctness-accent","bbox":[838,200,8,270]}
+{"kind":"textbox","id":"sh/jm5c7qho","slide":11,"name":"correctness-title","text":"验证与消融","textPreview":"验证与消融","textChars":5,"textLines":1,"bbox":[866,230,300,34]}
+{"kind":"textbox","id":"sh/ilwvel03","slide":11,"name":"correctness-body","text":"每个优化 pass 必须可以独立关闭。","textPreview":"每个优化 pass 必须可以独立关闭。","textChars":19,"textLines":1,"bbox":[866,290,300,130]}
+{"kind":"shape","id":"sh/587e90zu","slide":11,"name":"metric-box","bbox":[42,532,262,120]}
+{"kind":"textbox","id":"sh/47ydgvi9","slide":11,"name":"metric-value","text":"140 / 140","textPreview":"140 / 140","textChars":9,"textLines":1,"bbox":[64,552,218,66]}
+{"kind":"textbox","id":"sh/vi5c36hc","slide":11,"name":"metric-label","text":"O0 functional + h_functional","textPreview":"O0 functional + h_functional","textChars":28,"textLines":1,"bbox":[64,623,218,16]}
+{"kind":"shape","id":"sh/uhwval07","slide":11,"name":"metric-box","bbox":[330,532,262,120]}
+{"kind":"textbox","id":"sh/ydcvm1kz","slide":11,"name":"metric-value","text":"60 / 60","textPreview":"60 / 60","textChars":7,"textLines":1,"bbox":[352,552,218,66]}
+{"kind":"textbox","id":"sh/zelwv61k","slide":11,"name":"metric-label","text":"O1 performance","textPreview":"O1 performance","textChars":14,"textLines":1,"bbox":[352,623,218,16]}
+{"kind":"shape","id":"sh/kfexob25","slide":11,"name":"metric-box","bbox":[618,532,262,120]}
+{"kind":"textbox","id":"sh/lgnexgja","slide":11,"name":"metric-value","text":"91 / 91","textPreview":"91 / 91","textChars":7,"textLines":1,"bbox":[640,552,218,66]}
+{"kind":"textbox","id":"sh/mhwfqlkv","slide":11,"name":"metric-label","text":"典型 checkpoint compliance","textPreview":"典型 checkpoint compliance","textChars":24,"textLines":1,"bbox":[640,623,218,16]}
+{"kind":"textbox","id":"sh/7i5wzq1g","slide":11,"name":"footer-left","text":"Macrohard Compiler · SysY · AArch64","textPreview":"Macrohard Compiler · SysY · AArch64","textChars":35,"textLines":1,"bbox":[42,681,520,18]}
+{"kind":"textbox","id":"sh/8jexsv21","slide":11,"name":"footer-right","text":"11","textPreview":"11","textChars":2,"textLines":1,"bbox":[1150,681,87,18]}
+{"kind":"notes","id":"nt/15kcz3","slide":11,"text":"[Sources]\ndocs/optimization_compliance.md\ndocs/performance/local/round_227_h8_contained_interval_a53.csv\ndocs/performance/local/round_228_interval_wavefront_contained_full.csv\nREADME.md"}
+{"kind":"slide","id":"sl/20ykxt","slide":12,"title":"TAKEAWAY","textShapes":4}
+{"kind":"textbox","id":"sh/8ru14jyt","slide":12,"name":"closing-eyebrow","text":"TAKEAWAY","textPreview":"TAKEAWAY","textChars":8,"textLines":1,"bbox":[42,48,500,26]}
+{"kind":"textbox","id":"sh/nqlkbex8","slide":12,"name":"closing-title","text":"算法与程序结合\n软件与硬件结合","textPreview":"算法与程序结合 | 软件与硬件结合","textChars":15,"textLines":2,"bbox":[42,130,1080,160]}
+{"kind":"shape","id":"sh/mpsj29gn","slide":12,"name":"closing-rule","bbox":[46,350,430,4]}
+{"kind":"textbox","id":"sh/loj294f2","slide":12,"name":"closing-body","text":"谢谢，欢迎提问、批评、指正。","textPreview":"谢谢，欢迎提问、批评、指正。","textChars":14,"textLines":1,"bbox":[46,388,700,120]}
+{"kind":"textbox","id":"sh/0na10zyh","slide":12,"name":"closing-footer","text":"MacrohardCompiler · 2026 编译系统设计赛 ARM 赛道","textPreview":"MacrohardCompiler · 2026 编译系统设计赛 ARM 赛道","textChars":39,"textLines":1,"bbox":[42,681,800,18]}
+{"kind":"notes","id":"nt/20ykxt","slide":12,"text":"[Sources]\nREADME.md\ndocs/compiler_ir_design.md\ndocs/macroir_passes_since_bb9c8cc.md\ndocs/performance/README.md"}

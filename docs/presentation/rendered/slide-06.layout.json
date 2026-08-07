@@ -2,13 +2,13 @@
   "schema": "openai.presentation.layout/v4",
   "unit": "px",
   "slide": {
-    "aid": "sl/zn3cze",
-    "id": "zn3cze",
+    "aid": "sl/6b3wdl",
+    "id": "6b3wdl",
     "slide": 6,
-    "layoutId": "bcaa9b53-a1cc-4f58-a0eb-22de583263dc",
+    "layoutId": "d4733ccc-35d9-4b85-aa4e-3a8840ce6d24",
     "layoutName": "Title Slide",
     "layoutType": "title",
-    "masterLayoutId": "fdc599ab-f1ea-4c9f-a46f-77128c66998d",
+    "masterLayoutId": "87ba267e-66e5-4b8e-82ca-7316fbf42d61",
     "masterLayoutName": "Master",
     "backgroundColor": "#FFFFFF",
     "frame": {
@@ -46,15 +46,15 @@
   "inheritedLayers": [
     {
       "scope": "layout",
-      "id": "bcaa9b53-a1cc-4f58-a0eb-22de583263dc",
+      "id": "d4733ccc-35d9-4b85-aa4e-3a8840ce6d24",
       "name": "Title Slide",
       "type": "title",
-      "parentLayoutId": "fdc599ab-f1ea-4c9f-a46f-77128c66998d",
+      "parentLayoutId": "87ba267e-66e5-4b8e-82ca-7316fbf42d61",
       "elements": []
     },
     {
       "scope": "master",
-      "id": "fdc599ab-f1ea-4c9f-a46f-77128c66998d",
+      "id": "87ba267e-66e5-4b8e-82ca-7316fbf42d61",
       "name": "Master",
       "type": "master",
       "elements": []
@@ -65,7 +65,7 @@
       "order": 1,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/7y903e5w",
+      "aid": "sh/ovaxwra9",
       "id": "1",
       "name": "eyebrow",
       "bbox": [
@@ -135,7 +135,7 @@
       "order": 2,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/sz21cjmh",
+      "aid": "sh/nu1w3m94",
       "id": "2",
       "name": "title",
       "bbox": [
@@ -204,7 +204,7 @@
       "order": 3,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/tkbi5on2",
+      "aid": "sh/mtsfuhsj",
       "id": "3",
       "name": "title-rule",
       "bbox": [
@@ -222,7 +222,7 @@
       "order": 4,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/yt0j694f",
+      "aid": "sh/1sje1cry",
       "id": "4",
       "name": "fp-claim",
       "bbox": [
@@ -296,7 +296,7 @@
       "order": 5,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/ju90fe50",
+      "aid": "sh/0rads7ad",
       "id": "5",
       "name": "fp-proof",
       "bbox": [
@@ -314,7 +314,7 @@
       "order": 6,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/kvi18jml",
+      "aid": "sh/zqhwz29s",
       "id": "6",
       "name": "fp-proof-title",
       "bbox": [
@@ -328,13 +328,13 @@
       "textPreview": "识别策略与条件",
       "resolvedFontSize": 22,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 22,
         "typeface": "PingFang SC",
         "color": "#123B68",
         "bold": true,
         "alignment": "left",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "none",
         "insets": {
           "top": 0,
@@ -383,7 +383,7 @@
       "order": 7,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/lwrih4n6",
+      "aid": "sh/ep8vqhs7",
       "id": "7",
       "name": "fp-proof-body",
       "bbox": [
@@ -397,12 +397,12 @@
       "textPreview": "• 简单（不含 break/continue 等）循环 + 静态运行次数 | • 归纳变量（i），后续不使用 | • 闭世界效果不动点：拒绝外部 call（程序内可被分析的函数的调用是允许的） / 递归 / 数组形参别名 | • 完整比较持久标量与数组元素，不用哈希，避免碰...",
       "resolvedFontSize": 17,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 17,
         "typeface": "PingFang SC",
         "color": "#0D1117",
         "alignment": "left",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "shrinkText",
         "autoFitScale": 1,
         "insets": {
@@ -570,7 +570,7 @@
       "order": 8,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/2pkjit4j",
+      "aid": "sh/dozexcrm",
       "id": "8",
       "name": "fp-before-label",
       "bbox": [
@@ -639,7 +639,7 @@
       "order": 9,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/3qt0by54",
+      "aid": "sh/cnqdo7ah",
       "id": "9",
       "name": "code-box",
       "bbox": [
@@ -657,7 +657,7 @@
       "order": 10,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/fu1czi9g",
+      "aid": "sh/utcza9c3",
       "id": "10",
       "name": "code-accent",
       "bbox": [
@@ -675,7 +675,7 @@
       "order": 11,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/etsb6d8v",
+      "aid": "sh/vul0jedo",
       "id": "11",
       "name": "code",
       "bbox": [
@@ -792,7 +792,7 @@
       "order": 12,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/1gju1srm",
+      "aid": "sh/wvuhcju9",
       "id": "12",
       "name": "fp-after-label",
       "bbox": [
@@ -861,7 +861,7 @@
       "order": 13,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/0vad8nq1",
+      "aid": "sh/hw3ilovu",
       "id": "13",
       "name": "code-box",
       "bbox": [
@@ -879,7 +879,7 @@
       "order": 14,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/ni1c329c",
+      "aid": "sh/mpsz69c7",
       "id": "14",
       "name": "code-accent",
       "bbox": [
@@ -897,7 +897,7 @@
       "order": 15,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/2hsvax87",
+      "aid": "sh/7q10fuds",
       "id": "15",
       "name": "code",
       "bbox": [
@@ -909,7 +909,7 @@
       "geometry": "rect",
       "text": "state0 = state;\nstate1 = F(state0);       // 第 1 轮\nstate2 = F(state1);       // 第 2 轮\n\nif (state2 == state1) {\n  // 固定点：跳过剩余 T - 2 轮\n} else {\n  state = state2;\n  for (i = 2; i < T; i++)\n    state = F(state);      // 继续剩余轮次\n}",
       "textPreview": "state0 = state; | state1 = F(state0);       // 第 1 轮 | state2 = F(state1);       // 第 2 轮 |  | if (state2 == state1) { |   // 固定点：跳过剩余 T ...",
-      "resolvedFontSize": 10.66,
+      "resolvedFontSize": 11.06,
       "resolvedTextStyle": {
         "anchor": 1,
         "fontSize": 17,
@@ -918,7 +918,7 @@
         "alignment": "left",
         "verticalAlignment": "top",
         "autoFit": "shrinkText",
-        "autoFitScale": 0.63,
+        "autoFitScale": 0.65,
         "insets": {
           "top": 0,
           "right": 0,
@@ -1193,7 +1193,7 @@
       "order": 16,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/pkju5cri",
+      "aid": "sh/8rah8zud",
       "id": "16",
       "name": "fp-steps-label",
       "bbox": [
@@ -1262,7 +1262,7 @@
       "order": 17,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/ojadc7qx",
+      "aid": "sh/9s3ih4vi",
       "id": "17",
       "name": "fp-step",
       "bbox": [
@@ -1280,7 +1280,7 @@
       "order": 18,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/bmlc729o",
+      "aid": "sh/y1sz2pcv",
       "id": "18",
       "name": "fp-step-title",
       "bbox": [
@@ -1294,13 +1294,13 @@
       "textPreview": "第 1 轮",
       "resolvedFontSize": 18,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 18,
         "typeface": "PingFang SC",
         "color": "#123B68",
         "bold": true,
         "alignment": "center",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "none",
         "insets": {
           "top": 0,
@@ -1349,7 +1349,7 @@
       "order": 19,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/alcvex83",
+      "aid": "sh/z210budg",
       "id": "19",
       "name": "fp-step-body",
       "bbox": [
@@ -1363,12 +1363,12 @@
       "textPreview": "执行原 body | 保存完整状态",
       "resolvedFontSize": 14,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 14,
         "typeface": "PingFang SC",
         "color": "#0D1117",
         "alignment": "center",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "shrinkText",
         "autoFitScale": 1,
         "insets": {
@@ -1441,7 +1441,7 @@
       "order": 20,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/6tgnm5wn",
+      "aid": "sh/n6xw3qt8",
       "id": "20",
       "name": "fp-step",
       "bbox": [
@@ -1459,7 +1459,7 @@
       "order": 21,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/7upovax8",
+      "aid": "sh/25ofalsn",
       "id": "21",
       "name": "fp-step-title",
       "bbox": [
@@ -1473,13 +1473,13 @@
       "textPreview": "第 2 轮",
       "resolvedFontSize": 18,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 18,
         "typeface": "PingFang SC",
         "color": "#123B68",
         "bold": true,
         "alignment": "center",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "none",
         "insets": {
           "top": 0,
@@ -1528,7 +1528,7 @@
       "order": 22,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/8vypofed",
+      "aid": "sh/p8ze50be",
       "id": "22",
       "name": "fp-step-body",
       "bbox": [
@@ -1542,12 +1542,12 @@
       "textPreview": "再次执行原 body | 得到新状态",
       "resolvedFontSize": 14,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 14,
         "typeface": "PingFang SC",
         "color": "#0D1117",
         "alignment": "center",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "shrinkText",
         "autoFitScale": 1,
         "insets": {
@@ -1620,7 +1620,7 @@
       "order": 23,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/tw76x0fy",
+      "aid": "sh/o76xcvat",
       "id": "23",
       "name": "fp-step",
       "bbox": [
@@ -1638,7 +1638,7 @@
       "order": 24,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/ypwnilwb",
+      "aid": "sh/bahw7qtk",
       "id": "24",
       "name": "fp-step-title",
       "bbox": [
@@ -1652,13 +1652,13 @@
       "textPreview": "比较",
       "resolvedFontSize": 18,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 18,
         "typeface": "PingFang SC",
         "color": "#123B68",
         "bold": true,
         "alignment": "center",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "none",
         "insets": {
           "top": 0,
@@ -1707,7 +1707,7 @@
       "order": 25,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/jqporqxw",
+      "aid": "sh/a98fe5sz",
       "id": "25",
       "name": "fp-step-body",
       "bbox": [
@@ -1721,12 +1721,12 @@
       "textPreview": "逐标量 / 逐数组元素 | 判断是否完全相同",
       "resolvedFontSize": 14,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 14,
         "typeface": "PingFang SC",
         "color": "#0D1117",
         "alignment": "center",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "shrinkText",
         "autoFitScale": 1,
         "insets": {
@@ -1799,7 +1799,7 @@
       "order": 26,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/kry5kveh",
+      "aid": "sh/xwzy90ba",
       "id": "26",
       "name": "fp-step",
       "bbox": [
@@ -1817,7 +1817,7 @@
       "order": 27,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/ls76t0f2",
+      "aid": "sh/cvqxgva5",
       "id": "27",
       "name": "fp-step-title",
       "bbox": [
@@ -1831,13 +1831,13 @@
       "textPreview": "结果",
       "resolvedFontSize": 18,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 18,
         "typeface": "PingFang SC",
         "color": "#123B68",
         "bold": true,
         "alignment": "center",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "none",
         "insets": {
           "top": 0,
@@ -1886,7 +1886,7 @@
       "order": 28,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/il07upwv",
+      "aid": "sh/redwv6t0",
       "id": "28",
       "name": "fp-step-body",
       "bbox": [
@@ -1900,12 +1900,12 @@
       "textPreview": "相同 → 跳过 | 不同 → 继续剩余轮次",
       "resolvedFontSize": 13.95,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 14,
         "typeface": "PingFang SC",
         "color": "#0D1117",
         "alignment": "center",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "shrinkText",
         "autoFitScale": 1,
         "insets": {
@@ -1978,7 +1978,7 @@
       "order": 29,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/3m9o3ux0",
+      "aid": "sh/6d4v21sf",
       "id": "29",
       "name": "fp-evidence",
       "bbox": [
@@ -2048,7 +2048,7 @@
       "order": 30,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/dgvqtozi",
+      "aid": "sh/wj2tc7qd",
       "id": "30",
       "name": "footer-left",
       "bbox": [
@@ -2114,7 +2114,7 @@
       "order": 31,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/cf29kjyx",
+      "aid": "sh/hkbu5cry",
       "id": "31",
       "name": "footer-right",
       "bbox": [

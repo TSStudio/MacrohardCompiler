@@ -25,6 +25,19 @@ const C = {
 };
 const FONT = "PingFang SC";
 const MONO = "Menlo";
+const CENTERED_BOX_TEXT_NAMES = new Set([
+  "metric-value", "metric-label", "pill-text",
+  "flow-title", "flow-body",
+  "cover-layer-title", "cover-layer-body",
+  "producer-title", "producer-body", "consumer-title", "consumer-body",
+  "o1-bottom-text", "history-callout-text",
+  "fp-proof-title", "fp-proof-body", "fp-step-title", "fp-step-body",
+  "floor-segment-title", "floor-segment-body", "floor-output-title", "floor-output-body",
+  "a53-test-platform-title", "a53-platform-device", "a53-platform-specs",
+  "a53-platform-purpose", "trait-title", "trait-body", "a53-takeaway-text",
+  "table-head", "head1", "head2", "head3", "strategy-a", "strategy-b", "strategy-c",
+  "correctness-title", "correctness-body",
+]);
 
 function addBox(slide, name, x, y, w, h, fill = C.panel, line = C.rule, radius = 10) {
   return slide.shapes.add({
@@ -61,7 +74,7 @@ function addText(slide, name, x, y, w, h, value, style = {}) {
     typeface: FONT,
     color: C.ink,
     alignment: "left",
-    verticalAlignment: "top",
+    verticalAlignment: CENTERED_BOX_TEXT_NAMES.has(name) ? "middle" : "top",
     autoFit: "shrinkText",
     insets: { top: 0, right: 0, bottom: 0, left: 0 },
     ...style,
@@ -229,13 +242,13 @@ function slideCover(presentation) {
   layers.forEach((item, i) => {
     const yy = 164 + i * 78;
     addBox(slide, "cover-layer", 804, yy, 330, 54, i === 4 ? "#D8EEFF" : "#FFFFFF", i === 4 ? C.blue : C.rule, 10);
-    addText(slide, "cover-layer-title", 824, yy + 10, 130, 24, item[0], {
+    addText(slide, "cover-layer-title", 824, yy + 15, 130, 24, item[0], {
       fontSize: 20,
       bold: true,
       color: item[2],
       autoFit: "none",
     });
-    addText(slide, "cover-layer-body", 972, yy + 12, 142, 20, item[1], {
+    addText(slide, "cover-layer-body", 972, yy + 17, 142, 20, item[1], {
       fontSize: 14,
       color: C.muted,
       alignment: "right",
@@ -629,8 +642,30 @@ function slideA53Features(presentation) {
   const slide = presentation.slides.add();
   slide.background.fill = C.bg;
   addTitle(slide, "Cortex-A53 的特性：顺序双发射，缓存和同步都很敏感", "TARGET PLATFORM / CORTEX-A53");
-  addText(slide, "a53-intro", 42, 155, 1160, 42, "某个优化在本机（Mac）上测试更快，不代表在 A53 上更快；A53 的瓶颈更接近“依赖、访存、寄存器、同步”的组合。", {
-    fontSize: 20,
+  addText(slide, "a53-intro", 42, 155, 780, 58, "本机（Mac）快，不代表 A53 快；A53 的瓶颈更接近“依赖、访存、寄存器、同步”的组合。", {
+    fontSize: 18,
+    bold: true,
+    color: C.darkBlue,
+  });
+  addBox(slide, "a53-test-platform-card", 858, 155, 380, 430, C.panelBlue, C.panelBlue, 12);
+  addText(slide, "a53-test-platform-title", 890, 188, 310, 28, "本地测试平台", {
+    fontSize: 22,
+    bold: true,
+    color: C.darkBlue,
+    autoFit: "none",
+  });
+  addRule(slide, "a53-platform-rule", 890, 232, 310, C.cyan, 3);
+  addText(slide, "a53-platform-device", 890, 258, 310, 62, "FriendlyElec\nNanoPi R2S", {
+    fontSize: 28,
+    bold: true,
+    color: C.blue,
+  });
+  addText(slide, "a53-platform-specs", 890, 345, 310, 150, "SoC\nRockchip RK3328\nCPU\nQuad-core Cortex-A53\nMemory\nDDR4-2133 · 1 GB", {
+    fontSize: 19,
+    color: C.ink,
+  });
+  addText(slide, "a53-platform-purpose", 890, 515, 310, 42, "用于本地正确性与 A53 性能测试", {
+    fontSize: 16,
     bold: true,
     color: C.darkBlue,
   });
@@ -642,15 +677,15 @@ function slideA53Features(presentation) {
   ];
   traits.forEach((t, i) => {
     const y = 240 + i * 92;
-    addBox(slide, "trait", 42, y, 1196, 68, i % 2 ? C.panelBlue : C.panel, i % 2 ? C.panelBlue : C.panel, 10);
+    addBox(slide, "trait", 42, y, 780, 68, i % 2 ? C.panelBlue : C.panel, i % 2 ? C.panelBlue : C.panel, 10);
     addRule(slide, "trait-accent", 42, y, 8, t[2], 68);
-    addText(slide, "trait-title", 74, y + 15, 300, 28, t[0], {
+    addText(slide, "trait-title", 74, y + 15, 220, 28, t[0], {
       fontSize: 22,
       bold: true,
       color: C.darkBlue,
       autoFit: "none",
     });
-    addText(slide, "trait-body", 390, y + 17, 790, 32, t[1], {
+    addText(slide, "trait-body", 320, y + 17, 470, 32, t[1], {
       fontSize: 17,
       color: C.ink,
       autoFit: "none",
@@ -665,7 +700,7 @@ function slideA53Features(presentation) {
     autoFit: "none",
   });
   addFooter(slide, 9);
-  addNotes(slide, "docs/optimization_reference.md\ndocs/performance/a53_optimization_analysis_round04.md\ndocs/performance/official_run_10_analysis.md\ndocs/performance/local/round_13_a53_backend_checkpoint.md");
+  addNotes(slide, "docs/optimization_reference.md\ndocs/performance/a53_optimization_analysis_round04.md\ndocs/performance/official_run_10_analysis.md\ndocs/performance/local/round_13_a53_backend_checkpoint.md\n用户提供的本地测试平台信息");
 }
 
 function slideA53Strategy(presentation) {

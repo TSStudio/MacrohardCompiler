@@ -2,13 +2,13 @@
   "schema": "openai.presentation.layout/v4",
   "unit": "px",
   "slide": {
-    "aid": "sl/pq199t",
-    "id": "pq199t",
+    "aid": "sl/yncsn6",
+    "id": "yncsn6",
     "slide": 10,
-    "layoutId": "bcaa9b53-a1cc-4f58-a0eb-22de583263dc",
+    "layoutId": "d4733ccc-35d9-4b85-aa4e-3a8840ce6d24",
     "layoutName": "Title Slide",
     "layoutType": "title",
-    "masterLayoutId": "fdc599ab-f1ea-4c9f-a46f-77128c66998d",
+    "masterLayoutId": "87ba267e-66e5-4b8e-82ca-7316fbf42d61",
     "masterLayoutName": "Master",
     "backgroundColor": "#FFFFFF",
     "frame": {
@@ -45,15 +45,15 @@
   "inheritedLayers": [
     {
       "scope": "layout",
-      "id": "bcaa9b53-a1cc-4f58-a0eb-22de583263dc",
+      "id": "d4733ccc-35d9-4b85-aa4e-3a8840ce6d24",
       "name": "Title Slide",
       "type": "title",
-      "parentLayoutId": "fdc599ab-f1ea-4c9f-a46f-77128c66998d",
+      "parentLayoutId": "87ba267e-66e5-4b8e-82ca-7316fbf42d61",
       "elements": []
     },
     {
       "scope": "master",
-      "id": "fdc599ab-f1ea-4c9f-a46f-77128c66998d",
+      "id": "87ba267e-66e5-4b8e-82ca-7316fbf42d61",
       "name": "Master",
       "type": "master",
       "elements": []
@@ -64,7 +64,7 @@
       "order": 1,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/q98bmd4v",
+      "aid": "sh/103ypgju",
       "id": "1",
       "name": "eyebrow",
       "bbox": [
@@ -134,7 +134,7 @@
       "order": 2,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/dwzuhsnm",
+      "aid": "sh/uxsfe10j",
       "id": "2",
       "name": "title",
       "bbox": [
@@ -203,7 +203,7 @@
       "order": 3,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/cvqdonm1",
+      "aid": "sh/fy1gn61o",
       "id": "3",
       "name": "title-rule",
       "bbox": [
@@ -221,7 +221,7 @@
       "order": 4,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/zyhcji5c",
+      "aid": "sh/onuhkvil",
       "id": "4",
       "name": "strategy-intro",
       "bbox": [
@@ -288,7 +288,7 @@
       "order": 5,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/ex8vqd47",
+      "aid": "sh/po3ytgj6",
       "id": "5",
       "name": "table-head",
       "bbox": [
@@ -306,7 +306,7 @@
       "order": 6,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/10julsni",
+      "aid": "sh/21cfil0f",
       "id": "6",
       "name": "head1",
       "bbox": [
@@ -320,13 +320,13 @@
       "textPreview": "A53 特性",
       "resolvedFontSize": 16,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 16,
         "typeface": "PingFang SC",
         "color": "#FFFFFF",
         "bold": true,
         "alignment": "left",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "none",
         "insets": {
           "top": 0,
@@ -375,7 +375,7 @@
       "order": 7,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/0zadsnmx",
+      "aid": "sh/32lgrq10",
       "id": "7",
       "name": "head2",
       "bbox": [
@@ -389,13 +389,13 @@
       "textPreview": "代码生成响应",
       "resolvedFontSize": 16,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 16,
         "typeface": "PingFang SC",
         "color": "#FFFFFF",
         "bold": true,
         "alignment": "left",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "none",
         "insets": {
           "top": 0,
@@ -444,7 +444,7 @@
       "order": 8,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/f2xc7y58",
+      "aid": "sh/krqx8r21",
       "id": "8",
       "name": "head3",
       "bbox": [
@@ -458,13 +458,13 @@
       "textPreview": "收益 / 约束",
       "resolvedFontSize": 16,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 16,
         "typeface": "PingFang SC",
         "color": "#FFFFFF",
         "bold": true,
         "alignment": "left",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "none",
         "insets": {
           "top": 0,
@@ -513,7 +513,7 @@
       "order": 9,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/u1obet4n",
+      "aid": "sh/5sjyhwjm",
       "id": "9",
       "name": "strategy-row",
       "bbox": [
@@ -531,7 +531,7 @@
       "order": 10,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/8rmdgju1",
+      "aid": "sh/p0zu5oja",
       "id": "10",
       "name": "strategy-a",
       "bbox": [
@@ -545,13 +545,13 @@
       "textPreview": "load-use 延迟",
       "resolvedFontSize": 17,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 17,
         "typeface": "PingFang SC",
         "color": "#123B68",
         "bold": true,
         "alignment": "left",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "shrinkText",
         "autoFitScale": 1,
         "insets": {
@@ -601,7 +601,7 @@
       "order": 11,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/9svepov6",
+      "aid": "sh/ozqdwjip",
       "id": "11",
       "name": "strategy-b",
       "bbox": [
@@ -615,12 +615,12 @@
       "textPreview": "16 条窗口的 post-RA DAG 调度；用整数指令插入连续访存",
       "resolvedFontSize": 16,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 16,
         "typeface": "PingFang SC",
         "color": "#0D1117",
         "alignment": "left",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "shrinkText",
         "autoFitScale": 1,
         "insets": {
@@ -668,7 +668,7 @@
       "order": 12,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/m5kve9wv",
+      "aid": "sh/3yhc3e14",
       "id": "12",
       "name": "strategy-c",
       "bbox": [
@@ -682,12 +682,12 @@
       "textPreview": "减少依赖停顿，不改寄存器分配",
       "resolvedFontSize": 16,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 16,
         "typeface": "PingFang SC",
         "color": "#0D1117",
         "alignment": "left",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "shrinkText",
         "autoFitScale": 1,
         "insets": {
@@ -735,7 +735,7 @@
       "order": 13,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/n6twnedg",
+      "aid": "sh/2x8vu90z",
       "id": "13",
       "name": "strategy-row",
       "bbox": [
@@ -753,7 +753,7 @@
       "order": 14,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/wvmxk3ux",
+      "aid": "sh/dozu98jm",
       "id": "14",
       "name": "strategy-a",
       "bbox": [
@@ -767,13 +767,13 @@
       "textPreview": "L1D / stride",
       "resolvedFontSize": 17,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 17,
         "typeface": "PingFang SC",
         "color": "#123B68",
         "bold": true,
         "alignment": "left",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "shrinkText",
         "autoFitScale": 1,
         "insets": {
@@ -823,7 +823,7 @@
       "order": 15,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/hwvet8vi",
+      "aid": "sh/cnqd03i1",
       "id": "15",
       "name": "strategy-b",
       "bbox": [
@@ -837,12 +837,12 @@
       "textPreview": "shadow、连续 row stream、16×i32 tile、ring contraction",
       "resolvedFontSize": 16,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 16,
         "typeface": "PingFang SC",
         "color": "#0D1117",
         "alignment": "left",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "shrinkText",
         "autoFitScale": 1,
         "insets": {
@@ -890,7 +890,7 @@
       "order": 16,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/at4vitcr",
+      "aid": "sh/bmhc7y1g",
       "id": "16",
       "name": "strategy-c",
       "bbox": [
@@ -904,12 +904,12 @@
       "textPreview": "把大 stride 变成可预测的连续访问",
       "resolvedFontSize": 16,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 16,
         "typeface": "PingFang SC",
         "color": "#0D1117",
         "alignment": "left",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "shrinkText",
         "autoFitScale": 1,
         "insets": {
@@ -957,7 +957,7 @@
       "order": 17,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/vudwrydc",
+      "aid": "sh/ql8vyt0v",
       "id": "17",
       "name": "strategy-row",
       "bbox": [
@@ -975,7 +975,7 @@
       "order": 18,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/cz2d8zet",
+      "aid": "sh/lsjed8ji",
       "id": "18",
       "name": "strategy-a",
       "bbox": [
@@ -989,13 +989,13 @@
       "textPreview": "NEON 128-bit",
       "resolvedFontSize": 17,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 17,
         "typeface": "PingFang SC",
         "color": "#123B68",
         "bold": true,
         "alignment": "left",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "shrinkText",
         "autoFitScale": 1,
         "insets": {
@@ -1045,7 +1045,7 @@
       "order": 19,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/d0beh4ve",
+      "aid": "sh/0rad43ix",
       "id": "19",
       "name": "strategy-b",
       "bbox": [
@@ -1059,12 +1059,12 @@
       "textPreview": "VectorDot / AXPY / fill；4-lane 主循环 + scalar tail",
       "resolvedFontSize": 16,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 16,
         "typeface": "PingFang SC",
         "color": "#0D1117",
         "alignment": "left",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "shrinkText",
         "autoFitScale": 1,
         "insets": {
@@ -1112,7 +1112,7 @@
       "order": 20,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/dw3ul0n2",
+      "aid": "sh/4725wbul",
       "id": "20",
       "name": "strategy-c",
       "bbox": [
@@ -1126,12 +1126,12 @@
       "textPreview": "批量处理 4 个 i32，保留任意长度正确性",
       "resolvedFontSize": 16,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 16,
         "typeface": "PingFang SC",
         "color": "#0D1117",
         "alignment": "left",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "shrinkText",
         "autoFitScale": 1,
         "insets": {
@@ -1179,7 +1179,7 @@
       "order": 21,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/svutcv6h",
+      "aid": "sh/58b6pgb6",
       "id": "21",
       "name": "strategy-row",
       "bbox": [
@@ -1197,7 +1197,7 @@
       "order": 22,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/ru1cjq5w",
+      "aid": "sh/i50nu1cf",
       "id": "22",
       "name": "strategy-a",
       "bbox": [
@@ -1211,13 +1211,13 @@
       "textPreview": "四核 + barrier",
       "resolvedFontSize": 17,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 17,
         "typeface": "PingFang SC",
         "color": "#123B68",
         "bold": true,
         "alignment": "left",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "shrinkText",
         "autoFitScale": 1,
         "insets": {
@@ -1267,7 +1267,7 @@
       "order": 23,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/qtsbalob",
+      "aid": "sh/j6ton6d0",
       "id": "23",
       "name": "strategy-b",
       "bbox": [
@@ -1281,12 +1281,12 @@
       "textPreview": "静态分块、persistent worker、frontier tile；短循环保留串行",
       "resolvedFontSize": 16,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 16,
         "typeface": "PingFang SC",
         "color": "#0D1117",
         "alignment": "left",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "shrinkText",
         "autoFitScale": 1,
         "insets": {
@@ -1334,7 +1334,7 @@
       "order": 24,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/103up0ny",
+      "aid": "sh/sb2p0vuh",
       "id": "24",
       "name": "strategy-c",
       "bbox": [
@@ -1348,12 +1348,12 @@
       "textPreview": "只在并行收益覆盖同步成本时启用",
       "resolvedFontSize": 16,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 16,
         "typeface": "PingFang SC",
         "color": "#0D1117",
         "alignment": "left",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "shrinkText",
         "autoFitScale": 1,
         "insets": {
@@ -1401,7 +1401,7 @@
       "order": 25,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/0zutgv6d",
+      "aid": "sh/tcb6tgb2",
       "id": "25",
       "name": "strategy-row",
       "bbox": [
@@ -1419,7 +1419,7 @@
       "order": 26,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/fylcna58",
+      "aid": "sh/69knylcb",
       "id": "26",
       "name": "strategy-a",
       "bbox": [
@@ -1433,13 +1433,13 @@
       "textPreview": "除法成本",
       "resolvedFontSize": 17,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 17,
         "typeface": "PingFang SC",
         "color": "#123B68",
         "bold": true,
         "alignment": "left",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "shrinkText",
         "autoFitScale": 1,
         "insets": {
@@ -1489,7 +1489,7 @@
       "order": 27,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/excbe5on",
+      "aid": "sh/ratorqtw",
       "id": "27",
       "name": "strategy-b",
       "bbox": [
@@ -1503,12 +1503,12 @@
       "textPreview": "常量除法用 magic / shift；运行时除数保留硬件 sdiv",
       "resolvedFontSize": 16,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 16,
         "typeface": "PingFang SC",
         "color": "#0D1117",
         "alignment": "left",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "shrinkText",
         "autoFitScale": 1,
         "insets": {
@@ -1556,7 +1556,7 @@
       "order": 28,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/ponutkna",
+      "aid": "sh/8fi5orud",
       "id": "28",
       "name": "strategy-c",
       "bbox": [
@@ -1570,12 +1570,12 @@
       "textPreview": "以 A53 实测成本模型选择",
       "resolvedFontSize": 16,
       "resolvedTextStyle": {
-        "anchor": 1,
+        "anchor": 2,
         "fontSize": 16,
         "typeface": "PingFang SC",
         "color": "#0D1117",
         "alignment": "left",
-        "verticalAlignment": "top",
+        "verticalAlignment": "middle",
         "autoFit": "shrinkText",
         "autoFitScale": 1,
         "insets": {
@@ -1623,7 +1623,7 @@
       "order": 29,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/onetkf6p",
+      "aid": "sh/9gr6hwvy",
       "id": "29",
       "name": "strategy-foot",
       "bbox": [
@@ -1693,7 +1693,7 @@
       "order": 30,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/69oreh47",
+      "aid": "sh/bux8nudg",
       "id": "30",
       "name": "footer-left",
       "bbox": [
@@ -1759,7 +1759,7 @@
       "order": 31,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/7ax8nmls",
+      "aid": "sh/qtorupwv",
       "id": "31",
       "name": "footer-right",
       "bbox": [

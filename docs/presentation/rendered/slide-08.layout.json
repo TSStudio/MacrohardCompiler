@@ -2,13 +2,13 @@
   "schema": "openai.presentation.layout/v4",
   "unit": "px",
   "slide": {
-    "aid": "sl/jkuaq7",
-    "id": "jkuaq7",
+    "aid": "sl/vueswp",
+    "id": "vueswp",
     "slide": 8,
-    "layoutId": "bcaa9b53-a1cc-4f58-a0eb-22de583263dc",
+    "layoutId": "d4733ccc-35d9-4b85-aa4e-3a8840ce6d24",
     "layoutName": "Title Slide",
     "layoutType": "title",
-    "masterLayoutId": "fdc599ab-f1ea-4c9f-a46f-77128c66998d",
+    "masterLayoutId": "87ba267e-66e5-4b8e-82ca-7316fbf42d61",
     "masterLayoutName": "Master",
     "backgroundColor": "#FFFFFF",
     "frame": {
@@ -46,15 +46,15 @@
   "inheritedLayers": [
     {
       "scope": "layout",
-      "id": "bcaa9b53-a1cc-4f58-a0eb-22de583263dc",
+      "id": "d4733ccc-35d9-4b85-aa4e-3a8840ce6d24",
       "name": "Title Slide",
       "type": "title",
-      "parentLayoutId": "fdc599ab-f1ea-4c9f-a46f-77128c66998d",
+      "parentLayoutId": "87ba267e-66e5-4b8e-82ca-7316fbf42d61",
       "elements": []
     },
     {
       "scope": "master",
-      "id": "fdc599ab-f1ea-4c9f-a46f-77128c66998d",
+      "id": "87ba267e-66e5-4b8e-82ca-7316fbf42d61",
       "name": "Master",
       "type": "master",
       "elements": []
@@ -65,7 +65,7 @@
       "order": 1,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/5cfqhgnq",
+      "aid": "sh/sfq9ojah",
       "id": "1",
       "name": "eyebrow",
       "bbox": [
@@ -135,7 +135,7 @@
       "order": 2,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/i9o76l4z",
+      "aid": "sh/reh8fe9c",
       "id": "2",
       "name": "title",
       "bbox": [
@@ -204,7 +204,7 @@
       "order": 3,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/jax8fq5k",
+      "aid": "sh/qt8rm9sr",
       "id": "3",
       "name": "title-rule",
       "bbox": [
@@ -222,7 +222,7 @@
       "order": 4,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/w7mp4bmt",
+      "aid": "sh/1kjalore",
       "id": "4",
       "name": "wavefront-claim",
       "bbox": [
@@ -292,7 +292,7 @@
       "order": 5,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/h8vqdgne",
+      "aid": "sh/0jq9s3at",
       "id": "5",
       "name": "grid-title",
       "bbox": [
@@ -361,7 +361,7 @@
       "order": 6,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/ul472143",
+      "aid": "sh/fih8jy98",
       "id": "6",
       "name": "code-box",
       "bbox": [
@@ -379,7 +379,7 @@
       "order": 7,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/v6d8b65o",
+      "aid": "sh/eh8rqtsn",
       "id": "7",
       "name": "code-accent",
       "bbox": [
@@ -397,7 +397,7 @@
       "order": 8,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/8jmp0bmx",
+      "aid": "sh/pojap8ra",
       "id": "8",
       "name": "code",
       "bbox": [
@@ -639,7 +639,7 @@
       "order": 9,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/9kvq9wni",
+      "aid": "sh/ona9w3ap",
       "id": "9",
       "name": "grid-note",
       "bbox": [
@@ -710,7 +710,7 @@
       "order": 10,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/lwf6tojq",
+      "aid": "sh/q90729gr",
       "id": "10",
       "name": "grid-frontier-title",
       "bbox": [
@@ -779,7 +779,7 @@
       "order": 11,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/kv6p03il",
+      "aid": "sh/ra9ovehc",
       "id": "11",
       "name": "dp-cell",
       "bbox": [
@@ -797,7 +797,7 @@
       "order": 12,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/juxory10",
+      "aid": "sh/cb2p4jyx",
       "id": "12",
       "name": "dp-cell",
       "bbox": [
@@ -815,7 +815,7 @@
       "order": 13,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/yt47yt0f",
+      "aid": "sh/dcbqxozi",
       "id": "13",
       "name": "dp-cell",
       "bbox": [
@@ -833,7 +833,7 @@
       "order": 14,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/xsv6poju",
+      "aid": "sh/edk76tg3",
       "id": "14",
       "name": "dp-cell",
       "bbox": [
@@ -851,7 +851,7 @@
       "order": 15,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/wrmpwji9",
+      "aid": "sh/zet8zyho",
       "id": "15",
       "name": "dp-cell",
       "bbox": [
@@ -869,7 +869,7 @@
       "order": 16,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/bqdone1o",
+      "aid": "sh/0f2p83y9",
       "id": "16",
       "name": "dp-cell",
       "bbox": [
@@ -887,7 +887,7 @@
       "order": 17,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/a547u903",
+      "aid": "sh/10bq1oze",
       "id": "17",
       "name": "dp-cell",
       "bbox": [
@@ -905,7 +905,7 @@
       "order": 18,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/94v6l4jy",
+      "aid": "sh/uhg7upgz",
       "id": "18",
       "name": "dp-cell",
       "bbox": [
@@ -923,7 +923,7 @@
       "order": 19,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/o3m5sjid",
+      "aid": "sh/viponuh4",
       "id": "19",
       "name": "dp-cell",
       "bbox": [
@@ -941,7 +941,7 @@
       "order": 20,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/0jqxo3u5",
+      "aid": "sh/jm54vqxw",
       "id": "20",
       "name": "dp-cell",
       "bbox": [
@@ -959,7 +959,7 @@
       "order": 21,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/1kzyx8vq",
+      "aid": "sh/ylw32lwr",
       "id": "21",
       "name": "dp-cell",
       "bbox": [
@@ -977,7 +977,7 @@
       "order": 22,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/eh8fmdwf",
+      "aid": "sh/lonmx0f2",
       "id": "22",
       "name": "dp-cell",
       "bbox": [
@@ -995,7 +995,7 @@
       "order": 23,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/zihgvydk",
+      "aid": "sh/knel4veh",
       "id": "23",
       "name": "dp-cell",
       "bbox": [
@@ -1013,7 +1013,7 @@
       "order": 24,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/cvqxk3e9",
+      "aid": "sh/bil4rqx0",
       "id": "24",
       "name": "dp-cell",
       "bbox": [
@@ -1031,7 +1031,7 @@
       "order": 25,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/dwzyt8vu",
+      "aid": "sh/ahc3ylwf",
       "id": "25",
       "name": "dp-cell",
       "bbox": [
@@ -1049,7 +1049,7 @@
       "order": 26,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/qtofitw3",
+      "aid": "sh/xknmtgf6",
       "id": "26",
       "name": "dp-cell",
       "bbox": [
@@ -1067,7 +1067,7 @@
       "order": 27,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/ruhgrydo",
+      "aid": "sh/wjul0vel",
       "id": "27",
       "name": "dp-cell",
       "bbox": [
@@ -1085,7 +1085,7 @@
       "order": 28,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/wrahwnud",
+      "aid": "sh/vep43ax4",
       "id": "28",
       "name": "dp-cell",
       "bbox": [
@@ -1103,7 +1103,7 @@
       "order": 29,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/xcjy5svy",
+      "aid": "sh/udgna5wj",
       "id": "29",
       "name": "dp-cell",
       "bbox": [
@@ -1121,7 +1121,7 @@
       "order": 30,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/7650vmx0",
+      "aid": "sh/sn698nq5",
       "id": "30",
       "name": "dp-cell",
       "bbox": [
@@ -1139,7 +1139,7 @@
       "order": 31,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/6lwj2hwf",
+      "aid": "sh/dozahsra",
       "id": "31",
       "name": "dp-cell",
       "bbox": [
@@ -1157,7 +1157,7 @@
       "order": 32,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/t8nixwf6",
+      "aid": "sh/qlor6d8z",
       "id": "32",
       "name": "dp-cell",
       "bbox": [
@@ -1175,7 +1175,7 @@
       "order": 33,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/87e14rel",
+      "aid": "sh/rmxsfi9k",
       "id": "33",
       "name": "dp-cell",
       "bbox": [
@@ -1193,7 +1193,7 @@
       "order": 34,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/fa50z6xc",
+      "aid": "sh/0bqtcnq1",
       "id": "34",
       "name": "dp-cell",
       "bbox": [
@@ -1211,7 +1211,7 @@
       "order": 35,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/u9wj61wr",
+      "aid": "sh/1czalsrm",
       "id": "35",
       "name": "dp-cell",
       "bbox": [
@@ -1229,7 +1229,7 @@
       "order": 36,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/hc721gfi",
+      "aid": "sh/e98bad8v",
       "id": "36",
       "name": "dp-cell",
       "bbox": [
@@ -1247,7 +1247,7 @@
       "order": 37,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/gbe18bex",
+      "aid": "sh/fahsji9g",
       "id": "37",
       "name": "dp-cell",
       "bbox": [
@@ -1265,7 +1265,7 @@
       "order": 38,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/bel0n2xs",
+      "aid": "sh/ofatg7qx",
       "id": "38",
       "name": "dp-cell",
       "bbox": [
@@ -1283,7 +1283,7 @@
       "order": 39,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/adczuxgn",
+      "aid": "sh/pgjapcri",
       "id": "39",
       "name": "dp-cell",
       "bbox": [
@@ -1301,7 +1301,7 @@
       "order": 40,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/2xwjaho3",
+      "aid": "sh/9orapsvy",
       "id": "40",
       "name": "dp-cell",
       "bbox": [
@@ -1319,7 +1319,7 @@
       "order": 41,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/nyp03m5o",
+      "aid": "sh/8nitwnud",
       "id": "41",
       "name": "dp-cell",
       "bbox": [
@@ -1337,7 +1337,7 @@
       "order": 42,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/ozy1c769",
+      "aid": "sh/nm9snids",
       "id": "42",
       "name": "dp-cell",
       "bbox": [
@@ -1355,7 +1355,7 @@
       "order": 43,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/p07i5cnu",
+      "aid": "sh/ml0budc7",
       "id": "43",
       "name": "dp-cell",
       "bbox": [
@@ -1373,7 +1373,7 @@
       "order": 44,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/a1gjehof",
+      "aid": "sh/lkral8vm",
       "id": "44",
       "name": "dp-cell",
       "bbox": [
@@ -1391,7 +1391,7 @@
       "order": 45,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/bmpk7m50",
+      "aid": "sh/0jitsnuh",
       "id": "45",
       "name": "dp-cell",
       "bbox": [
@@ -1409,7 +1409,7 @@
       "order": 46,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/cny1gr6l",
+      "aid": "sh/zi9sjidw",
       "id": "46",
       "name": "dp-cell",
       "bbox": [
@@ -1427,7 +1427,7 @@
       "order": 47,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/xo729wnq",
+      "aid": "sh/yhgbqdwb",
       "id": "47",
       "name": "grid-label",
       "bbox": [
@@ -1524,7 +1524,7 @@
       "order": 48,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/yp0ji14b",
+      "aid": "sh/5gbuxcv6",
       "id": "48",
       "name": "grid-foot",
       "bbox": [
@@ -1590,7 +1590,7 @@
       "order": 49,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/zq9kb65w",
+      "aid": "sh/kf2t47ul",
       "id": "49",
       "name": "wavefront-evidence",
       "bbox": [
@@ -1608,7 +1608,7 @@
       "order": 50,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/tkbm107e",
+      "aid": "sh/21w7y9s3",
       "id": "50",
       "name": "wavefront-evidence-title",
       "bbox": [
@@ -1677,7 +1677,7 @@
       "order": 51,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/8j2l8vqt",
+      "aid": "sh/3258reto",
       "id": "51",
       "name": "wavefront-match",
       "bbox": [
@@ -1827,7 +1827,7 @@
       "order": 52,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/7it4zqp8",
+      "aid": "sh/onep0jat",
       "id": "52",
       "name": "wavefront-reject",
       "bbox": [
@@ -1894,7 +1894,7 @@
       "order": 53,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/mhk36l8n",
+      "aid": "sh/ponqtobe",
       "id": "53",
       "name": "wavefront-rule",
       "bbox": [
@@ -1912,7 +1912,7 @@
       "order": 54,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/hobm507a",
+      "aid": "sh/uxc7upcr",
       "id": "54",
       "name": "wavefront-transform",
       "bbox": [
@@ -1986,7 +1986,7 @@
       "order": 55,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/gn2lcv6p",
+      "aid": "sh/fyl8nutc",
       "id": "55",
       "name": "wavefront-speed",
       "bbox": [
@@ -2055,7 +2055,7 @@
       "order": 56,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/vmt43qp4",
+      "aid": "sh/gzepwzux",
       "id": "56",
       "name": "footer-left",
       "bbox": [
@@ -2121,7 +2121,7 @@
       "order": 57,
       "kind": "shape",
       "scope": "slide",
-      "aid": "sh/ulk3a58j",
+      "aid": "sh/h0nqp4bi",
       "id": "57",
       "name": "footer-right",
       "bbox": [
