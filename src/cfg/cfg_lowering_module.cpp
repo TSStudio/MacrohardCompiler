@@ -346,7 +346,7 @@ void ModuleLowerer::lowerDeclarations() {
       params = {Type::intType()};
     }
     std::ostringstream out;
-    out << "declare " << llvmScalarType(fn.returnType.scalar) << " @" << name
+    out << "declare " << llvmValueType(fn.returnType) << " @" << name
         << '(';
     for (std::size_t i = 0; i < params.size(); ++i) {
       if (i != 0) out << ", ";

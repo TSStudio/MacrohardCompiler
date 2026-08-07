@@ -45,17 +45,16 @@ void FunctionLowerer::initializeArray(const Binding& binding, const MirDecl& dec
       pointer = elementPointer(binding, {{"i32", std::to_string(begin)}},
                                decl.loc);
     }
-    const std::size_t bytes = (end - begin) * 4;
-    emitVoid("memset", "call void @llvm.memset.p0.i64(ptr " + pointer.name +
-                           ", i8 0, i64 " + std::to_string(bytes) +
-                           ", i1 false)",
+    const std::size_t bytes =
+        (end - begin) * byteSize(scalarTypeOf(decl.type));
+    emitVoid("memset", "call void @llvm.memset.p0.i64(ptr " + pointer.name + ", i8 0, i64 " + std::to_string(bytes) + ", i1 false)",
              decl.loc);
     lastInstruction().operands = {pointer};
     lastInstruction().immediate = static_cast<std::int64_t>(bytes);
   }
   std::vector<const MirExpr*> slots = initializerSlots(decl);
   Type elementType = scalarTypeOf(decl.type);
-  std::string llvmElement = llvmScalarType(elementType.scalar);
+  std::string llvmElement = llvmValueType(elementType);
   for (std::size_t flat = 0; flat < slots.size(); ++flat) {
     if (slots[flat] == nullptr) continue;
     CfgValue value = castTo(lowerExpr(*slots[flat]), llvmElement, slots[flat]->loc);
@@ -75,18 +74,18 @@ void FunctionLowerer::initializeArray(const Binding& binding, const MirDecl& dec
 
 void FunctionLowerer::lowerLocal(const MirDecl& decl) {
   if (!decl.type.isArray()) {
-    CfgValue initial = decl.init && decl.init->expr ? lowerExpr(*decl.init->expr)
-                                                   : CfgValue{llvmScalarType(decl.type.scalar), "undef"};
-    initial = castTo(std::move(initial), llvmScalarType(decl.type.scalar), decl.loc);
-    Binding binding;
-    binding.sourceName = decl.name;
-    binding.type = decl.type;
-    binding.storage = BindingStorage::ScalarSsa;
-    binding.variable = nextVariable_++;
-    int variable = binding.variable;
-    bind(std::move(binding));
-    writeVariable(variable, *current_, std::move(initial));
-    return;
+      CfgValue initial = decl.init && decl.init->expr ? lowerExpr(*decl.init->expr)
+                                                      : CfgValue{llvmValueType(decl.type), "undef"};
+      initial = castTo(std::move(initial), llvmValueType(decl.type), decl.loc);
+      Binding binding;
+      binding.sourceName = decl.name;
+      binding.type = decl.type;
+      binding.storage = BindingStorage::ScalarSsa;
+      binding.variable = nextVariable_++;
+      int variable = binding.variable;
+      bind(std::move(binding));
+      writeVariable(variable, *current_, std::move(initial));
+      return;
   }
 
   Binding binding;
@@ -179,14 +178,13 @@ void FunctionLowerer::lowerStmt(const MirStmt& stmt) {
       if (!stmt.address || !stmt.expr) return;
       const Binding* binding = lookup(stmt.address->name);
       if (binding == nullptr) throw std::runtime_error("unknown MIR store address");
-      CfgValue value = castTo(lowerExpr(*stmt.expr), llvmScalarType(stmt.address->type.scalar),
+      CfgValue value = castTo(lowerExpr(*stmt.expr), llvmValueType(stmt.address->type),
                               stmt.expr->loc);
       if (binding->storage == BindingStorage::ScalarSsa && stmt.address->indices.empty()) {
         writeVariable(binding->variable, *current_, std::move(value));
       } else {
         AddressResult address = lowerAddress(*stmt.address);
-        emitVoid("store", "store " + value.type + " " + value.name + ", ptr " +
-                              address.pointer.name,
+        emitVoid("store", "store " + value.type + " " + value.name + ", ptr " + address.pointer.name,
                  stmt.loc);
         lastInstruction().operands = {value, address.pointer};
       }

@@ -60,18 +60,26 @@ MachineOpcode loadOpcode(MachineValueClass cls) {
   if (cls == MachineValueClass::Gpr32) return MachineOpcode::Load32;
   if (cls == MachineValueClass::Gpr64) return MachineOpcode::Load64;
   if (cls == MachineValueClass::Fpr32) return MachineOpcode::LoadFloat32;
-  return MachineOpcode::LoadFloat64;
+  if (cls == MachineValueClass::Fpr64) return MachineOpcode::LoadFloat64;
+  if (cls == MachineValueClass::Vec64) return MachineOpcode::LoadVector64;
+  return MachineOpcode::LoadVector128;
 }
 
 MachineOpcode storeOpcode(MachineValueClass cls) {
   if (cls == MachineValueClass::Gpr32) return MachineOpcode::Store32;
   if (cls == MachineValueClass::Gpr64) return MachineOpcode::Store64;
   if (cls == MachineValueClass::Fpr32) return MachineOpcode::StoreFloat32;
-  return MachineOpcode::StoreFloat64;
+  if (cls == MachineValueClass::Fpr64) return MachineOpcode::StoreFloat64;
+  if (cls == MachineValueClass::Vec64) return MachineOpcode::StoreVector64;
+  return MachineOpcode::StoreVector128;
 }
 
 std::size_t classSize(MachineValueClass cls) {
-  return cls == MachineValueClass::Gpr64 || cls == MachineValueClass::Fpr64 ? 8 : 4;
+    if (cls == MachineValueClass::Vec128) return 16;
+    return cls == MachineValueClass::Gpr64 || cls == MachineValueClass::Fpr64 ||
+                   cls == MachineValueClass::Vec64
+               ? 8
+               : 4;
 }
 
 void splitHighPressureLiveThroughValues(MachineFunction& function,

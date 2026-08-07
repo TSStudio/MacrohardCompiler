@@ -13,6 +13,7 @@ namespace mc::aarch64_detail {
 
 bool isGpr(MachineValueClass valueClass);
 bool is64Bit(MachineValueClass valueClass);
+bool isVector(MachineValueClass valueClass);
 int exactLog2(std::uint64_t value);
 bool isLogicalImmediate32(std::uint32_t value);
 std::uint64_t absoluteMagnitude(std::int64_t value);
@@ -83,6 +84,9 @@ private:
     int physicalFpr(int color) const;
     std::string gprName(int number, MachineValueClass valueClass) const;
     std::string fprName(int number, MachineValueClass valueClass) const;
+    std::string vectorName(const std::string& registerName,
+                           MachineValueClass valueClass,
+                           int elementBits) const;
     std::string physicalName(int virtualRegister) const;
     std::string scratchName(MachineValueClass valueClass, int index) const;
     int abiScratchIndex(int abiRegister) const;
@@ -130,6 +134,14 @@ private:
     void emitSelect(const MachineInstruction& instruction);
     void emitLoadStore(const MachineInstruction& instruction, bool load,
                        bool floating, bool wide);
+    void emitFixedVectorBinary(const MachineInstruction& instruction,
+                               const std::string& mnemonic,
+                               int elementBits = 32);
+    void emitFixedVectorUnary(const MachineInstruction& instruction,
+                              const std::string& mnemonic,
+                              int elementBits = 32);
+    void emitFixedVectorLoadStore(const MachineInstruction& instruction,
+                                  bool load);
     void emitZeroMemoryRange(const MachineInstruction& instruction);
     void emitAtomicLoadAcquire(const MachineInstruction& instruction);
     void emitAtomicStoreRelease(const MachineInstruction& instruction);

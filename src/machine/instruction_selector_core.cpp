@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <set>
+#include <stdexcept>
 #include <utility>
 
 namespace mc::isel_detail {
@@ -50,15 +51,21 @@ MachineOperand FunctionSelector::virtualOperand(const CfgValue& value) {
 MachineOperand FunctionSelector::immediateOperand(const CfgValue& value) {
   MachineOperand result;
   result.valueClass = valueClass(value.type);
-  if (value.type == "float") {
-    result.kind = MachineOperandKind::FloatImmediate;
-    result.bits = floatBitsFromLlvm(value.name);
+  if (isFixedVectorType(value.type)) {
+      if (value.name != "undef" && value.name != "zeroinitializer" && !value.name.empty()) {
+          throw std::runtime_error("only zero fixed-vector constants are currently materializable");
+      }
+      result.kind = MachineOperandKind::IntegerImmediate;
+      result.integer = 0;
+  } else if (value.type == "float") {
+      result.kind = MachineOperandKind::FloatImmediate;
+      result.bits = floatBitsFromLlvm(value.name);
   } else if (value.type == "double") {
-    result.kind = MachineOperandKind::FloatImmediate;
-    result.bits = parseHexBits(value.name);
+      result.kind = MachineOperandKind::FloatImmediate;
+      result.bits = parseHexBits(value.name);
   } else {
-    result.kind = MachineOperandKind::IntegerImmediate;
-    result.integer = integerConstant(value);
+      result.kind = MachineOperandKind::IntegerImmediate;
+      result.integer = integerConstant(value);
   }
   return result;
 }
@@ -240,8 +247,9 @@ void FunctionSelector::selectParameters() {
   std::size_t stackOffset = 0;
   for (const CfgParameter& parameter : cfg_.params) {
     MachineValueClass cls = valueClass(parameter.value.type);
-    bool floating = cls == MachineValueClass::Fpr32 || cls == MachineValueClass::Fpr64;
-    int& nextRegister = floating ? nextFpr : nextGpr;
+    bool simd = cls == MachineValueClass::Fpr32 || cls == MachineValueClass::Fpr64 ||
+                cls == MachineValueClass::Vec64 || cls == MachineValueClass::Vec128;
+    int& nextRegister = simd ? nextFpr : nextGpr;
     int destination = virtualFor(parameter.value);
     if (nextRegister < 8) {
       MachineInstruction& instruction =
@@ -249,12 +257,15 @@ void FunctionSelector::selectParameters() {
       instruction.abiRegister = nextRegister++;
     } else {
       std::size_t size = valueSize(cls);
-      std::size_t alignment = target_ == AArch64Target::AppleSilicon ? size : 8;
+      std::size_t alignment =
+          target_ == AArch64Target::AppleSilicon ? size : std::max<std::size_t>(8, size);
       stackOffset = alignTo(stackOffset, alignment);
       MachineInstruction& instruction =
           append(0, MachineOpcode::ParameterStack, destination, cfg_.loc);
       instruction.immediate = static_cast<std::int64_t>(stackOffset);
-      stackOffset += target_ == AArch64Target::AppleSilicon ? size : 8;
+      stackOffset += target_ == AArch64Target::AppleSilicon
+                         ? size
+                         : std::max<std::size_t>(8, size);
     }
   }
 }

@@ -332,9 +332,7 @@ void FunctionLowerer::lowerParallelFor(const MirStmt& stmt) {
                        upper.name;
     for (std::size_t index = 0; index < stmt.operands.size(); ++index) {
         CfgValue capture = lowerExpr(*stmt.operands[index]);
-        std::string type = stmt.captures[index].type.isArray()
-                               ? "ptr"
-                               : llvmScalarType(stmt.captures[index].type.scalar);
+        std::string type = llvmParameterType(stmt.captures[index].type);
         capture = castTo(std::move(capture), type, stmt.loc);
         operands.push_back(capture);
         captureTypes.push_back(type);

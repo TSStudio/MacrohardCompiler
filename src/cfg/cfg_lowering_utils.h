@@ -9,6 +9,7 @@
 namespace mc::cfg_detail {
 
 std::string llvmScalarType(ScalarKind scalar);
+std::string llvmValueType(const Type& type);
 std::string llvmObjectType(const Type& type);
 std::string llvmParameterType(const Type& type);
 Type scalarTypeOf(const Type& type);

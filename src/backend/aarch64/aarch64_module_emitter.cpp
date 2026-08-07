@@ -439,9 +439,18 @@ void writeParallelGlobals(std::ostream& out, const MachineModule& module) {
 void writeGlobals(std::ostream& out, const MachineModule& module) {
     bool apple = module.target == AArch64Target::AppleSilicon;
     for (const MachineGlobal& global : module.globals) {
+        if (global.type.vectorLanes > 1 && !global.zeroInitialized) {
+            throw std::runtime_error(
+                "nonzero fixed-vector globals require the published VecType initializer rules");
+        }
         std::string symbol = moduleDataSymbol(module, global.name);
-        std::size_t byteSize = global.elementCount * 4;
-        int alignmentPower = byteSize >= 64 ? 6 : 2;
+        const std::size_t elementBytes =
+            (global.type.scalar == ScalarKind::Int64 ? 8 : 4) *
+            global.type.vectorLanes;
+        std::size_t byteSize =
+            global.elementCount * elementBytes;
+        int alignmentPower =
+            byteSize >= 64 ? 6 : (elementBytes >= 16 ? 4 : (elementBytes >= 8 ? 3 : 2));
         if (global.zeroInitialized && apple) {
             out << ".globl " << symbol << '\n';
             out << ".zerofill __DATA,__bss," << symbol << ',' << byteSize << ',' << alignmentPower

@@ -17,7 +17,8 @@ void FunctionEmitter::run() {
     out_ << ".global " << symbol << '\n';
     out_ << ".type " << symbol << ", %function\n";
   }
-  out_ << ".p2align 2\n" << symbol << ":\n";
+  out_ << ".p2align 2\n"
+       << symbol << ":\n";
   emitPrologue();
   for (const MachineBlock& block : function_.blocks) {
     out_ << blockLabel(block.id) << ":\n";
@@ -107,8 +108,23 @@ std::string FunctionEmitter::gprName(int number, MachineValueClass valueClass) c
 }
 
 std::string FunctionEmitter::fprName(int number, MachineValueClass valueClass) const {
-  return std::string(valueClass == MachineValueClass::Fpr64 ? "d" : "s") +
-         std::to_string(number);
+    if (valueClass == MachineValueClass::Vec128) return "q" + std::to_string(number);
+    return std::string(valueClass == MachineValueClass::Fpr64 ||
+                               valueClass == MachineValueClass::Vec64
+                           ? "d"
+                           : "s") +
+           std::to_string(number);
+}
+
+std::string FunctionEmitter::vectorName(const std::string& registerName,
+                                        MachineValueClass valueClass,
+                                        int elementBits) const {
+    if (!isVector(valueClass) || registerName.size() < 2) {
+        throw std::runtime_error("invalid fixed-vector register name");
+    }
+    const int lanes = static_cast<int>(valueSize(valueClass) * 8) / elementBits;
+    const char laneKind = elementBits == 8 ? 'b' : (elementBits == 32 ? 's' : 'd');
+    return "v" + registerName.substr(1) + "." + std::to_string(lanes) + laneKind;
 }
 
 std::string FunctionEmitter::physicalName(int virtualRegister) const {
@@ -135,6 +151,5 @@ int FunctionEmitter::abiScratchIndex(int abiRegister) const {
 std::string FunctionEmitter::abiScratchName(MachineValueClass cls, int abiRegister) const {
   return scratchName(cls, abiScratchIndex(abiRegister));
 }
-
 
 }  // namespace mc::aarch64_detail

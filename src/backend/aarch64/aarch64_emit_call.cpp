@@ -1,5 +1,6 @@
 #include "aarch64_emitter_internal.h"
 
+#include <algorithm>
 #include <limits>
 #include <stdexcept>
 
@@ -23,10 +24,10 @@ std::vector<FunctionEmitter::ArgumentLocation> FunctionEmitter::argumentLocation
             location.index = nextRegister++;
         } else {
             std::size_t size = valueSize(cls);
-            std::size_t alignment = apple() ? size : 8;
+            std::size_t alignment = apple() ? size : std::max<std::size_t>(8, size);
             stackOffset = (stackOffset + alignment - 1) / alignment * alignment;
             location.stackOffset = stackOffset;
-            stackOffset += apple() ? size : 8;
+            stackOffset += apple() ? size : std::max<std::size_t>(8, size);
         }
         result.push_back(location);
     }
@@ -164,6 +165,10 @@ void FunctionEmitter::emitParallelFor(const MachineInstruction& instruction) {
     emitGlobalAddress("x15", context, 0);
     for (std::size_t index = 0; index < instruction.operands.size(); ++index) {
         MachineValueClass cls = instruction.operands[index].valueClass;
+        if (isVector(cls)) {
+            throw std::runtime_error(
+                "fixed-vector parallel captures require the published VecType runtime ABI");
+        }
         std::string source = readOperand(instruction.operands[index], index % 4);
         std::string mnemonic = "str";
         out_ << "  " << mnemonic << ' ' << source << ", [x15, #" << index * 8 << "]\n";

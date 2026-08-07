@@ -48,24 +48,29 @@ void FunctionEmitter::emitLoadInteger(const std::string& destination, std::uint6
 
 void FunctionEmitter::emitMoveImmediate(const std::string& destination, MachineValueClass valueClass,
                        std::int64_t integer, std::uint64_t bits) {
-  if (valueClass == MachineValueClass::Fpr32) {
-    if (static_cast<std::uint32_t>(bits) == 0) {
-      out_ << "  fmov " << destination << ", wzr\n";
+    if (isVector(valueClass)) {
+        if (integer != 0 || bits != 0) {
+            throw std::runtime_error("only zero fixed-vector immediates are supported");
+        }
+        out_ << "  movi " << vectorName(destination, valueClass, 32) << ", #0\n";
+    } else if (valueClass == MachineValueClass::Fpr32) {
+        if (static_cast<std::uint32_t>(bits) == 0) {
+            out_ << "  fmov " << destination << ", wzr\n";
+        } else {
+            emitLoadInteger("w16", static_cast<std::uint32_t>(bits), false);
+            out_ << "  fmov " << destination << ", w16\n";
+        }
+    } else if (valueClass == MachineValueClass::Fpr64) {
+        if (bits == 0) {
+            out_ << "  fmov " << destination << ", xzr\n";
+        } else {
+            emitLoadInteger("x16", bits, true);
+            out_ << "  fmov " << destination << ", x16\n";
+        }
     } else {
-      emitLoadInteger("w16", static_cast<std::uint32_t>(bits), false);
-      out_ << "  fmov " << destination << ", w16\n";
+        emitLoadInteger(destination, static_cast<std::uint64_t>(integer),
+                        valueClass == MachineValueClass::Gpr64);
     }
-  } else if (valueClass == MachineValueClass::Fpr64) {
-    if (bits == 0) {
-      out_ << "  fmov " << destination << ", xzr\n";
-    } else {
-      emitLoadInteger("x16", bits, true);
-      out_ << "  fmov " << destination << ", x16\n";
-    }
-  } else {
-    emitLoadInteger(destination, static_cast<std::uint64_t>(integer),
-                    valueClass == MachineValueClass::Gpr64);
-  }
 }
 
 void FunctionEmitter::emitStackAdjust(bool subtract, std::size_t amount) {
@@ -209,6 +214,7 @@ bool FunctionEmitter::emitLoadStorePair(const MachineInstruction& first,
   bool load = false;
   bool floating = false;
   bool wide = false;
+  bool vector128 = false;
   switch (first.opcode) {
     case MachineOpcode::Load32:
       load = true;
@@ -222,6 +228,12 @@ bool FunctionEmitter::emitLoadStorePair(const MachineInstruction& first,
     case MachineOpcode::LoadFloat64:
       load = floating = wide = true;
       break;
+    case MachineOpcode::LoadVector64:
+        load = floating = wide = true;
+        break;
+    case MachineOpcode::LoadVector128:
+        load = floating = vector128 = true;
+        break;
     case MachineOpcode::Store32:
       break;
     case MachineOpcode::Store64:
@@ -233,20 +245,30 @@ bool FunctionEmitter::emitLoadStorePair(const MachineInstruction& first,
     case MachineOpcode::StoreFloat64:
       floating = wide = true;
       break;
+    case MachineOpcode::StoreVector64:
+        floating = wide = true;
+        break;
+    case MachineOpcode::StoreVector128:
+        floating = vector128 = true;
+        break;
     default:
       return false;
   }
   if (second.opcode != first.opcode || !sameOperand(first.address.base, second.address.base)) {
     return false;
   }
-  const std::int64_t accessSize = wide ? 8 : 4;
+  const std::int64_t accessSize = vector128 ? 16 : (wide ? 8 : 4);
   if (std::llabs(second.address.offset - first.address.offset) != accessSize) return false;
 
   const MachineInstruction* low = &first;
   const MachineInstruction* high = &second;
   if (first.address.offset > second.address.offset) std::swap(low, high);
-  MachineValueClass cls = floating ? (wide ? MachineValueClass::Fpr64 : MachineValueClass::Fpr32)
-                                   : (wide ? MachineValueClass::Gpr64 : MachineValueClass::Gpr32);
+  MachineValueClass cls =
+      vector128 ? MachineValueClass::Vec128
+                : (floating ? (wide ? MachineValueClass::Fpr64
+                                    : MachineValueClass::Fpr32)
+                            : (wide ? MachineValueClass::Gpr64
+                                    : MachineValueClass::Gpr32));
   std::string lowRegister;
   std::string highRegister;
   if (load) {
@@ -392,8 +414,12 @@ void FunctionEmitter::commitDefinition(int definition, const std::string& source
 void FunctionEmitter::moveRegister(const std::string& destination, const std::string& source,
                   MachineValueClass cls) {
   if (destination == source) return;
+  if (isVector(cls)) {
+      out_ << "  mov " << vectorName(destination, cls, 8) << ", "
+           << vectorName(source, cls, 8) << '\n';
+      return;
+  }
   out_ << "  " << (isGpr(cls) ? "mov " : "fmov ") << destination << ", " << source << '\n';
 }
-
 
 }  // namespace mc::aarch64_detail

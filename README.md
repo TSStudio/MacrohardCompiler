@@ -4,6 +4,8 @@
 
 详细文档请查阅 [Report](report.md)。
 
+决赛 `VecType` 尚未公布具体语法。仓库已准备固定向量 SSA、MachineIR、寄存器分配与基础 NEON 后端，但不会在正式规格发布前猜测关键字、lane 数或隐式转换；实现边界见 [决赛向量类型准备](docs/finals_vector_type_readiness.md)。
+
 规划管线：
 
 ```text

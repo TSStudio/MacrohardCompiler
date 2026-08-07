@@ -85,14 +85,23 @@ void FunctionSelector::selectInstruction(const CfgInstruction& instruction, int 
     if (instruction.opcode == "alloca") return;
     if (instruction.opcode == "getelementptr") return selectGep(instruction, blockId);
     if (instruction.opcode == "load") {
-        MachineOpcode opcode = instruction.resultValue.type == "float" ? MachineOpcode::LoadFloat32
-                                                                       : MachineOpcode::Load32;
+        MachineValueClass cls = valueClass(instruction.resultValue.type);
+        MachineOpcode opcode = MachineOpcode::Load32;
+        if (cls == MachineValueClass::Gpr64) opcode = MachineOpcode::Load64;
+        if (cls == MachineValueClass::Fpr32) opcode = MachineOpcode::LoadFloat32;
+        if (cls == MachineValueClass::Fpr64) opcode = MachineOpcode::LoadFloat64;
+        if (cls == MachineValueClass::Vec64) opcode = MachineOpcode::LoadVector64;
+        if (cls == MachineValueClass::Vec128) opcode = MachineOpcode::LoadVector128;
         return selectMemory(instruction, blockId, opcode, false);
     }
     if (instruction.opcode == "store") {
-        MachineOpcode opcode = instruction.operands.front().type == "float"
-                                   ? MachineOpcode::StoreFloat32
-                                   : MachineOpcode::Store32;
+        MachineValueClass cls = valueClass(instruction.operands.front().type);
+        MachineOpcode opcode = MachineOpcode::Store32;
+        if (cls == MachineValueClass::Gpr64) opcode = MachineOpcode::Store64;
+        if (cls == MachineValueClass::Fpr32) opcode = MachineOpcode::StoreFloat32;
+        if (cls == MachineValueClass::Fpr64) opcode = MachineOpcode::StoreFloat64;
+        if (cls == MachineValueClass::Vec64) opcode = MachineOpcode::StoreVector64;
+        if (cls == MachineValueClass::Vec128) opcode = MachineOpcode::StoreVector128;
         return selectMemory(instruction, blockId, opcode, true);
     }
     if (instruction.opcode == "memset") {
@@ -384,18 +393,36 @@ void FunctionSelector::selectInstruction(const CfgInstruction& instruction, int 
     }
     if (instruction.opcode == "select") return selectSelect(instruction, nullptr, blockId);
     if (instruction.opcode == "add") {
+        if (isFixedVectorType(instruction.resultValue.type)) {
+            if (fixedVectorElementType(instruction.resultValue.type) != "i32") {
+                throw std::runtime_error("integer add selected for a non-integer vector");
+            }
+            return selectSimple(instruction, blockId, MachineOpcode::VectorAddI32);
+        }
         return selectSimple(instruction, blockId,
                             instruction.resultValue.type == "i64"
                                 ? MachineOpcode::Add64
                                 : MachineOpcode::Add32);
     }
     if (instruction.opcode == "sub") {
+        if (isFixedVectorType(instruction.resultValue.type)) {
+            if (fixedVectorElementType(instruction.resultValue.type) != "i32") {
+                throw std::runtime_error("integer subtract selected for a non-integer vector");
+            }
+            return selectSimple(instruction, blockId, MachineOpcode::VectorSubI32);
+        }
         return selectSimple(instruction, blockId,
                             instruction.resultValue.type == "i64"
                                 ? MachineOpcode::Sub64
                                 : MachineOpcode::Sub32);
     }
     if (instruction.opcode == "mul") {
+        if (isFixedVectorType(instruction.resultValue.type)) {
+            if (fixedVectorElementType(instruction.resultValue.type) != "i32") {
+                throw std::runtime_error("integer multiply selected for a non-integer vector");
+            }
+            return selectSimple(instruction, blockId, MachineOpcode::VectorMulI32);
+        }
         return selectSimple(instruction, blockId,
                             instruction.resultValue.type == "i64" ? MachineOpcode::Mul64
                                                                   : MachineOpcode::Mul32);
@@ -416,18 +443,36 @@ void FunctionSelector::selectInstruction(const CfgInstruction& instruction, int 
                                                                   : MachineOpcode::SignedRem32);
     }
     if (instruction.opcode == "and") {
+        if (isFixedVectorType(instruction.resultValue.type)) {
+            if (fixedVectorElementType(instruction.resultValue.type) != "i32") {
+                throw std::runtime_error("bitwise and selected for a non-integer vector");
+            }
+            return selectSimple(instruction, blockId, MachineOpcode::VectorAnd);
+        }
         return selectSimple(instruction, blockId,
                             instruction.resultValue.type == "i64"
                                 ? MachineOpcode::And64
                                 : MachineOpcode::And32);
     }
     if (instruction.opcode == "or") {
+        if (isFixedVectorType(instruction.resultValue.type)) {
+            if (fixedVectorElementType(instruction.resultValue.type) != "i32") {
+                throw std::runtime_error("bitwise or selected for a non-integer vector");
+            }
+            return selectSimple(instruction, blockId, MachineOpcode::VectorOr);
+        }
         return selectSimple(instruction, blockId,
                             instruction.resultValue.type == "i64"
                                 ? MachineOpcode::Or64
                                 : MachineOpcode::Or32);
     }
     if (instruction.opcode == "xor") {
+        if (isFixedVectorType(instruction.resultValue.type)) {
+            if (fixedVectorElementType(instruction.resultValue.type) != "i32") {
+                throw std::runtime_error("bitwise xor selected for a non-integer vector");
+            }
+            return selectSimple(instruction, blockId, MachineOpcode::VectorXor);
+        }
         return selectSimple(instruction, blockId,
                             instruction.resultValue.type == "i64"
                                 ? MachineOpcode::Xor64
@@ -445,11 +490,56 @@ void FunctionSelector::selectInstruction(const CfgInstruction& instruction, int 
                                 ? MachineOpcode::ShiftRightArithmetic64
                                 : MachineOpcode::ShiftRightArithmetic32);
     }
-    if (instruction.opcode == "fadd") return selectSimple(instruction, blockId, MachineOpcode::FloatAdd32);
-    if (instruction.opcode == "fsub") return selectSimple(instruction, blockId, MachineOpcode::FloatSub32);
-    if (instruction.opcode == "fmul") return selectSimple(instruction, blockId, MachineOpcode::FloatMul32);
-    if (instruction.opcode == "fdiv") return selectSimple(instruction, blockId, MachineOpcode::FloatDiv32);
-    if (instruction.opcode == "fneg") return selectSimple(instruction, blockId, MachineOpcode::FloatNeg32);
+    if (instruction.opcode == "fadd") {
+        if (isFixedVectorType(instruction.resultValue.type) &&
+            fixedVectorElementType(instruction.resultValue.type) != "float") {
+            throw std::runtime_error("floating add selected for a non-floating vector");
+        }
+        return selectSimple(instruction, blockId,
+                            isFixedVectorType(instruction.resultValue.type)
+                                ? MachineOpcode::VectorAddF32
+                                : MachineOpcode::FloatAdd32);
+    }
+    if (instruction.opcode == "fsub") {
+        if (isFixedVectorType(instruction.resultValue.type) &&
+            fixedVectorElementType(instruction.resultValue.type) != "float") {
+            throw std::runtime_error("floating subtract selected for a non-floating vector");
+        }
+        return selectSimple(instruction, blockId,
+                            isFixedVectorType(instruction.resultValue.type)
+                                ? MachineOpcode::VectorSubF32
+                                : MachineOpcode::FloatSub32);
+    }
+    if (instruction.opcode == "fmul") {
+        if (isFixedVectorType(instruction.resultValue.type) &&
+            fixedVectorElementType(instruction.resultValue.type) != "float") {
+            throw std::runtime_error("floating multiply selected for a non-floating vector");
+        }
+        return selectSimple(instruction, blockId,
+                            isFixedVectorType(instruction.resultValue.type)
+                                ? MachineOpcode::VectorMulF32
+                                : MachineOpcode::FloatMul32);
+    }
+    if (instruction.opcode == "fdiv") {
+        if (isFixedVectorType(instruction.resultValue.type) &&
+            fixedVectorElementType(instruction.resultValue.type) != "float") {
+            throw std::runtime_error("floating divide selected for a non-floating vector");
+        }
+        return selectSimple(instruction, blockId,
+                            isFixedVectorType(instruction.resultValue.type)
+                                ? MachineOpcode::VectorDivF32
+                                : MachineOpcode::FloatDiv32);
+    }
+    if (instruction.opcode == "fneg") {
+        if (isFixedVectorType(instruction.resultValue.type) &&
+            fixedVectorElementType(instruction.resultValue.type) != "float") {
+            throw std::runtime_error("floating negate selected for a non-floating vector");
+        }
+        return selectSimple(instruction, blockId,
+                            isFixedVectorType(instruction.resultValue.type)
+                                ? MachineOpcode::VectorNegF32
+                                : MachineOpcode::FloatNeg32);
+    }
     if (instruction.opcode == "sitofp") return selectSimple(instruction, blockId, MachineOpcode::SignedIntToFloat32);
     if (instruction.opcode == "fptosi") return selectSimple(instruction, blockId, MachineOpcode::Float32ToSignedInt);
     if (instruction.opcode == "fpext") return selectSimple(instruction, blockId, MachineOpcode::Float32ToFloat64);

@@ -12,6 +12,8 @@ namespace mc::isel_detail {
 
 MachineValueClass valueClass(const std::string& type);
 std::size_t valueSize(MachineValueClass valueClass);
+bool isFixedVectorType(const std::string& type);
+std::string fixedVectorElementType(const std::string& type);
 std::size_t typeSize(const Type& type);
 std::uint64_t parseHexBits(const std::string& text);
 std::uint32_t floatBitsFromLlvm(const std::string& text);

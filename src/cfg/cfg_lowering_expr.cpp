@@ -112,10 +112,37 @@ CfgValue FunctionLowerer::lowerBinary(const MirExpr& expr, CfgValue lhs) {
     CfgValue rhs = lowerExpr(*expr.operands[1]);
     bool comparison = expr.op == "==" || expr.op == "!=" || expr.op == "<" ||
                       expr.op == ">" || expr.op == "<=" || expr.op == ">=";
-    std::string operandType =
-        lhs.type == "float" || rhs.type == "float"
-            ? "float"
-            : (lhs.type == "i64" || rhs.type == "i64" ? "i64" : "i32");
+    const bool vectorOperands = expr.operands[0]->type.isVector() ||
+                                expr.operands[1]->type.isVector();
+    const bool vectorOperation = expr.type.isVector() || vectorOperands;
+    if (vectorOperands && comparison) {
+        throw std::runtime_error(
+            "vector comparison semantics are not available before VecType is specified");
+    }
+    if (vectorOperation &&
+        (!expr.type.isVector() || !expr.operands[0]->type.isVector() ||
+         !expr.operands[1]->type.isVector())) {
+        throw std::runtime_error(
+            "mixed scalar/vector arithmetic is not available before VecType is specified");
+    }
+    if (vectorOperation) {
+        const bool floating = expr.type.scalar == ScalarKind::Float;
+        const bool supported = floating
+                                   ? (expr.op == "+" || expr.op == "-" || expr.op == "*" ||
+                                      expr.op == "/")
+                                   : (expr.op == "+" || expr.op == "-" || expr.op == "*" ||
+                                      expr.op == "&" || expr.op == "|" || expr.op == "^");
+        if (!supported) {
+            throw std::runtime_error("unsupported fixed-vector binary operation `" +
+                                     expr.op + "`");
+        }
+    }
+    std::string operandType = vectorOperation
+                                  ? llvmValueType(expr.type)
+                                  : (lhs.type == "float" || rhs.type == "float"
+                                         ? "float"
+                                         : (lhs.type == "i64" || rhs.type == "i64" ? "i64"
+                                                                                   : "i32"));
     lhs = castTo(std::move(lhs), operandType, expr.loc);
     rhs = castTo(std::move(rhs), operandType, expr.loc);
     if (comparison) {
@@ -148,7 +175,7 @@ CfgValue FunctionLowerer::lowerBinary(const MirExpr& expr, CfgValue lhs) {
     }
 
     std::string opcode;
-    if (operandType == "float") {
+    if (expr.type.scalar == ScalarKind::Float) {
         if (expr.op == "+") opcode = "fadd";
         if (expr.op == "-") opcode = "fsub";
         if (expr.op == "*") opcode = "fmul";
@@ -203,7 +230,7 @@ CfgValue FunctionLowerer::lowerCall(const MirExpr& expr) {
         args.push_back({"i32", std::to_string(expr.loc.line)});
     }
     std::ostringstream call;
-    call << "call " << llvmScalarType(signature.returnType.scalar) << " @" << callee << '(';
+    call << "call " << llvmValueType(signature.returnType) << " @" << callee << '(';
     for (std::size_t i = 0; i < args.size(); ++i) {
         if (i != 0) call << ", ";
         call << args[i].type << ' ' << args[i].name;
@@ -216,7 +243,7 @@ CfgValue FunctionLowerer::lowerCall(const MirExpr& expr) {
         return {"void", "void"};
     }
     CfgValue result =
-        emitValue(llvmScalarType(signature.returnType.scalar), "call", call.str(), expr.loc);
+        emitValue(llvmValueType(signature.returnType), "call", call.str(), expr.loc);
     lastInstruction().operands = args;
     lastInstruction().symbol = callee;
     return result;
@@ -277,11 +304,11 @@ CfgValue FunctionLowerer::lowerExpr(const MirExpr& expr) {
                 throw std::runtime_error("unknown MIR load address: " + expr.address->name);
             }
             if (binding->storage == BindingStorage::ScalarSsa && expr.address->indices.empty()) {
-                return readVariable(binding->variable, llvmScalarType(binding->type.scalar), *current_,
+                return readVariable(binding->variable, llvmValueType(binding->type), *current_,
                                     expr.loc);
             }
             AddressResult address = lowerAddress(*expr.address);
-            std::string type = llvmScalarType(expr.type.scalar);
+            std::string type = llvmValueType(expr.type);
             CfgValue result =
                 emitValue(type, "load", "load " + type + ", ptr " + address.pointer.name, expr.loc);
             lastInstruction().operands = {address.pointer};
@@ -289,8 +316,12 @@ CfgValue FunctionLowerer::lowerExpr(const MirExpr& expr) {
         }
         case MirExprKind::Unary: {
             CfgValue operand = lowerExpr(*expr.operands.front());
-            if (expr.op == "+") return castTo(std::move(operand), llvmScalarType(expr.type.scalar), expr.loc);
+            if (expr.op == "+") return castTo(std::move(operand), llvmValueType(expr.type), expr.loc);
             if (expr.op == "!") {
+                if (expr.operands.front()->type.isVector()) {
+                    throw std::runtime_error(
+                        "vector logical-not semantics are not available before VecType is specified");
+                }
                 CfgValue boolean = toBoolean(std::move(operand), expr.loc);
                 CfgValue inverted =
                     emitValue("i1", "xor", "xor i1 " + boolean.name + ", true", expr.loc);
@@ -302,11 +333,13 @@ CfgValue FunctionLowerer::lowerExpr(const MirExpr& expr) {
                 lastInstruction().operands = {operand};
                 return result;
             }
-            const std::string type = llvmScalarType(expr.type.scalar);
+            const std::string type = llvmValueType(expr.type);
             operand = castTo(std::move(operand), type, expr.loc);
+            const std::string zero = expr.type.isVector() ? "zeroinitializer" : "0";
             CfgValue result =
-                emitValue(type, "sub", "sub " + type + " 0, " + operand.name, expr.loc);
-            lastInstruction().operands = {{type, "0"}, operand};
+                emitValue(type, "sub", "sub " + type + " " + zero + ", " + operand.name,
+                          expr.loc);
+            lastInstruction().operands = {{type, zero}, operand};
             return result;
         }
         case MirExprKind::Cast: {
@@ -314,7 +347,7 @@ CfgValue FunctionLowerer::lowerExpr(const MirExpr& expr) {
                 throw std::runtime_error("MIR Cast expects one operand");
             }
             CfgValue operand = lowerExpr(*expr.operands.front());
-            const std::string target = llvmScalarType(expr.type.scalar);
+            const std::string target = llvmValueType(expr.type);
             if (expr.op == "zext" && operand.type == "i32" && target == "i64") {
                 CfgValue result =
                     emitValue("i64", "zext", "zext i32 " + operand.name + " to i64",
@@ -364,14 +397,14 @@ CfgValue FunctionLowerer::lowerExpr(const MirExpr& expr) {
 
             sealBlock(thenBlock);
             current_ = thenBlock;
-            CfgValue thenValue = castTo(lowerExpr(*expr.operands[1]), llvmScalarType(expr.type.scalar),
+            CfgValue thenValue = castTo(lowerExpr(*expr.operands[1]), llvmValueType(expr.type),
                                         expr.operands[1]->loc);
             std::size_t thenExit = *current_;
             emitBranch(mergeBlock, expr.loc);
 
             sealBlock(elseBlock);
             current_ = elseBlock;
-            CfgValue elseValue = castTo(lowerExpr(*expr.operands[2]), llvmScalarType(expr.type.scalar),
+            CfgValue elseValue = castTo(lowerExpr(*expr.operands[2]), llvmValueType(expr.type),
                                         expr.operands[2]->loc);
             std::size_t elseExit = *current_;
             emitBranch(mergeBlock, expr.loc);
@@ -380,7 +413,7 @@ CfgValue FunctionLowerer::lowerExpr(const MirExpr& expr) {
             current_ = mergeBlock;
             CfgPhi phi;
             phi.loc = expr.loc;
-            phi.result = {llvmScalarType(expr.type.scalar), freshValue()};
+            phi.result = {llvmValueType(expr.type), freshValue()};
             phi.incoming = {{thenValue, thenExit}, {elseValue, elseExit}};
             block(mergeBlock).phis.push_back(std::move(phi));
             return block(mergeBlock).phis.back().result;

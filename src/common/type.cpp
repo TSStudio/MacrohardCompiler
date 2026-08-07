@@ -28,6 +28,16 @@ Type Type::stringType() {
   return {ScalarKind::String, {}};
 }
 
+Type Type::fixedVector(ScalarKind element, std::size_t lanes) {
+    Type result{element, {}};
+    if ((element != ScalarKind::Int && element != ScalarKind::Float) ||
+        lanes < 2) {
+        return Type::invalid();
+    }
+    result.vectorLanes = lanes;
+    return result;
+}
+
 bool Type::isValid() const {
   return scalar != ScalarKind::Invalid;
 }
@@ -37,17 +47,39 @@ bool Type::isVoid() const {
 }
 
 bool Type::isNumeric() const {
-    return dims.empty() &&
-           (scalar == ScalarKind::Int || scalar == ScalarKind::Int64 ||
-            scalar == ScalarKind::Float);
+    return dims.empty() && vectorLanes == 1 && hasNumericElement();
+}
+
+bool Type::hasNumericElement() const {
+    return scalar == ScalarKind::Int || scalar == ScalarKind::Int64 ||
+           scalar == ScalarKind::Float;
 }
 
 bool Type::isScalar() const {
-  return dims.empty() && scalar != ScalarKind::Invalid && scalar != ScalarKind::Void;
+    return dims.empty() && vectorLanes == 1 && scalar != ScalarKind::Invalid &&
+           scalar != ScalarKind::Void;
+}
+
+bool Type::isVector() const {
+    return dims.empty() && vectorLanes > 1 &&
+           (scalar == ScalarKind::Int || scalar == ScalarKind::Float);
+}
+
+bool Type::isFirstClassValue() const {
+    return isScalar() || isVector();
 }
 
 bool Type::isArray() const {
   return !dims.empty();
+}
+
+Type Type::vectorElement() const {
+    if (!isVector()) {
+        return Type::invalid();
+    }
+    Type result = *this;
+    result.vectorLanes = 1;
+    return result;
 }
 
 Type Type::elementAfter(std::size_t indices) const {
@@ -61,7 +93,11 @@ Type Type::elementAfter(std::size_t indices) const {
 
 std::string Type::str() const {
   std::ostringstream out;
-  out << scalarKindName(scalar);
+  if (vectorLanes > 1) {
+      out << '<' << vectorLanes << " x " << scalarKindName(scalar) << '>';
+  } else {
+      out << scalarKindName(scalar);
+  }
   if (!dims.empty()) {
     out << '[';
     for (std::size_t i = 0; i < dims.size(); ++i) {
@@ -115,25 +151,41 @@ double ConstValue::asFloat() const {
 
 bool canAssign(const Type& target, const Type& value) {
   if (target.isArray() || value.isArray()) {
-    return target.scalar == value.scalar && target.isArray() == value.isArray();
+      return target.scalar == value.scalar && target.vectorLanes == value.vectorLanes &&
+             target.isArray() == value.isArray();
+  }
+  if (target.vectorLanes != value.vectorLanes) {
+      return false;
   }
   if (target.scalar == value.scalar) {
-    return true;
+      return true;
+  }
+  if (target.isVector() && value.isVector()) {
+      // Source-level vector conversion rules are not part of the published
+      // language yet. Keep the internal representation conservative.
+      return false;
   }
   return target.isNumeric() && value.isNumeric();
 }
 
 Type commonNumericType(const Type& lhs, const Type& rhs) {
-  if (!lhs.isNumeric() || !rhs.isNumeric()) {
-    return Type::invalid();
-  }
-  if (lhs.scalar == ScalarKind::Float || rhs.scalar == ScalarKind::Float) {
-    return Type::floatType();
-  }
-  if (lhs.scalar == ScalarKind::Int64 || rhs.scalar == ScalarKind::Int64) {
-      return Type::int64Type();
-  }
-  return Type::intType();
+    const bool scalarOperands = lhs.isNumeric() && rhs.isNumeric();
+    const bool vectorOperands = lhs.isVector() && rhs.isVector() &&
+                                lhs.vectorLanes == rhs.vectorLanes &&
+                                lhs.scalar == rhs.scalar;
+    if (!scalarOperands && !vectorOperands) {
+        return Type::invalid();
+    }
+    Type result;
+    if (lhs.scalar == ScalarKind::Float || rhs.scalar == ScalarKind::Float) {
+        result = Type::floatType();
+    } else if (lhs.scalar == ScalarKind::Int64 || rhs.scalar == ScalarKind::Int64) {
+        result = Type::int64Type();
+    } else {
+        result = Type::intType();
+    }
+    result.vectorLanes = lhs.vectorLanes;
+    return result;
 }
 
 std::string scalarKindName(ScalarKind kind) {

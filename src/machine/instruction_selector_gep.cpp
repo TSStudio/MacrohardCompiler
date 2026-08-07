@@ -6,21 +6,24 @@ std::vector<std::int64_t> FunctionSelector::gepStrides(const CfgInstruction& ins
   std::vector<std::int64_t> strides;
   std::size_t count = instruction.operands.size() - 1;
   strides.reserve(count);
+  const std::size_t elementBytes =
+      (instruction.objectType.scalar == ScalarKind::Int64 ? 8 : 4) *
+      instruction.objectType.vectorLanes;
   if (instruction.flag) {
     strides.push_back(static_cast<std::int64_t>(typeSize(instruction.objectType)));
     for (std::size_t index = 1; index < count; ++index) {
-      std::size_t size = 4;
-      for (std::size_t dim = index; dim < instruction.objectType.dims.size(); ++dim) {
-        size *= static_cast<std::size_t>(instruction.objectType.dims[dim]);
-      }
+        std::size_t size = elementBytes;
+        for (std::size_t dim = index; dim < instruction.objectType.dims.size(); ++dim) {
+            size *= static_cast<std::size_t>(instruction.objectType.dims[dim]);
+        }
       strides.push_back(static_cast<std::int64_t>(size));
     }
   } else {
     for (std::size_t index = 0; index < count; ++index) {
-      std::size_t size = 4;
-      for (std::size_t dim = index + 1; dim < instruction.objectType.dims.size(); ++dim) {
-        size *= static_cast<std::size_t>(instruction.objectType.dims[dim]);
-      }
+        std::size_t size = elementBytes;
+        for (std::size_t dim = index + 1; dim < instruction.objectType.dims.size(); ++dim) {
+            size *= static_cast<std::size_t>(instruction.objectType.dims[dim]);
+        }
       strides.push_back(static_cast<std::int64_t>(size));
     }
   }
@@ -42,10 +45,17 @@ void FunctionSelector::selectGep(const CfgInstruction& instruction, int blockId)
     }
   }
   if (base.index.kind == MachineOperandKind::Invalid && dynamicCount == 1 &&
-      foldedOffset == 0 && strides[dynamicPosition - 1] == 4) {
-    MachineOperand index = rawOperand(instruction.operands[dynamicPosition]);
-    addresses_[instruction.resultValue.name] = {base.base, 0, index, 2};
-    return;
+      foldedOffset == 0) {
+      const std::int64_t directStride = strides[dynamicPosition - 1];
+      const bool preservesScalarAddressing = directStride == 4;
+      if ((preservesScalarAddressing || instruction.objectType.vectorLanes > 1) &&
+          directStride > 0 && isPowerOfTwo(directStride) &&
+          log2Exact(directStride) <= 4) {
+          MachineOperand index = rawOperand(instruction.operands[dynamicPosition]);
+          addresses_[instruction.resultValue.name] = {
+              base.base, 0, index, log2Exact(directStride)};
+          return;
+      }
   }
 
   MachineOperand startingBase = base.base;

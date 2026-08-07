@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -18,6 +19,7 @@ enum class ScalarKind {
 struct Type {
   ScalarKind scalar = ScalarKind::Invalid;
   std::vector<std::int64_t> dims;
+  std::size_t vectorLanes = 1;
 
   static Type invalid();
   static Type voidType();
@@ -25,12 +27,17 @@ struct Type {
   static Type int64Type();
   static Type floatType();
   static Type stringType();
+  static Type fixedVector(ScalarKind element, std::size_t lanes);
 
   bool isValid() const;
   bool isVoid() const;
   bool isNumeric() const;
+  bool hasNumericElement() const;
   bool isScalar() const;
+  bool isVector() const;
+  bool isFirstClassValue() const;
   bool isArray() const;
+  Type vectorElement() const;
   Type elementAfter(std::size_t indices) const;
   std::string str() const;
 };

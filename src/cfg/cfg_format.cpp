@@ -28,6 +28,9 @@ std::string llvmScalarType(ScalarKind scalar) {
 
 std::string llvmObjectType(const Type& type) {
     std::string result = llvmScalarType(type.scalar);
+    if (type.vectorLanes > 1) {
+        result = "<" + std::to_string(type.vectorLanes) + " x " + result + ">";
+    }
     for (auto it = type.dims.rbegin(); it != type.dims.rend(); ++it)
         result = "[" + std::to_string(*it) + " x " + result + "]";
     return result;

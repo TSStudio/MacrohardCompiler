@@ -7,7 +7,7 @@ bool isScalarConst(const MirExpr& expr) {
 }
 
 bool isFloatType(const Type& type) {
-    return type.scalar == ScalarKind::Float && type.dims.empty();
+    return type.scalar == ScalarKind::Float && type.isScalar();
 }
 
 std::int64_t parseInt(const std::string& text) {

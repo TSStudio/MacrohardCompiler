@@ -539,6 +539,28 @@ void FunctionEmitter::emitInstruction(const MachineInstruction& instruction) {
             commitDefinition(instruction.definition, destination);
             return;
         }
+        case MachineOpcode::VectorAddI32:
+            return emitFixedVectorBinary(instruction, "add");
+        case MachineOpcode::VectorSubI32:
+            return emitFixedVectorBinary(instruction, "sub");
+        case MachineOpcode::VectorMulI32:
+            return emitFixedVectorBinary(instruction, "mul");
+        case MachineOpcode::VectorAnd:
+            return emitFixedVectorBinary(instruction, "and", 8);
+        case MachineOpcode::VectorOr:
+            return emitFixedVectorBinary(instruction, "orr", 8);
+        case MachineOpcode::VectorXor:
+            return emitFixedVectorBinary(instruction, "eor", 8);
+        case MachineOpcode::VectorAddF32:
+            return emitFixedVectorBinary(instruction, "fadd");
+        case MachineOpcode::VectorSubF32:
+            return emitFixedVectorBinary(instruction, "fsub");
+        case MachineOpcode::VectorMulF32:
+            return emitFixedVectorBinary(instruction, "fmul");
+        case MachineOpcode::VectorDivF32:
+            return emitFixedVectorBinary(instruction, "fdiv");
+        case MachineOpcode::VectorNegF32:
+            return emitFixedVectorUnary(instruction, "fneg");
         case MachineOpcode::Load32:
             return emitLoadStore(instruction, true, false, false);
         case MachineOpcode::Load64:
@@ -555,6 +577,12 @@ void FunctionEmitter::emitInstruction(const MachineInstruction& instruction) {
             return emitLoadStore(instruction, false, true, false);
         case MachineOpcode::StoreFloat64:
             return emitLoadStore(instruction, false, true, true);
+        case MachineOpcode::LoadVector64:
+        case MachineOpcode::LoadVector128:
+            return emitFixedVectorLoadStore(instruction, true);
+        case MachineOpcode::StoreVector64:
+        case MachineOpcode::StoreVector128:
+            return emitFixedVectorLoadStore(instruction, false);
         case MachineOpcode::ZeroMemoryRange:
             return emitZeroMemoryRange(instruction);
         case MachineOpcode::Call:

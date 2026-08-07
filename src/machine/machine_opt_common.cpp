@@ -80,6 +80,17 @@ bool isSinkable(const MachineInstruction& instruction) {
         case MachineOpcode::Truncate64To32:
         case MachineOpcode::IntCompare32:
         case MachineOpcode::Select32:
+        case MachineOpcode::VectorAddI32:
+        case MachineOpcode::VectorSubI32:
+        case MachineOpcode::VectorMulI32:
+        case MachineOpcode::VectorAnd:
+        case MachineOpcode::VectorOr:
+        case MachineOpcode::VectorXor:
+        case MachineOpcode::VectorAddF32:
+        case MachineOpcode::VectorSubF32:
+        case MachineOpcode::VectorMulF32:
+        case MachineOpcode::VectorDivF32:
+        case MachineOpcode::VectorNegF32:
             return instruction.definition >= 0;
         default:
             return false;
@@ -101,7 +112,9 @@ bool isLoad(const MachineInstruction& instruction) {
     return instruction.opcode == MachineOpcode::Load32 ||
            instruction.opcode == MachineOpcode::Load64 ||
            instruction.opcode == MachineOpcode::LoadFloat32 ||
-           instruction.opcode == MachineOpcode::LoadFloat64;
+           instruction.opcode == MachineOpcode::LoadFloat64 ||
+           instruction.opcode == MachineOpcode::LoadVector64 ||
+           instruction.opcode == MachineOpcode::LoadVector128;
 }
 
 bool isStore(const MachineInstruction& instruction) {
@@ -109,6 +122,8 @@ bool isStore(const MachineInstruction& instruction) {
            instruction.opcode == MachineOpcode::Store64 ||
            instruction.opcode == MachineOpcode::StoreFloat32 ||
            instruction.opcode == MachineOpcode::StoreFloat64 ||
+           instruction.opcode == MachineOpcode::StoreVector64 ||
+           instruction.opcode == MachineOpcode::StoreVector128 ||
            instruction.opcode == MachineOpcode::ZeroMemoryRange;
 }
 
@@ -158,9 +173,14 @@ bool mayFormLoadStorePair(const MachineInstruction& lhs,
     std::int64_t size = lhs.opcode == MachineOpcode::Load64 ||
                                 lhs.opcode == MachineOpcode::LoadFloat64 ||
                                 lhs.opcode == MachineOpcode::Store64 ||
-                                lhs.opcode == MachineOpcode::StoreFloat64
+                                lhs.opcode == MachineOpcode::StoreFloat64 ||
+                                lhs.opcode == MachineOpcode::LoadVector64 ||
+                                lhs.opcode == MachineOpcode::StoreVector64
                             ? 8
-                            : 4;
+                            : (lhs.opcode == MachineOpcode::LoadVector128 ||
+                                       lhs.opcode == MachineOpcode::StoreVector128
+                                   ? 16
+                                   : 4);
     return std::llabs(lhs.address.offset - rhs.address.offset) == size;
 }
 
@@ -187,6 +207,17 @@ A53IssueClass issueClass(const MachineInstruction& instruction) {
         case MachineOpcode::SignedIntToFloat32:
         case MachineOpcode::Float32ToSignedInt:
         case MachineOpcode::Float32ToFloat64:
+        case MachineOpcode::VectorAddI32:
+        case MachineOpcode::VectorSubI32:
+        case MachineOpcode::VectorMulI32:
+        case MachineOpcode::VectorAnd:
+        case MachineOpcode::VectorOr:
+        case MachineOpcode::VectorXor:
+        case MachineOpcode::VectorAddF32:
+        case MachineOpcode::VectorSubF32:
+        case MachineOpcode::VectorMulF32:
+        case MachineOpcode::VectorDivF32:
+        case MachineOpcode::VectorNegF32:
             return A53IssueClass::FloatingPoint;
         case MachineOpcode::Copy:
         case MachineOpcode::FrameAddress:
@@ -234,12 +265,21 @@ int instructionLatency(const MachineInstruction& instruction) {
         case MachineOpcode::Mul64:
         case MachineOpcode::MulAddImmediate64:
         case MachineOpcode::FloatMul32:
+        case MachineOpcode::VectorMulI32:
+        case MachineOpcode::VectorMulF32:
             return 3;
         case MachineOpcode::FloatAdd32:
         case MachineOpcode::FloatSub32:
         case MachineOpcode::SignedIntToFloat32:
         case MachineOpcode::Float32ToSignedInt:
+        case MachineOpcode::VectorAddI32:
+        case MachineOpcode::VectorSubI32:
+        case MachineOpcode::VectorAddF32:
+        case MachineOpcode::VectorSubF32:
+        case MachineOpcode::VectorNegF32:
             return 2;
+        case MachineOpcode::VectorDivF32:
+            return 8;
         default:
             return 1;
     }

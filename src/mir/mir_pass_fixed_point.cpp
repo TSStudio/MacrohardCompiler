@@ -423,7 +423,10 @@ bool collapseLoop(MirStmtPtr& loop, const std::set<std::string>& liveAfter,
   std::size_t totalElements = 0;
   for (const std::string& name : persistent) {
     auto type = types.find(name);
-    if (type == types.end() || type->second.scalar != ScalarKind::Int) return false;
+    if (type == types.end() || type->second.scalar != ScalarKind::Int ||
+        type->second.vectorLanes != 1) {
+        return false;
+    }
     if (type->second.isScalar()) {
       scalars.push_back(*type);
     } else {

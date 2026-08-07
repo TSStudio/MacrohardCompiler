@@ -15,10 +15,11 @@ target_include_directories(pugixml
     third_party/pugixml
 )
 
-add_executable(compiler
+set(MACROHARD_AARCH64_SOURCES
   src/backend/aarch64/aarch64_emit_address.cpp
   src/backend/aarch64/aarch64_emit_call.cpp
   src/backend/aarch64/aarch64_emit_control.cpp
+  src/backend/aarch64/aarch64_emit_fixed_vector.cpp
   src/backend/aarch64/aarch64_emit_instruction.cpp
   src/backend/aarch64/aarch64_emit_scalar.cpp
   src/backend/aarch64/aarch64_emit_vector_conditional.cpp
@@ -33,6 +34,39 @@ add_executable(compiler
   src/backend/aarch64/aarch64_emitter_utils.cpp
   src/backend/aarch64/aarch64_function_emitter.cpp
   src/backend/aarch64/aarch64_module_emitter.cpp
+  src/machine/instruction_selection.cpp
+  src/machine/instruction_selector_block.cpp
+  src/machine/instruction_selector_core.cpp
+  src/machine/instruction_selector_gep.cpp
+  src/machine/instruction_selector_ops.cpp
+  src/machine/instruction_selector_phi.cpp
+  src/machine/instruction_selector_utils.cpp
+  src/machine/machine_opt_analysis.cpp
+  src/machine/machine_opt_common.cpp
+  src/machine/machine_opt_control_flow.cpp
+  src/machine/machine_opt_division.cpp
+  src/machine/machine_opt_postalloc.cpp
+  src/machine/machine_opt_pressure.cpp
+  src/machine/machine_opt_scheduler.cpp
+  src/machine/machine_opt_sinking.cpp
+  src/machine/machine_optimizations.cpp
+  src/machine/register_allocation.cpp
+)
+
+add_library(macrohard_aarch64 STATIC ${MACROHARD_AARCH64_SOURCES})
+
+target_include_directories(macrohard_aarch64
+  PUBLIC
+    src
+    src/backend/aarch64
+    src/cfg
+    src/common
+    src/frontend
+    src/machine
+    src/mir
+)
+
+add_executable(compiler
   src/cfg/cfg_format.cpp
   src/cfg/cfg_ir.cpp
   src/cfg/cfg_lowering_expr.cpp
@@ -71,23 +105,6 @@ add_executable(compiler
   src/frontend/semantic_stmt.cpp
   src/frontend/token.cpp
   src/llvm/llvm_writer.cpp
-  src/machine/instruction_selection.cpp
-  src/machine/instruction_selector_block.cpp
-  src/machine/instruction_selector_core.cpp
-  src/machine/instruction_selector_gep.cpp
-  src/machine/instruction_selector_ops.cpp
-  src/machine/instruction_selector_phi.cpp
-  src/machine/instruction_selector_utils.cpp
-  src/machine/machine_opt_analysis.cpp
-  src/machine/machine_opt_common.cpp
-  src/machine/machine_opt_control_flow.cpp
-  src/machine/machine_opt_division.cpp
-  src/machine/machine_opt_postalloc.cpp
-  src/machine/machine_opt_pressure.cpp
-  src/machine/machine_opt_scheduler.cpp
-  src/machine/machine_opt_sinking.cpp
-  src/machine/machine_optimizations.cpp
-  src/machine/register_allocation.cpp
   src/main.cpp
   src/mir/ir_builder.cpp
   src/mir/mir_clone.cpp
@@ -189,6 +206,7 @@ target_include_directories(compiler
 
 target_link_libraries(compiler
   PRIVATE
+    macrohard_aarch64
     pugixml
 )
 
@@ -203,6 +221,37 @@ target_include_directories(sysy_runtime
 
 if(MSVC)
   target_compile_options(compiler PRIVATE /W4)
+  target_compile_options(macrohard_aarch64 PRIVATE /W4)
 else()
   target_compile_options(compiler PRIVATE -Wall -Wextra -pedantic)
+  target_compile_options(macrohard_aarch64 PRIVATE -Wall -Wextra -pedantic)
 endif()
+
+enable_testing()
+
+add_executable(fixed_vector_backend_test
+  tests/fixed_vector_backend_test.cpp
+  src/cfg/cfg_lowering_utils.cpp
+  src/common/type.cpp
+)
+
+target_include_directories(fixed_vector_backend_test
+  PRIVATE
+    src
+    src/backend/aarch64
+    src/cfg
+    src/common
+    src/frontend
+    src/machine
+    src/mir
+)
+
+target_link_libraries(fixed_vector_backend_test PRIVATE macrohard_aarch64)
+
+if(MSVC)
+  target_compile_options(fixed_vector_backend_test PRIVATE /W4)
+else()
+  target_compile_options(fixed_vector_backend_test PRIVATE -Wall -Wextra -pedantic)
+endif()
+
+add_test(NAME fixed_vector_backend COMMAND fixed_vector_backend_test)

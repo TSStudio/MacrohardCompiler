@@ -10,7 +10,13 @@ bool isGpr(MachineValueClass valueClass) {
 }
 
 bool is64Bit(MachineValueClass valueClass) {
-  return valueClass == MachineValueClass::Gpr64 || valueClass == MachineValueClass::Fpr64;
+    return valueClass == MachineValueClass::Gpr64 || valueClass == MachineValueClass::Fpr64 ||
+           valueClass == MachineValueClass::Vec64;
+}
+
+bool isVector(MachineValueClass valueClass) {
+    return valueClass == MachineValueClass::Vec64 ||
+           valueClass == MachineValueClass::Vec128;
 }
 
 int exactLog2(std::uint64_t value) {
@@ -144,7 +150,8 @@ SignedDivisionMagic64 signedDivisionMagic64(std::int64_t divisor) {
 }
 
 std::size_t valueSize(MachineValueClass valueClass) {
-  return is64Bit(valueClass) ? 8 : 4;
+    if (valueClass == MachineValueClass::Vec128) return 16;
+    return is64Bit(valueClass) ? 8 : 4;
 }
 
 std::string sanitize(std::string name) {

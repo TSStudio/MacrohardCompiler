@@ -1,6 +1,6 @@
 # MacrohardCompiler 编译系统分析、设计与实现报告
 
-> 本文描述仓库当前 `main` 分支的实现。Pass 名称及 O1 默认状态以 `src/mir/mir_pass_registry.cpp` 为准，性能数据以仓库内已归档报告为准。
+> 本文描述仓库当前提交的实现。Pass 名称及 O1 默认状态以 `src/mir/mir_pass_registry.cpp` 为准，性能数据以仓库内已归档报告为准。
 
 ## 1. 项目概述
 
@@ -72,6 +72,12 @@ LLVM IR writer 在实际竞赛中（即源代码直接生成 .s）不被调用�
 
 CMake 使用 C++17，并采用 out-of-tree 构建，源码按前端、IR、CFG、机器层和目标后端拆成独立编译单元。
 
+### 3.1 决赛固定向量准备
+
+决赛预告在 `BType`/`FuncType` 中保留了尚未公布的 `VecType`，并提示决赛阶段会开放 SIMD 指令文档。当前代码只实现不依赖未知源码语法的固定向量底座：`Type(element, lanes)`、MacroIR/CFG 第一类向量值、向量 SSA/phi/调用、`Vec64`/`Vec128` MachineIR、活跃性寄存器分配、对齐 spill 和基础 AArch64 NEON lowering。
+
+关键字、lane 数、字面量、比较、隐式转换和正式 ABI 均等待规格公布，不在 parser 中猜测。详细边界和接入步骤见 `docs/finals_vector_type_readiness.md`。
+
 ## 4. 前端设计与实现
 
 ### 4.1 Lexer 与 Parser
@@ -111,7 +117,7 @@ MacroIR 是 AST 与 SSA CFG 之间的自定义的类模型。它有意保留源�
 - `Const`、`String`、`Address`、`Load`、`Unary`、`Binary`、`Select`、`Call`；
 - 已证明的 vector、parallel 和 compiler-internal recurrence 节点。
 
-每个节点携带 `Type`、source location 和 pass metadata。数组地址保留 base object、维度、下标表达式和元素类型，使 pass 能区分 `A[i][j]`、`A[j][i]`、连续行和未知别名。类型系统覆盖 SysY 的 `i32`、`f32`、数组和 void；另有仅供编译器内部精确累加与地址计算使用的`i64`。源语言当前没有 `long`，但支持后续扩展。
+每个节点携带 `Type`、source location 和 pass metadata。数组地址保留 base object、维度、下标表达式和元素类型，使 pass 能区分 `A[i][j]`、`A[j][i]`、连续行和未知别名。类型系统覆盖 SysY 的 `i32`、`f32`、数组和 void；另有仅供编译器内部精确累加与地址计算使用的 `i64`，以及等待决赛语法接入的固定向量 `Type(element, lanes)`。源语言当前没有 `long`，也尚未公开 `VecType` 的具体语法。
 
 这一层不转换为 SSA。它的目的是保留：
 
@@ -142,6 +148,8 @@ MachineIR 表示接近 AArch64、但在寄存器分配前仍使用虚拟寄存�
 - GPR/FPR bank、copy preference、spill 权重和循环深度；
 - 已证明向量/并行操作的 pseudo-op；
 - 目标调用约定、物理寄存器 clobber 和栈帧需求。
+
+第一类固定向量使用 `Vec64`/`Vec128` value class，与标量一样参与 SSA copy、活跃性、干涉图着色、调用参数/返回和 spill。它不同于“执行整个已证明循环”的向量 pseudo-op；二者共享 SIMD register bank，分配器会把后者的临时寄存器破坏纳入 live-across-call 约束。
 
 MacroIR 各个优化 pass 中已证明的 vector/parallel 节点把 mode、范围和 fallback 条件传到 CFG、MachineIR 与 emitter。
 

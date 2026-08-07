@@ -26,19 +26,30 @@ std::string llvmScalarType(ScalarKind scalar) {
   throw std::runtime_error("cannot lower invalid type to LLVM IR");
 }
 
-std::string llvmObjectType(const Type& type) {
-  std::string result = llvmScalarType(type.scalar);
-  for (auto it = type.dims.rbegin(); it != type.dims.rend(); ++it) {
-    if (*it < 0) {
-      throw std::runtime_error("unsized array cannot be used as an LLVM object type");
+std::string llvmValueType(const Type& type) {
+    std::string element = llvmScalarType(type.scalar);
+    if (type.vectorLanes <= 1) {
+        return element;
     }
-    result = "[" + std::to_string(*it) + " x " + result + "]";
-  }
+    if (!type.isVector()) {
+        throw std::runtime_error("unsupported fixed-vector element type");
+    }
+    return "<" + std::to_string(type.vectorLanes) + " x " + element + ">";
+}
+
+std::string llvmObjectType(const Type& type) {
+    std::string result = llvmValueType(scalarTypeOf(type));
+    for (auto it = type.dims.rbegin(); it != type.dims.rend(); ++it) {
+        if (*it < 0) {
+            throw std::runtime_error("unsized array cannot be used as an LLVM object type");
+        }
+        result = "[" + std::to_string(*it) + " x " + result + "]";
+    }
   return result;
 }
 
 std::string llvmParameterType(const Type& type) {
-  return type.isArray() || type.scalar == ScalarKind::String ? "ptr" : llvmScalarType(type.scalar);
+    return type.isArray() || type.scalar == ScalarKind::String ? "ptr" : llvmValueType(type);
 }
 
 Type scalarTypeOf(const Type& type) {
@@ -59,7 +70,8 @@ std::size_t elementCount(const Type& type) {
 }
 
 std::size_t byteSize(const Type& type) {
-    return elementCount(type) * (type.scalar == ScalarKind::Int64 ? 8 : 4);
+    return elementCount(type) * type.vectorLanes *
+           (type.scalar == ScalarKind::Int64 ? 8 : 4);
 }
 
 std::int64_t parseInteger(const std::string& text) {
@@ -144,6 +156,5 @@ std::string decodeStringLiteral(const std::string& literal) {
   }
   return result;
 }
-
 
 }  // namespace mc::cfg_detail

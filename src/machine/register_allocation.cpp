@@ -23,13 +23,22 @@ bool isGpr(MachineValueClass valueClass) {
     return valueClass == MachineValueClass::Gpr32 || valueClass == MachineValueClass::Gpr64;
 }
 
+bool isVector(MachineValueClass valueClass) {
+    return valueClass == MachineValueClass::Vec64 ||
+           valueClass == MachineValueClass::Vec128;
+}
+
 bool sameBank(MachineValueClass lhs, MachineValueClass rhs) {
     return isGpr(lhs) == isGpr(rhs);
 }
 
 std::size_t valueSize(MachineValueClass valueClass) {
-    return valueClass == MachineValueClass::Gpr64 || valueClass == MachineValueClass::Fpr64 ? 8
-                                                                                            : 4;
+    if (valueClass == MachineValueClass::Vec128) return 16;
+    if (valueClass == MachineValueClass::Gpr64 || valueClass == MachineValueClass::Fpr64 ||
+        valueClass == MachineValueClass::Vec64) {
+        return 8;
+    }
+    return 4;
 }
 
 std::size_t alignTo(std::size_t value, std::size_t alignment) {
@@ -99,6 +108,46 @@ std::vector<int> terminatorUses(const MachineTerminator& terminator) {
     for (const MachineOperand& operand : terminator.compareOperands) collectOperand(operand, result);
     collectOperand(terminator.returnValue, result);
     return result;
+}
+
+bool hasLegacyCallerSavedClobber(MachineOpcode opcode) {
+    switch (opcode) {
+        case MachineOpcode::Call:
+        case MachineOpcode::ParallelFor:
+        case MachineOpcode::VectorDotI32:
+        case MachineOpcode::VectorConditionalDotI32:
+        case MachineOpcode::VectorConditionalDotRowI32:
+        case MachineOpcode::VectorCopyI32:
+        case MachineOpcode::VectorStencil2DI32:
+        case MachineOpcode::VectorPartitionedRowBlockI32:
+        case MachineOpcode::VectorMapReduceI32:
+            return true;
+        default:
+            return false;
+    }
+}
+
+bool clobbersSimdBank(MachineOpcode opcode) {
+    switch (opcode) {
+        case MachineOpcode::VectorMulAddI32:
+        case MachineOpcode::VectorDotI32:
+        case MachineOpcode::VectorConditionalDotI32:
+        case MachineOpcode::VectorConditionalDotRowI32:
+        case MachineOpcode::VectorDotRowI32:
+        case MachineOpcode::VectorCopyI32:
+        case MachineOpcode::VectorStencil2DI32:
+        case MachineOpcode::VectorPartitionedRowBlockI32:
+        case MachineOpcode::VectorFill2I32:
+        case MachineOpcode::VectorIotaFillI32:
+        case MachineOpcode::VectorAxpyI32:
+        case MachineOpcode::VectorAxpyF32:
+        case MachineOpcode::VectorAffineI32:
+        case MachineOpcode::VectorDivAddF32:
+        case MachineOpcode::VectorMapReduceI32:
+            return true;
+        default:
+            return false;
+    }
 }
 
 void addInterference(std::vector<std::unordered_set<int>>& graph,
@@ -176,17 +225,15 @@ AllocationGraph buildGraph(const MachineFunction& function, AArch64Target target
             const MachineInstruction& instruction = block.instructions[reverse];
             std::vector<int> uses = instructionUses(instruction);
             int definition = instruction.definition;
-            if (instruction.opcode == MachineOpcode::Call ||
-                instruction.opcode == MachineOpcode::ParallelFor ||
-                instruction.opcode == MachineOpcode::VectorDotI32 ||
-                instruction.opcode == MachineOpcode::VectorConditionalDotI32 ||
-                instruction.opcode == MachineOpcode::VectorConditionalDotRowI32 ||
-                instruction.opcode == MachineOpcode::VectorCopyI32 ||
-                instruction.opcode == MachineOpcode::VectorStencil2DI32 ||
-                instruction.opcode == MachineOpcode::VectorPartitionedRowBlockI32 ||
-                instruction.opcode == MachineOpcode::VectorMapReduceI32) {
+            const bool legacyClobber =
+                hasLegacyCallerSavedClobber(instruction.opcode);
+            if (legacyClobber || clobbersSimdBank(instruction.opcode)) {
                 live.forEach([&](int value) {
-                    if (value != definition) result.liveAcrossCall[static_cast<std::size_t>(value)] = true;
+                    if (value != definition &&
+                        (legacyClobber ||
+                         isVector(function.virtualRegisters[static_cast<std::size_t>(value)]))) {
+                        result.liveAcrossCall[static_cast<std::size_t>(value)] = true;
+                    }
                 });
             }
             int copySource = -1;
@@ -239,7 +286,9 @@ void colorBank(MachineFunction& function, const AllocationGraph& graph, bool gpr
                              : (function.callerSavedAllocation ? kMixedFprColorCount
                                                                : kFprColorCount);
     auto firstAllowedColor = [&](int value) {
-        if (!function.callerSavedAllocation || !graph.liveAcrossCall[value]) return 0;
+        if (!graph.liveAcrossCall[value]) return 0;
+        if (isVector(function.virtualRegisters[value])) return colorCount;
+        if (!function.callerSavedAllocation) return 0;
         return gprBank ? kLeafCallerSavedGprColorCount : kFprColorCount;
     };
     auto allowedColorCount = [&](int value) { return colorCount - firstAllowedColor(value); };
@@ -344,7 +393,7 @@ std::size_t outgoingArgumentSize(const MachineInstruction& call, AArch64Target t
     std::size_t stackOffset = 0;
     for (std::size_t i = 0; i < call.operands.size(); ++i) {
         MachineValueClass cls = call.operands[i].valueClass;
-        bool floating = cls == MachineValueClass::Fpr32 || cls == MachineValueClass::Fpr64;
+        bool floating = !isGpr(cls);
         bool appleVariadic = target == AArch64Target::AppleSilicon && call.symbol == "putf" && i > 0;
         int& nextRegister = floating ? nextFpr : nextGpr;
         if (!appleVariadic && nextRegister < 8) {
@@ -352,9 +401,9 @@ std::size_t outgoingArgumentSize(const MachineInstruction& call, AArch64Target t
             continue;
         }
         std::size_t size = valueSize(cls);
-        std::size_t alignment = target == AArch64Target::AppleSilicon ? size : 8;
+        std::size_t alignment = target == AArch64Target::AppleSilicon ? size : std::max<std::size_t>(8, size);
         stackOffset = alignTo(stackOffset, alignment);
-        stackOffset += target == AArch64Target::AppleSilicon ? size : 8;
+        stackOffset += target == AArch64Target::AppleSilicon ? size : std::max<std::size_t>(8, size);
     }
     return alignTo(stackOffset, 16);
 }
@@ -378,16 +427,16 @@ void layoutFrame(MachineFunction& function, AArch64Target target) {
         offset += object.size;
     }
 
-    int nextSpill = 0;
-    for (MachineRegisterLocation& location : function.allocation) {
+    function.spillOffsets.clear();
+    for (std::size_t value = 0; value < function.allocation.size(); ++value) {
+        MachineRegisterLocation& location = function.allocation[value];
         if (!location.spilled) continue;
-        location.spillSlot = nextSpill++;
-    }
-    function.spillOffsets.resize(static_cast<std::size_t>(nextSpill));
-    for (int spill = 0; spill < nextSpill; ++spill) {
-        offset = alignTo(offset, 8);
-        function.spillOffsets[spill] = offset;
-        offset += 8;
+        const std::size_t size =
+            function.virtualRegisters[value] == MachineValueClass::Vec128 ? 16 : 8;
+        offset = alignTo(offset, size);
+        location.spillSlot = static_cast<int>(function.spillOffsets.size());
+        function.spillOffsets.push_back(offset);
+        offset += size;
     }
 
     std::unordered_set<int> gprColors;

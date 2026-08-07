@@ -14,7 +14,7 @@ FunctionLowerer::FunctionLowerer(
     : owner_(owner), mir_(mir), globals_(globals), signatures_(signatures) {
   function_.loc = mir.loc;
   function_.name = mir.name;
-  function_.returnType = llvmScalarType(mir.returnType.scalar);
+  function_.returnType = llvmValueType(mir.returnType);
   incompletePhis_.reserve(16);
 }
 
@@ -184,10 +184,13 @@ void FunctionLowerer::bind(Binding binding) {
 }
 
 CfgValue FunctionLowerer::zeroValue(const Type& type) const {
+    if (type.isVector()) {
+        return {llvmValueType(type), "zeroinitializer"};
+    }
     if (type.scalar == ScalarKind::Float) {
         return {"float", llvmFloatConstant(0.0)};
     }
-    return {type.scalar == ScalarKind::Int64 ? "i64" : "i32", "0"};
+    return {llvmValueType(type), "0"};
 }
 
 CfgValue FunctionLowerer::castTo(CfgValue value, const std::string& target,
@@ -238,8 +241,7 @@ CfgValue FunctionLowerer::toBoolean(CfgValue value, SourceLocation loc) {
   if (value.type == "i1") return value;
   if (value.type == "float") {
     CfgValue zero{"float", llvmFloatConstant(0.0)};
-    CfgValue result = emitValue("i1", "fcmp", "fcmp une float " + value.name + ", " +
-                                                  zero.name, loc);
+    CfgValue result = emitValue("i1", "fcmp", "fcmp une float " + value.name + ", " + zero.name, loc);
     lastInstruction().operands = {value, zero};
     lastInstruction().symbol = "une";
     return result;
@@ -265,6 +267,5 @@ CfgValue FunctionLowerer::toBoolean(CfgValue value, SourceLocation loc) {
 CfgValue FunctionLowerer::booleanAsInt(CfgValue value, SourceLocation loc) {
   return castTo(toBoolean(std::move(value), loc), "i32", loc);
 }
-
 
 }  // namespace mc::cfg_detail
