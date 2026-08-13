@@ -392,6 +392,32 @@ void FunctionSelector::selectInstruction(const CfgInstruction& instruction, int 
         return;
     }
     if (instruction.opcode == "select") return selectSelect(instruction, nullptr, blockId);
+    if (instruction.opcode == "extractelement") {
+        if (instruction.operands.size() != 1 ||
+            !isFixedVectorType(instruction.operands.front().type)) {
+            throw std::runtime_error("invalid fixed-vector extract instruction");
+        }
+        const bool floating =
+            fixedVectorElementType(instruction.operands.front().type) == "float";
+        selectSimple(instruction, blockId,
+                     floating ? MachineOpcode::VectorExtractF32
+                              : MachineOpcode::VectorExtractI32);
+        block(blockId).instructions.back().immediate = instruction.immediate;
+        return;
+    }
+    if (instruction.opcode == "insertelement") {
+        if (!isFixedVectorType(instruction.resultValue.type) ||
+            instruction.operands.size() != 2) {
+            throw std::runtime_error("invalid fixed-vector insert instruction");
+        }
+        const bool floating =
+            fixedVectorElementType(instruction.resultValue.type) == "float";
+        selectSimple(instruction, blockId,
+                     floating ? MachineOpcode::VectorInsertF32
+                              : MachineOpcode::VectorInsertI32);
+        block(blockId).instructions.back().immediate = instruction.immediate;
+        return;
+    }
     if (instruction.opcode == "add") {
         if (isFixedVectorType(instruction.resultValue.type)) {
             if (fixedVectorElementType(instruction.resultValue.type) != "i32") {

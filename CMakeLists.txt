@@ -103,6 +103,7 @@ add_executable(compiler
   src/frontend/semantic_expr.cpp
   src/frontend/semantic_scope.cpp
   src/frontend/semantic_stmt.cpp
+  src/frontend/source_type_syntax.cpp
   src/frontend/token.cpp
   src/llvm/llvm_writer.cpp
   src/main.cpp
@@ -255,3 +256,21 @@ else()
 endif()
 
 add_test(NAME fixed_vector_backend COMMAND fixed_vector_backend_test)
+
+set(MACROHARD_VECTOR_CLANG_CHECK OFF)
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  set(MACROHARD_VECTOR_CLANG_CHECK ON)
+endif()
+
+add_test(
+  NAME provisional_vector_frontend
+  COMMAND ${CMAKE_COMMAND}
+    -DCOMPILER=$<TARGET_FILE:compiler>
+    -DCLANG=${CMAKE_CXX_COMPILER}
+    -DENABLE_CLANG_CHECK=${MACROHARD_VECTOR_CLANG_CHECK}
+    -DHOST_APPLE=${APPLE}
+    -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/provisional_vector_frontend.sy
+    -DREJECT_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/provisional_vector_reject_lane.sy
+    -DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/vector_frontend_test
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_vector_frontend_e2e.cmake
+)

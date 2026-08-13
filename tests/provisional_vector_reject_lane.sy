@@ -1,0 +1,4 @@
+int main() {
+  __macrohard_vec<int, 4> value = __macrohard_vector(1, 2, 3, 4);
+  return __macrohard_extract(value, 4);
+}

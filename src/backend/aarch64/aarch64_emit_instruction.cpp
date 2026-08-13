@@ -561,6 +561,14 @@ void FunctionEmitter::emitInstruction(const MachineInstruction& instruction) {
             return emitFixedVectorBinary(instruction, "fdiv");
         case MachineOpcode::VectorNegF32:
             return emitFixedVectorUnary(instruction, "fneg");
+        case MachineOpcode::VectorExtractI32:
+            return emitFixedVectorExtract(instruction, false);
+        case MachineOpcode::VectorExtractF32:
+            return emitFixedVectorExtract(instruction, true);
+        case MachineOpcode::VectorInsertI32:
+            return emitFixedVectorInsert(instruction, false);
+        case MachineOpcode::VectorInsertF32:
+            return emitFixedVectorInsert(instruction, true);
         case MachineOpcode::Load32:
             return emitLoadStore(instruction, true, false, false);
         case MachineOpcode::Load64:

@@ -101,6 +101,20 @@ void appendExprXml(pugi::xml_node parent, const MirExpr& expr) {
         }
         return;
     }
+    if (expr.kind == MirExprKind::VectorConstruct ||
+        expr.kind == MirExprKind::VectorSplat ||
+        expr.kind == MirExprKind::VectorExtract ||
+        expr.kind == MirExprKind::VectorInsert) {
+        const char* name = "VectorConstruct";
+        if (expr.kind == MirExprKind::VectorSplat) name = "VectorSplat";
+        if (expr.kind == MirExprKind::VectorExtract) name = "VectorExtract";
+        if (expr.kind == MirExprKind::VectorInsert) name = "VectorInsert";
+        pugi::xml_node node = appendNode(parent, name, expr.loc, expr.metadata);
+        node.append_attribute("type").set_value(expr.type.str().c_str());
+        if (!expr.value.empty()) node.append_attribute("lane").set_value(expr.value.c_str());
+        for (const auto& operand : expr.operands) appendExprXml(node, *operand);
+        return;
+    }
     if (expr.kind == MirExprKind::WideMulMod) {
         pugi::xml_node node = appendNode(parent, "WideMulMod", expr.loc, expr.metadata);
         node.append_attribute("type").set_value(expr.type.str().c_str());

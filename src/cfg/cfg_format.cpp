@@ -189,6 +189,14 @@ std::string formatCfgInstruction(const CfgInstruction& instruction) {
         out << "sitofp i32 " << instruction.operands.at(0).name << " to float";
     } else if (instruction.opcode == "fptosi") {
         out << "fptosi float " << instruction.operands.at(0).name << " to i32";
+    } else if (instruction.opcode == "extractelement") {
+        out << "extractelement " << instruction.operands.at(0).type << ' '
+            << instruction.operands.at(0).name << ", i32 " << instruction.immediate;
+    } else if (instruction.opcode == "insertelement") {
+        out << "insertelement " << instruction.resultValue.type << ' '
+            << instruction.operands.at(0).name << ", "
+            << instruction.operands.at(1).type << ' '
+            << instruction.operands.at(1).name << ", i32 " << instruction.immediate;
     } else if (instruction.opcode == "zext") {
         out << "zext " << instruction.operands.at(0).type << ' '
             << instruction.operands.at(0).name << " to "
@@ -211,7 +219,8 @@ std::string formatCfgInstruction(const CfgInstruction& instruction) {
             << instruction.operands.at(0).type << ' ' << instruction.operands.at(0).name << ", "
             << instruction.operands.at(1).name;
     } else if (instruction.opcode == "fneg") {
-        out << "fneg float " << instruction.operands.at(0).name;
+        out << "fneg " << instruction.resultValue.type << ' '
+            << instruction.operands.at(0).name;
     } else if (instruction.opcode == "select") {
         out << "select i1 " << instruction.operands.at(0).name << ", "
             << instruction.resultValue.type << ' ' << instruction.operands.at(1).name << ", "

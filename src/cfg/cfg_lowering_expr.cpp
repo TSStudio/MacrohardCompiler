@@ -328,8 +328,10 @@ CfgValue FunctionLowerer::lowerExpr(const MirExpr& expr) {
                 lastInstruction().operands = {boolean, {"i1", "1"}};
                 return castTo(std::move(inverted), "i32", expr.loc);
             }
-            if (operand.type == "float") {
-                CfgValue result = emitValue("float", "fneg", "fneg float " + operand.name, expr.loc);
+            if (expr.type.scalar == ScalarKind::Float) {
+                const std::string type = llvmValueType(expr.type);
+                CfgValue result =
+                    emitValue(type, "fneg", "fneg " + type + " " + operand.name, expr.loc);
                 lastInstruction().operands = {operand};
                 return result;
             }
@@ -417,6 +419,67 @@ CfgValue FunctionLowerer::lowerExpr(const MirExpr& expr) {
             phi.incoming = {{thenValue, thenExit}, {elseValue, elseExit}};
             block(mergeBlock).phis.push_back(std::move(phi));
             return block(mergeBlock).phis.back().result;
+        }
+        case MirExprKind::VectorConstruct:
+        case MirExprKind::VectorSplat: {
+            if (!expr.type.isVector() || expr.operands.empty()) {
+                throw std::runtime_error("invalid MIR vector construction");
+            }
+            const std::string vectorType = llvmValueType(expr.type);
+            const std::string elementType = llvmValueType(expr.type.vectorElement());
+            CfgValue result{vectorType, "zeroinitializer"};
+            for (std::size_t lane = 0; lane < expr.type.vectorLanes; ++lane) {
+                const MirExpr& source = expr.kind == MirExprKind::VectorSplat
+                                            ? *expr.operands.front()
+                                            : *expr.operands.at(lane);
+                CfgValue value = castTo(lowerExpr(source), elementType, source.loc);
+                CfgValue inserted = emitValue(
+                    vectorType, "insertelement",
+                    "insertelement " + vectorType + " " + result.name + ", " +
+                        elementType + " " + value.name + ", i32 " +
+                        std::to_string(lane),
+                    expr.loc);
+                lastInstruction().operands = {result, value};
+                lastInstruction().immediate = static_cast<std::int64_t>(lane);
+                result = inserted;
+            }
+            return result;
+        }
+        case MirExprKind::VectorExtract: {
+            if (expr.operands.size() != 1 || !expr.operands.front()->type.isVector()) {
+                throw std::runtime_error("invalid MIR vector extract");
+            }
+            CfgValue vector = lowerExpr(*expr.operands.front());
+            std::int64_t lane = parseInteger(expr.value);
+            const std::string resultType = llvmValueType(expr.type);
+            CfgValue result = emitValue(
+                resultType, "extractelement",
+                "extractelement " + vector.type + " " + vector.name + ", i32 " +
+                    std::to_string(lane),
+                expr.loc);
+            lastInstruction().operands = {vector};
+            lastInstruction().immediate = lane;
+            return result;
+        }
+        case MirExprKind::VectorInsert: {
+            if (expr.operands.size() != 2 || !expr.type.isVector()) {
+                throw std::runtime_error("invalid MIR vector insert");
+            }
+            CfgValue vector = lowerExpr(*expr.operands[0]);
+            const std::string elementType = llvmValueType(expr.type.vectorElement());
+            CfgValue value = castTo(lowerExpr(*expr.operands[1]), elementType,
+                                    expr.operands[1]->loc);
+            std::int64_t lane = parseInteger(expr.value);
+            const std::string vectorType = llvmValueType(expr.type);
+            CfgValue result = emitValue(
+                vectorType, "insertelement",
+                "insertelement " + vectorType + " " + vector.name + ", " +
+                    elementType + " " + value.name + ", i32 " +
+                    std::to_string(lane),
+                expr.loc);
+            lastInstruction().operands = {vector, value};
+            lastInstruction().immediate = lane;
+            return result;
         }
         case MirExprKind::WideMulMod: {
             if (expr.operands.size() != 3) {

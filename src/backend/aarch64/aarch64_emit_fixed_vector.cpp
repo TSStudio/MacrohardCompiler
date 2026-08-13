@@ -69,4 +69,54 @@ void FunctionEmitter::emitFixedVectorLoadStore(
     out_ << "  " << mnemonic << ' ' << source << ", " << reference.text << '\n';
 }
 
+void FunctionEmitter::emitFixedVectorExtract(
+    const MachineInstruction& instruction, bool floating) {
+    if (instruction.operands.size() != 1 || instruction.definition < 0) {
+        throw std::runtime_error("invalid fixed-vector extract instruction");
+    }
+    const MachineValueClass vectorClass = instruction.operands.front().valueClass;
+    const std::int64_t lanes = static_cast<std::int64_t>(valueSize(vectorClass) / 4);
+    if (!isVector(vectorClass) || instruction.immediate < 0 ||
+        instruction.immediate >= lanes) {
+        throw std::runtime_error("fixed-vector extract lane is out of range");
+    }
+    const std::string source = readOperand(instruction.operands.front(), 0);
+    const std::string destination = definitionRegister(instruction.definition);
+    const std::string lane = "v" + source.substr(1) + ".s[" +
+                             std::to_string(instruction.immediate) + "]";
+    out_ << "  " << (floating ? "mov " : "umov ") << destination << ", "
+         << lane << '\n';
+    commitDefinition(instruction.definition, destination);
+}
+
+void FunctionEmitter::emitFixedVectorInsert(
+    const MachineInstruction& instruction, bool floating) {
+    if (instruction.operands.size() != 2 || instruction.definition < 0) {
+        throw std::runtime_error("invalid fixed-vector insert instruction");
+    }
+    const MachineValueClass vectorClass =
+        function_.virtualRegisters.at(static_cast<std::size_t>(instruction.definition));
+    const std::int64_t lanes = static_cast<std::int64_t>(valueSize(vectorClass) / 4);
+    if (!isVector(vectorClass) || instruction.immediate < 0 ||
+        instruction.immediate >= lanes) {
+        throw std::runtime_error("fixed-vector insert lane is out of range");
+    }
+
+    const std::string original = readOperand(instruction.operands[0], 0);
+    const std::string value = readOperand(instruction.operands[1], 1);
+    const std::string temporary = scratchName(vectorClass, 2);
+    moveRegister(temporary, original, vectorClass);
+    const std::string destinationLane = "v" + temporary.substr(1) + ".s[" +
+                                        std::to_string(instruction.immediate) + "]";
+    if (floating) {
+        out_ << "  mov " << destinationLane << ", v" << value.substr(1)
+             << ".s[0]\n";
+    } else {
+        out_ << "  mov " << destinationLane << ", " << value << '\n';
+    }
+    const std::string destination = definitionRegister(instruction.definition, 2);
+    moveRegister(destination, temporary, vectorClass);
+    commitDefinition(instruction.definition, destination);
+}
+
 }  // namespace mc::aarch64_detail

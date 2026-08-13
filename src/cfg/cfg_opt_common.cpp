@@ -6,8 +6,12 @@ bool isNamedValue(const CfgValue& value) {
 }
 
 bool isConstant(const CfgValue& value) {
-    return value.valid() && !value.name.empty() && value.name.front() != '%' &&
-           value.name.front() != '@' && value.name != "undef";
+    const bool scalarConstantType = value.type == "i1" || value.type == "i32" ||
+                                    value.type == "i64" || value.type == "float" ||
+                                    value.type == "double";
+    return scalarConstantType && value.valid() && !value.name.empty() &&
+           value.name.front() != '%' && value.name.front() != '@' &&
+           value.name != "undef";
 }
 
 std::int64_t intConstant(const CfgValue& value) {

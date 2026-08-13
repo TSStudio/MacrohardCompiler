@@ -91,6 +91,10 @@ bool isSinkable(const MachineInstruction& instruction) {
         case MachineOpcode::VectorMulF32:
         case MachineOpcode::VectorDivF32:
         case MachineOpcode::VectorNegF32:
+        case MachineOpcode::VectorExtractI32:
+        case MachineOpcode::VectorExtractF32:
+        case MachineOpcode::VectorInsertI32:
+        case MachineOpcode::VectorInsertF32:
             return instruction.definition >= 0;
         default:
             return false;
@@ -218,6 +222,10 @@ A53IssueClass issueClass(const MachineInstruction& instruction) {
         case MachineOpcode::VectorMulF32:
         case MachineOpcode::VectorDivF32:
         case MachineOpcode::VectorNegF32:
+        case MachineOpcode::VectorExtractI32:
+        case MachineOpcode::VectorExtractF32:
+        case MachineOpcode::VectorInsertI32:
+        case MachineOpcode::VectorInsertF32:
             return A53IssueClass::FloatingPoint;
         case MachineOpcode::Copy:
         case MachineOpcode::FrameAddress:
@@ -277,6 +285,10 @@ int instructionLatency(const MachineInstruction& instruction) {
         case MachineOpcode::VectorAddF32:
         case MachineOpcode::VectorSubF32:
         case MachineOpcode::VectorNegF32:
+        case MachineOpcode::VectorExtractI32:
+        case MachineOpcode::VectorExtractF32:
+        case MachineOpcode::VectorInsertI32:
+        case MachineOpcode::VectorInsertF32:
             return 2;
         case MachineOpcode::VectorDivF32:
             return 8;

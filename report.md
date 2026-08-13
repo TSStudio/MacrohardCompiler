@@ -74,9 +74,9 @@ CMake 使用 C++17，并采用 out-of-tree 构建，源码按前端、IR、CFG�
 
 ### 3.1 决赛固定向量准备
 
-决赛预告在 `BType`/`FuncType` 中保留了尚未公布的 `VecType`，并提示决赛阶段会开放 SIMD 指令文档。当前代码只实现不依赖未知源码语法的固定向量底座：`Type(element, lanes)`、MacroIR/CFG 第一类向量值、向量 SSA/phi/调用、`Vec64`/`Vec128` MachineIR、活跃性寄存器分配、对齐 spill 和基础 AArch64 NEON lowering。
+决赛预告在 `BType`/`FuncType` 中保留了尚未公布正式 EBNF 的 `VecType`，并提示决赛阶段会开放 SIMD 指令文档。当前代码以集中式表面语法适配器隔离候选拼写，统一生成 `Type(element, lanes)`，并贯通 MacroIR/CFG 第一类向量值、向量构造与 lane 操作、SSA/phi/调用、`Vec64`/`Vec128` MachineIR、活跃性寄存器分配、对齐 spill 和基础 AArch64 NEON lowering。
 
-关键字、lane 数、字面量、比较、隐式转换和正式 ABI 均等待规格公布，不在 parser 中猜测。详细边界和接入步骤见 `docs/finals_vector_type_readiness.md`。
+适配器临时接受 `VecType<int><4>`、`Vec4<int>`、`int4`、固定四 lane 的 `VecType<int>` 等候选，只用于准备和端到端回归；正式关键字、合法 lane 集合、字面量、比较、隐式转换和 ABI 均等待规格公布。详细边界见 `docs/finals_vector_type_readiness.md`，现场接入步骤见 `docs/finals_vectype_on_site_guide.md`。
 
 ## 4. 前端设计与实现
 
@@ -117,7 +117,7 @@ MacroIR 是 AST 与 SSA CFG 之间的自定义的类模型。它有意保留源�
 - `Const`、`String`、`Address`、`Load`、`Unary`、`Binary`、`Select`、`Call`；
 - 已证明的 vector、parallel 和 compiler-internal recurrence 节点。
 
-每个节点携带 `Type`、source location 和 pass metadata。数组地址保留 base object、维度、下标表达式和元素类型，使 pass 能区分 `A[i][j]`、`A[j][i]`、连续行和未知别名。类型系统覆盖 SysY 的 `i32`、`f32`、数组和 void；另有仅供编译器内部精确累加与地址计算使用的 `i64`，以及等待决赛语法接入的固定向量 `Type(element, lanes)`。源语言当前没有 `long`，也尚未公开 `VecType` 的具体语法。
+每个节点携带 `Type`、source location 和 pass metadata。数组地址保留 base object、维度、下标表达式和元素类型，使 pass 能区分 `A[i][j]`、`A[j][i]`、连续行和未知别名。类型系统覆盖 SysY 的 `i32`、`f32`、数组和 void；另有仅供编译器内部精确累加与地址计算使用的 `i64`，以及已接通候选前端、等待正式语法确认的固定向量 `Type(element, lanes)`。源语言当前没有 `long`，`VecType` 的正式 EBNF 与完整语义也尚未公开。
 
 这一层不转换为 SSA。它的目的是保留：
 

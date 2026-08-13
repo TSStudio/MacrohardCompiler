@@ -1,71 +1,94 @@
 # 决赛 VecType 与固定向量后端准备
 
-## 1. 已知信息与推测边界
+## 1. 当前结论
 
-现有决赛预告只给出了两项可以确认的信息：
-
-- `VecType` 将出现在 `BType` 和 `FuncType` 的语法位置，因此它至少可能用于变量、常量、数组元素、函数参数和函数返回值。
-- RISC-V 赛道预告称决赛会按另行发布的文档开放 SIMD 指令。它强烈暗示 `VecType` 与显式数据并行有关，但不能据此确定 ARM 赛道的源码语法或 ABI。
-
-目前不能确认关键字拼写、元素类型、lane 数、构造/抽取语法、比较结果、隐式转换、对齐、函数调用约定或是否要求跨平台统一宽度。本项目因此没有向 lexer、parser 或语义分析加入猜测性的源码规则，也没有给 `VecType` 选择默认宽度。
-
-## 2. 当前实现
-
-仓库已加入与源码拼写无关的固定向量基础设施：
+决赛预告只确认 `VecType` 会出现在 `BType` 和 `FuncType`，具体 EBNF 尚未公布。仓库因此把“源码如何拼写向量类型”与“编译器内部如何表示向量”彻底分开：
 
 ```text
-Type(element, lanes)
-  -> Structured MacroIR node carrying Type
-  -> canonical CFG value such as <4 x i32>
-  -> MachineValueClass::Vec64 / Vec128
-  -> liveness, interference coloring and aligned spill
-  -> AArch64 d/q register ABI and NEON instruction emission
+候选源码拼写
+  -> source_type_syntax.cpp
+  -> Type(element, lanes)
+  -> AST / Semantic / MacroIR
+  -> SSA CFG: <N x i32> / <N x float>
+  -> MachineIR: Vec64 / Vec128
+  -> liveness + register allocation + spill
+  -> handwritten AArch64 NEON assembly
 ```
 
-`Type` 以元素标量种类和 `vectorLanes` 表示固定向量。数组维度仍由 `dims` 独立表示，所以“向量值”和“向量数组”不会混淆。MacroIR 的 `Load`、`Store`、`Unary`、`Binary`、`Call`、`Return` 与控制流节点本来就携带完整 `Type`，无需建立一套平行 IR。
+目前的临时语法适配器已同时接受：
 
-CFG 使用规范形式 `<N x i32>` / `<N x float>`。向量值与标量一样参与 SSA、phi、函数参数和返回；指令选择把当前可执行的 64/128 位 `i32`/`f32` 向量映射到 `Vec64`/`Vec128`。后端已支持：
+- `VecType<int><4>`
+- `Vec4<int>`
+- `int4` / `float4`
+- `VecType<int>`，临时约定为固定四 lane
+- `VecType<int, 4>`，作为常见的额外候选
+- `__macrohard_vec<int, 4>`，只供仓库端到端测试使用
 
-- 64/128 位向量 load、store、copy、phi copy；
-- `i32` lane 的 add/sub/mul/and/or/xor；
-- `f32` lane 的 add/sub/mul/div/neg；
-- AArch64 SIMD 参数寄存器和返回寄存器；
-- 16 字节对齐的 128 位 spill，以及 SIMD register-bank interference；
-- 跨 call 或内部整循环 SIMD pseudo-op 的活跃值保护。
+这些写法进入 AST 后都被编码为同一个规范类型，例如 `@fixed-vector:i32:4`。后续各层不检查 `VecType`、`Vec4` 或 `int4` 字符串，所以正式 EBNF 到来后原则上只改前端适配器。
 
-128 位向量跨调用时当前保守 spill。原因是 AAPCS64 的 `v8-v15` 只保证低 64 位由被调用者保存，直接把完整 128 位值长期放入这些寄存器并不正确。
+现场操作详见 [finals_vectype_on_site_guide.md](finals_vectype_on_site_guide.md)。
 
-## 3. 与自动向量化的关系
+## 2. 当前支持范围
 
-项目已有的自动向量化主要产生“执行完整循环”的 MachineIR pseudo-op，例如点积、AXPY、stencil 和 map-reduce。它们适合携带循环范围、别名证明和标量 fallback，但不是第一类向量值。
+内部类型 `Type` 使用 `scalar + vectorLanes + dims`：
 
-新增的 `Vec64`/`Vec128` 路径负责第一类向量值。决赛语法接入后，显式 `VecType` 和未来的通用 loop vectorizer 可以共享同一套 SSA、寄存器分配、spill、ABI 和 NEON emitter；现有整循环 pseudo-op 可以逐步拆成这套普通向量指令，而不需要建立第二个后端。
+- `scalar` 是 `Int` 或 `Float`；
+- `vectorLanes > 1` 表示第一类定长向量值；
+- `dims` 独立表示数组，因此“向量”和“向量数组”不混淆。
 
-## 4. 有意保留的空白
+当前准备好的向量是 64 位或 128 位的 `i32` / `f32` 向量，即二 lane 或四 lane。已有路径覆盖：
 
-以下内容必须等待正式文档后实现：
+- 变量、数组元素、函数参数和函数返回值；
+- 相同元素类型、相同 lane 数的赋值与 phi；
+- 整数向量 `+ - * & | ^`；
+- 浮点向量 `+ - * /` 和一元负号；
+- 构造、splat、常量 lane extract/insert；
+- 64/128 位 load、store、copy、spill；
+- AAPCS64 SIMD 参数/返回寄存器与调用点并行复制；
+- Linux Cortex-A53 与 Apple Silicon NEON 发射。
 
-- lexer/parser 中的 `VecType` 拼写和完整 EBNF；
-- lane 数与元素类型集合；
-- vector literal、splat、extract、insert、shuffle 和 reduction；
-- 整数向量移位、除法/取余以及尚未由正式文档定义的混合标量运算；
-- 比较产生 mask 还是整数向量，以及 mask 的真值编码；
-- 标量与向量之间是否存在隐式转换；
-- 超过 128 位的值是拆分、禁止还是按内存 ABI 传递；
-- 向量作为自动并行 worker capture 时的 runtime 布局；
-- ARM 决赛允许使用的精确 SIMD 指令集合。
+临时测试表达式为：
 
-内部类型系统在文档公布前只允许相同元素类型和相同 lane 数直接赋值/运算，不猜测 `int`/`float` 向量之间的隐式提升。后端遇到不支持的向量宽度或元素类型会明确拒绝，而不是静默拆分或产生错误代码。
+```c
+__macrohard_vector(1, 2, 3, 4)
+__macrohard_splat(5, 4)
+__macrohard_extract(v, 1)
+__macrohard_insert(v, 1, x)
+```
 
-## 5. 正式规格到来后的接入顺序
+这些名字不是对正式语法的猜测，只是让 AST 到 AArch64 的全链路在规格公布前可执行、可回归。
 
-1. 按原文加入 token、AST 类型节点和语法正反例。
-2. 在语义层实现官方 lane、转换、初始化和运算规则。
-3. 将语义类型映射到现有 `Type(element, lanes)`，补齐缺失的 MIR 表达式。
-4. 依据官方 ABI 和允许的 ARM SIMD 指令核对参数、返回、对齐和 lowering。
-5. 为 extract/insert/shuffle/compare/reduction 增加 MachineIR opcode 与 emitter。
-6. 在 Apple 和真实 A53 上同时检查结果、汇编编码和性能。
+## 3. 暂不猜测的语义
 
-## 6. 回归保证
+下列内容必须依据正式文档补齐：
 
-`fixed_vector_backend_test` 以手工 CFG 覆盖类型拼写、整数/浮点运算、load/store、phi、调用和寄存器压力 spill。现有 SysY 不会构造向量源类型；实现还使用旧版编译器与当前编译器逐例比较 O0 functional/h_functional 和 O1 performance 汇编，防止准备工作改变当前比赛输出。
+- 构造器、向量字面量、splat、extract、insert、shuffle 和 reduction 的源码 EBNF；
+- lane 下标是否必须为常量；
+- 比较结果是标量、mask，还是整型向量，以及 true lane 的位模式；
+- 标量和向量是否允许广播或隐式转换；
+- `int` / `float` 向量之间是否允许转换；
+- lane 数是否固定为四，或允许二、四及其他宽度；
+- 超过 128 位的值是拆成多个寄存器、按内存传递，还是禁止；
+- ARM 决赛允许使用的准确 SIMD 指令集合；
+- 显式向量是否可作为并行 worker capture，以及对应 runtime 布局。
+
+当前实现对未知规则采取保守策略：不做隐式向量广播，不支持向量比较，不支持整数向量除法/取余，遇到未准备的宽度会给出明确诊断。
+
+## 4. 回归状态
+
+`provisional_vector_frontend` 从候选源码语法出发，覆盖语义、MIR、CFG、LLVM IR、O0/O1 Linux 汇编和 Apple 汇编。使用 Clang 构建本项目时，CTest 还会：
+
+- 用 LLVM parser 编译生成的 `.ll`；
+- 汇编 Linux/AArch64 O0 和 O1 `.s`；
+- 在 Apple 主机汇编、链接并实际执行测试程序。
+
+`fixed_vector_backend_test` 从手工 CFG 出发，额外覆盖 load/store、数组、phi、调用和寄存器压力 spill。
+
+执行：
+
+```sh
+cmake --build build -j4
+ctest --test-dir build --output-on-failure -R vector
+```
+
+正式语法接入完成的最低标准是：上述两项测试通过，O0 functional 汇编保持不变或运行结果完全一致。

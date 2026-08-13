@@ -122,7 +122,7 @@ vector<T, lanes>
 - 全局和局部定长数组在语义层有 `array<T, dims>`。
 - 数组形参和数组切片在 IR 中使用 `memref<T, rank>`，携带 base、shape、stride 和别名属性。
 - 固定向量由元素类型和 lane 数共同描述；数组维度与向量 lane 独立，因此可以表示向量数组。
-- 决赛 `VecType` 的源码拼写和语义尚未公布，前端暂不猜测；内部及后端准备情况见 `finals_vector_type_readiness.md`。
+- 决赛 `VecType` 的正式源码拼写和语义尚未公布；前端候选拼写统一经过临时适配器，内部及后端准备情况见 `finals_vector_type_readiness.md`，现场替换方法见 `finals_vectype_on_site_guide.md`。
 
 示例：
 

@@ -142,6 +142,10 @@ private:
                               int elementBits = 32);
     void emitFixedVectorLoadStore(const MachineInstruction& instruction,
                                   bool load);
+    void emitFixedVectorExtract(const MachineInstruction& instruction,
+                                bool floating);
+    void emitFixedVectorInsert(const MachineInstruction& instruction,
+                               bool floating);
     void emitZeroMemoryRange(const MachineInstruction& instruction);
     void emitAtomicLoadAcquire(const MachineInstruction& instruction);
     void emitAtomicStoreRelease(const MachineInstruction& instruction);

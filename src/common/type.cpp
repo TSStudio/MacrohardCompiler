@@ -4,16 +4,23 @@
 
 namespace mc {
 
+bool operator==(const Type& lhs, const Type& rhs) {
+    return lhs.scalar == rhs.scalar && lhs.dims == rhs.dims &&
+           lhs.vectorLanes == rhs.vectorLanes;
+}
+
+bool operator!=(const Type& lhs, const Type& rhs) { return !(lhs == rhs); }
+
 Type Type::invalid() {
-  return {ScalarKind::Invalid, {}};
+    return {ScalarKind::Invalid, {}};
 }
 
 Type Type::voidType() {
-  return {ScalarKind::Void, {}};
+    return {ScalarKind::Void, {}};
 }
 
 Type Type::intType() {
-  return {ScalarKind::Int, {}};
+    return {ScalarKind::Int, {}};
 }
 
 Type Type::int64Type() {
@@ -21,11 +28,11 @@ Type Type::int64Type() {
 }
 
 Type Type::floatType() {
-  return {ScalarKind::Float, {}};
+    return {ScalarKind::Float, {}};
 }
 
 Type Type::stringType() {
-  return {ScalarKind::String, {}};
+    return {ScalarKind::String, {}};
 }
 
 Type Type::fixedVector(ScalarKind element, std::size_t lanes) {
@@ -39,11 +46,11 @@ Type Type::fixedVector(ScalarKind element, std::size_t lanes) {
 }
 
 bool Type::isValid() const {
-  return scalar != ScalarKind::Invalid;
+    return scalar != ScalarKind::Invalid;
 }
 
 bool Type::isVoid() const {
-  return scalar == ScalarKind::Void;
+    return scalar == ScalarKind::Void;
 }
 
 bool Type::isNumeric() const {
@@ -70,7 +77,7 @@ bool Type::isFirstClassValue() const {
 }
 
 bool Type::isArray() const {
-  return !dims.empty();
+    return !dims.empty();
 }
 
 Type Type::vectorElement() const {
@@ -83,89 +90,89 @@ Type Type::vectorElement() const {
 }
 
 Type Type::elementAfter(std::size_t indices) const {
-  if (indices > dims.size()) {
-    return Type::invalid();
-  }
-  Type result = *this;
-  result.dims.erase(result.dims.begin(), result.dims.begin() + static_cast<std::ptrdiff_t>(indices));
-  return result;
+    if (indices > dims.size()) {
+        return Type::invalid();
+    }
+    Type result = *this;
+    result.dims.erase(result.dims.begin(), result.dims.begin() + static_cast<std::ptrdiff_t>(indices));
+    return result;
 }
 
 std::string Type::str() const {
-  std::ostringstream out;
-  if (vectorLanes > 1) {
-      out << '<' << vectorLanes << " x " << scalarKindName(scalar) << '>';
-  } else {
-      out << scalarKindName(scalar);
-  }
-  if (!dims.empty()) {
-    out << '[';
-    for (std::size_t i = 0; i < dims.size(); ++i) {
-      if (i != 0) {
-        out << ',';
-      }
-      if (dims[i] < 0) {
-        out << '?';
-      } else {
-        out << dims[i];
-      }
+    std::ostringstream out;
+    if (vectorLanes > 1) {
+        out << '<' << vectorLanes << " x " << scalarKindName(scalar) << '>';
+    } else {
+        out << scalarKindName(scalar);
     }
-    out << ']';
-  }
-  return out.str();
+    if (!dims.empty()) {
+        out << '[';
+        for (std::size_t i = 0; i < dims.size(); ++i) {
+            if (i != 0) {
+                out << ',';
+            }
+            if (dims[i] < 0) {
+                out << '?';
+            } else {
+                out << dims[i];
+            }
+        }
+        out << ']';
+    }
+    return out.str();
 }
 
 ConstValue ConstValue::unknown() {
-  return {};
+    return {};
 }
 
 ConstValue ConstValue::integer(std::int64_t value) {
-  ConstValue result;
-  result.known = true;
-  result.scalar = ScalarKind::Int;
-  result.intValue = value;
-  result.floatValue = static_cast<double>(value);
-  return result;
+    ConstValue result;
+    result.known = true;
+    result.scalar = ScalarKind::Int;
+    result.intValue = value;
+    result.floatValue = static_cast<double>(value);
+    return result;
 }
 
 ConstValue ConstValue::floating(double value) {
-  ConstValue result;
-  result.known = true;
-  result.scalar = ScalarKind::Float;
-  result.floatValue = value;
-  result.intValue = static_cast<std::int64_t>(value);
-  return result;
+    ConstValue result;
+    result.known = true;
+    result.scalar = ScalarKind::Float;
+    result.floatValue = value;
+    result.intValue = static_cast<std::int64_t>(value);
+    return result;
 }
 
 bool ConstValue::isNumeric() const {
-  return known && (scalar == ScalarKind::Int || scalar == ScalarKind::Float);
+    return known && (scalar == ScalarKind::Int || scalar == ScalarKind::Float);
 }
 
 std::int64_t ConstValue::asInt() const {
-  return scalar == ScalarKind::Float ? static_cast<std::int64_t>(floatValue) : intValue;
+    return scalar == ScalarKind::Float ? static_cast<std::int64_t>(floatValue) : intValue;
 }
 
 double ConstValue::asFloat() const {
-  return scalar == ScalarKind::Float ? floatValue : static_cast<double>(intValue);
+    return scalar == ScalarKind::Float ? floatValue : static_cast<double>(intValue);
 }
 
 bool canAssign(const Type& target, const Type& value) {
-  if (target.isArray() || value.isArray()) {
-      return target.scalar == value.scalar && target.vectorLanes == value.vectorLanes &&
-             target.isArray() == value.isArray();
-  }
-  if (target.vectorLanes != value.vectorLanes) {
-      return false;
-  }
-  if (target.scalar == value.scalar) {
-      return true;
-  }
-  if (target.isVector() && value.isVector()) {
-      // Source-level vector conversion rules are not part of the published
-      // language yet. Keep the internal representation conservative.
-      return false;
-  }
-  return target.isNumeric() && value.isNumeric();
+    if (target.isArray() || value.isArray()) {
+        return target.scalar == value.scalar && target.vectorLanes == value.vectorLanes &&
+               target.isArray() == value.isArray();
+    }
+    if (target.vectorLanes != value.vectorLanes) {
+        return false;
+    }
+    if (target.scalar == value.scalar) {
+        return true;
+    }
+    if (target.isVector() && value.isVector()) {
+        // Source-level vector conversion rules are not part of the published
+        // language yet. Keep the internal representation conservative.
+        return false;
+    }
+    return target.isNumeric() && value.isNumeric();
 }
 
 Type commonNumericType(const Type& lhs, const Type& rhs) {
@@ -189,21 +196,21 @@ Type commonNumericType(const Type& lhs, const Type& rhs) {
 }
 
 std::string scalarKindName(ScalarKind kind) {
-  switch (kind) {
-    case ScalarKind::Invalid:
-      return "invalid";
-    case ScalarKind::Void:
-      return "void";
-    case ScalarKind::Int:
-      return "i32";
-    case ScalarKind::Int64:
-        return "i64";
-    case ScalarKind::Float:
-      return "f32";
-    case ScalarKind::String:
-      return "string";
-  }
-  return "invalid";
+    switch (kind) {
+        case ScalarKind::Invalid:
+            return "invalid";
+        case ScalarKind::Void:
+            return "void";
+        case ScalarKind::Int:
+            return "i32";
+        case ScalarKind::Int64:
+            return "i64";
+        case ScalarKind::Float:
+            return "f32";
+        case ScalarKind::String:
+            return "string";
+    }
+    return "invalid";
 }
 
 }  // namespace mc
