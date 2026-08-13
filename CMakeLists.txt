@@ -211,6 +211,21 @@ target_link_libraries(compiler
     pugixml
 )
 
+option(MACROHARD_ENABLE_FINALS_VECTOR_SYNTAX_TEMPLATES
+       "Enable the unpublished finals vector surface-syntax templates" OFF)
+if(MACROHARD_ENABLE_FINALS_VECTOR_SYNTAX_TEMPLATES)
+  target_compile_definitions(compiler PRIVATE
+    MC_FINAL_VEC_BRACE_INITIALIZER=1
+    MC_FINAL_VEC_BRACE_EXPRESSION=1
+    MC_FINAL_VEC_SUBSCRIPT=1
+    MC_FINAL_VEC_SWIZZLE=1
+    MC_FINAL_VEC_DYNAMIC_LANE=1
+  )
+  target_compile_definitions(macrohard_aarch64 PRIVATE
+    MC_FINAL_VEC_BRACE_INITIALIZER=1
+  )
+endif()
+
 add_library(sysy_runtime STATIC
   runtime/sylib.c
 )
@@ -274,3 +289,19 @@ add_test(
     -DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/vector_frontend_test
     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_vector_frontend_e2e.cmake
 )
+
+if(MACROHARD_ENABLE_FINALS_VECTOR_SYNTAX_TEMPLATES)
+  add_test(
+    NAME finals_vector_surface_syntax
+    COMMAND ${CMAKE_COMMAND}
+      -DCOMPILER=$<TARGET_FILE:compiler>
+      -DCLANG=${CMAKE_CXX_COMPILER}
+      -DENABLE_CLANG_CHECK=${MACROHARD_VECTOR_CLANG_CHECK}
+      -DHOST_APPLE=${APPLE}
+      -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/finals_vector_surface_syntax.sy
+      -DREJECT_LANE_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/finals_vector_surface_reject_lane.sy
+      -DREJECT_INIT_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/finals_vector_surface_reject_init.sy
+      -DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/finals_vector_surface_test
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_finals_vector_surface_e2e.cmake
+  )
+endif()

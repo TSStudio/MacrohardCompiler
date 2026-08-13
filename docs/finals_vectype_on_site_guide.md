@@ -335,6 +335,13 @@ int4 v = {1, 2, 3, 4};
 
 不要把向量 initializer 当数组 initializer 直接 flatten；向量是第一类值，应最终形成一个 MIR expression。
 
+候选实现已经以默认关闭的开关写入源码：
+
+- `MC_FINAL_VEC_BRACE_INITIALIZER`：复用 `InitList`，语义层按目标向量类型检查 lane，IR builder 生成一个 `VectorConstruct` 表达式。
+- `MC_FINAL_VEC_BRACE_EXPRESSION`：允许花括号出现在任意表达式位置，parser 直接生成 `VectorConstructExpr`。
+
+开关集中在 `src/frontend/finals_vector_syntax.h`，默认值均为 `0`。不要同时打开两种花括号规则，除非正式文法确实同时允许初始化列表和表达式字面量。
+
 ### 6.3 官方采用 `v[index]`
 
 现有 `LVal` 的 `[]` 表示内存数组下标，不能直接复用为向量 lane。正确做法：
@@ -346,9 +353,27 @@ int4 v = {1, 2, 3, 4};
 
 当前后端只准备了常量 lane，因为 AArch64 `UMOV`/lane `MOV` 的 lane 号是立即数。若官方允许动态下标，最简单且正确的 lowering 是把向量 spill 到 16 字节对齐临时栈槽，再按标量动态索引 load/store；之后再考虑 shuffle/table 指令优化。
 
+候选实现对应 `MC_FINAL_VEC_SUBSCRIPT` 与 `MC_FINAL_VEC_DYNAMIC_LANE`。常量 lane 继续生成 `UMOV`/lane `MOV`；动态 lane 在 CFG lowering 中建立向量宽度的临时栈槽，以元素类型 `getelementptr` 后做标量 load/store，再重新装回向量。数组向量 `values[row][lane]` 也由语义元数据记录“数组维数”和“lane 维数”，不会把二者混淆。
+
 ### 6.4 官方采用 `.x/.y/.z/.w`
 
 在 lexer 增加 Dot token，在 postfix expression parser 中把成员名映射成 lane `0/1/2/3`，最终仍生成 `VectorExtractExpr` 或 `VectorInsertExpr`。
+
+候选实现对应 `MC_FINAL_VEC_SWIZZLE`。普通可写 LVal 的成员被规范化成带 `vectorMember` 属性的 `Index`；函数返回值或括号表达式后的成员直接生成 `VectorExtractExpr`。因此 `v.x` 与 `v[0]` 共用语义检查和后端，而 `v.x = value` 共用 functional insert 写回。
+
+`MC_FINAL_VEC_SWIZZLE` 和 `MC_FINAL_VEC_DYNAMIC_LANE` 都依赖 `MC_FINAL_VEC_SUBSCRIPT`；头文件会在依赖开关遗漏时直接产生编译错误，避免现场得到一条只通过 parser、却无法进入语义层的半成品路径。
+
+可在独立构建目录一次性编译并运行所有候选路径：
+
+```sh
+cmake -S . -B build-vector-surface \
+  -DMACROHARD_ENABLE_FINALS_VECTOR_SYNTAX_TEMPLATES=ON
+cmake --build build-vector-surface -j4
+ctest --test-dir build-vector-surface --output-on-failure \
+  -R finals_vector_surface_syntax
+```
+
+这个 CMake 选项只供准备阶段验证；正式比赛应在确认 EBNF 后，仅打开实际采用的单项开关。
 
 ### 6.5 官方采用标量自动广播
 

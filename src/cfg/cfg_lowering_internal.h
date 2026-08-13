@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "cfg_ir.h"
+#include "finals_vector_syntax.h"
 
 namespace mc::cfg_detail {
 
@@ -120,6 +121,13 @@ private:
     CfgValue lowerCall(const MirExpr& expr);
     AddressResult lowerAddress(const MirAddress& address);
     CfgValue decayAddress(const MirExpr& expr, AddressResult address);
+#if MC_FINAL_VEC_DYNAMIC_LANE
+    CfgValue lowerDynamicVectorExtract(const MirExpr& expr);
+    CfgValue lowerDynamicVectorInsert(const MirExpr& expr);
+    CfgValue createVectorLaneScratch(const Type& vectorType, SourceLocation loc);
+    CfgValue dynamicVectorLanePointer(CfgValue scratch, CfgValue index,
+                                      const Type& elementType, SourceLocation loc);
+#endif
     CfgValue castTo(CfgValue value, const std::string& target, SourceLocation loc);
     CfgValue toBoolean(CfgValue value, SourceLocation loc);
     CfgValue booleanAsInt(CfgValue value, SourceLocation loc);

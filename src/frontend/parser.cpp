@@ -113,6 +113,15 @@ bool Parser::isAssignmentStatement() const {
             return false;
         }
     }
+#if MC_FINAL_VEC_SWIZZLE
+    // FINAL_VEC_SWIZZLE_TEMPLATE: writable v.x/v.y/v.z/v.w is parsed through
+    // the same LVal path as v[constant]. Semantic analysis decides whether
+    // that Index denotes array memory or a vector lane.
+    if (index + 1 < tokens_.size() && tokens_[index].kind == TokenKind::Dot &&
+        tokens_[index + 1].kind == TokenKind::Identifier) {
+        index += 2;
+    }
+#endif
     return index < tokens_.size() && tokens_[index].kind == TokenKind::Assign;
 }
 

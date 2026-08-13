@@ -113,6 +113,36 @@ void SemanticAnalyzer::analyzeStmt(const AstNode& node) {
 
 void SemanticAnalyzer::analyzeInitializer(const AstNode& init, const Type& target,
                                           bool constantRequired) {
+#if MC_FINAL_VEC_BRACE_INITIALIZER
+  // FINAL_VEC_BRACE_INITIALIZER_TEMPLATE: parser InitList nodes become one
+  // first-class vector expression. Nested lists remain array initializers.
+  if (target.isVector() &&
+      (init.kind == "InitList" || init.kind == "ConstInitList")) {
+    if (init.children.size() != target.vectorLanes) {
+      error(init.range.begin, "vector initializer lane count does not match target type");
+    }
+    Type element = target.vectorElement();
+    for (const auto& laneInit : init.children) {
+      if (laneInit->kind != "InitExpr" && laneInit->kind != "ConstInitExpr") {
+        error(laneInit->range.begin, "vector initializer lanes cannot be nested lists");
+      }
+      if (laneInit->children.empty()) {
+        error(laneInit->range.begin, "vector initializer lane is empty");
+      }
+      const AstNode& laneExpr = *laneInit->children.front();
+      Type lane = checkExpr(laneExpr);
+      if (!canAssign(element, lane)) {
+        error(laneExpr.range.begin, "vector initializer lane has type " + lane.str() +
+                                        ", expected " + element.str());
+      }
+      if (constantRequired && !evalConstExpr(laneExpr).known) {
+        error(laneExpr.range.begin, "initializer must be a constant expression");
+      }
+    }
+    setType(init, target);
+    return;
+  }
+#endif
   Type element = target;
   element.dims.clear();
 

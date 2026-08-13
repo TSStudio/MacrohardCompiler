@@ -1,10 +1,12 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
 
 #include "ast.h"
+#include "finals_vector_syntax.h"
 #include "source.h"
 #include "source_type_syntax.h"
 #include "token.h"
@@ -54,6 +56,13 @@ private:
     AstPtr parseConstExp();
     AstPtr parseLVal();
     AstPtr parsePrimaryExp();
+#if MC_FINAL_VEC_BRACE_EXPRESSION
+    AstPtr parseBraceVectorExpr();
+#endif
+#if MC_FINAL_VEC_SWIZZLE
+    AstPtr parseVectorPostfix(AstPtr base);
+    AstPtr makeVectorLaneLiteral(const Token& member, std::int64_t lane);
+#endif
     AstPtr parseUnaryExp();
     AstPtr parseMulExp();
     AstPtr parseAddExp();

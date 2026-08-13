@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <utility>
 
+#include "finals_vector_syntax.h"
+
 namespace mc {
 
 namespace {
@@ -38,6 +40,21 @@ std::unique_ptr<MirAddress> buildAddress(const AstNode& lval, const SemanticResu
     return address;
 }
 
+#if MC_FINAL_VEC_SUBSCRIPT
+std::unique_ptr<MirAddress> buildVectorBaseAddress(const AstNode& lval,
+                                                   const SemanticResult& semantic) {
+    auto address = std::make_unique<MirAddress>();
+    address->loc = lval.range.begin;
+    address->name = attr(lval, "name");
+    address->type = semantic.vectorSubscriptBaseTypeOf(lval);
+    const std::size_t arrayDepth = semantic.vectorSubscriptArrayDepthOf(lval);
+    for (std::size_t i = 0; i < arrayDepth; ++i) {
+        address->indices.push_back(buildExpr(*lval.children.at(i)->children.front(), semantic));
+    }
+    return address;
+}
+#endif
+
 MirExprPtr makeExpr(MirExprKind kind, SourceLocation loc, Type type) {
     auto expr = std::make_unique<MirExpr>();
     expr->kind = kind;
@@ -70,6 +87,24 @@ MirExprPtr buildExpr(const AstNode& expr, const SemanticResult& semantic) {
         return node;
     }
     if (expr.kind == "LVal") {
+#if MC_FINAL_VEC_SUBSCRIPT
+        if (semantic.isVectorSubscript(expr)) {
+            Type vectorType = semantic.vectorSubscriptBaseTypeOf(expr);
+            MirExprPtr vector = makeExpr(MirExprKind::Load, expr.range.begin, vectorType);
+            vector->address = buildVectorBaseAddress(expr, semantic);
+            MirExprPtr extract = makeExpr(MirExprKind::VectorExtract, expr.range.begin, type);
+            extract->operands.push_back(std::move(vector));
+            const std::int64_t lane = semantic.vectorLaneOf(expr);
+            if (lane >= 0) {
+                extract->value = std::to_string(lane);
+            } else {
+                const std::size_t arrayDepth = semantic.vectorSubscriptArrayDepthOf(expr);
+                extract->operands.push_back(
+                    buildExpr(*expr.children.at(arrayDepth)->children.front(), semantic));
+            }
+            return extract;
+        }
+#endif
         if (type.isArray()) {
             MirExprPtr node = makeExpr(MirExprKind::Address, expr.range.begin, type);
             node->address = buildAddress(expr, semantic);
@@ -148,6 +183,19 @@ MirExprPtr buildExpr(const AstNode& expr, const SemanticResult& semantic) {
 MirInitPtr buildInit(const AstNode& init, const SemanticResult& semantic) {
     auto node = std::make_unique<MirInit>();
     node->loc = init.range.begin;
+#if MC_FINAL_VEC_BRACE_INITIALIZER
+    Type initializerType = semantic.typeOf(init);
+    if (initializerType.isVector() &&
+        (init.kind == "InitList" || init.kind == "ConstInitList")) {
+        node->kind = MirInitKind::Expr;
+        node->expr = makeExpr(MirExprKind::VectorConstruct, init.range.begin, initializerType);
+        for (const auto& laneInit : init.children) {
+            node->expr->operands.push_back(
+                buildExpr(*laneInit->children.front(), semantic));
+        }
+        return node;
+    }
+#endif
     if (init.kind == "InitExpr" || init.kind == "ConstInitExpr") {
         node->kind = MirInitKind::Expr;
         node->expr = buildExpr(*init.children.front(), semantic);
@@ -226,6 +274,39 @@ MirStmtPtr buildStmt(const AstNode& stmt, const SemanticResult& semantic) {
         return node;
     }
     if (stmt.kind == "AssignStmt") {
+#if MC_FINAL_VEC_SUBSCRIPT
+        const AstNode& target = *stmt.children.at(0);
+        if (semantic.isVectorSubscript(target)) {
+            Type vectorType = semantic.vectorSubscriptBaseTypeOf(target);
+            std::unique_ptr<MirAddress> baseAddress = buildVectorBaseAddress(target, semantic);
+            MirExprPtr oldVector = makeExpr(MirExprKind::Load, target.range.begin, vectorType);
+            oldVector->address = std::make_unique<MirAddress>();
+            oldVector->address->loc = baseAddress->loc;
+            oldVector->address->name = baseAddress->name;
+            oldVector->address->type = baseAddress->type;
+            for (const auto& index : baseAddress->indices) {
+                oldVector->address->indices.push_back(cloneMirExpr(*index));
+            }
+
+            MirExprPtr insert = makeExpr(MirExprKind::VectorInsert, stmt.range.begin, vectorType);
+            insert->operands.push_back(std::move(oldVector));
+            const std::int64_t lane = semantic.vectorLaneOf(target);
+            if (lane >= 0) {
+                insert->value = std::to_string(lane);
+                insert->operands.push_back(buildExpr(*stmt.children.at(1), semantic));
+            } else {
+                const std::size_t arrayDepth = semantic.vectorSubscriptArrayDepthOf(target);
+                insert->operands.push_back(
+                    buildExpr(*target.children.at(arrayDepth)->children.front(), semantic));
+                insert->operands.push_back(buildExpr(*stmt.children.at(1), semantic));
+            }
+
+            MirStmtPtr node = makeStmt(MirStmtKind::Store, stmt.range.begin);
+            node->address = std::move(baseAddress);
+            node->expr = std::move(insert);
+            return node;
+        }
+#endif
         MirStmtPtr node = makeStmt(MirStmtKind::Store, stmt.range.begin);
         node->address = buildAddress(*stmt.children.at(0), semantic);
         node->expr = buildExpr(*stmt.children.at(1), semantic);

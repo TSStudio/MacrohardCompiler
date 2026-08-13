@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "cfg_lowering_utils.h"
+#include "finals_vector_syntax.h"
 
 namespace mc::cfg_detail {
 FunctionLowerer::AddressResult FunctionLowerer::lowerAddress(const MirAddress& address) {
@@ -76,6 +77,79 @@ CfgValue FunctionLowerer::decayAddress(const MirExpr& expr, AddressResult addres
     lastInstruction().flag = false;
     return result;
 }
+
+#if MC_FINAL_VEC_DYNAMIC_LANE
+CfgValue FunctionLowerer::createVectorLaneScratch(const Type& vectorType,
+                                                  SourceLocation loc) {
+    CfgValue scratch{"ptr", freshValue()};
+    CfgInstruction alloca;
+    alloca.loc = loc;
+    alloca.result = scratch.name;
+    alloca.opcode = "alloca";
+    alloca.llvmText = scratch.name + " = alloca " + llvmObjectType(vectorType);
+    alloca.resultValue = scratch;
+    alloca.objectType = vectorType;
+    function_.entryPrologue.push_back(std::move(alloca));
+    return scratch;
+}
+
+CfgValue FunctionLowerer::dynamicVectorLanePointer(CfgValue scratch, CfgValue index,
+                                                   const Type& elementType,
+                                                   SourceLocation loc) {
+    CfgValue pointer = emitValue(
+        "ptr", "getelementptr",
+        "getelementptr inbounds " + llvmObjectType(elementType) + ", ptr " +
+            scratch.name + ", i32 " + index.name,
+        loc);
+    lastInstruction().operands = {scratch, index};
+    lastInstruction().objectType = elementType;
+    lastInstruction().flag = true;
+    return pointer;
+}
+
+CfgValue FunctionLowerer::lowerDynamicVectorExtract(const MirExpr& expr) {
+    if (expr.operands.size() != 2 || !expr.operands[0]->type.isVector()) {
+        throw std::runtime_error("invalid dynamic MIR vector extract");
+    }
+    CfgValue vector = lowerExpr(*expr.operands[0]);
+    CfgValue index = castTo(lowerExpr(*expr.operands[1]), "i32", expr.operands[1]->loc);
+    CfgValue scratch = createVectorLaneScratch(expr.operands[0]->type, expr.loc);
+    emitVoid("store", "store " + vector.type + " " + vector.name + ", ptr " + scratch.name,
+             expr.loc);
+    lastInstruction().operands = {vector, scratch};
+    CfgValue pointer =
+        dynamicVectorLanePointer(scratch, index, expr.type, expr.operands[1]->loc);
+    CfgValue result = emitValue(llvmValueType(expr.type), "load",
+                                "load " + llvmValueType(expr.type) + ", ptr " + pointer.name,
+                                expr.loc);
+    lastInstruction().operands = {pointer};
+    return result;
+}
+
+CfgValue FunctionLowerer::lowerDynamicVectorInsert(const MirExpr& expr) {
+    if (expr.operands.size() != 3 || !expr.type.isVector()) {
+        throw std::runtime_error("invalid dynamic MIR vector insert");
+    }
+    CfgValue vector = lowerExpr(*expr.operands[0]);
+    CfgValue index = castTo(lowerExpr(*expr.operands[1]), "i32", expr.operands[1]->loc);
+    Type elementType = expr.type.vectorElement();
+    CfgValue value = castTo(lowerExpr(*expr.operands[2]), llvmValueType(elementType),
+                            expr.operands[2]->loc);
+    CfgValue scratch = createVectorLaneScratch(expr.type, expr.loc);
+    emitVoid("store", "store " + vector.type + " " + vector.name + ", ptr " + scratch.name,
+             expr.loc);
+    lastInstruction().operands = {vector, scratch};
+    CfgValue pointer = dynamicVectorLanePointer(scratch, index, elementType, expr.loc);
+    emitVoid("store", "store " + value.type + " " + value.name + ", ptr " + pointer.name,
+             expr.loc);
+    lastInstruction().operands = {value, pointer};
+    CfgValue result = emitValue(llvmValueType(expr.type), "load",
+                                "load " + llvmValueType(expr.type) + ", ptr " + scratch.name,
+                                expr.loc);
+    lastInstruction().operands = {scratch};
+    return result;
+}
+#endif
 
 CfgValue FunctionLowerer::lowerLogical(const MirExpr& expr, CfgValue lhs) {
     lhs = toBoolean(std::move(lhs), expr.operands[0]->loc);
@@ -446,6 +520,9 @@ CfgValue FunctionLowerer::lowerExpr(const MirExpr& expr) {
             return result;
         }
         case MirExprKind::VectorExtract: {
+#if MC_FINAL_VEC_DYNAMIC_LANE
+            if (expr.operands.size() == 2) return lowerDynamicVectorExtract(expr);
+#endif
             if (expr.operands.size() != 1 || !expr.operands.front()->type.isVector()) {
                 throw std::runtime_error("invalid MIR vector extract");
             }
@@ -462,6 +539,9 @@ CfgValue FunctionLowerer::lowerExpr(const MirExpr& expr) {
             return result;
         }
         case MirExprKind::VectorInsert: {
+#if MC_FINAL_VEC_DYNAMIC_LANE
+            if (expr.operands.size() == 3) return lowerDynamicVectorInsert(expr);
+#endif
             if (expr.operands.size() != 2 || !expr.type.isVector()) {
                 throw std::runtime_error("invalid MIR vector insert");
             }

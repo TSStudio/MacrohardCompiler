@@ -50,6 +50,10 @@ std::string tokenKindName(TokenKind kind) {
       return "';'";
     case TokenKind::Comma:
       return "','";
+#if MC_FINAL_VEC_SWIZZLE
+    case TokenKind::Dot:
+      return "'.'";
+#endif
     case TokenKind::Plus:
       return "'+'";
     case TokenKind::Minus:
@@ -85,4 +89,3 @@ std::string tokenKindName(TokenKind kind) {
 }
 
 }  // namespace mc
-

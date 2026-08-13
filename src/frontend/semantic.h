@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "ast.h"
+#include "finals_vector_syntax.h"
 #include "source.h"
 #include "type.h"
 
@@ -27,11 +28,22 @@ struct FunctionInfo {
 struct SemanticResult {
     std::unordered_map<const AstNode*, Type> nodeTypes;
     std::unordered_map<const AstNode*, std::int64_t> vectorLaneIndices;
+#if MC_FINAL_VEC_SUBSCRIPT
+    // FINAL_VEC_SUBSCRIPT_TEMPLATE metadata separates array subscripts from
+    // the final lane selector without changing the generic LVal AST shape.
+    std::unordered_map<const AstNode*, Type> vectorSubscriptBaseTypes;
+    std::unordered_map<const AstNode*, std::size_t> vectorSubscriptArrayDepths;
+#endif
     std::unordered_map<std::string, FunctionInfo> functions;
     std::size_t sourceFunctionCount = 0;
 
     Type typeOf(const AstNode& node) const;
     std::int64_t vectorLaneOf(const AstNode& node) const;
+#if MC_FINAL_VEC_SUBSCRIPT
+    bool isVectorSubscript(const AstNode& node) const;
+    Type vectorSubscriptBaseTypeOf(const AstNode& node) const;
+    std::size_t vectorSubscriptArrayDepthOf(const AstNode& node) const;
+#endif
 };
 
 class SemanticAnalyzer {

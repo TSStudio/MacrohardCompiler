@@ -2,6 +2,7 @@
 
 #include <string>
 
+#include "finals_vector_syntax.h"
 #include "source.h"
 
 namespace mc {
@@ -32,6 +33,10 @@ enum class TokenKind {
   RBracket,
   Semicolon,
   Comma,
+#if MC_FINAL_VEC_SWIZZLE
+  // FINAL_VEC_SWIZZLE_TEMPLATE: enable only if the finals EBNF uses members.
+  Dot,
+#endif
 
   Plus,
   Minus,
@@ -60,4 +65,3 @@ struct Token {
 std::string tokenKindName(TokenKind kind);
 
 }  // namespace mc
-

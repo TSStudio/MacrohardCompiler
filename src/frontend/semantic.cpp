@@ -20,6 +20,22 @@ std::int64_t SemanticResult::vectorLaneOf(const AstNode& node) const {
     return it == vectorLaneIndices.end() ? -1 : it->second;
 }
 
+#if MC_FINAL_VEC_SUBSCRIPT
+bool SemanticResult::isVectorSubscript(const AstNode& node) const {
+    return vectorSubscriptBaseTypes.find(&node) != vectorSubscriptBaseTypes.end();
+}
+
+Type SemanticResult::vectorSubscriptBaseTypeOf(const AstNode& node) const {
+    auto it = vectorSubscriptBaseTypes.find(&node);
+    return it == vectorSubscriptBaseTypes.end() ? Type::invalid() : it->second;
+}
+
+std::size_t SemanticResult::vectorSubscriptArrayDepthOf(const AstNode& node) const {
+    auto it = vectorSubscriptArrayDepths.find(&node);
+    return it == vectorSubscriptArrayDepths.end() ? 0 : it->second;
+}
+#endif
+
 SemanticAnalyzer::SemanticAnalyzer(const SourceFile& source) : source_(source) {}
 
 SemanticResult SemanticAnalyzer::analyze(const AstNode& root) {

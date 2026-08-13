@@ -1,0 +1,32 @@
+const int4 offsets = {1, 2, 3, 4};
+int4 seeds = {5, 6, 7, 8};
+
+int4 vector_identity(int4 value) { return value; }
+
+int dynamic_lane_roundtrip(int4 value, int lane) {
+  value[lane] = 11;
+  return value[lane];
+}
+
+int main() {
+  int4 v = {1, 2, 3, 4};
+  int lane = 2;
+  v[lane] = 9;
+  v.w = v.x + v.y;
+
+  int4 reordered = {v.w, v[2], v.y, v.x};
+  int4 shifted;
+  shifted = {reordered.x + 1, reordered.y + 1, reordered.z + 1,
+             reordered.w + 1};
+
+  int4 values[2];
+  values[0] = shifted;
+  values[1] = {7, 8, 9, 10};
+  values[1][lane] = values[0].y;
+  int dynamic = dynamic_lane_roundtrip(v, lane);
+  int callLane = vector_identity(v).x;
+  int braceLane;
+  braceLane = {4, 5, 6, 7}.z;
+  return shifted.w + values[1][2] + offsets.x + seeds.w + dynamic + callLane +
+         braceLane - 39;
+}

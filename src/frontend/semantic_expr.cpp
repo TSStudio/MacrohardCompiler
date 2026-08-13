@@ -59,6 +59,38 @@ Type SemanticAnalyzer::checkLValue(const AstNode& node, bool forWrite) {
             error(index->range.begin, "array index must be numeric");
         }
     }
+#if MC_FINAL_VEC_SUBSCRIPT
+    // FINAL_VEC_SUBSCRIPT_TEMPLATE: an array-of-vector consumes all array
+    // dimensions first; one additional Index then selects a vector lane.
+    const std::size_t arrayDepth = symbol->type.dims.size();
+    if (symbol->type.vectorLanes > 1 && node.children.size() == arrayDepth + 1) {
+        Type vector = symbol->type.elementAfter(arrayDepth);
+        const AstNode& laneExpr = *node.children.back()->children.front();
+        Type laneType = result_.typeOf(laneExpr);
+        if (laneType != Type::intType()) {
+            error(laneExpr.range.begin, "vector lane index must be an integer");
+        }
+        ConstValue laneValue = evalConstExpr(laneExpr);
+        std::int64_t lane = -1;
+        if (laneValue.known) {
+            lane = laneValue.asInt();
+            if (lane < 0 || static_cast<std::size_t>(lane) >= vector.vectorLanes) {
+                error(laneExpr.range.begin, "vector lane index is out of range");
+            }
+        } else {
+#if !MC_FINAL_VEC_DYNAMIC_LANE
+            error(laneExpr.range.begin,
+                  "dynamic vector lane requires MC_FINAL_VEC_DYNAMIC_LANE");
+#endif
+        }
+        result_.vectorLaneIndices[&node] = lane;
+        result_.vectorSubscriptBaseTypes[&node] = vector;
+        result_.vectorSubscriptArrayDepths[&node] = arrayDepth;
+        Type result = vector.vectorElement();
+        setType(node, result);
+        return result;
+    }
+#endif
     Type type = symbol->type.elementAfter(node.children.size());
     if (!type.isValid()) {
         error(node.range.begin, "too many indices for `" + name + "`");

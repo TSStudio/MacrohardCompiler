@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "cfg_lowering_utils.h"
+#include "finals_vector_syntax.h"
 
 namespace mc::cfg_detail {
 
@@ -272,21 +273,50 @@ void ModuleLowerer::lowerGlobals() {
     data.type = decl.type;
     data.isConst = decl.isConst;
     std::size_t totalElements = elementCount(decl.type);
+#if MC_FINAL_VEC_BRACE_INITIALIZER
+    const bool vectorGlobal = decl.type.isVector();
+    const std::size_t storedScalars =
+        vectorGlobal ? decl.type.vectorLanes : totalElements;
+#else
+    const std::size_t storedScalars = totalElements;
+#endif
     if (decl.init || !decl.type.isArray()) {
-      data.values.assign(totalElements, zeroAtom(decl.type.scalar));
+      data.values.assign(storedScalars, zeroAtom(decl.type.scalar));
     }
     if (decl.init) {
-      std::vector<const MirExpr*> slots = initializerSlots(decl);
-      ConstantEvaluator evaluator(globalData_);
-      for (std::size_t i = 0; i < slots.size(); ++i) {
-        if (slots[i] == nullptr) continue;
-        ConstAtom value = evaluator.eval(*slots[i]);
-        if (!value.known) {
-          throw std::runtime_error("global initializer for `" + decl.name +
-                                   "` is not constant during LLVM lowering");
+#if MC_FINAL_VEC_BRACE_INITIALIZER
+      if (vectorGlobal) {
+        if (decl.init->kind != MirInitKind::Expr || !decl.init->expr ||
+            decl.init->expr->kind != MirExprKind::VectorConstruct ||
+            decl.init->expr->operands.size() != decl.type.vectorLanes) {
+          throw std::runtime_error("global vector initializer for `" + decl.name +
+                                   "` is not a lane constructor");
         }
-        data.values[i] = castAtom(value, decl.type.scalar);
+        ConstantEvaluator evaluator(globalData_);
+        for (std::size_t lane = 0; lane < decl.type.vectorLanes; ++lane) {
+          ConstAtom value = evaluator.eval(*decl.init->expr->operands[lane]);
+          if (!value.known) {
+            throw std::runtime_error("global vector initializer for `" + decl.name +
+                                     "` is not constant during LLVM lowering");
+          }
+          data.values[lane] = castAtom(value, decl.type.scalar);
+        }
+      } else {
+#endif
+        std::vector<const MirExpr*> slots = initializerSlots(decl);
+        ConstantEvaluator evaluator(globalData_);
+        for (std::size_t i = 0; i < slots.size(); ++i) {
+          if (slots[i] == nullptr) continue;
+          ConstAtom value = evaluator.eval(*slots[i]);
+          if (!value.known) {
+            throw std::runtime_error("global initializer for `" + decl.name +
+                                     "` is not constant during LLVM lowering");
+          }
+          data.values[i] = castAtom(value, decl.type.scalar);
+        }
+#if MC_FINAL_VEC_BRACE_INITIALIZER
       }
+#endif
     }
     globalData_[decl.name] = data;
 
@@ -322,6 +352,20 @@ void ModuleLowerer::lowerGlobals() {
     result_.globals.push_back(std::move(cfgGlobal));
 
     std::string initializer;
+#if MC_FINAL_VEC_BRACE_INITIALIZER
+    if (vectorGlobal) {
+      std::ostringstream vector;
+      vector << '<';
+      const std::string elementType = llvmScalarType(decl.type.scalar);
+      for (std::size_t lane = 0; lane < data.values.size(); ++lane) {
+        if (lane != 0) vector << ", ";
+        vector << elementType << ' '
+               << atomText(data.values[lane], decl.type.scalar);
+      }
+      vector << '>';
+      initializer = vector.str();
+    } else
+#endif
     if (allZero && decl.type.isArray()) {
       initializer = "zeroinitializer";
     } else if (decl.type.isArray()) {

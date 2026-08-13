@@ -31,11 +31,35 @@ AstPtr Parser::parseLVal() {
         finish(*index, end.range.end);
         node->addChild(std::move(index));
     }
+#if MC_FINAL_VEC_SWIZZLE
+    // FINAL_VEC_SWIZZLE_TEMPLATE: encode a writable member as an Index node.
+    // The semantic layer, not the parser, decides whether this is a vector
+    // lane; this keeps v.w = value on the ordinary assignment path.
+    if (match(TokenKind::Dot)) {
+        Token member = expect(TokenKind::Identifier, "expected x, y, z, or w after '.'");
+        std::int64_t lane = -1;
+        if (member.lexeme == "x") lane = 0;
+        if (member.lexeme == "y") lane = 1;
+        if (member.lexeme == "z") lane = 2;
+        if (member.lexeme == "w") lane = 3;
+        if (lane < 0) error(member, "vector member must be x, y, z, or w");
+        auto index = makeNode("Index", member.range.begin);
+        index->addAttr("vectorMember", member.lexeme);
+        index->addChild(makeVectorLaneLiteral(member, lane));
+        finish(*index, member.range.end);
+        node->addChild(std::move(index));
+    }
+#endif
     finish(*node, previous().range.end);
     return node;
 }
 
 AstPtr Parser::parsePrimaryExp() {
+#if MC_FINAL_VEC_BRACE_EXPRESSION
+    // FINAL_VEC_BRACE_EXPRESSION_TEMPLATE: braces are unambiguous here because
+    // this function is entered only in expression context, never for a block.
+    if (check(TokenKind::LBrace)) return parseBraceVectorExpr();
+#endif
     if (match(TokenKind::LParen)) {
         Token begin = previous();
         auto node = makeNode("ParenExpr", begin.range.begin);
@@ -72,7 +96,12 @@ AstPtr Parser::parseUnaryExp() {
     if (check(TokenKind::Identifier)) {
         ProvisionalVectorExpr operation = classifyProvisionalVectorExpr(peek().lexeme);
         if (operation != ProvisionalVectorExpr::None && check(TokenKind::LParen, 1)) {
-            return parseProvisionalVectorExpr(operation);
+            AstPtr result = parseProvisionalVectorExpr(operation);
+#if MC_FINAL_VEC_SWIZZLE
+            return parseVectorPostfix(std::move(result));
+#else
+            return result;
+#endif
         }
     }
     if (check(TokenKind::Identifier) && check(TokenKind::LParen, 1)) {
@@ -91,7 +120,11 @@ AstPtr Parser::parseUnaryExp() {
         finish(*args, end.range.end);
         node->addChild(std::move(args));
         finish(*node, end.range.end);
+#if MC_FINAL_VEC_SWIZZLE
+        return parseVectorPostfix(std::move(node));
+#else
         return node;
+#endif
     }
 
     if (match(TokenKind::Plus) || match(TokenKind::Minus) || match(TokenKind::Bang)) {
@@ -103,8 +136,55 @@ AstPtr Parser::parseUnaryExp() {
         return node;
     }
 
-    return parsePrimaryExp();
+    AstPtr result = parsePrimaryExp();
+#if MC_FINAL_VEC_SWIZZLE
+    return parseVectorPostfix(std::move(result));
+#else
+    return result;
+#endif
 }
+
+#if MC_FINAL_VEC_BRACE_EXPRESSION
+AstPtr Parser::parseBraceVectorExpr() {
+    Token begin = expect(TokenKind::LBrace, "expected '{' to start vector literal");
+    auto node = makeNode("VectorConstructExpr", begin.range.begin);
+    if (check(TokenKind::RBrace)) {
+        error(peek(), "vector literal cannot be empty");
+    }
+    node->addChild(parseExp());
+    while (match(TokenKind::Comma)) node->addChild(parseExp());
+    Token end = expect(TokenKind::RBrace, "expected '}' after vector literal");
+    finish(*node, end.range.end);
+    return node;
+}
+#endif
+
+#if MC_FINAL_VEC_SWIZZLE
+AstPtr Parser::makeVectorLaneLiteral(const Token& member, std::int64_t lane) {
+    auto literal = makeNode("IntLiteral", member.range.begin);
+    literal->addAttr("value", std::to_string(lane));
+    finish(*literal, member.range.end);
+    return literal;
+}
+
+AstPtr Parser::parseVectorPostfix(AstPtr base) {
+    while (match(TokenKind::Dot)) {
+        Token member = expect(TokenKind::Identifier, "expected x, y, z, or w after '.'");
+        std::int64_t lane = -1;
+        if (member.lexeme == "x") lane = 0;
+        if (member.lexeme == "y") lane = 1;
+        if (member.lexeme == "z") lane = 2;
+        if (member.lexeme == "w") lane = 3;
+        if (lane < 0) error(member, "vector member must be x, y, z, or w");
+        auto extract = makeNode("VectorExtractExpr", base->range.begin);
+        extract->addChild(std::move(base));
+        extract->addChild(makeVectorLaneLiteral(member, lane));
+        finish(*extract, member.range.end);
+        base = std::move(extract);
+    }
+    return base;
+}
+#endif
 
 AstPtr Parser::parseProvisionalVectorExpr(ProvisionalVectorExpr operation) {
     // These temporary intrinsic spellings exercise the complete backend before

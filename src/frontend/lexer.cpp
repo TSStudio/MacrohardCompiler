@@ -5,6 +5,7 @@
 #include <unordered_map>
 
 #include "diagnostic.h"
+#include "finals_vector_syntax.h"
 
 namespace mc {
 
@@ -164,6 +165,12 @@ Token Lexer::nextToken() {
       return single(TokenKind::Semicolon);
     case ',':
       return single(TokenKind::Comma);
+#if MC_FINAL_VEC_SWIZZLE
+    // FINAL_VEC_SWIZZLE_TEMPLATE: decimal literals have already been consumed
+    // above, so a remaining dot is unambiguously a postfix lane selector.
+    case '.':
+      return single(TokenKind::Dot);
+#endif
     case '+':
       return single(TokenKind::Plus);
     case '-':
@@ -216,8 +223,10 @@ Token Lexer::nextToken() {
         return makeToken(TokenKind::OrOr, begin, loc_, beginOffset);
       }
       error(begin, "unexpected '|'; did you mean '||'?");
+#if !MC_FINAL_VEC_SWIZZLE
     case '.':
       error(begin, "unexpected '.'; floating literals like '.0' need a digit after '.'");
+#endif
     default:
       error(begin, std::string("unexpected character '") + c + "'");
   }
@@ -359,4 +368,3 @@ void Lexer::error(SourceLocation location, const std::string& message) const {
 }
 
 }  // namespace mc
-

@@ -6,6 +6,8 @@
 #include <sstream>
 #include <stdexcept>
 
+#include "finals_vector_syntax.h"
+
 namespace mc::aarch64_detail {
 
 std::string escapedAssemblyString(const std::string& bytes) {
@@ -439,10 +441,12 @@ void writeParallelGlobals(std::ostream& out, const MachineModule& module) {
 void writeGlobals(std::ostream& out, const MachineModule& module) {
     bool apple = module.target == AArch64Target::AppleSilicon;
     for (const MachineGlobal& global : module.globals) {
+#if !MC_FINAL_VEC_BRACE_INITIALIZER
         if (global.type.vectorLanes > 1 && !global.zeroInitialized) {
             throw std::runtime_error(
                 "nonzero fixed-vector globals require the published VecType initializer rules");
         }
+#endif
         std::string symbol = moduleDataSymbol(module, global.name);
         const std::size_t elementBytes =
             (global.type.scalar == ScalarKind::Int64 ? 8 : 4) *
