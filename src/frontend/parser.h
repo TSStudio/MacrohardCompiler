@@ -59,6 +59,9 @@ private:
 #if MC_FINAL_VEC_BRACE_EXPRESSION
     AstPtr parseBraceVectorExpr();
 #endif
+#if MC_FINAL_VEC_BRACKET_EXPRESSION
+    AstPtr parseBracketVectorExpr();
+#endif
 #if MC_FINAL_VEC_SWIZZLE
     AstPtr parseVectorPostfix(AstPtr base);
     AstPtr makeVectorLaneLiteral(const Token& member, std::int64_t lane);

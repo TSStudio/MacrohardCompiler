@@ -130,12 +130,39 @@ SourceTypeMatch matchSourceType(const std::vector<Token>& tokens, std::size_t be
     const bool vecTypeMarker = first.lexeme == "VecType";
     if (!internalMarker && !vecTypeMarker) return result;
 
+#if MC_FINAL_VEC_TYPE_BARE_I32X4
+    // Candidate F: bare VecType, with both element and width fixed by EBNF.
+    if (vecTypeMarker && !tokenIs(tokens, begin + 1, TokenKind::Less)) {
+        return preparedVector(ScalarKind::Int, 4, 1, 0);
+    }
+#endif
+
     // Candidate C: __macrohard_vec<int, 4> or VecType<int, 4>.
     // Candidate D: VecType<int><4>.
     // Candidate E: VecType<int>, with the documented temporary default of 4.
     if (!tokenIs(tokens, begin + 1, TokenKind::Less)) {
         return malformed(1, "expected '<' after vector type marker");
     }
+#if MC_FINAL_VEC_TYPE_LANE_FIRST
+    // Candidate G: VecType<4, int>.
+    if (vecTypeMarker && tokenIs(tokens, begin + 2, TokenKind::IntLiteral) &&
+        tokenIs(tokens, begin + 3, TokenKind::Comma)) {
+        std::optional<std::size_t> lanes =
+            parseLaneCount(tokens[begin + 2].lexeme);
+        std::optional<ScalarKind> laneFirstElement =
+            vectorElementAt(tokens, begin + 4);
+        if (!lanes || !laneFirstElement) {
+            return malformed(4,
+                             "lane-first vector type requires an integer lane "
+                             "count and int/float element type");
+        }
+        if (!tokenIs(tokens, begin + 5, TokenKind::Greater)) {
+            return malformed(5, "expected '>' after vector element type");
+        }
+        return preparedVector(*laneFirstElement, *lanes, 6, 2);
+    }
+#endif
+
     std::optional<ScalarKind> element = vectorElementAt(tokens, begin + 2);
     if (!element) {
         return malformed(2, "vector element type must be 'int' or 'float'");
@@ -158,6 +185,24 @@ SourceTypeMatch matchSourceType(const std::vector<Token>& tokens, std::size_t be
     if (!tokenIs(tokens, begin + 3, TokenKind::Greater)) {
         return malformed(3, "expected ',' or '>' after vector element type");
     }
+#if MC_FINAL_VEC_TYPE_BRACKET_LANES
+    // Candidate H: VecType<int>[4]. The bracket belongs to the type and must
+    // be consumed here instead of becoming an ordinary array dimension.
+    if (vecTypeMarker && tokenIs(tokens, begin + 4, TokenKind::LBracket)) {
+        if (!tokenIs(tokens, begin + 5, TokenKind::IntLiteral)) {
+            return malformed(5, "vector lane count must be an integer literal");
+        }
+        std::optional<std::size_t> lanes =
+            parseLaneCount(tokens[begin + 5].lexeme);
+        if (!lanes || *lanes > std::numeric_limits<std::uint16_t>::max()) {
+            return malformed(5, "invalid vector lane count");
+        }
+        if (!tokenIs(tokens, begin + 6, TokenKind::RBracket)) {
+            return malformed(6, "expected ']' after vector lane count");
+        }
+        return preparedVector(*element, *lanes, 7, 5);
+    }
+#endif
     if (!tokenIs(tokens, begin + 4, TokenKind::Less)) {
         if (!vecTypeMarker) {
             return malformed(4, "the internal vector spelling requires an explicit lane count");

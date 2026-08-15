@@ -60,6 +60,11 @@ AstPtr Parser::parsePrimaryExp() {
     // this function is entered only in expression context, never for a block.
     if (check(TokenKind::LBrace)) return parseBraceVectorExpr();
 #endif
+#if MC_FINAL_VEC_BRACKET_EXPRESSION
+    // Some vector languages use [a, b, c, d] as an expression literal. In
+    // primary-expression position it cannot be confused with an LVal index.
+    if (check(TokenKind::LBracket)) return parseBracketVectorExpr();
+#endif
     if (match(TokenKind::LParen)) {
         Token begin = previous();
         auto node = makeNode("ParenExpr", begin.range.begin);
@@ -154,6 +159,22 @@ AstPtr Parser::parseBraceVectorExpr() {
     node->addChild(parseExp());
     while (match(TokenKind::Comma)) node->addChild(parseExp());
     Token end = expect(TokenKind::RBrace, "expected '}' after vector literal");
+    finish(*node, end.range.end);
+    return node;
+}
+#endif
+
+#if MC_FINAL_VEC_BRACKET_EXPRESSION
+AstPtr Parser::parseBracketVectorExpr() {
+    Token begin =
+        expect(TokenKind::LBracket, "expected '[' to start vector literal");
+    auto node = makeNode("VectorConstructExpr", begin.range.begin);
+    if (check(TokenKind::RBracket)) {
+        error(peek(), "vector literal cannot be empty");
+    }
+    node->addChild(parseExp());
+    while (match(TokenKind::Comma)) node->addChild(parseExp());
+    Token end = expect(TokenKind::RBracket, "expected ']' after vector literal");
     finish(*node, end.range.end);
     return node;
 }

@@ -1,5 +1,8 @@
 const int4 offsets = {1, 2, 3, 4};
 int4 seeds = {5, 6, 7, 8};
+VecType<int>[4] bracket_type = {9, 10, 11, 12};
+VecType<4, int> lane_first_type = {13, 14, 15, 16};
+VecType bare_type = {17, 18, 19, 20};
 
 int4 vector_identity(int4 value) { return value; }
 
@@ -27,6 +30,9 @@ int main() {
   int callLane = vector_identity(v).x;
   int braceLane;
   braceLane = {4, 5, 6, 7}.z;
+  int bracketLane;
+  bracketLane = [8, 9, 10, 11].y;
   return shifted.w + values[1][2] + offsets.x + seeds.w + dynamic + callLane +
-         braceLane - 39;
+         braceLane + bracketLane + bracket_type.x + lane_first_type.x +
+         bare_type.x - 87;
 }
