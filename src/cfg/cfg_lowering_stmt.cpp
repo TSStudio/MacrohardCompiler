@@ -38,19 +38,21 @@ std::vector<std::pair<std::size_t, std::size_t>> zeroInitializationRanges(
 }  // namespace
 
 void FunctionLowerer::initializeArray(const Binding& binding, const MirDecl& decl) {
-  owner_.requireMemset();
-  for (const auto& [begin, end] : zeroInitializationRanges(decl)) {
-    CfgValue pointer = binding.pointer;
-    if (begin != 0) {
-      pointer = elementPointer(binding, {{"i32", std::to_string(begin)}},
-                               decl.loc);
+  if (decl.metadata.find("fully_initialized") == decl.metadata.end()) {
+    owner_.requireMemset();
+    for (const auto& [begin, end] : zeroInitializationRanges(decl)) {
+      CfgValue pointer = binding.pointer;
+      if (begin != 0) {
+        pointer = elementPointer(binding, {{"i32", std::to_string(begin)}},
+                                 decl.loc);
+      }
+      const std::size_t bytes =
+          (end - begin) * byteSize(scalarTypeOf(decl.type));
+      emitVoid("memset", "call void @llvm.memset.p0.i64(ptr " + pointer.name + ", i8 0, i64 " + std::to_string(bytes) + ", i1 false)",
+               decl.loc);
+      lastInstruction().operands = {pointer};
+      lastInstruction().immediate = static_cast<std::int64_t>(bytes);
     }
-    const std::size_t bytes =
-        (end - begin) * byteSize(scalarTypeOf(decl.type));
-    emitVoid("memset", "call void @llvm.memset.p0.i64(ptr " + pointer.name + ", i8 0, i64 " + std::to_string(bytes) + ", i1 false)",
-             decl.loc);
-    lastInstruction().operands = {pointer};
-    lastInstruction().immediate = static_cast<std::int64_t>(bytes);
   }
   std::vector<const MirExpr*> slots = initializerSlots(decl);
   Type elementType = scalarTypeOf(decl.type);
