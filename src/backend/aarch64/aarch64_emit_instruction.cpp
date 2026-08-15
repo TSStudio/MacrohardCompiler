@@ -378,15 +378,17 @@ void FunctionEmitter::emitInstruction(const MachineInstruction& instruction) {
                     out_ << "  mov " << destination << ", wzr\n";
                 } else if ((absolute & (absolute - 1U)) == 0) {
                     const std::uint32_t mask = static_cast<std::uint32_t>(absolute - 1U);
-                    out_ << "  cmp " << lhs << ", #0\n";
                     if (absolute == 2) {
+                        out_ << "  cmp " << lhs << ", #0\n";
                         out_ << "  and " << destination << ", " << lhs << ", #1\n";
+                        out_ << "  cneg " << destination << ", " << destination << ", lt\n";
                     } else {
+                        out_ << "  cmp " << lhs << ", #0\n";
                         out_ << "  cneg " << destination << ", " << lhs << ", lt\n";
-                        out_ << "  and " << destination << ", " << destination << ", #" << mask
-                             << '\n';
+                        out_ << "  and " << destination << ", " << destination << ", #"
+                             << mask << '\n';
+                        out_ << "  cneg " << destination << ", " << destination << ", lt\n";
                     }
-                    out_ << "  cneg " << destination << ", " << destination << ", lt\n";
                 } else {
                     emitSignedConstantQuotient(lhs, divisor);
                     emitLoadInteger("w15", static_cast<std::uint32_t>(divisor), false);
@@ -434,11 +436,18 @@ void FunctionEmitter::emitInstruction(const MachineInstruction& instruction) {
                 if (absolute == 1) {
                     out_ << "  mov " << destination << ", xzr\n";
                 } else if ((absolute & (absolute - 1U)) == 0) {
-                    out_ << "  cmp " << lhs << ", #0\n";
-                    out_ << "  cneg " << destination << ", " << lhs << ", lt\n";
-                    out_ << "  and " << destination << ", " << destination << ", #"
-                         << (absolute - 1U) << '\n';
-                    out_ << "  cneg " << destination << ", " << destination << ", lt\n";
+                    const std::uint64_t mask = absolute - 1U;
+                    if (absolute == 2) {
+                        out_ << "  cmp " << lhs << ", #0\n";
+                        out_ << "  and " << destination << ", " << lhs << ", #1\n";
+                        out_ << "  cneg " << destination << ", " << destination << ", lt\n";
+                    } else {
+                        out_ << "  cmp " << lhs << ", #0\n";
+                        out_ << "  cneg " << destination << ", " << lhs << ", lt\n";
+                        out_ << "  and " << destination << ", " << destination << ", #"
+                             << mask << '\n';
+                        out_ << "  cneg " << destination << ", " << destination << ", lt\n";
+                    }
                 } else {
                     emitSignedConstantQuotient64(lhs, divisor);
                     emitLoadInteger("x15", static_cast<std::uint64_t>(divisor), true);
