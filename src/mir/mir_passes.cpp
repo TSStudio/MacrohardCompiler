@@ -1,6 +1,7 @@
 #include "mir_pass_internal.h"
 #include "mir_range_analysis.h"
 
+#include <iostream>
 #include <sstream>
 #include <utility>
 
@@ -73,8 +74,14 @@ MirPassPipeline::MirPassPipeline(MirPassConfig config) : config_(std::move(confi
 }
 
 void MirPassPipeline::run(MirModule& module) {
-    for (auto& pass : passes_) {
+    for (std::size_t invocation = 0; invocation < passes_.size(); ++invocation) {
+        auto& pass = passes_[invocation];
         const bool changed = pass->run(module);
+        if (config_.trace) {
+            std::cerr << "[mir-pass " << invocation + 1 << '/' << passes_.size()
+                      << "] " << pass->name() << ": "
+                      << (changed ? "changed" : "no-change") << '\n';
+        }
         if (changed) {
             module.metadata["optimized"] = "true";
             if (pass->name() != "integer-range-prop" &&
