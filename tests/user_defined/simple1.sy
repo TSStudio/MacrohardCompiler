@@ -1,0 +1,9 @@
+int main(){
+    int x=0;
+    int cnt=0;
+    while(cnt<1000){
+        x=x+cnt;
+        cnt=cnt+1;
+    }
+    return x;
+}
