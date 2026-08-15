@@ -21,6 +21,35 @@ void FunctionEmitter::emitFixedVectorBinary(
     commitDefinition(instruction.definition, destination);
 }
 
+void FunctionEmitter::emitFixedVectorMulAdd(
+    const MachineInstruction& instruction) {
+    const MachineValueClass cls = function_.virtualRegisters.at(
+        static_cast<std::size_t>(instruction.definition));
+    if (!isVector(cls) || instruction.operands.size() != 3) {
+        throw std::runtime_error("invalid fixed-vector multiply-add instruction");
+    }
+    const std::string lhs = readOperand(instruction.operands[0], 0);
+    const std::string rhs = readOperand(instruction.operands[1], 1);
+    const std::string addend = readOperand(instruction.operands[2], 2);
+    const std::string destination = definitionRegister(instruction.definition, 3);
+    if (destination == addend) {
+        out_ << "  mla " << vectorName(destination, cls, 32) << ", "
+             << vectorName(lhs, cls, 32) << ", "
+             << vectorName(rhs, cls, 32) << '\n';
+    } else {
+        // MLA ties its accumulator to the destination.  When allocation cannot
+        // coalesce the dying addend, retain the ordinary two-instruction form;
+        // this avoids introducing a move or clobbering a multiplicand.
+        out_ << "  mul " << vectorName(destination, cls, 32) << ", "
+             << vectorName(lhs, cls, 32) << ", "
+             << vectorName(rhs, cls, 32) << '\n';
+        out_ << "  add " << vectorName(destination, cls, 32) << ", "
+             << vectorName(destination, cls, 32) << ", "
+             << vectorName(addend, cls, 32) << '\n';
+    }
+    commitDefinition(instruction.definition, destination);
+}
+
 void FunctionEmitter::emitFixedVectorUnary(
     const MachineInstruction& instruction, const std::string& mnemonic,
     int elementBits) {
@@ -47,7 +76,14 @@ void FunctionEmitter::emitFixedVectorLoadStore(
     }
     MemoryReference reference;
     if (instruction.predicate == "indexed-sxtw") {
-        const std::string base = readOperand(instruction.address.base, 7);
+        std::string base;
+        if (instruction.address.base.kind == MachineOperandKind::StackObject) {
+            const MachineStackObject& object = function_.stackObjects.at(
+                static_cast<std::size_t>(instruction.address.base.stackObject));
+            base = object.offset == 0 ? "sp" : readOperand(instruction.address.base, 7);
+        } else {
+            base = readOperand(instruction.address.base, 7);
+        }
         const MachineOperand& indexOperand = instruction.operands.at(load ? 0 : 1);
         const std::string index = readOperand(indexOperand, 6);
         reference = {"[" + base + ", " + index + ", sxtw #" +

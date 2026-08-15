@@ -111,7 +111,24 @@ CfgValue FunctionLowerer::lowerDynamicVectorExtract(const MirExpr& expr) {
     if (expr.operands.size() != 2 || !expr.operands[0]->type.isVector()) {
         throw std::runtime_error("invalid dynamic MIR vector extract");
     }
-    CfgValue vector = lowerExpr(*expr.operands[0]);
+    const MirExpr& vectorExpr = *expr.operands[0];
+    const Binding* vectorBinding =
+        vectorExpr.address ? lookup(vectorExpr.address->name) : nullptr;
+    if (vectorExpr.kind == MirExprKind::Load && vectorExpr.address && vectorBinding &&
+        vectorBinding->storage != BindingStorage::ScalarSsa) {
+        AddressResult address = lowerAddress(*vectorExpr.address);
+        CfgValue index =
+            castTo(lowerExpr(*expr.operands[1]), "i32", expr.operands[1]->loc);
+        CfgValue pointer = dynamicVectorLanePointer(
+            address.pointer, index, expr.type, expr.operands[1]->loc);
+        CfgValue result = emitValue(
+            llvmValueType(expr.type), "load",
+            "load " + llvmValueType(expr.type) + ", ptr " + pointer.name,
+            expr.loc);
+        lastInstruction().operands = {pointer};
+        return result;
+    }
+    CfgValue vector = lowerExpr(vectorExpr);
     CfgValue index = castTo(lowerExpr(*expr.operands[1]), "i32", expr.operands[1]->loc);
     CfgValue scratch = createVectorLaneScratch(expr.operands[0]->type, expr.loc);
     emitVoid("store", "store " + vector.type + " " + vector.name + ", ptr " + scratch.name,
@@ -411,6 +428,12 @@ CfgValue FunctionLowerer::lowerExpr(const MirExpr& expr) {
             }
             const std::string type = llvmValueType(expr.type);
             operand = castTo(std::move(operand), type, expr.loc);
+            if (expr.type.isVector()) {
+                CfgValue result =
+                    emitValue(type, "vneg", "vneg " + type + " " + operand.name, expr.loc);
+                lastInstruction().operands = {operand};
+                return result;
+            }
             const std::string zero = expr.type.isVector() ? "zeroinitializer" : "0";
             CfgValue result =
                 emitValue(type, "sub", "sub " + type + " " + zero + ", " + operand.name,
@@ -526,9 +549,26 @@ CfgValue FunctionLowerer::lowerExpr(const MirExpr& expr) {
             if (expr.operands.size() != 1 || !expr.operands.front()->type.isVector()) {
                 throw std::runtime_error("invalid MIR vector extract");
             }
-            CfgValue vector = lowerExpr(*expr.operands.front());
             std::int64_t lane = parseInteger(expr.value);
             const std::string resultType = llvmValueType(expr.type);
+            const MirExpr& vectorExpr = *expr.operands.front();
+#if MC_FINAL_VEC_DYNAMIC_LANE
+            const Binding* vectorBinding =
+                vectorExpr.address ? lookup(vectorExpr.address->name) : nullptr;
+            if (vectorExpr.kind == MirExprKind::Load && vectorExpr.address &&
+                vectorBinding && vectorBinding->storage != BindingStorage::ScalarSsa) {
+                AddressResult address = lowerAddress(*vectorExpr.address);
+                CfgValue pointer = dynamicVectorLanePointer(
+                    address.pointer, {"i32", std::to_string(lane)}, expr.type,
+                    expr.loc);
+                CfgValue result = emitValue(
+                    resultType, "load",
+                    "load " + resultType + ", ptr " + pointer.name, expr.loc);
+                lastInstruction().operands = {pointer};
+                return result;
+            }
+#endif
+            CfgValue vector = lowerExpr(vectorExpr);
             CfgValue result = emitValue(
                 resultType, "extractelement",
                 "extractelement " + vector.type + " " + vector.name + ", i32 " +

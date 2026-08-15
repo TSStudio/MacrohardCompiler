@@ -1,5 +1,6 @@
 #include "instruction_selector_internal.h"
 
+#include <cstdint>
 #include <stdexcept>
 #include <utility>
 
@@ -38,8 +39,13 @@ void FunctionSelector::selectSelect(const CfgInstruction& instruction, const Cfg
 
 void FunctionSelector::selectMulAdd(const CfgInstruction& multiply, const CfgInstruction& add, int blockId,
                                     bool subtract) {
+    const bool fixedVector = isFixedVectorType(add.resultValue.type);
+    if (fixedVector &&
+        (subtract || fixedVectorElementType(add.resultValue.type) != "i32")) {
+        throw std::runtime_error("invalid fixed-vector multiply-add fusion");
+    }
     MachineInstruction& selected =
-        append(blockId, subtract ? MachineOpcode::MulSub32 : MachineOpcode::MulAdd32,
+        append(blockId, fixedVector ? MachineOpcode::FixedVectorMulAddI32 : (subtract ? MachineOpcode::MulSub32 : MachineOpcode::MulAdd32),
                definitionFor(add), add.loc);
     selected.operands.push_back(operand(multiply.operands[0], blockId, true, multiply.loc));
     selected.operands.push_back(operand(multiply.operands[1], blockId, true, multiply.loc));
@@ -245,15 +251,64 @@ void FunctionSelector::selectInstruction(const CfgInstruction& instruction, int 
         selected.operands = std::move(operands);
         return;
     }
-    if (instruction.opcode == "vector_copy_i32") {
+    if (instruction.opcode == "vector_copy_i32" ||
+        instruction.opcode == "vector_copy_i32_noalias") {
         std::vector<MachineOperand> operands;
-        for (const CfgValue& value : instruction.operands) {
-            operands.push_back(operand(value, blockId, true, instruction.loc));
+        const bool fixedNoAliasCopy =
+            instruction.opcode == "vector_copy_i32_noalias" &&
+            instruction.operands.size() == 3 &&
+            isIntegerConstant(instruction.operands[2]) &&
+            integerConstant(instruction.operands[2]) == 16;
+        const bool unusedResult = definitionFor(instruction) < 0;
+        if (fixedNoAliasCopy && unusedResult) {
+            const AddressAlias destination = addressOf(instruction.operands[0]);
+            const AddressAlias source = addressOf(instruction.operands[1]);
+            if (destination.index.kind == MachineOperandKind::Invalid &&
+                source.index.kind == MachineOperandKind::Invalid) {
+                std::vector<int> vectors;
+                vectors.reserve(4);
+                for (std::int64_t offset = 0; offset < 64; offset += 16) {
+                    const int definition = newVirtual(MachineValueClass::Vec128);
+                    MachineInstruction& load =
+                        append(blockId, MachineOpcode::LoadVector128, definition,
+                               instruction.loc);
+                    load.address = {source.base, source.offset + offset};
+                    noteUse(source.base);
+                    vectors.push_back(definition);
+                }
+                for (std::size_t index = 0; index < vectors.size(); ++index) {
+                    MachineInstruction& store =
+                        append(blockId, MachineOpcode::StoreVector128, -1,
+                               instruction.loc);
+                    store.address = {destination.base,
+                                     destination.offset +
+                                         static_cast<std::int64_t>(index * 16)};
+                    noteUse(destination.base);
+                    MachineOperand value;
+                    value.kind = MachineOperandKind::VirtualRegister;
+                    value.valueClass = MachineValueClass::Vec128;
+                    value.virtualRegister = vectors[index];
+                    store.operands.push_back(value);
+                }
+                return;
+            }
         }
+        for (std::size_t index = 0; index < instruction.operands.size(); ++index) {
+            const bool keepStackObject = fixedNoAliasCopy && index < 2;
+            operands.push_back(operand(instruction.operands[index], blockId,
+                                       !keepStackObject, instruction.loc));
+        }
+        const int definition =
+            instruction.resultValue.valid() &&
+                    cfgUseCount(instruction.resultValue.name) != 0
+                ? definitionFor(instruction)
+                : -1;
         MachineInstruction& selected =
-            append(blockId, MachineOpcode::VectorCopyI32,
-                   definitionFor(instruction), instruction.loc);
+            append(blockId, MachineOpcode::VectorCopyI32, definition, instruction.loc);
         selected.operands = std::move(operands);
+        if (instruction.opcode == "vector_copy_i32_noalias") {
+            selected.predicate = "noalias";
+        }
         return;
     }
     if (instruction.opcode == "vector_fill2_i32") {
@@ -565,6 +620,13 @@ void FunctionSelector::selectInstruction(const CfgInstruction& instruction, int 
                             isFixedVectorType(instruction.resultValue.type)
                                 ? MachineOpcode::VectorNegF32
                                 : MachineOpcode::FloatNeg32);
+    }
+    if (instruction.opcode == "vneg") {
+        if (!isFixedVectorType(instruction.resultValue.type) ||
+            fixedVectorElementType(instruction.resultValue.type) != "i32") {
+            throw std::runtime_error("integer vector negate selected for a non-i32 vector");
+        }
+        return selectSimple(instruction, blockId, MachineOpcode::VectorNegI32);
     }
     if (instruction.opcode == "sitofp") return selectSimple(instruction, blockId, MachineOpcode::SignedIntToFloat32);
     if (instruction.opcode == "fptosi") return selectSimple(instruction, blockId, MachineOpcode::Float32ToSignedInt);

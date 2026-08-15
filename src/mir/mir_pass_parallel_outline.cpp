@@ -284,6 +284,10 @@ bool outlineParallelLoop(MirStmtPtr& loop, MirFunction& function,
     std::size_t gprCaptures = 2;
     std::size_t fprCaptures = 0;
     for (const ParameterInfo& capture : captures) {
+        if (capture.type.isVector()) {
+            loop->metadata["parallel_outline_reject"] = "vector_capture:" + capture.name;
+            return false;
+        }
         if (capture.type.scalar == ScalarKind::Float && capture.type.dims.empty())
             ++fprCaptures;
         else

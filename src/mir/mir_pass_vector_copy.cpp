@@ -3,6 +3,20 @@
 namespace mc::mir_detail {
 namespace {
 
+void collectLocalArrayNames(const MirStmt& statement,
+                            std::set<std::string>& names) {
+    if (statement.kind == MirStmtKind::Local &&
+        !statement.local.type.dims.empty()) {
+        names.insert(statement.local.name);
+    }
+    if (statement.thenStmt) collectLocalArrayNames(*statement.thenStmt, names);
+    if (statement.elseStmt) collectLocalArrayNames(*statement.elseStmt, names);
+    if (statement.body) collectLocalArrayNames(*statement.body, names);
+    for (const MirStmtPtr& child : statement.statements) {
+        collectLocalArrayNames(*child, names);
+    }
+}
+
 bool isStableScalarExpr(const MirExpr& expression,
                         const std::string& induction) {
     if (expression.kind == MirExprKind::Const) return true;
@@ -68,7 +82,8 @@ MirStmtPtr finalInductionStore(SourceLocation loc,
                            std::move(finalValue));
 }
 
-bool tryVectorizeCopy(MirStmtPtr& loop) {
+bool tryVectorizeCopy(MirStmtPtr& loop,
+                      const std::set<std::string>& localArrayNames) {
     if (!loop || loop->kind != MirStmtKind::While || !loop->condition ||
         !loop->body ||
         loop->metadata["canonical"] != "true" ||
@@ -86,7 +101,10 @@ bool tryVectorizeCopy(MirStmtPtr& loop) {
     if (statements.size() != 2) return false;
     const std::string induction = loop->metadata["induction"];
     const MirExpr& upper = *loop->condition->operands[1];
-    constexpr std::int64_t kMinRuntimeCheckedVectorCopyElements = 32;
+    // Four 128-bit transfers are enough to amortize the overlap checks on
+    // targets with NEON.  Keep the threshold cost-based and independent of
+    // source names or fixed benchmark shapes.
+    constexpr std::int64_t kMinRuntimeCheckedVectorCopyElements = 16;
     if (isScalarConst(upper) &&
         intValue(upper) < kMinRuntimeCheckedVectorCopyElements) {
         return false;
@@ -99,7 +117,7 @@ bool tryVectorizeCopy(MirStmtPtr& loop) {
         store.kind != MirStmtKind::Store || !store.address || !store.expr ||
         store.expr->kind != MirExprKind::Load || !store.expr->address ||
         store.expr->type.scalar != ScalarKind::Int ||
-        !store.expr->type.dims.empty() ||
+        !store.expr->type.isScalar() ||
         latch.kind != MirStmtKind::Store ||
         !isScalarAddressOf(latch.address.get(), induction) ||
         !matchStepExpr(latch.expr.get(), induction, step) || step != "1") {
@@ -110,6 +128,12 @@ bool tryVectorizeCopy(MirStmtPtr& loop) {
     std::unique_ptr<MirAddress> source =
         copyBaseAddress(*store.expr->address, induction);
     if (!destination || !source) return false;
+    const std::string destinationName = destination->name;
+    const std::string sourceName = source->name;
+    const bool destinationIsLocal =
+        localArrayNames.find(destinationName) != localArrayNames.end();
+    const bool sourceIsDifferentObject = sourceName != destinationName;
+    const bool noAlias = destinationIsLocal && sourceIsDifferentObject;
 
     auto vector = std::make_unique<MirStmt>();
     vector->kind = MirStmtKind::VectorMulAdd;
@@ -118,14 +142,18 @@ bool tryVectorizeCopy(MirStmtPtr& loop) {
     vector->sourceAddress = std::move(source);
     vector->expr = cloneMirExpr(upper);
     vector->metadata["mode"] = "copy-forward-i32";
-    vector->metadata["vector_copy"] = "forward-i32-runtime-overlap-v1";
+    if (noAlias) vector->metadata["mode"] = "copy-forward-i32-noalias";
+    vector->metadata["vector_copy"] =
+        noAlias ? "forward-i32-proven-noalias-v1"
+                : "forward-i32-runtime-overlap-v1";
     vector->metadata["vector_width"] = "8";
 
     auto replacement = std::make_unique<MirStmt>();
     replacement->kind = MirStmtKind::Block;
     replacement->loc = loop->loc;
     replacement->metadata["vector_copy"] =
-        "forward-i32-runtime-overlap-v1";
+        noAlias ? "forward-i32-proven-noalias-v1"
+                : "forward-i32-runtime-overlap-v1";
     replacement->statements.push_back(std::move(vector));
     replacement->statements.push_back(finalInductionStore(
         loop->loc, induction, upper));
@@ -133,16 +161,17 @@ bool tryVectorizeCopy(MirStmtPtr& loop) {
     return true;
 }
 
-bool vectorizeCopyStmt(MirStmtPtr& statement) {
+bool vectorizeCopyStmt(MirStmtPtr& statement,
+                       const std::set<std::string>& localArrayNames) {
     if (!statement) return false;
     bool changed = false;
-    changed |= vectorizeCopyStmt(statement->thenStmt);
-    changed |= vectorizeCopyStmt(statement->elseStmt);
-    changed |= vectorizeCopyStmt(statement->body);
+    changed |= vectorizeCopyStmt(statement->thenStmt, localArrayNames);
+    changed |= vectorizeCopyStmt(statement->elseStmt, localArrayNames);
+    changed |= vectorizeCopyStmt(statement->body, localArrayNames);
     for (MirStmtPtr& child : statement->statements) {
-        changed |= vectorizeCopyStmt(child);
+        changed |= vectorizeCopyStmt(child, localArrayNames);
     }
-    changed |= tryVectorizeCopy(statement);
+    changed |= tryVectorizeCopy(statement, localArrayNames);
     return changed;
 }
 
@@ -153,7 +182,10 @@ public:
     bool run(MirModule& module) override {
         bool changed = false;
         for (MirFunction& function : module.functions) {
-            changed |= vectorizeCopyStmt(function.body);
+            if (!function.body) continue;
+            std::set<std::string> localArrayNames;
+            collectLocalArrayNames(*function.body, localArrayNames);
+            changed |= vectorizeCopyStmt(function.body, localArrayNames);
         }
         return changed;
     }

@@ -132,7 +132,8 @@ std::string formatCfgInstruction(const CfgInstruction& instruction) {
             << instruction.operands.at(5).name << ", i32 "
             << instruction.operands.at(6).name << ", i32 "
             << instruction.operands.at(7).name << ')';
-    } else if (instruction.opcode == "vector_copy_i32") {
+    } else if (instruction.opcode == "vector_copy_i32" ||
+               instruction.opcode == "vector_copy_i32_noalias") {
         out << "call i32 @__macrohard.vector.copy.i32(ptr "
             << instruction.operands.at(0).name << ", ptr "
             << instruction.operands.at(1).name << ", i32 "

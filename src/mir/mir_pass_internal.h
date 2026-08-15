@@ -294,6 +294,8 @@ MC_DECLARE_MIR_PASS_FACTORY(VectorizeAffinePass);
 MC_DECLARE_MIR_PASS_FACTORY(VectorizeAxpyPass);
 MC_DECLARE_MIR_PASS_FACTORY(VectorizeDotReductionPass);
 MC_DECLARE_MIR_PASS_FACTORY(VectorizeCopyPass);
+MC_DECLARE_MIR_PASS_FACTORY(FixedVectorUpdatePass);
+MC_DECLARE_MIR_PASS_FACTORY(VectorLaneSimplifyPass);
 MC_DECLARE_MIR_PASS_FACTORY(VectorizeStencilPass);
 MC_DECLARE_MIR_PASS_FACTORY(RowUpdateInterchangePass);
 MC_DECLARE_MIR_PASS_FACTORY(TriangularFrontierPass);

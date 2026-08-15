@@ -265,6 +265,17 @@ AllocationGraph buildGraph(const MachineFunction& function, AArch64Target target
                     result.preferences[copySource].insert(definition);
                 }
             }
+            if (instruction.opcode == MachineOpcode::FixedVectorMulAddI32 &&
+                definition >= 0 && instruction.operands.size() == 3 &&
+                instruction.operands[2].kind ==
+                    MachineOperandKind::VirtualRegister) {
+                const int addend = instruction.operands[2].virtualRegister;
+                if (sameBank(function.virtualRegisters[definition],
+                             function.virtualRegisters[addend])) {
+                    result.preferences[definition].insert(addend);
+                    result.preferences[addend].insert(definition);
+                }
+            }
             if (definition >= 0) {
                 live.forEach([&](int value) {
                     if (value != copySource) {

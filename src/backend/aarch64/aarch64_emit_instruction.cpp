@@ -554,6 +554,8 @@ void FunctionEmitter::emitInstruction(const MachineInstruction& instruction) {
             return emitFixedVectorBinary(instruction, "sub");
         case MachineOpcode::VectorMulI32:
             return emitFixedVectorBinary(instruction, "mul");
+        case MachineOpcode::FixedVectorMulAddI32:
+            return emitFixedVectorMulAdd(instruction);
         case MachineOpcode::VectorAnd:
             return emitFixedVectorBinary(instruction, "and", 8);
         case MachineOpcode::VectorOr:
@@ -568,6 +570,8 @@ void FunctionEmitter::emitInstruction(const MachineInstruction& instruction) {
             return emitFixedVectorBinary(instruction, "fmul");
         case MachineOpcode::VectorDivF32:
             return emitFixedVectorBinary(instruction, "fdiv");
+        case MachineOpcode::VectorNegI32:
+            return emitFixedVectorUnary(instruction, "neg");
         case MachineOpcode::VectorNegF32:
             return emitFixedVectorUnary(instruction, "fneg");
         case MachineOpcode::VectorExtractI32:

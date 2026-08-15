@@ -49,6 +49,8 @@ std::vector<std::string> passRegistry() {
             "row-update-interchange",
             "vectorize-muladd", "vectorize-axpy",
             "vectorize-dot-reduction", "vectorize-copy", "vectorize-stencil",
+            "vectorize-fixed-update",
+            "vector-lane-simplify",
             "vectorize-affine",
             "vectorize-divadd",
             "vectorize-fill", "row-recurrence-interchange",
@@ -139,7 +141,8 @@ std::vector<std::string> optimizedPassSchedule() {
                                      "axis-swapped-shadow",
                                      "memory-cell-promote",
                                      "loop-invariant-cell-promote",
-                                     "vectorize-copy",
+                                     "vector-lane-simplify", "vectorize-copy",
+                                     "vectorize-fixed-update",
                                      "vectorize-muladd",
                                      "vectorize-axpy", "vectorize-dot-reduction",
                                      "vectorize-divadd", "vectorize-fill",
@@ -366,6 +369,12 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
     }
     if (name == "vectorize-copy") {
         return createVectorizeCopyPass();
+    }
+    if (name == "vectorize-fixed-update") {
+        return createFixedVectorUpdatePass();
+    }
+    if (name == "vector-lane-simplify") {
+        return createVectorLaneSimplifyPass();
     }
     if (name == "vectorize-stencil") {
         return createVectorizeStencilPass();

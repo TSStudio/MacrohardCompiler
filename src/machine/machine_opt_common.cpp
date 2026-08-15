@@ -83,6 +83,7 @@ bool isSinkable(const MachineInstruction& instruction) {
         case MachineOpcode::VectorAddI32:
         case MachineOpcode::VectorSubI32:
         case MachineOpcode::VectorMulI32:
+        case MachineOpcode::FixedVectorMulAddI32:
         case MachineOpcode::VectorAnd:
         case MachineOpcode::VectorOr:
         case MachineOpcode::VectorXor:
@@ -214,6 +215,7 @@ A53IssueClass issueClass(const MachineInstruction& instruction) {
         case MachineOpcode::VectorAddI32:
         case MachineOpcode::VectorSubI32:
         case MachineOpcode::VectorMulI32:
+        case MachineOpcode::FixedVectorMulAddI32:
         case MachineOpcode::VectorAnd:
         case MachineOpcode::VectorOr:
         case MachineOpcode::VectorXor:
@@ -274,6 +276,7 @@ int instructionLatency(const MachineInstruction& instruction) {
         case MachineOpcode::MulAddImmediate64:
         case MachineOpcode::FloatMul32:
         case MachineOpcode::VectorMulI32:
+        case MachineOpcode::FixedVectorMulAddI32:
         case MachineOpcode::VectorMulF32:
             return 3;
         case MachineOpcode::FloatAdd32:
