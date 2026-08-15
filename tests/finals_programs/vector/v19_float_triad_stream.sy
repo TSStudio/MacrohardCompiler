@@ -1,0 +1,43 @@
+float4 left19[4096];
+float4 right19[4096];
+
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int n = a % 1024 + 1024;
+  int rounds = d % 16 + 256;
+  float4 left = {a, b, c, d};
+  float4 right = {d, c, b, a};
+  float4 leftStep = {0.25, 0.5, 0.75, 1.0};
+  float4 rightStep = {1.0, 0.75, 0.5, 0.25};
+  float4 scale = {0.5, 0.75, 0.875, 0.9375};
+  float4 sourceScale = {0.25, 0.125, 0.0625, 0.03125};
+  int i = 0;
+  while (i < n) {
+    left19[i] = left;
+    right19[i] = right;
+    left = left + leftStep;
+    right = right + rightStep;
+    i = i + 1;
+  }
+  int r = 0;
+  while (r < rounds) {
+    i = 0;
+    while (i < n) {
+      left19[i] = left19[i] * scale + right19[i] * sourceScale;
+      i = i + 1;
+    }
+    r = r + 1;
+  }
+  float4 total = {0.0, 0.0, 0.0, 0.0};
+  i = 0;
+  while (i < n) {
+    total = total + left19[i];
+    i = i + 1;
+  }
+  putfloat(total[0] + total[1] + total[2] + total[3]);
+  putch(10);
+  return 0;
+}

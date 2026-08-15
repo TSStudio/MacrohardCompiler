@@ -1,0 +1,13 @@
+int main() {
+  float a = getfloat();
+  float b = getfloat();
+  float c = getfloat();
+  float d = getfloat();
+  float4 x = {a, b, c, d};
+  float4 scale = {0.5, 1.5, 2.5, 3.5};
+  float4 bias = {1.0, 2.0, 3.0, 4.0};
+  float4 result = x * scale + bias;
+  putfloat(result[0] + result[1] + result[2] + result[3]);
+  putch(10);
+  return 0;
+}

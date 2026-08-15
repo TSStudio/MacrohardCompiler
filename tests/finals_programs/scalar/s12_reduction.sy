@@ -1,0 +1,19 @@
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int n = a % 10000 + 1000;
+  int i = 0;
+  int sum = 0;
+  int checksum = 0;
+  while (i < n) {
+    int value = (i * b + c) % 65521;
+    sum = (sum + value * d) % 1000003;
+    checksum = (checksum * 17 + value) % 65521;
+    i = i + 1;
+  }
+  putint(sum + checksum);
+  putch(10);
+  return 0;
+}

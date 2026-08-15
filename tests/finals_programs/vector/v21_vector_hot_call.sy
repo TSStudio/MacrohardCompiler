@@ -1,0 +1,50 @@
+int4 left21[4096];
+int4 right21[4096];
+int4 result21[4096];
+
+int4 mix21(int4 left, int4 right, int4 scale, int4 bias) {
+  return left * scale + right + bias;
+}
+
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int n = a % 1024 + 1024;
+  int rounds = c % 32 + 384;
+  int4 x = {a, b, c, d};
+  int4 y = {d, c, b, a};
+  int4 xStep = {1, 2, 3, 4};
+  int4 yStep = {4, 3, 2, 1};
+  int4 scale = {3, 5, 7, 9};
+  int4 bias = {11, 13, 17, 19};
+  int i = 0;
+  while (i < n) {
+    left21[i] = x;
+    right21[i] = y;
+    x = x + xStep;
+    y = y + yStep;
+    i = i + 1;
+  }
+  int r = 0;
+  while (r < rounds) {
+    i = 0;
+    while (i < n) {
+      result21[i] = mix21(left21[i], right21[i], scale, bias);
+      i = i + 1;
+    }
+    bias = bias + xStep;
+    r = r + 1;
+  }
+  int sum = 0;
+  i = 0;
+  while (i < n) {
+    sum = sum + result21[i][0] + result21[i][1] + result21[i][2] +
+          result21[i][3];
+    i = i + 1;
+  }
+  putint(sum);
+  putch(10);
+  return 0;
+}

@@ -1,0 +1,24 @@
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int source[4];
+  int target[4];
+  source[0] = a;
+  source[1] = b;
+  source[2] = c;
+  source[3] = d;
+  target[0] = d + 1;
+  target[1] = c + 2;
+  target[2] = b + 3;
+  target[3] = a + 4;
+  int i = 0;
+  while (i < 4) {
+    target[i] = target[i] + source[i] * 3;
+    i = i + 1;
+  }
+  putint(target[0] + target[1] + target[2] + target[3]);
+  putch(10);
+  return 0;
+}

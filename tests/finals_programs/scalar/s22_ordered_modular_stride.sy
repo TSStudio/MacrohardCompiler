@@ -1,0 +1,25 @@
+int contribution(int value, int bias) {
+  return (value + bias) % 13 - 6;
+}
+
+int reduce_stride(int start, int end, int step, int bias) {
+  int sum = 0;
+  int value = start;
+  while (value < end) {
+    sum = (sum + contribution(value, bias)) % 1009;
+    value = value + step;
+  }
+  return sum;
+}
+
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int end = a * 1024 + 4096;
+  int step = b % 7 + 2;
+  putint(reduce_stride(d % step, end, step, c));
+  putch(10);
+  return 0;
+}

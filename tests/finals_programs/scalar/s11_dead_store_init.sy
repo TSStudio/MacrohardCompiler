@@ -1,0 +1,22 @@
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int values[256] = {};
+  int n = a % 200 + 32;
+  int i = 0;
+  while (i < n) {
+    values[i] = i * b + (i % 5) * c + d;
+    i = i + 1;
+  }
+  int sum = 0;
+  i = 0;
+  while (i < n) {
+    sum = sum + values[i];
+    i = i + 1;
+  }
+  putint(sum);
+  putch(10);
+  return 0;
+}

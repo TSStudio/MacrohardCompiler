@@ -1,0 +1,43 @@
+int matrix[8][8];
+
+void update_rows(int bound, int data[][8]) {
+  int row = 0;
+  int column;
+  int reduction;
+  int value;
+  while (row < bound) {
+    column = row;
+    while (column < bound) {
+      value = data[row][column];
+      reduction = 0;
+      while (reduction < row) {
+        value = value - data[row][reduction] * data[reduction][column];
+        reduction = reduction + 1;
+      }
+      data[row][column] = value;
+      column = column + 1;
+    }
+    row = row + 1;
+  }
+}
+
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int n = a % 6 + 2;
+  int i = 0;
+  while (i < n) {
+    int j = 0;
+    while (j < n) {
+      matrix[i][j] = (i + 1) * (j + b) + c - d;
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+  update_rows(n, matrix);
+  putint(matrix[0][n - 1] + matrix[n - 1][n - 1]);
+  putch(10);
+  return 0;
+}

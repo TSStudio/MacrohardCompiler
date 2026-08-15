@@ -1,0 +1,44 @@
+int4 source20[4096];
+int4 target20[4096];
+
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int n = a % 1024 + 1024;
+  int rounds = b % 16 + 128;
+  int4 value = {a, b, c, d};
+  int4 step = {1, 5, 9, 13};
+  int4 roundBias = {1, 2, 3, 4};
+  int4 biasStep = {1, 1, 1, 1};
+  int i = 0;
+  while (i < n) {
+    source20[i] = value;
+    value = value + step;
+    i = i + 1;
+  }
+  int r = 0;
+  while (r < rounds) {
+    target20[0] = source20[0];
+    i = 1;
+    while (i + 1 < n) {
+      target20[i] = source20[i - 1] + source20[i] + source20[i + 1] + roundBias;
+      i = i + 1;
+    }
+    target20[n - 1] = source20[n - 1];
+    roundBias = roundBias + biasStep;
+    r = r + 1;
+  }
+  int sum = 0;
+  i = 0;
+  while (i < n) {
+    sum = (sum + target20[i][0] + target20[i][1] + target20[i][2] +
+           target20[i][3]) %
+          1000000007;
+    i = i + 1;
+  }
+  putint(sum);
+  putch(10);
+  return 0;
+}

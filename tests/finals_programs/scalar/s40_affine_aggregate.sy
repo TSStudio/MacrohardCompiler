@@ -1,0 +1,51 @@
+void map_values(int data[], int rows, int columns) {
+  int i = 0;
+  while (i < rows * columns) {
+    int value = data[i];
+    int doubled = value * 2;
+    data[i] = doubled + 1;
+    i = i + 1;
+  }
+}
+
+void center_rows(int data[], int rows, int columns) {
+  int row = 0;
+  while (row < rows) {
+    int sum = 0;
+    int column = 0;
+    while (column < columns) {
+      sum = sum + data[row * columns + column];
+      column = column + 1;
+    }
+    column = 0;
+    while (column < columns) {
+      int index = row * columns + column;
+      data[index] = data[index] - sum;
+      column = column + 1;
+    }
+    row = row + 1;
+  }
+}
+
+int fold_values(int data[], int rows, int columns) {
+  int sum = 0;
+  int i = 0;
+  while (i < rows * columns) {
+    sum = sum + data[i];
+    i = i + 1;
+  }
+  return sum;
+}
+
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int data[6] = {a, b, c, d, a + c, b + d};
+  map_values(data, 2, 3);
+  center_rows(data, 2, 3);
+  putint(fold_values(data, 2, 3));
+  putch(10);
+  return 0;
+}

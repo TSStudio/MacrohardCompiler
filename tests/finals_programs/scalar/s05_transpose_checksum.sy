@@ -1,0 +1,36 @@
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int n = a % 24 + 8;
+  int source[1024];
+  int target[1024];
+  int i = 0;
+  while (i < n) {
+    int j = 0;
+    while (j < n) {
+      source[i * n + j] = i * b + j * c + d;
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+  i = 0;
+  while (i < n) {
+    int j = 0;
+    while (j < n) {
+      target[j * n + i] = source[i * n + j];
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+  int sum = 0;
+  i = 0;
+  while (i < n) {
+    sum = sum + target[i * n + (n - 1 - i)];
+    i = i + 1;
+  }
+  putint(sum);
+  putch(10);
+  return 0;
+}

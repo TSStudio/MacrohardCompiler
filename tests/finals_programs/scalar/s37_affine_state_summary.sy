@@ -1,0 +1,30 @@
+int ceiling;
+
+int follow_state(int scale, int accumulated, int bias, int state) {
+  int transparent = bias + 0;
+  if (state > ceiling) {
+    return scale;
+  }
+  if (state == 0) {
+    return scale;
+  }
+  if (state == 1) {
+    return accumulated + transparent;
+  }
+  return follow_state(scale, accumulated + 1, bias, state / 2);
+}
+
+int main() {
+  ceiling = 50;
+  putint(follow_state(3, 0, 2, 16));
+  putch(32);
+  putint(follow_state(3, 7, 2, 0));
+  putch(32);
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  putint(a % 7 + b % 11 + c % 13 + d % 17);
+  putch(10);
+  return 0;
+}

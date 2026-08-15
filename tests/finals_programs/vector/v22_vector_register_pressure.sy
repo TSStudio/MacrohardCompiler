@@ -1,0 +1,41 @@
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int rounds = (a % 1024 + 1024) * 256;
+  int4 x0 = {a, b, c, d};
+  int4 x1 = {d, a, b, c};
+  int4 x2 = {c, d, a, b};
+  int4 x3 = {b, c, d, a};
+  int4 x4 = {1, 3, 5, 7};
+  int4 x5 = {2, 4, 6, 8};
+  int4 x6 = {11, 13, 17, 19};
+  int4 x7 = {23, 29, 31, 37};
+  int4 c0 = {1, 3, 5, 7};
+  int4 c1 = {2, 4, 6, 8};
+  int4 c2 = {11, 13, 17, 19};
+  int4 c3 = {23, 29, 31, 37};
+  int4 c4 = {1, 1, 1, 1};
+  int4 c5 = {1, 2, 1, 2};
+  int4 c6 = {2, 1, 2, 1};
+  int4 c7 = {2, 2, 2, 2};
+  int i = 0;
+  while (i < rounds) {
+    x0 = x0 + c0;
+    x1 = x1 - c1;
+    x2 = x2 + c2;
+    x3 = x3 - c3;
+    x4 = x4 + c4;
+    x5 = x5 - c5;
+    x6 = x6 + c6;
+    x7 = x7 - c7;
+    i = i + 1;
+  }
+  int sum = x0[0] + x0[1] + x1[2] + x1[3] + x2[0] + x2[3] + x3[1] +
+            x3[2] + x4[0] + x4[2] + x5[1] + x5[3] + x6[0] + x6[1] +
+            x7[2] + x7[3];
+  putint(sum);
+  putch(10);
+  return 0;
+}

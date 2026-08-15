@@ -1,0 +1,14 @@
+int main() {
+  float a = getfloat();
+  float b = getfloat();
+  float c = getfloat();
+  float d = getfloat();
+  float4 value = {a, b, c, d};
+  float4 scale = {0.5, 1.5, 2.5, 3.5};
+  int lane = (a + c) - (a + c) + 2;
+  value = value * scale;
+  value[lane] = value[0] + value[1] + 0.25;
+  putfloat(value[0] + value[1] + value[2] + value[3]);
+  putch(10);
+  return 0;
+}

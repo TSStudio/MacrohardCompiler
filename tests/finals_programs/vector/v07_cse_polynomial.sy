@@ -1,0 +1,14 @@
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int4 x = {a, b, c, d};
+  int4 y = {d, c, b, a};
+  int4 three = {3, 3, 3, 3};
+  int4 common = x * y + x;
+  int4 result = common * common + common * three;
+  putint(result[0] - result[1] * 3 + result[2] * 5 - result[3] * 7);
+  putch(10);
+  return 0;
+}

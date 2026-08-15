@@ -1,0 +1,24 @@
+int guarded_mix(int x, int y, int z) {
+  if (x == 0 || y == 0) {
+    return z + 11;
+  }
+  int proof = 0;
+  if (x != 0) {
+    proof = proof + 100;
+  }
+  if (y != 0) {
+    proof = proof + 10;
+  }
+  int affine = x + y + z - x - y + 7 - 7;
+  return proof + affine;
+}
+
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  putint(guarded_mix(a, b, c) + guarded_mix(b, c, d));
+  putch(10);
+  return 0;
+}

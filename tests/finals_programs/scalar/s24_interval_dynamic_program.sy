@@ -1,0 +1,52 @@
+int symbols[24];
+int scores[24][24];
+
+void build_intervals(int limit) {
+  int low = limit - 1;
+  while (low >= 0) {
+    int high = low + 1;
+    while (high < limit) {
+      if (scores[low][high] < scores[low][high - 1] + symbols[low]) {
+        scores[low][high] = scores[low][high - 1] + symbols[low];
+      }
+      if (scores[low][high] < scores[low + 1][high] + symbols[high]) {
+        scores[low][high] = scores[low + 1][high] + symbols[high];
+      }
+      int split = low + 1;
+      while (split < high) {
+        int candidate = scores[low][split] + scores[split + 1][high];
+        if (scores[low][high] < candidate) {
+          scores[low][high] = candidate;
+        }
+        split = split + 1;
+      }
+      high = high + 1;
+    }
+    low = low - 1;
+  }
+}
+
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int n = a % 12 + 6;
+  int i = 0;
+  while (i < n) {
+    symbols[i] = (i * b + c) % 17 + 1;
+    int j = 0;
+    while (j < n) {
+      scores[i][j] = 0;
+      if (i == j) {
+        scores[i][j] = symbols[i] + d % 3;
+      }
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+  build_intervals(n);
+  putint(scores[0][n - 1]);
+  putch(10);
+  return 0;
+}

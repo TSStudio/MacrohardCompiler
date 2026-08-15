@@ -1,0 +1,22 @@
+int main() {
+  int seed = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int values[64];
+  int i = 0;
+  while (i < 64) {
+    values[i] = seed + i * b + (i % 7) * c - d;
+    i = i + 1;
+  }
+  int sum = 0;
+  i = 0;
+  while (i < 60) {
+    sum = sum + values[i] * values[i + 3] + values[i + 1] -
+          values[i + 4];
+    i = i + 1;
+  }
+  putint(sum);
+  putch(10);
+  return 0;
+}

@@ -1,0 +1,43 @@
+int discarded[256];
+int visible[256];
+
+int sum_to(int n) {
+  int i = 0;
+  int sum = 0;
+  while (i <= n) {
+    sum = sum + i;
+    i = i + 1;
+  }
+  return sum;
+}
+
+int choose(int flag, int seed) {
+  int values[12] = {};
+  values[0] = seed;
+  if (flag) {
+    values[1] = seed + 7;
+  } else {
+    values[1] = seed + 9;
+  }
+  values[10] = seed * 99;
+  return values[0] + values[1] + values[2];
+}
+
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int n = a % 192 + 32;
+  int i = 0;
+  while (i < n) {
+    discarded[i] = i * i + b;
+    visible[i] = i + c;
+    i = i + 1;
+  }
+  int first = sum_to(b % 100 + 20);
+  int second = sum_to(b % 100 + 20);
+  putint(visible[n / 2] + first + second + choose(d % 2, c));
+  putch(10);
+  return 0;
+}

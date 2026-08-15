@@ -1,0 +1,18 @@
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int4 state = {a, b, c, d};
+  int4 multiplier = {3, 5, 7, 9};
+  int4 bias = {1, 2, 3, 4};
+  int rounds = a % 12 + 4;
+  int i = 0;
+  while (i < rounds) {
+    state = state * multiplier + bias;
+    i = i + 1;
+  }
+  putint(state[0] + state[1] + state[2] + state[3]);
+  putch(10);
+  return 0;
+}

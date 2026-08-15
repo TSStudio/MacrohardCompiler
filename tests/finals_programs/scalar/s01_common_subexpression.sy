@@ -1,0 +1,11 @@
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int common = a * b + c * d;
+  int result = common * common + common * 7 - common;
+  putint(result);
+  putch(10);
+  return 0;
+}

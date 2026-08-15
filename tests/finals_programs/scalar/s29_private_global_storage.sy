@@ -1,0 +1,21 @@
+int private_values[256];
+int private_checksum;
+
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int n = a % 192 + 32;
+  int i = 0;
+  private_checksum = 0;
+  while (i < n) {
+    private_values[i] = i + b;
+    private_values[i] = i * c + d;
+    private_checksum = private_checksum + private_values[i];
+    i = i + 1;
+  }
+  putint(private_checksum % 1000003);
+  putch(10);
+  return 0;
+}

@@ -1,0 +1,28 @@
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int state[128];
+  int left[128];
+  int right[128];
+  int n = a % 96 + 16;
+  int i = 0;
+  while (i < n) {
+    state[i] = (i * b + d) % 101;
+    left[i] = (i * c + b) % 97;
+    right[i] = (i * d + c) % 103;
+    i = i + 1;
+  }
+  i = 0;
+  while (i < n) {
+    state[i] = state[i] + left[i];
+    if (state[i] + state[i] < right[i] + right[i]) {
+      state[i] = right[i];
+    }
+    i = i + 1;
+  }
+  putint(state[0] + state[n / 2] + state[n - 1]);
+  putch(10);
+  return 0;
+}

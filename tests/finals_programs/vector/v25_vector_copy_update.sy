@@ -1,0 +1,44 @@
+int4 source25[4096];
+int4 target25[4096];
+
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int n = a % 1024 + 1024;
+  int rounds = c % 32 + 256;
+  int4 value = {a, b, c, d};
+  int4 step = {1, 2, 3, 4};
+  int4 increment = {5, 7, 11, 13};
+  int i = 0;
+  while (i < n) {
+    source25[i] = value;
+    value = value + step;
+    i = i + 1;
+  }
+  int r = 0;
+  while (r < rounds) {
+    i = 0;
+    while (i < n) {
+      target25[i] = source25[i] + increment;
+      i = i + 1;
+    }
+    i = 0;
+    while (i < n) {
+      source25[i] = target25[i];
+      i = i + 1;
+    }
+    r = r + 1;
+  }
+  int sum = 0;
+  i = 0;
+  while (i < n) {
+    sum = sum + source25[i][0] + source25[i][1] + source25[i][2] +
+          source25[i][3];
+    i = i + 1;
+  }
+  putint(sum);
+  putch(10);
+  return 0;
+}

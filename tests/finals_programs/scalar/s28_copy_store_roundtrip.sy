@@ -1,0 +1,30 @@
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int source[160];
+  int target[160];
+  int n = a % 112 + 32;
+  int i = 0;
+  while (i < n) {
+    source[i] = (i * b + c * 3 + d) % 1009;
+    i = i + 1;
+  }
+  i = 0;
+  while (i < n) {
+    int saved = source[i];
+    target[i] = source[i];
+    source[i] = saved;
+    i = i + 1;
+  }
+  int sum = 0;
+  i = 0;
+  while (i < n) {
+    sum = (sum + target[i]) % 1000003;
+    i = i + 1;
+  }
+  putint(sum);
+  putch(10);
+  return 0;
+}

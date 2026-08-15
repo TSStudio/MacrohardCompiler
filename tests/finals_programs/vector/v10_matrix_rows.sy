@@ -1,0 +1,22 @@
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int4 row0 = {a, b, c, d};
+  int4 row1 = {b, c, d, a};
+  int4 row2 = {c, d, a, b};
+  int4 row3 = {d, a, b, c};
+  int4 column = {1, 2, 3, 4};
+  int4 p0 = row0 * column;
+  int4 p1 = row1 * column;
+  int4 p2 = row2 * column;
+  int4 p3 = row3 * column;
+  int checksum = p0[0] + p0[1] + p0[2] + p0[3];
+  checksum = checksum * 3 + p1[0] + p1[1] + p1[2] + p1[3];
+  checksum = checksum * 3 + p2[0] + p2[1] + p2[2] + p2[3];
+  checksum = checksum * 3 + p3[0] + p3[1] + p3[2] + p3[3];
+  putint(checksum);
+  putch(10);
+  return 0;
+}

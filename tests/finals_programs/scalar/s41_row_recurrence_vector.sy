@@ -1,0 +1,67 @@
+int coefficients[5][4];
+int addends[4][8];
+int outputs[5][8];
+
+void affine_guarded_rows(int reductions, int rows, int columns) {
+  int reduction = 0;
+  while (reduction < reductions) {
+    int row = 0;
+    while (row < rows) {
+      if (coefficients[row + 1][reduction + 1] != 0) {
+        int column = 0;
+        while (column < columns) {
+          outputs[row + 1][column] =
+              outputs[row + 1][column] *
+                  coefficients[row + 1][reduction + 1] +
+              addends[reduction + 1][column];
+          column = column + 1;
+        }
+      }
+      row = row + 1;
+    }
+    reduction = reduction + 1;
+  }
+}
+
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int row = 1;
+  while (row < 3) {
+    int column = 0;
+    while (column < 5) {
+      outputs[row][column] = row * a + column + b;
+      column = column + 1;
+    }
+    row = row + 1;
+  }
+  coefficients[1][1] = c % 5 + 1;
+  coefficients[1][2] = 0;
+  coefficients[2][1] = d % 7 + 1;
+  coefficients[2][2] = b % 3 + 1;
+  int reduction = 1;
+  while (reduction < 3) {
+    int column = 0;
+    while (column < 5) {
+      addends[reduction][column] = reduction + column;
+      column = column + 1;
+    }
+    reduction = reduction + 1;
+  }
+  affine_guarded_rows(2, 2, 5);
+  int sum = 0;
+  row = 1;
+  while (row < 3) {
+    int column = 0;
+    while (column < 5) {
+      sum = sum + outputs[row][column];
+      column = column + 1;
+    }
+    row = row + 1;
+  }
+  putint(sum);
+  putch(10);
+  return 0;
+}

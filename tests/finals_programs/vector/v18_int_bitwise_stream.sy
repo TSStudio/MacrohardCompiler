@@ -1,0 +1,44 @@
+int4 stream18[4096];
+
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int n = a % 1024 + 1024;
+  int rounds = c % 32 + 512;
+  int4 value = {a, b, c, d};
+  int4 step = {7, 11, 13, 17};
+  int4 key = {291, 1110, 1929, 2748};
+  int4 keyStep = {3, 5, 7, 9};
+  int4 bias = {19, 23, 29, 31};
+  int i = 0;
+  while (i < n) {
+    stream18[i] = value;
+    value = value + step;
+    i = i + 1;
+  }
+  int r = 0;
+  while (r < rounds) {
+    i = 0;
+    while (i < n) {
+      stream18[i] = stream18[i] + key - bias;
+      i = i + 1;
+    }
+    key = key + keyStep;
+    r = r + 1;
+  }
+  int sum = 0;
+  i = 0;
+  while (i < n) {
+    sum = sum + stream18[i][0] * 3 + stream18[i][1] * 5 + stream18[i][2] * 7 +
+          stream18[i][3] * 11;
+    if (sum >= 1000000007) {
+      sum = sum - 1000000007;
+    }
+    i = i + 1;
+  }
+  putint(sum);
+  putch(10);
+  return 0;
+}

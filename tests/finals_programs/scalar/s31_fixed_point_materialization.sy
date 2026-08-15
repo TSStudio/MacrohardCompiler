@@ -1,0 +1,30 @@
+int source[96];
+int materialized[96];
+
+void refresh() {
+  int i = 0;
+  while (i < 96) {
+    materialized[i] = source[i] * 3 + 7;
+    i = i + 1;
+  }
+}
+
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int i = 0;
+  while (i < 96) {
+    source[i] = (i * b + c + a) % 101;
+    i = i + 1;
+  }
+  int repetition = 0;
+  while (repetition < 100) {
+    refresh();
+    repetition = repetition + 1;
+  }
+  putint(materialized[0] + materialized[48] + materialized[95]);
+  putch(10);
+  return 0;
+}

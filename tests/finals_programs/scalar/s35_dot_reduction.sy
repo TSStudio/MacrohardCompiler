@@ -1,0 +1,28 @@
+int dot_with_initial(int n, int lhs[], int rhs[], int initial) {
+  int index = 0;
+  int sum = initial;
+  while (index < n) {
+    sum = sum + lhs[index] * rhs[index];
+    index = index + 1;
+  }
+  return sum;
+}
+
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int lhs[128];
+  int rhs[128];
+  int n = a % 96 + 16;
+  int i = 0;
+  while (i < n) {
+    lhs[i] = (i + b) % 31 - 15;
+    rhs[i] = (i * c + d) % 29 - 14;
+    i = i + 1;
+  }
+  putint(dot_with_initial(n, lhs, rhs, a - d));
+  putch(10);
+  return 0;
+}

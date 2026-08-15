@@ -1,0 +1,33 @@
+int larger(int left, int right) {
+  if (left < right) {
+    return right;
+  }
+  return left;
+}
+
+int contribution(int value, int multiplier, int bias) {
+  int nonnegative = larger(value, -value);
+  return (nonnegative * multiplier + bias) % 1009 - 504;
+}
+
+int reduce_progression(int end, int step, int multiplier, int bias) {
+  int i = 0;
+  int sum = 0;
+  while (i < end) {
+    sum = (sum + contribution(i, multiplier, bias)) % 1000003;
+    i = i + step;
+  }
+  return sum;
+}
+
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int n = a * 512 + 4096;
+  int step = d % 3 + 1;
+  putint(reduce_progression(n, step, b, c));
+  putch(10);
+  return 0;
+}

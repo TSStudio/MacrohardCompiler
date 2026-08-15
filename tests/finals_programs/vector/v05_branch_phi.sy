@@ -1,0 +1,18 @@
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int4 x = {a, b, c, d};
+  int4 y = {d, c, b, a};
+  int4 selected;
+  if (a % 2 == 0) {
+    selected = x + y;
+  } else {
+    selected = x - y;
+  }
+  putint(selected[0] + selected[1] * 3 + selected[2] * 5 +
+         selected[3] * 7);
+  putch(10);
+  return 0;
+}

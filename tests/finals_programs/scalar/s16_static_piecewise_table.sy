@@ -1,0 +1,27 @@
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int table[16];
+  int i = 0;
+  while (i < 16) {
+    table[i] = i * i + i * 3 + 5;
+    i = i + 1;
+  }
+  int sum = a;
+  i = 0;
+  while (i < 16) {
+    if (i < 5) {
+      sum = sum + table[i] * b;
+    } else if (i < 11) {
+      sum = sum - table[i] * c;
+    } else {
+      sum = sum + table[i] * d;
+    }
+    i = i + 1;
+  }
+  putint(sum);
+  putch(10);
+  return 0;
+}

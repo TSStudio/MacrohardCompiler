@@ -1,0 +1,17 @@
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int invariant = (b + c) * (b - c) + d * d;
+  int n = a % 10000 + 1000;
+  int i = 0;
+  int sum = 0;
+  while (i < n) {
+    sum = (sum + invariant + i * 7) % 1000003;
+    i = i + 1;
+  }
+  putint(sum);
+  putch(10);
+  return 0;
+}

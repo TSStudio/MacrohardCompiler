@@ -1,0 +1,20 @@
+int evolve(int value, int count, int step) {
+  if (count <= 0) {
+    return value;
+  }
+  if (value % 2 == 0) {
+    return evolve(value / 2 + step, count - 1, step);
+  }
+  return evolve(value + step * 3, count - 1, step);
+}
+
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int count = a % 20 + 5;
+  putint(evolve(b + d, count, c % 7 + 1));
+  putch(10);
+  return 0;
+}

@@ -1,0 +1,16 @@
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int4 x = {a, b, c, d};
+  int4 scale = {3, 5, 7, 11};
+  int4 bias = {13, 17, 19, 23};
+  int4 two = {2, 2, 2, 2};
+  int4 p = x * scale;
+  int4 q = p + bias;
+  int4 r = q * two - p;
+  putint(r[0] * 31 + r[1]);
+  putch(10);
+  return 0;
+}

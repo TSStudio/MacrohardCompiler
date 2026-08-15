@@ -1,0 +1,39 @@
+int output[4][6];
+int left_data[4][4];
+int right_data[4][6];
+
+int triangular_recurrence(int row, int upper) {
+  int accumulator = 0;
+  int column = row;
+  while (upper > column) {
+    accumulator = output[row][column + 1];
+    int reduction = 0;
+    while (row > reduction) {
+      accumulator = (accumulator + left_data[row][reduction]) % 1000000007 +
+                    right_data[reduction][column + 1];
+      reduction = reduction + 1;
+    }
+    output[row][column + 1] = accumulator;
+    column = column + 1;
+  }
+  return output[row][3] + output[row][4] + output[row][5] + column +
+         accumulator;
+}
+
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  left_data[2][0] = a % 11;
+  left_data[2][1] = b % 13;
+  right_data[0][3] = c % 17;
+  right_data[1][3] = d % 19;
+  right_data[0][4] = a % 23;
+  right_data[1][4] = b % 29;
+  right_data[0][5] = c % 31;
+  right_data[1][5] = d % 37;
+  putint(triangular_recurrence(2, 5));
+  putch(10);
+  return 0;
+}

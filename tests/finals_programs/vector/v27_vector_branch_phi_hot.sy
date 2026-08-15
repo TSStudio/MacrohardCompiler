@@ -1,0 +1,22 @@
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int rounds = (a % 1024 + 1024) * 256;
+  int4 state = {a, b, c, d};
+  int4 left = {3, 5, 7, 9};
+  int4 right = {11, 13, 17, 19};
+  int i = 0;
+  while (i < rounds) {
+    if ((i + b) % 2) {
+      state = state + left;
+    } else {
+      state = state - right;
+    }
+    i = i + 1;
+  }
+  putint(state[0] * 3 + state[1] * 5 + state[2] * 7 + state[3] * 11);
+  putch(10);
+  return 0;
+}

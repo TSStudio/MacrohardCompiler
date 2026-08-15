@@ -1,0 +1,14 @@
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int4 x = {a, b, c, d};
+  int4 y = {d, c, b, a};
+  int4 scale = {2, 3, 5, 7};
+  int4 bias = {1, 2, 4, 8};
+  int4 result = (x + y) * scale + x * bias;
+  putint(result[0] + result[1] + result[2] + result[3]);
+  putch(10);
+  return 0;
+}

@@ -1,0 +1,37 @@
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int x[256];
+  int y[256];
+  float values[256];
+  int n = a % 200 + 32;
+  int i = 0;
+  while (i < n) {
+    x[i] = 3;
+    y[i] = 5;
+    i = i + 1;
+  }
+  i = 0;
+  while (i < n) {
+    values[i] = i % 7 + c;
+    i = i + 1;
+  }
+  i = 0;
+  while (i < n) {
+    x[i] = x[i] + y[i] * b;
+    i = i + 1;
+  }
+  float divisor = b % 7 + 2;
+  float addend = d % 5 + 0.5;
+  i = 0;
+  while (i < n) {
+    values[i] = values[i] / divisor + addend;
+    i = i + 1;
+  }
+  int sample = values[0] + values[n - 1];
+  putint(x[0] + x[n / 2] + x[n - 1] + sample);
+  putch(10);
+  return 0;
+}

@@ -1,0 +1,21 @@
+int4 combine(int4 left, int4 right, int4 scale) {
+  return left + right * scale;
+}
+
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int4 rows[3];
+  int4 scale = {2, 3, 4, 5};
+  int4 forward = {a, b, c, d};
+  int4 reverse = {d, c, b, a};
+  rows[0] = forward;
+  rows[1] = reverse;
+  rows[2] = combine(rows[0], rows[1], scale);
+  int4 result = combine(rows[2], rows[0], rows[1]);
+  putint(result[0] + result[1] + result[2] + result[3]);
+  putch(10);
+  return 0;
+}

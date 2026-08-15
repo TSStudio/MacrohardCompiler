@@ -1,0 +1,27 @@
+int results[256];
+
+int evolve_path(int value, int count, int salt) {
+  if (count <= 0) {
+    return value;
+  }
+  if (value % 2 == 0) {
+    return evolve_path(value / 2 + salt, count - 1, salt);
+  }
+  return evolve_path(value * 3 + salt, count - 1, salt);
+}
+
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int n = a % 180 + 32;
+  int i = 0;
+  while (i < n) {
+    results[i] = evolve_path(i + b, i % 7 + 3, c % 5 + 1);
+    i = i + 1;
+  }
+  putint(results[0] + results[n / 2] + results[n - 1] + d);
+  putch(10);
+  return 0;
+}

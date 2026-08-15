@@ -1,0 +1,18 @@
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int rounds = (a % 1024 + 1024) * 128;
+  float4 state = {a, b, c, d};
+  float4 bias = {1.0, 2.0, 3.0, 4.0};
+  float4 divisor = {2.0, 4.0, 8.0, 16.0};
+  int i = 0;
+  while (i < rounds) {
+    state = (state + bias) / divisor;
+    i = i + 1;
+  }
+  putfloat(state[0] + state[1] + state[2] + state[3]);
+  putch(10);
+  return 0;
+}

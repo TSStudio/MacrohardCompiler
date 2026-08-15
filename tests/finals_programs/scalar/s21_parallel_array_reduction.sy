@@ -1,0 +1,35 @@
+int values[8192];
+
+int larger(int left, int right) {
+  if (left < right) {
+    return right;
+  }
+  return left;
+}
+
+int reduce_values(int end, int step) {
+  int sum = 0;
+  int i = 0;
+  while (i < end) {
+    sum = (sum + (values[i] - 1001 + larger(i, -i) - i)) % 1000003;
+    i = i + step;
+  }
+  return sum;
+}
+
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int n = a % 4000 + 1024;
+  int i = 0;
+  while (i < n) {
+    values[i] = (i * b + (i % 17) * c + d) % 2003;
+    i = i + 1;
+  }
+  int step = d % 3 + 1;
+  putint(reduce_values(n, step));
+  putch(10);
+  return 0;
+}

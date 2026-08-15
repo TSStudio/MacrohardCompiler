@@ -1,0 +1,25 @@
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int n = a % 2000 + 100;
+  int i = 0;
+  int sum = 0;
+  while (i < n) {
+    int x = i * b + c;
+    if (x % 4 == 0) {
+      sum = sum + x + d;
+    } else {
+      if (x % 2 == 0) {
+        sum = sum - x + c;
+      } else {
+        sum = sum + b - d;
+      }
+    }
+    i = i + 1;
+  }
+  putint(sum);
+  putch(10);
+  return 0;
+}

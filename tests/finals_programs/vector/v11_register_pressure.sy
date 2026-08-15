@@ -1,0 +1,19 @@
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int4 x0 = {a, b, c, d};
+  int4 increment = {1, 2, 3, 4};
+  int4 scale = {2, 3, 4, 5};
+  int4 three = {3, 3, 3, 3};
+  int4 x1 = x0 + increment;
+  int4 x2 = x0 * scale;
+  int4 x3 = x1 + x2;
+  int4 x4 = x2 * three;
+  int4 x5 = x3 - x4;
+  int4 x6 = x1 * x5 + x2 + x3;
+  putint(x6[0] + x6[1] + x6[2] + x6[3]);
+  putch(10);
+  return 0;
+}

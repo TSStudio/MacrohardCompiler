@@ -1,0 +1,35 @@
+int larger(int left, int right) {
+  if (left > right) {
+    return left;
+  }
+  return right;
+}
+
+int mapped_term(int value) {
+  int selected = larger(value, 1000003 - value);
+  int dominated = larger(selected, 250003 - selected);
+  return (dominated + dominated * 5 / 991 * 992) % 1500007;
+}
+
+int reduce_progression(int begin, int end, int step, int initial) {
+  int value = begin;
+  int sum = initial;
+  while (value < end) {
+    sum = (sum + mapped_term(value) - 19) % 10000019;
+    value = value + step;
+  }
+  return sum;
+}
+
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int end = a * 1024 + 8192;
+  int step = b % 5 + 1;
+  int begin = c % 31;
+  putint(reduce_progression(begin, end, step, d % 10000019));
+  putch(10);
+  return 0;
+}

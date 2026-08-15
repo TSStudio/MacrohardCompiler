@@ -1,0 +1,23 @@
+int affine(int x, int a, int b) { return x * a + b; }
+
+int combine(int x, int a, int b, int c) {
+  int first = affine(x, a, b);
+  int second = affine(first, c, a);
+  return first + second;
+}
+
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int i = 0;
+  int sum = 0;
+  while (i < 200) {
+    sum = (sum + combine(i + a, b, c, d)) % 1000003;
+    i = i + 1;
+  }
+  putint(sum);
+  putch(10);
+  return 0;
+}

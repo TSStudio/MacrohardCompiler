@@ -1,0 +1,20 @@
+int floor_progression(int count, int scale, int bias, int divisor) {
+  int i = 0;
+  int sum = 0;
+  while (i < count) {
+    sum = sum + (scale * i + bias) / divisor;
+    i = i + 1;
+  }
+  return sum;
+}
+
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int n = a % 5000 + 500;
+  putint(floor_progression(n, b % 17 + 1, c, d % 23 + 2));
+  putch(10);
+  return 0;
+}

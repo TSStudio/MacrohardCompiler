@@ -1,0 +1,17 @@
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int4 rows[4];
+  int4 initial = {a, b, c, d};
+  int4 increment = {1, 2, 3, 4};
+  int4 scale = {2, 3, 4, 5};
+  rows[0] = initial;
+  rows[1] = rows[0] + increment;
+  rows[2] = rows[1] * scale;
+  rows[3] = rows[2] - rows[0];
+  putint(rows[3][0] + rows[3][1] + rows[3][2] + rows[3][3]);
+  putch(10);
+  return 0;
+}

@@ -1,0 +1,29 @@
+int stable_transform(int x, int y) {
+  int first = x * 17 + y * 5;
+  int second = first + x * 8 - y * 3;
+  int third = second + y * y + 19;
+  if (third % 2 == 0) {
+    third = third / 2 + x;
+  } else {
+    third = third * 3 - y;
+  }
+  return third % 100003;
+}
+
+int main() {
+  int a = getint();
+  int b = getint();
+  int c = getint();
+  int d = getint();
+  int n = a % 200 + 32;
+  int i = 0;
+  int sum = d;
+  while (i < n) {
+    int invariant = stable_transform(b, c);
+    sum = (sum + invariant + i % 8) % 1000003;
+    i = i + 1;
+  }
+  putint(sum);
+  putch(10);
+  return 0;
+}
