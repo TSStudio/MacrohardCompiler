@@ -282,6 +282,10 @@ bool findSplitLoops(IntervalNest& nest) {
             return false;
         }
         nest.splitInductions.push_back(induction->second);
+        if (nest.inner->body->statements[previous - 1]->kind ==
+            MirStmtKind::Store) {
+            nest.externallyDeclaredSplits.insert(induction->second);
+        }
     }
     return directLoops == allNestedLoops;
 }
@@ -498,6 +502,8 @@ bool proveIntervalNestImpl(
             definitionIsOffset(statement, name, nest.row, "+", 1)) {
             if (!nest.column.empty()) return false;
             nest.column = name;
+            nest.columnDeclaredOutside =
+                statement.kind == MirStmtKind::Store;
             nest.innerInitialization = &statement;
             columnInitPosition = index;
             continue;

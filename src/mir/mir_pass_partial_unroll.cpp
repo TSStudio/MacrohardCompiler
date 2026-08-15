@@ -134,6 +134,42 @@ bool stmtHasIndexedMemoryAccess(const MirStmt& stmt) {
     return false;
 }
 
+std::size_t countIndexedStores(const MirStmt& stmt) {
+    std::size_t count = 0;
+    if (stmt.kind == MirStmtKind::Store && stmt.address &&
+        !stmt.address->indices.empty()) {
+        ++count;
+    }
+    if (stmt.thenStmt) count += countIndexedStores(*stmt.thenStmt);
+    if (stmt.elseStmt) count += countIndexedStores(*stmt.elseStmt);
+    if (stmt.body) count += countIndexedStores(*stmt.body);
+    for (const MirStmtPtr& child : stmt.statements) {
+        count += countIndexedStores(*child);
+    }
+    return count;
+}
+
+bool stmtContainsSpecializedMemoryEffect(const MirStmt& stmt) {
+    if (stmt.kind == MirStmtKind::VectorMulAdd ||
+        stmt.kind == MirStmtKind::VectorFill ||
+        stmt.kind == MirStmtKind::VectorAxpy ||
+        stmt.kind == MirStmtKind::VectorDivAdd ||
+        stmt.kind == MirStmtKind::ParallelFor) {
+        return true;
+    }
+    if (stmt.thenStmt && stmtContainsSpecializedMemoryEffect(*stmt.thenStmt)) {
+        return true;
+    }
+    if (stmt.elseStmt && stmtContainsSpecializedMemoryEffect(*stmt.elseStmt)) {
+        return true;
+    }
+    if (stmt.body && stmtContainsSpecializedMemoryEffect(*stmt.body)) return true;
+    for (const MirStmtPtr& child : stmt.statements) {
+        if (stmtContainsSpecializedMemoryEffect(*child)) return true;
+    }
+    return false;
+}
+
 bool stmtContainsParallelCandidate(const MirStmt& stmt) {
     auto candidate = stmt.metadata.find("parallel_candidate");
     if (candidate != stmt.metadata.end() && candidate->second == "true") return true;
@@ -144,6 +180,55 @@ bool stmtContainsParallelCandidate(const MirStmt& stmt) {
         if (stmtContainsParallelCandidate(*child)) return true;
     }
     return false;
+}
+
+bool exprContainsFirstClassVector(const MirExpr* expression) {
+    if (!expression) return false;
+    if (expression->type.isVector()) return true;
+    if (expression->address) {
+        for (const MirExprPtr& index : expression->address->indices) {
+            if (exprContainsFirstClassVector(index.get())) return true;
+        }
+    }
+    for (const MirExprPtr& operand : expression->operands) {
+        if (exprContainsFirstClassVector(operand.get())) return true;
+    }
+    return false;
+}
+
+bool stmtContainsFirstClassVector(const MirStmt& statement) {
+    if (statement.local.type.isVector() ||
+        (statement.local.init && statement.local.init->expr &&
+         exprContainsFirstClassVector(statement.local.init->expr.get())) ||
+        exprContainsFirstClassVector(statement.expr.get()) ||
+        exprContainsFirstClassVector(statement.secondaryExpr.get()) ||
+        exprContainsFirstClassVector(statement.condition.get())) {
+        return true;
+    }
+    if (statement.thenStmt && stmtContainsFirstClassVector(*statement.thenStmt)) {
+        return true;
+    }
+    if (statement.elseStmt && stmtContainsFirstClassVector(*statement.elseStmt)) {
+        return true;
+    }
+    if (statement.body && stmtContainsFirstClassVector(*statement.body)) return true;
+    for (const MirStmtPtr& child : statement.statements) {
+        if (stmtContainsFirstClassVector(*child)) return true;
+    }
+    return false;
+}
+
+bool canUnrollReadOnlyIndexedLoop(const MirStmt& body) {
+    // An indexed load is safe to duplicate when the loop contains no indexed
+    // store or call that could mutate the loaded object between the copies.
+    // This is intentionally a small, cost-bounded relaxation of the scalar
+    // unroller: alias-unsafe and control-flow-heavy loops keep their tail form.
+    return !stmtContainsFirstClassVector(body) && stmtHasIndexedMemoryAccess(body) &&
+           countIndexedStores(body) == 0 &&
+           !stmtContainsSpecializedMemoryEffect(body) &&
+           !stmtHasCall(body) && !stmtHasBreakOrContinue(body) &&
+           !stmtContainsLoop(body) && !stmtContainsParallelCandidate(body) &&
+           statementCost(body) <= 48;
 }
 
 bool tryMainTailUnrollLoop(MirStmt& stmt, std::size_t factor,
@@ -580,6 +665,20 @@ bool partiallyUnrollStmt(MirStmt& stmt,
         fitsPartialUnrollGrowthBudget(*stmt.body, 8)) {
         return tryMainTailUnrollLoop(stmt, 8, "ordered-call") || changed;
     }
+    // A small direct call may remain in MacroIR when the backend has a cheaper
+    // inline form.  For a streaming loop with one indexed store, a main/tail
+    // expansion exposes independent iterations without duplicating a nested
+    // algorithm or an unbounded memory pattern.
+    if (stmtHasCall(*stmt.body) && countIndexedStores(*stmt.body) == 1 &&
+        !stmtContainsLoop(*stmt.body) && hasStableLocalUpperBound(stmt, globalScalars) &&
+        fitsPartialUnrollGrowthBudget(*stmt.body, 20, 512)) {
+        return tryMainTailUnrollLoop(stmt, 20, "streaming-call") || changed;
+    }
+    if (canUnrollReadOnlyIndexedLoop(*stmt.body) &&
+        hasStableLocalUpperBound(stmt, globalScalars) &&
+        fitsPartialUnrollGrowthBudget(*stmt.body, 2, 256)) {
+        return tryMainTailUnrollLoop(stmt, 2, "read-only-indexed") || changed;
+    }
     if (stmtContainsIntegerDivision(*stmt.body) || stmtHasCall(*stmt.body)) {
         const std::size_t growthBudget =
             stmtContainsIntegerDivision(*stmt.body) ? 384 : 128;
@@ -589,6 +688,7 @@ bool partiallyUnrollStmt(MirStmt& stmt,
         return changed;
     }
     if (stmtContainsLoop(*stmt.body) &&
+        !stmtContainsSpecializedMemoryEffect(*stmt.body) &&
         !stmtContainsParallelCandidate(*stmt.body) &&
         hasStableLocalUpperBound(stmt, globalScalars) &&
         fitsPartialUnrollGrowthBudget(*stmt.body, 2)) {

@@ -12,7 +12,9 @@ struct IntervalNest {
     MirStmt* innerLatch = nullptr;
     std::string row;
     std::string column;
+    bool columnDeclaredOutside = false;
     std::vector<std::string> splitInductions;
+    std::set<std::string> externallyDeclaredSplits;
     const MirExpr* upper = nullptr;
     std::int64_t lower = 0;
     std::string target;

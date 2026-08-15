@@ -341,7 +341,17 @@ void FunctionEmitter::emitLoadStore(const MachineInstruction& instruction, bool 
                                      : (wide ? MachineValueClass::Gpr64 : MachineValueClass::Gpr32);
     MemoryReference reference;
     if (instruction.predicate == "indexed-sxtw") {
-        std::string base = readOperand(instruction.address.base, 7);
+        std::string base;
+        if (instruction.address.base.kind == MachineOperandKind::StackObject) {
+            const MachineStackObject& object = function_.stackObjects.at(
+                static_cast<std::size_t>(instruction.address.base.stackObject));
+            // A zero-offset stack object is already addressed by SP.  Keeping SP
+            // as the indexed base avoids materializing an otherwise dead frame
+            // address in every iteration of a local-array loop.
+            base = object.offset == 0 ? "sp" : readOperand(instruction.address.base, 7);
+        } else {
+            base = readOperand(instruction.address.base, 7);
+        }
         const MachineOperand& indexOperand = instruction.operands.at(load ? 0 : 1);
         std::string index = readOperand(indexOperand, 6);
         reference = {"[" + base + ", " + index + ", sxtw #" +

@@ -9,6 +9,7 @@ void runEarlyScalarCleanup(CfgFunction& function) {
         changed |= runRangePropagation(function);
         changed |= runAlgebraicSimplify(function);
         changed |= runStrengthReduction(function);
+        changed |= runShiftAddRecurrenceFusion(function);
         changed |= runRemainderTestSimplify(function);
         changed |= runLocalCse(function);
         changed |= runLocalMemoryForwarding(function);
@@ -91,13 +92,14 @@ void CfgOptimizationPipeline::run(CfgModule& module) {
             changed |= runRangePropagation(function);
             changed |= runAlgebraicSimplify(function);
             changed |= runStrengthReduction(function);
+            changed |= runShiftAddRecurrenceFusion(function);
             changed |= runRemainderTestSimplify(function);
             changed |= runLocalCse(function);
             changed |= runLocalMemoryForwarding(function);
             changed |= runSinglePredecessorCse(function);
             changed |= runSmallDiamondIfConversion(function);
             changed |= analyzeLoopsAndLicm(function);
-            changed |= runPointerInductionStrengthReduction(function);
+            changed |= runPointerInductionStrengthReduction(function, constantGlobals);
             changed |= runInductionStrengthReduction(function);
             changed |= runDce(function);
             if (!changed) break;

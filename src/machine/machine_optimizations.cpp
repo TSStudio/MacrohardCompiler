@@ -7,12 +7,14 @@ void optimizeAArch64Machine(MachineModule& module) {
     for (MachineFunction& function : module.functions) {
         simplifyMachineControlFlow(function);
         sinkPureComputations(function);
+        formAdjacentStorePairs(function);
         FlowInfo flow = analyzeFlow(function);
         std::vector<MachineLoop> loops = findNaturalLoops(function, flow);
         if (expandLoopConstantDivision(function, loops)) {
             flow = analyzeFlow(function);
             loops = findNaturalLoops(function, flow);
         }
+        materializeLoopMultiplyConstants(function, loops);
         scheduleVirtualLoopBlocks(function, loops, flow);
         applyLoopAwareWeights(function, loops);
         splitHighPressureLiveThroughValues(function, loops, flow);
@@ -32,6 +34,7 @@ void scheduleAArch64Machine(MachineModule& module) {
         scheduleLoopBlocks(function, loops);
         retargetPostAllocationCopyDefinitions(function);
         removeCoalescedCopies(function);
+        formAdjacentStorePairs(function);
     }
 }
 

@@ -36,7 +36,8 @@ std::vector<std::string> passRegistry() {
             "local-array-init",
             "copy-store-back",
             "axis-swapped-shadow",
-            "loop-canon", "loop-guard-clamp",
+            "loop-canon", "loop-guard-clamp", "static-table-init",
+            "piecewise-loop-partition",
             "fixed-point-loop-collapse", "pure-call-licm",
             "licm-lite",
             "lexicographic-wavefront",
@@ -128,8 +129,8 @@ std::vector<std::string> optimizedPassSchedule() {
                                      "affine-array-contraction",
                                      "lexicographic-wavefront"});
 
-    schedule.insert(schedule.end(), {"arithmetic-recurrence-collapse",
-                                     "loop-unroll", "const-prop",
+    schedule.insert(schedule.end(), {"static-table-init", "integer-range-prop",
+                                     "arithmetic-recurrence-collapse", "loop-unroll", "const-prop",
                                      "const-fold", "algebraic-simplify",
                                      "cf-simplify", "dce",
                                      "loop-canon", "triangular-frontier",
@@ -156,7 +157,9 @@ std::vector<std::string> optimizedPassSchedule() {
                                      "bounded-remainder-reduce",
                                      "parallel-mark",
                                      "modular-add-strength-reduce",
-                                     "partial-unroll", "const-fold",
+                                     "piecewise-loop-partition",
+                                     "partial-unroll",
+                                     "const-fold",
                                      "algebraic-simplify", "cf-simplify", "dce",
                                      "parallel-modular-versioning",
                                      "parallel-ordered-map",
@@ -312,6 +315,12 @@ std::unique_ptr<MirPass> makePass(const std::string& name) {
     }
     if (name == "loop-unroll") {
         return createLoopUnrollPass();
+    }
+    if (name == "static-table-init") {
+        return createStaticTableInitPass();
+    }
+    if (name == "piecewise-loop-partition") {
+        return createPiecewiseLoopPartitionPass();
     }
     if (name == "lexicographic-wavefront") {
         return createLexicographicWavefrontPass();

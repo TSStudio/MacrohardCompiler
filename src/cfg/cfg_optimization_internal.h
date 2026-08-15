@@ -50,6 +50,7 @@ bool runSccp(CfgFunction& function);
 bool runRangePropagation(CfgFunction& function);
 bool runAlgebraicSimplify(CfgFunction& function);
 bool runStrengthReduction(CfgFunction& function);
+bool runShiftAddRecurrenceFusion(CfgFunction& function);
 bool runRemainderTestSimplify(CfgFunction& function);
 std::string expressionKey(const CfgInstruction& instruction);
 bool runLocalCse(CfgFunction& function);
@@ -78,7 +79,9 @@ bool runGlobalScalarLocalization(CfgModule& module);
 bool propagateConstantScalarGlobals(CfgModule& module);
 bool analyzeLoopsAndLicm(CfgFunction& function);
 bool runInductionStrengthReduction(CfgFunction& function);
-bool runPointerInductionStrengthReduction(CfgFunction& function);
+bool runPointerInductionStrengthReduction(
+    CfgFunction& function,
+    const std::unordered_set<std::string>& constantGlobals);
 bool runHotLeafInlining(CfgModule& module);
 bool runHotConstantArgumentInlining(CfgModule& module);
 void runEarlyScalarCleanup(CfgFunction& function);

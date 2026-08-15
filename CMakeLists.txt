@@ -43,12 +43,14 @@ set(MACROHARD_AARCH64_SOURCES
   src/machine/instruction_selector_utils.cpp
   src/machine/machine_opt_analysis.cpp
   src/machine/machine_opt_common.cpp
+  src/machine/machine_opt_constants.cpp
   src/machine/machine_opt_control_flow.cpp
   src/machine/machine_opt_division.cpp
   src/machine/machine_opt_postalloc.cpp
   src/machine/machine_opt_pressure.cpp
   src/machine/machine_opt_scheduler.cpp
   src/machine/machine_opt_sinking.cpp
+  src/machine/machine_opt_store_pair.cpp
   src/machine/machine_optimizations.cpp
   src/machine/register_allocation.cpp
 )
@@ -141,7 +143,9 @@ add_executable(compiler
   src/mir/mir_pass_licm.cpp
   src/mir/mir_pass_lexicographic_sweep.cpp
   src/mir/mir_pass_loop_canon.cpp
+  src/mir/mir_pass_loop_partition.cpp
   src/mir/mir_pass_loop_unroll.cpp
+  src/mir/mir_pass_static_table_init.cpp
   src/mir/mir_pass_local_init.cpp
   src/mir/mir_pass_memoize.cpp
   src/mir/mir_pass_memory.cpp

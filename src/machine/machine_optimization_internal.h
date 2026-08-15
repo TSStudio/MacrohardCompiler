@@ -53,8 +53,11 @@ int estimatedRequiredInstructionGap(const MachineInstruction& instruction);
 bool complementaryIssueClasses(A53IssueClass lhs, A53IssueClass rhs);
 
 void sinkPureComputations(MachineFunction& function);
+void formAdjacentStorePairs(MachineFunction& function);
 bool expandLoopConstantDivision(MachineFunction& function,
                                 const std::vector<MachineLoop>& loops);
+bool materializeLoopMultiplyConstants(
+    MachineFunction& function, const std::vector<MachineLoop>& loops);
 FlowInfo analyzeFlow(const MachineFunction& function);
 std::vector<MachineLoop> findNaturalLoops(const MachineFunction& function,
                                           const FlowInfo& flow);

@@ -172,6 +172,7 @@ MirStmtPtr transformIntervalNest(const IntervalNest& nest,
     taskLoop->body->statements.push_back(
         makeUninitializedLocal(location, column, Type::intType()));
     for (const std::string& split : nest.splitInductions) {
+        if (nest.externallyDeclaredSplits.count(split) == 0) continue;
         taskLoop->body->statements.push_back(makeUninitializedLocal(
             location, renamed.at(split), Type::intType()));
     }
@@ -301,9 +302,12 @@ MirStmtPtr transformIntervalNest(const IntervalNest& nest,
     transformed->statements.push_back(makeScalarStore(
         location, nest.row, Type::intType(),
         makeIntConst(location, nest.lower - 1)));
-    transformed->statements.push_back(makeScalarStore(
-        location, nest.column, Type::intType(), cloneMirExpr(*nest.upper)));
+    if (nest.columnDeclaredOutside) {
+        transformed->statements.push_back(makeScalarStore(
+            location, nest.column, Type::intType(), cloneMirExpr(*nest.upper)));
+    }
     for (const std::string& split : nest.splitInductions) {
+        if (nest.externallyDeclaredSplits.count(split) == 0) continue;
         transformed->statements.push_back(makeScalarStore(
             location, split, Type::intType(),
             makeBinaryExpr(location, "-", cloneMirExpr(*nest.upper),
