@@ -1,0 +1,23 @@
+int values[20];
+
+int main() {
+  int limit = getint();
+  int index = 3;
+  while (index < limit) {
+    values[index] = index;
+    if (index % 8 == 0) {
+      values[index] = 99;
+    }
+    index = index + 1;
+  }
+
+  int sum = 0;
+  index = 0;
+  while (index < 20) {
+    sum = sum + values[index];
+    index = index + 1;
+  }
+  putint(sum);
+  putch(10);
+  return 0;
+}

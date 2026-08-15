@@ -1,0 +1,15 @@
+int advance_radix4(int state) {
+  int limit = 2;
+  int index = 0;
+  while (index < limit) {
+    state = state * 4 + state % 4;
+    index = index + 1;
+  }
+  return state;
+}
+
+int main() {
+  putint(advance_radix4(3));
+  putch(10);
+  return 0;
+}

@@ -1,0 +1,17 @@
+int advance_modulo(int state, int count) {
+  int cursor = 0;
+  while (cursor < count) {
+    int harmless = 4;
+    state = state + 17;
+    state = state % 31;
+    harmless + 0;
+    cursor = cursor + 1;
+  }
+  return state;
+}
+
+int main() {
+  putint(advance_modulo(10, 5));
+  putch(10);
+  return 0;
+}

@@ -3,8 +3,13 @@
 namespace mc::mir_detail {
 namespace {
 
-constexpr std::int64_t kTableSize = 1 << 24;
-constexpr std::int64_t kPathCapacity = 256;
+constexpr std::int64_t kCacheEntryBytes = 4;
+constexpr std::int64_t kModuleCacheBudgetBytes = 64LL << 20;
+constexpr std::int64_t kMaximumTableEntries = 1 << 24;
+constexpr std::int64_t kMinimumTableEntries = 1 << 12;
+constexpr std::int64_t kPathSnapshotBudgetBytes = 2 << 10;
+constexpr std::int64_t kPathCapacity =
+    kPathSnapshotBudgetBytes / (2 * kCacheEntryBytes);
 constexpr std::int64_t kSummaryConstant = 1;
 constexpr std::int64_t kSummaryAffine = 2;
 constexpr std::int64_t kEncodedPayloadMask = 0x7fffffff;
@@ -21,7 +26,24 @@ struct AffineSummaryProof {
 struct SummaryStorage {
     Type tableType;
     std::string values;
+    std::int64_t tableSize = 0;
 };
+
+std::int64_t floorPowerOfTwo(std::int64_t value) {
+    if (value <= 0) return 0;
+    std::int64_t result = 1;
+    while (result <= value / 2) result *= 2;
+    return result;
+}
+
+std::int64_t tableEntriesForCandidates(std::size_t candidates) {
+    if (candidates == 0) return 0;
+    const std::int64_t share =
+        kModuleCacheBudgetBytes /
+        static_cast<std::int64_t>(candidates) / kCacheEntryBytes;
+    if (share < kMinimumTableEntries) return 0;
+    return std::min(kMaximumTableEntries, floorPowerOfTwo(share));
+}
 
 MirStmtPtr block(SourceLocation loc) {
     auto result = std::make_unique<MirStmt>();
@@ -465,13 +487,14 @@ void addGlobal(MirModule& module, SourceLocation loc,
     module.globals.push_back(std::move(global));
 }
 
-MirExprPtr inRange(SourceLocation loc, const std::string& state) {
+MirExprPtr inRange(SourceLocation loc, const std::string& state,
+                   std::int64_t tableSize) {
     return makeBinaryExpr(
         loc, "&&",
         makeBinaryExpr(loc, ">=", makeScalarLoad(loc, state, Type::intType()),
                        makeIntConst(loc, 0)),
         makeBinaryExpr(loc, "<", makeScalarLoad(loc, state, Type::intType()),
-                       makeIntConst(loc, kTableSize)));
+                       makeIntConst(loc, tableSize)));
 }
 
 MirExprPtr cachedValueLoad(SourceLocation loc, const SummaryStorage& storage,
@@ -555,13 +578,14 @@ MirStmtPtr rewriteDecision(const MirStmt& stmt, const MirFunction& function,
 }
 
 bool applySummary(MirModule& module, MirFunction& function,
-                  const AffineSummaryProof& proof) {
+                  const AffineSummaryProof& proof, std::int64_t tableSize) {
     const SourceLocation loc = function.loc;
     const std::string prefix = prefixFor(module, function);
     SummaryStorage storage;
     storage.tableType = Type::intType();
-    storage.tableType.dims.push_back(kTableSize);
+    storage.tableType.dims.push_back(tableSize);
     storage.values = prefix + "_values";
+    storage.tableSize = tableSize;
     addGlobal(module, loc, storage.values, storage.tableType);
 
     Type pathType = Type::intType();
@@ -629,7 +653,7 @@ bool applySummary(MirModule& module, MirFunction& function,
     resolve->body->statements.push_back(conditional(
         loc,
         makeBinaryExpr(
-            loc, "&&", inRange(loc, state),
+            loc, "&&", inRange(loc, state, storage.tableSize),
             makeBinaryExpr(loc, "<",
                            makeScalarLoad(loc, pathCount, Type::intType()),
                            makeIntConst(loc, kPathCapacity))),
@@ -682,7 +706,7 @@ bool applySummary(MirModule& module, MirFunction& function,
         std::move(hit)));
 
     resolve->body->statements.push_back(conditional(
-        loc, inRange(loc, state), std::move(lookup)));
+        loc, inRange(loc, state, storage.tableSize), std::move(lookup)));
     resolve->body->statements.push_back(
         rewriteDecision(*function.body, function, proof, names));
     resolve->metadata["affine_state_cache"] = "iterative-resolver";
@@ -775,13 +799,15 @@ bool applySummary(MirModule& module, MirFunction& function,
     function.metadata["affine_state_cache_accumulator"] = accumulator;
     function.metadata["affine_state_cache_storage"] = storage.values;
     function.metadata["affine_state_cache_table_size"] =
-        std::to_string(kTableSize);
+        std::to_string(storage.tableSize);
     function.metadata["affine_state_cache_path_capacity"] =
         std::to_string(kPathCapacity);
     function.metadata["affine_state_cache_publication"] =
         "single-word-idempotent-encoded";
     function.metadata["affine_state_cache_configuration"] =
         "invariants-write-once-before-calls";
+    function.metadata["affine_state_cache_module_budget_bytes"] =
+        std::to_string(kModuleCacheBudgetBytes);
     function.metadata["parallel_call_effect"] =
         "stable-read-idempotent-cache";
     return true;
@@ -802,9 +828,12 @@ public:
             }
         }
         bool changed = false;
+        const std::int64_t tableSize =
+            tableEntriesForCandidates(candidates.size());
+        if (tableSize == 0) return false;
         for (auto& candidate : candidates) {
             changed |= applySummary(module, module.functions[candidate.first],
-                                    candidate.second);
+                                    candidate.second, tableSize);
         }
         return changed;
     }

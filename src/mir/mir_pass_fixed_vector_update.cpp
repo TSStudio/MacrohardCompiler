@@ -69,26 +69,67 @@ std::string laneExpressionKey(const MirExpr& expression, std::size_t lane,
     return result + ")";
 }
 
-MirStmt* firstStore(MirStmt& block) {
-    if (block.kind != MirStmtKind::Block || block.statements.size() != 2 ||
-        !block.statements[0] || !block.statements[1]) {
-        return nullptr;
+struct LaneBlockMatch {
+    MirStmt* store = nullptr;
+    MirStmt* latch = nullptr;
+};
+
+bool matchLaneBlock(MirStmt& block, LaneBlockMatch& result) {
+    if (block.kind != MirStmtKind::Block) return false;
+    std::vector<MirStmt*> statements;
+    collectTransparentStatements(block, statements);
+    std::set<std::string> transparentLocals;
+    std::size_t storeIndex = 0;
+    std::size_t latchIndex = 0;
+    for (std::size_t index = 0; index < statements.size(); ++index) {
+        MirStmt& statement = *statements[index];
+        if (statement.kind == MirStmtKind::Eval &&
+            (!statement.expr || !exprHasSideEffects(*statement.expr))) {
+            continue;
+        }
+        if (statement.kind == MirStmtKind::Local &&
+            statement.local.type.isScalar() &&
+            (!statement.local.init ||
+             (statement.local.init->kind == MirInitKind::Expr &&
+              statement.local.init->expr &&
+              !exprHasSideEffects(*statement.local.init->expr)))) {
+            transparentLocals.insert(statement.local.name);
+            continue;
+        }
+        if (statement.kind != MirStmtKind::Store || !statement.address ||
+            !statement.expr) {
+            return false;
+        }
+        if (statement.address->indices.empty()) {
+            if (result.latch ||
+                !isScalarAddressOf(statement.address.get(),
+                                   statement.address->name)) {
+                return false;
+            }
+            result.latch = &statement;
+            latchIndex = index;
+        } else {
+            if (result.store) return false;
+            result.store = &statement;
+            storeIndex = index;
+        }
     }
-    MirStmt* store = block.statements[0].get();
-    MirStmt* latch = block.statements[1].get();
-    if (store->kind != MirStmtKind::Store || !store->address || !store->expr ||
-        latch->kind != MirStmtKind::Store || !latch->address ||
-        !isScalarAddressOf(latch->address.get(),
-                           latch->address->name)) {
-        return nullptr;
+    if (!result.store || !result.latch || storeIndex >= latchIndex) return false;
+    for (const std::string& local : transparentLocals) {
+        if (exprReadsName(result.store->expr.get(), local) ||
+            exprReadsName(result.latch->expr.get(), local)) {
+            return false;
+        }
+        for (const MirExprPtr& index : result.store->address->indices) {
+            if (exprReadsName(index.get(), local)) return false;
+        }
     }
-    return store;
+    return true;
 }
 
 MirExprPtr liftLaneExpression(const MirExpr& expression, std::size_t lane,
                               const std::string& induction,
-                              const std::string& destination,
-                              const std::string& source,
+                              const std::set<std::string>& vectorArrays,
                               const Type& vectorType) {
     if (expression.kind == MirExprKind::Const) {
         auto result = std::make_unique<MirExpr>();
@@ -101,7 +142,7 @@ MirExprPtr liftLaneExpression(const MirExpr& expression, std::size_t lane,
     if (expression.kind == MirExprKind::Load && expression.address) {
         if (!expression.address->indices.empty()) {
             const std::string& name = expression.address->name;
-            if (name != destination && name != source) return nullptr;
+            if (!vectorArrays.count(name)) return nullptr;
             if (!isLaneIndex(*expression.address->indices.back(), lane,
                              induction)) {
                 return nullptr;
@@ -126,7 +167,7 @@ MirExprPtr liftLaneExpression(const MirExpr& expression, std::size_t lane,
         (expression.op == "+" || expression.op == "-") &&
         expression.operands.size() == 1) {
         MirExprPtr operand = liftLaneExpression(
-            *expression.operands.front(), lane, induction, destination, source,
+            *expression.operands.front(), lane, induction, vectorArrays,
             vectorType);
         if (!operand) return nullptr;
         auto result = std::make_unique<MirExpr>();
@@ -142,8 +183,7 @@ MirExprPtr liftLaneExpression(const MirExpr& expression, std::size_t lane,
         isScalarConst(*expression.operands[0]) &&
         intValue(*expression.operands[0]) == 0) {
         MirExprPtr operand = liftLaneExpression(
-            *expression.operands[1], lane, induction, destination, source,
-            vectorType);
+            *expression.operands[1], lane, induction, vectorArrays, vectorType);
         if (!operand) return nullptr;
         auto result = std::make_unique<MirExpr>();
         result->kind = MirExprKind::Unary;
@@ -161,11 +201,9 @@ MirExprPtr liftLaneExpression(const MirExpr& expression, std::size_t lane,
         return nullptr;
     }
     MirExprPtr lhs = liftLaneExpression(
-        *expression.operands[0], lane, induction, destination, source,
-        vectorType);
+        *expression.operands[0], lane, induction, vectorArrays, vectorType);
     MirExprPtr rhs = liftLaneExpression(
-        *expression.operands[1], lane, induction, destination, source,
-        vectorType);
+        *expression.operands[1], lane, induction, vectorArrays, vectorType);
     if (!lhs || !rhs) return nullptr;
     auto result = std::make_unique<MirExpr>();
     result->kind = MirExprKind::Binary;
@@ -209,18 +247,15 @@ MirStmtPtr vectorInductionStep(const MirStmt& latch) {
 bool tryBundle(std::vector<MirStmtPtr>& statements, std::size_t start,
                const std::set<std::string>& localArrays) {
     if (start + kVectorLanes > statements.size()) return false;
-    std::vector<MirStmt*> blocks;
-    blocks.reserve(kVectorLanes);
+    std::vector<LaneBlockMatch> lanes(kVectorLanes);
     for (std::size_t lane = 0; lane < kVectorLanes; ++lane) {
         if (!statements[start + lane] ||
-            statements[start + lane]->kind != MirStmtKind::Block ||
-            statements[start + lane]->statements.size() != 2) {
+            !matchLaneBlock(*statements[start + lane], lanes[lane])) {
             return false;
         }
-        blocks.push_back(statements[start + lane].get());
     }
 
-    MirStmt* first = firstStore(*blocks.front());
+    MirStmt* first = lanes.front().store;
     if (!first || !first->address || first->address->indices.empty() ||
         first->address->type.scalar != ScalarKind::Int ||
         !first->address->type.dims.empty() || !first->expr ||
@@ -232,20 +267,20 @@ bool tryBundle(std::vector<MirStmtPtr>& statements, std::size_t start,
 
     std::set<std::string> indexedNames;
     collectIndexedLoadNames(*first->expr, indexedNames);
-    if (indexedNames.size() != 2 || indexedNames.count(destination) == 0) {
+    if (indexedNames.empty() ||
+        !std::all_of(indexedNames.begin(), indexedNames.end(),
+                     [&](const std::string& name) {
+                         return localArrays.count(name) != 0;
+                     })) {
         return false;
     }
-    const std::string source = *indexedNames.begin() == destination
-                                   ? *indexedNames.rbegin()
-                                   : *indexedNames.begin();
-    if (source == destination) return false;
 
-    const std::string induction = blocks.front()->statements[1]->address->name;
+    const std::string induction = lanes.front().latch->address->name;
     if (induction.empty()) return false;
     std::vector<const MirExpr*> laneIndices;
     laneIndices.reserve(kVectorLanes);
-    for (MirStmt* block : blocks) {
-        MirStmt* store = firstStore(*block);
+    for (const LaneBlockMatch& lane : lanes) {
+        MirStmt* store = lane.store;
         if (!store || !store->address || store->address->indices.empty()) {
             return false;
         }
@@ -262,7 +297,7 @@ bool tryBundle(std::vector<MirStmtPtr>& statements, std::size_t start,
     std::vector<std::string> expressionKeys;
     expressionKeys.reserve(kVectorLanes);
     for (std::size_t lane = 0; lane < kVectorLanes; ++lane) {
-        MirStmt* store = firstStore(*blocks[lane]);
+        MirStmt* store = lanes[lane].store;
         if (!store || !store->address || !store->expr ||
             store->address->name != destination ||
             store->address->indices.size() != first->address->indices.size() ||
@@ -270,7 +305,7 @@ bool tryBundle(std::vector<MirStmtPtr>& statements, std::size_t start,
             return false;
         }
         const MirExpr& laneIndex = *store->address->indices.back();
-        MirStmt* latch = blocks[lane]->statements[1].get();
+        MirStmt* latch = lanes[lane].latch;
         if (!isScalarAddressOf(latch->address.get(), induction)) return false;
         if (allStaticLaneIndices) {
             if (!isScalarConst(laneIndex) ||
@@ -311,7 +346,7 @@ bool tryBundle(std::vector<MirStmtPtr>& statements, std::size_t start,
 
     const Type vectorType = Type::fixedVector(ScalarKind::Int, kVectorLanes);
     MirExprPtr vectorExpression = liftLaneExpression(
-        *first->expr, 0, induction, destination, source, vectorType);
+        *first->expr, 0, induction, indexedNames, vectorType);
     if (!vectorExpression) return false;
 
     auto vectorStore = std::make_unique<MirStmt>();
@@ -324,7 +359,7 @@ bool tryBundle(std::vector<MirStmtPtr>& statements, std::size_t start,
     vectorStore->expr = std::move(vectorExpression);
 
     MirStmtPtr vectorLatch =
-        vectorInductionStep(*blocks.back()->statements[1]);
+        vectorInductionStep(*lanes.back().latch);
     statements.erase(statements.begin() + static_cast<std::ptrdiff_t>(start),
                      statements.begin() +
                          static_cast<std::ptrdiff_t>(start + kVectorLanes));

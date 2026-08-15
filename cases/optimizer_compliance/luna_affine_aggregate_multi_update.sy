@@ -1,0 +1,42 @@
+void subtract_row_sum_twice(int data[], int rows, int columns) {
+  int row = 0;
+  while (row < rows) {
+    int sum = 0;
+    int column = 0;
+    while (column < columns) {
+      sum = sum + data[row * columns + column];
+      column = column + 1;
+    }
+    column = 0;
+    while (column < columns) {
+      int offset = row * columns + column;
+      data[offset] = data[offset] - sum;
+      column = column + 1;
+    }
+    column = 0;
+    while (column < columns) {
+      int offset = row * columns + column;
+      data[offset] = data[offset] - sum;
+      column = column + 1;
+    }
+    row = row + 1;
+  }
+}
+
+int fold(int data[], int rows, int columns) {
+  int sum = 0;
+  int index = 0;
+  while (index < rows * columns) {
+    sum = sum + data[index];
+    index = index + 1;
+  }
+  return sum;
+}
+
+int main() {
+  int data[6] = {1, 2, 3, 4, 5, 6};
+  subtract_row_sum_twice(data, 2, 3);
+  putint(fold(data, 2, 3));
+  putch(10);
+  return 0;
+}

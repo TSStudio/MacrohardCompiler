@@ -1,0 +1,15 @@
+int advance_affine(int state) {
+  int limit = 4;
+  int index = 0;
+  while (index < limit) {
+    state = state * 3 + 1;
+    index = index + 1;
+  }
+  return state;
+}
+
+int main() {
+  putint(advance_affine(2));
+  putch(10);
+  return 0;
+}

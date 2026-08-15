@@ -71,15 +71,16 @@ MirStmtPtr buildPowerOfTwoDivisionClosedForm(
     return replacement;
 }
 
-bool matchDoubleRemainderUpdate(const MirExpr& expression,
-                                const std::string& state) {
+bool matchRadixRemainderUpdate(const MirExpr& expression,
+                               const std::string& state,
+                               std::int64_t& radix) {
     if (expression.kind != MirExprKind::Binary || expression.op != "+" ||
         expression.operands.size() != 2) {
         return false;
     }
 
-    bool hasDouble = false;
-    bool hasRemainder = false;
+    std::int64_t multiplier = 0;
+    std::int64_t divisor = 0;
     for (const MirExprPtr& operand : expression.operands) {
         if (operand->kind != MirExprKind::Binary ||
             operand->operands.size() != 2) {
@@ -96,18 +97,20 @@ bool matchDoubleRemainderUpdate(const MirExpr& expression,
         }
         const std::string* loadedValue = value ? scalarLoadName(value) : nullptr;
         if (constant && loadedValue && *loadedValue == state &&
-            intValue(*constant) == 2) {
-            hasDouble = true;
+            intValue(*constant) > 1) {
+            multiplier = intValue(*constant);
             continue;
         }
         if (operand->op == "%" && isScalarConst(*operand->operands[1]) &&
             scalarLoadName(operand->operands[0].get()) &&
             *scalarLoadName(operand->operands[0].get()) == state &&
-            intValue(*operand->operands[1]) == 2) {
-            hasRemainder = true;
+            intValue(*operand->operands[1]) > 1) {
+            divisor = intValue(*operand->operands[1]);
         }
     }
-    return hasDouble && hasRemainder;
+    if (multiplier <= 1 || multiplier != divisor) return false;
+    radix = multiplier;
+    return true;
 }
 
 bool matchIncrement(const MirExpr& expression, const std::string& induction) {
@@ -164,8 +167,23 @@ bool transparentRecurrenceStatement(const MirStmt& statement) {
     }
 }
 
-MirStmtPtr collapseDoubleRemainderLoop(const MirStmt& loop) {
-    constexpr std::int64_t kMaxStraightLineIterations = 8;
+void collectRecurrenceLocals(const MirStmt& statement,
+                             std::set<std::string>& locals) {
+    if (statement.kind == MirStmtKind::Local) {
+        locals.insert(statement.local.name);
+    }
+    if (statement.thenStmt) collectRecurrenceLocals(*statement.thenStmt, locals);
+    if (statement.elseStmt) collectRecurrenceLocals(*statement.elseStmt, locals);
+    if (statement.body) collectRecurrenceLocals(*statement.body, locals);
+    for (const MirStmtPtr& child : statement.statements) {
+        if (child) collectRecurrenceLocals(*child, locals);
+    }
+}
+
+MirStmtPtr collapseBoundedScalarRecurrence(const MirStmt& loop) {
+    // This is an A53 code-size budget, not a semantic matching condition.  A
+    // larger recurrence remains valid but is intentionally left as a loop.
+    constexpr std::int64_t kA53MaxGuardedRecurrenceCopies = 8;
     if (loop.kind != MirStmtKind::While || !loop.body ||
         loop.body->kind != MirStmtKind::Block || !loop.condition ||
         loop.condition->kind != MirExprKind::Binary ||
@@ -184,21 +202,23 @@ MirStmtPtr collapseDoubleRemainderLoop(const MirStmt& loop) {
     if (!parseExactInt(loop.metadata.at("lower"), lower) ||
         !scalarLoadName(loop.condition->operands[0].get()) ||
         *scalarLoadName(loop.condition->operands[0].get()) != induction ||
-        !scalarLoadName(loop.condition->operands[1].get())) {
+        exprHasSideEffects(*loop.condition->operands[1])) {
         return nullptr;
     }
-    const std::string boundName =
-        *scalarLoadName(loop.condition->operands[1].get());
+    const MirExpr& bound = *loop.condition->operands[1];
     const IntegerRange boundRange =
-        integerRangeOf(*loop.condition->operands[1]);
+        integerRangeOf(bound);
     if (!boundRange.isBounded() || boundRange.lower < lower ||
-        boundRange.upper - lower > kMaxStraightLineIterations) {
+        boundRange.upper - lower > kA53MaxGuardedRecurrenceCopies) {
         return nullptr;
     }
 
     const MirExpr* stateUpdate = nullptr;
     const MirExpr* inductionUpdate = nullptr;
     std::string state;
+    std::int64_t radix = 0;
+    std::set<std::string> loopLocals;
+    collectRecurrenceLocals(*loop.body, loopLocals);
     for (const MirStmtPtr& statement : loop.body->statements) {
         if (!statement || statement->kind == MirStmtKind::Nop) continue;
         if (transparentRecurrenceStatement(*statement)) continue;
@@ -221,11 +241,20 @@ MirStmtPtr collapseDoubleRemainderLoop(const MirStmt& loop) {
             if (stateUpdate) return nullptr;
             state = statement->address->name;
         }
-        if (!matchDoubleRemainderUpdate(*statement->expr, state)) return nullptr;
+        if (exprHasSideEffects(*statement->expr) ||
+            !exprReadsName(statement->expr.get(), state) ||
+            exprReadsName(statement->expr.get(), induction) ||
+            std::any_of(loopLocals.begin(), loopLocals.end(),
+                        [&](const std::string& local) {
+                            return exprReadsName(statement->expr.get(), local);
+                        })) {
+            return nullptr;
+        }
+        matchRadixRemainderUpdate(*statement->expr, state, radix);
         stateUpdate = statement->expr.get();
     }
-    if (state.empty() || !stateUpdate || !inductionUpdate || state == boundName ||
-        induction == boundName) {
+    if (state.empty() || !stateUpdate || !inductionUpdate ||
+        exprReadsName(&bound, state) || exprReadsName(&bound, induction)) {
         return nullptr;
     }
 
@@ -235,12 +264,15 @@ MirStmtPtr collapseDoubleRemainderLoop(const MirStmt& loop) {
     replacement->loc = loop.loc;
     replacement->metadata = loop.metadata;
     replacement->metadata["bounded_recurrence_unrolled"] =
-        "signed-double-plus-remainder";
+        radix > 1 ? "signed-radix-plus-remainder" : "pure-scalar-step";
     replacement->metadata["recurrence_proof"] =
-        "bounded-trip-count-and-exact-i32-update";
+        "bounded-trip-count-and-preserved-i32-step-expression";
     replacement->metadata["recurrence_state"] = state;
-    replacement->metadata["recurrence_count"] = boundName + "-" +
-                                                std::to_string(lower);
+    if (radix > 1) {
+        replacement->metadata["recurrence_radix"] = std::to_string(radix);
+    }
+    replacement->metadata["recurrence_count"] =
+        exprSummary(bound) + "-" + std::to_string(lower);
     for (std::int64_t iteration = 0;
          iteration < boundRange.upper - lower; ++iteration) {
         auto guardedUpdate = std::make_unique<MirStmt>();
@@ -531,25 +563,28 @@ bool collapseInBlock(MirFunction& function, MirStmt& block) {
     for (MirStmtPtr& child : block.statements) {
         if (!child) continue;
         if (child->kind == MirStmtKind::While) {
-            MirStmtPtr closed = collapseDoubleRemainderLoop(*child);
-            if (closed) {
-                child = std::move(closed);
-                changed = true;
-            } else {
-                ArithmeticRecurrenceProof proof;
-                if (recurrence_detail::provePowerOfTwoDivision(
-                        *child, prefix, proof) &&
-                    proof.kind == ArithmeticRecurrenceKind::PowerOfTwoDivision) {
-                    MirStmtPtr replacement =
-                        buildPowerOfTwoDivisionClosedForm(*child, proof);
-                    if (replacement) {
-                        recurrence_detail::recordArithmeticRecurrenceProof(function,
-                                                                           proof);
-                        replacement->metadata.insert(child->metadata.begin(),
-                                                     child->metadata.end());
-                        child = std::move(replacement);
-                        changed = true;
-                    }
+            bool replaced = false;
+            ArithmeticRecurrenceProof proof;
+            if (recurrence_detail::provePowerOfTwoDivision(
+                    *child, prefix, proof) &&
+                proof.kind == ArithmeticRecurrenceKind::PowerOfTwoDivision) {
+                MirStmtPtr replacement =
+                    buildPowerOfTwoDivisionClosedForm(*child, proof);
+                if (replacement) {
+                    recurrence_detail::recordArithmeticRecurrenceProof(function,
+                                                                       proof);
+                    replacement->metadata.insert(child->metadata.begin(),
+                                                 child->metadata.end());
+                    child = std::move(replacement);
+                    changed = true;
+                    replaced = true;
+                }
+            }
+            if (!replaced) {
+                MirStmtPtr closed = collapseBoundedScalarRecurrence(*child);
+                if (closed) {
+                    child = std::move(closed);
+                    changed = true;
                 }
             }
         }

@@ -52,13 +52,20 @@ void FunctionEmitter::emitVectorDivAdd(const MachineInstruction& instruction) {
 }
 
 void FunctionEmitter::emitVectorIotaFill(const MachineInstruction& instruction) {
+    if (instruction.operands.size() != 4 && instruction.operands.size() != 5) {
+        throw std::runtime_error("invalid vector iota fill operand count");
+    }
     std::string pointer = readOperand(instruction.operands.at(0), 0);
     std::string count = readOperand(instruction.operands.at(1), 1);
     std::string replacement = readOperand(instruction.operands.at(2), 2);
     std::int64_t period = instruction.operands.at(3).integer;
+    const bool hasStart = instruction.operands.size() == 5;
+    std::string start =
+        hasStart ? readOperand(instruction.operands.at(4), 4) : std::string();
     if (pointer != "x9") out_ << "  mov x9, " << pointer << '\n';
     if (count != "w10") out_ << "  mov w10, " << count << '\n';
     if (replacement != "w11") out_ << "  mov w11, " << replacement << '\n';
+    if (hasStart && start != "w15") out_ << "  mov w15, " << start << '\n';
 
     std::string zero = localLabel("iota_zero");
     std::string tail = localLabel("iota_tail");
@@ -68,7 +75,11 @@ void FunctionEmitter::emitVectorIotaFill(const MachineInstruction& instruction) 
     out_ << "  cmp w10, #0\n";
     out_ << "  b.le " << zero << '\n';
     out_ << "  mov w12, w10\n";
-    out_ << "  mov w13, wzr\n";
+    if (hasStart) {
+        out_ << "  mov w13, w15\n";
+    } else {
+        out_ << "  mov w13, wzr\n";
+    }
     out_ << "  cmp w12, #8\n";
     out_ << "  b.lt " << tail << '\n';
     out_ << "  movi v16.4s, #0\n";
@@ -78,6 +89,10 @@ void FunctionEmitter::emitVectorIotaFill(const MachineInstruction& instruction) 
     out_ << "  ins v16.s[2], w14\n";
     out_ << "  mov w14, #3\n";
     out_ << "  ins v16.s[3], w14\n";
+    if (hasStart) {
+        out_ << "  dup v18.4s, w15\n";
+        out_ << "  add v16.4s, v16.4s, v18.4s\n";
+    }
     out_ << "  movi v17.4s, #4\n";
     out_ << "  add v17.4s, v16.4s, v17.4s\n";
     emitLoadInteger("w14", static_cast<std::uint32_t>(period - 1), false);
@@ -110,7 +125,11 @@ void FunctionEmitter::emitVectorIotaFill(const MachineInstruction& instruction) 
     out_ << "  b.ne " << tailLoop << '\n';
     out_ << "  b " << done << '\n';
     out_ << zero << ":\n";
-    out_ << "  mov w13, wzr\n";
+    if (hasStart) {
+        out_ << "  mov w13, w15\n";
+    } else {
+        out_ << "  mov w13, wzr\n";
+    }
     out_ << done << ":\n";
     std::string destination = definitionRegister(instruction.definition);
     moveRegister(destination, "w13", MachineValueClass::Gpr32);

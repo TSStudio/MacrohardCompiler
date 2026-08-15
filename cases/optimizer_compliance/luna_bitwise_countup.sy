@@ -1,0 +1,25 @@
+int combine_bits_countup(int left, int right) {
+  int result = 0;
+  int weight = 1;
+  int index = 0;
+  int left_bit;
+  int right_bit;
+  while (index < 8) {
+    left_bit = left % 2;
+    right_bit = right % 2;
+    if (left_bit || right_bit) {
+      result = result + weight;
+    }
+    weight = weight * 2;
+    left = left / 2;
+    right = right / 2;
+    index = index + 1;
+  }
+  return result;
+}
+
+int main() {
+  putint(combine_bits_countup(13, 10));
+  putch(10);
+  return 0;
+}

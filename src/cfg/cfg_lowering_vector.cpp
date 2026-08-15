@@ -107,6 +107,16 @@ void FunctionLowerer::lowerVectorMulAdd(const MirStmt& stmt) {
             "select i1 " + executes.name + ", i32 " + count.name + ", i32 0",
             stmt.loc);
         lastInstruction().operands = {executes, count, CfgValue{"i32", "0"}};
+        auto vectorLower = stmt.metadata.find("vector_lower");
+        if (vectorLower != stmt.metadata.end()) {
+            CfgValue lower{"i32", vectorLower->second};
+            CfgValue absolute = emitValue(
+                "i32", "add",
+                "add i32 " + finalInduction.name + ", " + lower.name,
+                stmt.loc);
+            lastInstruction().operands = {finalInduction, lower};
+            finalInduction = std::move(absolute);
+        }
         writeVariable(inductionBinding->variable, *current_,
                       std::move(finalInduction));
         return;
@@ -266,6 +276,15 @@ void FunctionLowerer::lowerVectorMulAdd(const MirStmt& stmt) {
     if (!binding || binding->storage != BindingStorage::ScalarSsa) {
         throw std::runtime_error("vector loop induction is not an SSA scalar");
     }
+    auto vectorLower = stmt.metadata.find("vector_lower");
+    if (vectorLower != stmt.metadata.end()) {
+        CfgValue lower{"i32", vectorLower->second};
+        CfgValue absolute = emitValue(
+            "i32", "add", "add i32 " + result.name + ", " + lower.name,
+            stmt.loc);
+        lastInstruction().operands = {result, lower};
+        result = std::move(absolute);
+    }
     writeVariable(binding->variable, *current_, std::move(result));
 }
 
@@ -286,6 +305,11 @@ void FunctionLowerer::lowerVectorFill(const MirStmt& stmt) {
                 period.name + ")",
             stmt.loc);
         lastInstruction().operands = {destination.pointer, count, replacement, period};
+        auto vectorLower = stmt.metadata.find("vector_lower");
+        if (vectorLower != stmt.metadata.end()) {
+            lastInstruction().operands.push_back(
+                CfgValue{"i32", vectorLower->second});
+        }
         auto induction = stmt.metadata.find("induction");
         if (induction == stmt.metadata.end()) return;
         const Binding* binding = lookup(induction->second);
@@ -317,6 +341,15 @@ void FunctionLowerer::lowerVectorFill(const MirStmt& stmt) {
     const Binding* binding = lookup(induction->second);
     if (!binding || binding->storage != BindingStorage::ScalarSsa) {
         throw std::runtime_error("vector fill induction is not an SSA scalar");
+    }
+    auto vectorLower = stmt.metadata.find("vector_lower");
+    if (vectorLower != stmt.metadata.end()) {
+        CfgValue lower{"i32", vectorLower->second};
+        CfgValue absolute = emitValue(
+            "i32", "add", "add i32 " + result.name + ", " + lower.name,
+            stmt.loc);
+        lastInstruction().operands = {result, lower};
+        result = std::move(absolute);
     }
     writeVariable(binding->variable, *current_, std::move(result));
 }
@@ -496,6 +529,15 @@ void FunctionLowerer::lowerVectorAxpy(const MirStmt& stmt) {
             if (!binding || binding->storage != BindingStorage::ScalarSsa) {
                 throw std::runtime_error("vector affine induction is not an SSA scalar");
             }
+            auto vectorLower = stmt.metadata.find("vector_lower");
+            if (vectorLower != stmt.metadata.end()) {
+                CfgValue lower{"i32", vectorLower->second};
+                CfgValue absolute = emitValue(
+                    "i32", "add",
+                    "add i32 " + result.name + ", " + lower.name, stmt.loc);
+                lastInstruction().operands = {result, lower};
+                result = std::move(absolute);
+            }
             writeVariable(binding->variable, *current_, std::move(result));
         }
         return;
@@ -525,6 +567,15 @@ void FunctionLowerer::lowerVectorAxpy(const MirStmt& stmt) {
     const Binding* binding = lookup(induction->second);
     if (!binding || binding->storage != BindingStorage::ScalarSsa) {
         throw std::runtime_error("vector AXPY induction is not an SSA scalar");
+    }
+    auto vectorLower = stmt.metadata.find("vector_lower");
+    if (vectorLower != stmt.metadata.end()) {
+        CfgValue lower{"i32", vectorLower->second};
+        CfgValue absolute = emitValue(
+            "i32", "add", "add i32 " + result.name + ", " + lower.name,
+            stmt.loc);
+        lastInstruction().operands = {result, lower};
+        result = std::move(absolute);
     }
     writeVariable(binding->variable, *current_, std::move(result));
 }

@@ -1,0 +1,30 @@
+int main() {
+  int destination[4];
+  int first[4] = {1, 2, 3, 4};
+  int second[4] = {10, 20, 30, 40};
+  int third[4] = {100, 200, 300, 400};
+  int index = 0;
+  {
+    destination[0] = first[0] + second[0] + third[0];
+    0;
+    index = 1;
+  }
+  {
+    destination[index] = first[index] + second[index] + third[index];
+    0;
+    index = index + 1;
+  }
+  {
+    destination[index] = first[index] + second[index] + third[index];
+    0;
+    index = index + 1;
+  }
+  {
+    destination[index] = first[index] + second[index] + third[index];
+    0;
+    index = index + 1;
+  }
+  putint(destination[0] + destination[1] + destination[2] + destination[3]);
+  putch(10);
+  return 0;
+}

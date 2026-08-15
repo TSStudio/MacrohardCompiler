@@ -1,0 +1,17 @@
+int left[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+int right[8] = {2, 2, 2, 2, 2, 2, 2, 2};
+
+int main() {
+  int limit = getint();
+  int sum = 5;
+  int index = 2;
+  while (index < limit) {
+    int product = left[index] * right[index];
+    sum = sum + product;
+    product + 0;
+    index = index + 1;
+  }
+  putint(sum);
+  putch(10);
+  return 0;
+}

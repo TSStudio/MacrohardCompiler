@@ -1,0 +1,28 @@
+int combine_bits(int first, int second, int third) {
+  int answer = 0;
+  int first_bit;
+  int second_bit;
+  int third_bit;
+  int place = 1;
+  int remaining = 8;
+  while (remaining != 0) {
+    first_bit = first % 2;
+    second_bit = second % 2;
+    third_bit = third % 2;
+    if (first_bit && second_bit || third_bit) {
+      answer = answer + place;
+    }
+    first = first / 2;
+    second = second / 2;
+    third = third / 2;
+    place = place * 2;
+    remaining = remaining - 1;
+  }
+  return answer;
+}
+
+int main() {
+  putint(combine_bits(6, 3, 8));
+  putch(10);
+  return 0;
+}

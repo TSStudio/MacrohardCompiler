@@ -225,8 +225,12 @@ check_proof "$root_dir/cases/optimizer_compliance/general_bitwise.sy" \
 check_proof "$root_dir/cases/optimizer_compliance/bitwise_truth_table.sy" \
   "$mir_dir/bitwise_truth_table.mir.xml" \
   'predicate_proof="complete_two_bit_truth_table"'
-check_proof_absent "$root_dir/cases/optimizer_compliance/bitwise_reject.sy" \
-  "$mir_dir/bitwise_reject.mir.xml" 'bitwise_idiom_proof='
+check_proof "$root_dir/cases/optimizer_compliance/bitwise_reject.sy" \
+  "$mir_dir/bitwise_complement_generalized.mir.xml" \
+  'bitwise_idiom_proof="exact_countdown_radix2_boolean_expression_predicate'
+check_proof_absent \
+  "$root_dir/cases/optimizer_compliance/bitwise_weight_order_reject.sy" \
+  "$mir_dir/bitwise_weight_order_reject.mir.xml" 'bitwise_idiom_proof='
 check_proof "$root_dir/cases/optimizer_compliance/general_modmul.sy" \
   "$mir_dir/general_modmul.mir.xml" 'modular_multiply_proof='
 check_proof "$root_dir/cases/optimizer_compliance/modular_multiply_generalized.sy" \
@@ -692,5 +696,68 @@ check_proof_absent_pipeline \
   "$mir_dir/stage_recurrence_cache_reject.mir.xml" \
   'stage-recurrence-cache' \
   'stage_recurrence_cache="power_of_two_version"'
+
+# Generalization checks deliberately perturb statement counts, source-array
+# counts, temporary expressions, and canonical loop lower bounds.
+check_proof_pipeline \
+  "$root_dir/cases/optimizer_compliance/luna_bitwise_three_input.sy" \
+  "$mir_dir/luna_bitwise_three_input.mir.xml" \
+  'bitwise-loop-idiom' \
+  'predicate_proof="lane_boolean_expression_over_3_radix2_inputs"'
+check_proof_pipeline \
+  "$root_dir/cases/optimizer_compliance/luna_bitwise_countup.sy" \
+  "$mir_dir/luna_bitwise_countup.mir.xml" \
+  'bitwise-loop-idiom' \
+  'predicate_proof="complete_two_bit_truth_table"'
+check_proof_pipeline \
+  "$root_dir/cases/optimizer_compliance/luna_repeated_modular_add_transparent.sy" \
+  "$mir_dir/luna_repeated_modular_add_transparent.mir.xml" \
+  'repeat-modular-add' \
+  'repeat_modular_add_proof="unique-induction-unique-modular-state-transparent-body"'
+check_proof_pipeline \
+  "$root_dir/cases/optimizer_compliance/luna_radix_recurrence.sy" \
+  "$mir_dir/luna_radix_recurrence.mir.xml" \
+  'loop-canon,integer-range-prop,arithmetic-recurrence-collapse' \
+  'recurrence_radix="4"'
+check_proof_pipeline \
+  "$root_dir/cases/optimizer_compliance/luna_general_scalar_recurrence.sy" \
+  "$mir_dir/luna_general_scalar_recurrence.mir.xml" \
+  'loop-canon,integer-range-prop,arithmetic-recurrence-collapse' \
+  'bounded_recurrence_unrolled="pure-scalar-step"'
+check_proof_pipeline \
+  "$root_dir/cases/optimizer_compliance/luna_vector_axpy_nonzero_temp.sy" \
+  "$mir_dir/luna_vector_axpy_nonzero_temp.mir.xml" \
+  'loop-canon,vectorize-axpy' \
+  'vector_lower="3"'
+check_proof_pipeline \
+  "$root_dir/cases/optimizer_compliance/luna_vector_dot_nonzero_temp.sy" \
+  "$mir_dir/luna_vector_dot_nonzero_temp.mir.xml" \
+  'loop-canon,vectorize-dot-reduction' \
+  'vector_lower="2"'
+check_proof_pipeline \
+  "$root_dir/cases/optimizer_compliance/luna_vector_fill_nonzero_transparent.sy" \
+  "$mir_dir/luna_vector_fill_nonzero_transparent.mir.xml" \
+  'loop-canon,vectorize-fill' \
+  'vector_lower="3"'
+check_proof_pipeline \
+  "$root_dir/cases/optimizer_compliance/luna_vector_periodic_iota_nonzero.sy" \
+  "$mir_dir/luna_vector_periodic_iota_nonzero.mir.xml" \
+  'loop-canon,vectorize-fill' \
+  'mode="periodic-iota"'
+check_proof_pipeline \
+  "$root_dir/cases/optimizer_compliance/luna_vector_periodic_iota_nonzero.sy" \
+  "$mir_dir/luna_vector_periodic_iota_nonzero.mir.xml" \
+  'loop-canon,vectorize-fill' \
+  'vector_lower="3"'
+check_proof_pipeline \
+  "$root_dir/cases/optimizer_compliance/luna_fixed_vector_multi_source.sy" \
+  "$mir_dir/luna_fixed_vector_multi_source.mir.xml" \
+  'vectorize-fixed-update' \
+  'fixed_vector_update="lane-wise-pure-noalias-v1"'
+check_proof_pipeline \
+  "$root_dir/cases/optimizer_compliance/luna_affine_aggregate_multi_update.sy" \
+  "$mir_dir/luna_affine_aggregate_multi_update.mir.xml" \
+  'loop-canon,affine-aggregate-propagation' \
+  'partition_update_passes="2"'
 
 exit "$status"

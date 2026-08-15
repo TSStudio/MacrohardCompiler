@@ -1,0 +1,23 @@
+int first[12];
+int second[12];
+
+int main() {
+  int limit = getint();
+  int index = 3;
+  while (index < limit) {
+    int first_value = 7;
+    first[index] = first_value;
+    0;
+    second[index] = 9;
+    index = index + 1;
+  }
+  int sum = 0;
+  index = 0;
+  while (index < 12) {
+    sum = sum + first[index] + second[index];
+    index = index + 1;
+  }
+  putint(sum);
+  putch(10);
+  return 0;
+}
