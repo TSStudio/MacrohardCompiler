@@ -1,4 +1,0 @@
-int main() {
-  int4 value = {1, 2, 3};
-  return value.x;
-}

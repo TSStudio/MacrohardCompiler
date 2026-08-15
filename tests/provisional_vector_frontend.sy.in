@@ -1,0 +1,22 @@
+@MACROHARD_TEST_I32X4_TYPE@ vector_roundtrip(@MACROHARD_TEST_I32X4_TYPE@ a,
+                                             @MACROHARD_TEST_I32X4_TYPE@ b) {
+  @MACROHARD_TEST_I32X4_TYPE@ sum = a + b;
+  sum = __macrohard_insert(sum, 1, __macrohard_extract(sum, 0));
+  return sum;
+}
+
+@MACROHARD_TEST_I32X4_TYPE@ vector_integer_ops(
+    @MACROHARD_TEST_I32X4_TYPE@ value) {
+  return value * value - value;
+}
+
+int vector_array_lane(@MACROHARD_TEST_I32X4_TYPE@ values[], int index) {
+  return __macrohard_extract(values[index], 0);
+}
+
+int main() {
+  @MACROHARD_TEST_I32X4_TYPE@ a = __macrohard_vector(1, 2, 3, 4);
+  @MACROHARD_TEST_I32X4_TYPE@ b = __macrohard_splat(5, 4);
+  @MACROHARD_TEST_I32X4_TYPE@ c = vector_roundtrip(a, b);
+  return __macrohard_extract(c, 1) - 6;
+}

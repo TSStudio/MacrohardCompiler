@@ -1,0 +1,6 @@
+@MACROHARD_TEST_F32_TYPE@ vector_float(@MACROHARD_TEST_F32_TYPE@ a,
+                                      @MACROHARD_TEST_F32_TYPE@ b) {
+  return -(a * b + b) / b;
+}
+
+int main() { return 0; }

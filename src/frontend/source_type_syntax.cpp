@@ -14,6 +14,12 @@ bool tokenIs(const std::vector<Token>& tokens, std::size_t index, TokenKind kind
     return index < tokens.size() && tokens[index].kind == kind;
 }
 
+bool identifierIs(const std::vector<Token>& tokens, std::size_t index,
+                  std::string_view spelling) {
+    return tokenIs(tokens, index, TokenKind::Identifier) &&
+           tokens[index].lexeme == spelling;
+}
+
 SourceTypeMatch malformed(std::size_t offset, std::string diagnostic) {
     SourceTypeMatch result;
     result.recognizedStart = true;
@@ -22,7 +28,7 @@ SourceTypeMatch malformed(std::size_t offset, std::string diagnostic) {
     return result;
 }
 
-std::optional<std::size_t> parseLaneCount(const std::string& text) {
+std::optional<std::size_t> parseLaneCount(std::string_view text) {
     std::size_t result = 0;
     const char* begin = text.data();
     const char* end = begin + text.size();
@@ -53,41 +59,224 @@ SourceTypeMatch preparedVector(ScalarKind element, std::size_t lanes,
     return result;
 }
 
-std::optional<std::pair<ScalarKind, std::size_t>> compactVectorName(
-    std::string_view name) {
-    ScalarKind element = ScalarKind::Invalid;
-    std::size_t prefix = 0;
-    if (name.rfind("int", 0) == 0) {
-        element = ScalarKind::Int;
-        prefix = 3;
-    } else if (name.rfind("float", 0) == 0) {
-        element = ScalarKind::Float;
-        prefix = 5;
-    } else {
+std::optional<std::size_t> checkedLaneCount(const std::vector<Token>& tokens,
+                                            std::size_t index) {
+    if (!tokenIs(tokens, index, TokenKind::IntLiteral)) return std::nullopt;
+    std::optional<std::size_t> lanes = parseLaneCount(tokens[index].lexeme);
+    if (!lanes || *lanes > std::numeric_limits<std::uint16_t>::max()) {
         return std::nullopt;
     }
-    std::optional<std::size_t> lanes = parseLaneCount(std::string(name.substr(prefix)));
-    if (!lanes) return std::nullopt;
-    return std::pair<ScalarKind, std::size_t>{element, *lanes};
+    return lanes;
+}
+
+SourceTypeMatch matchInternalExplicit(const std::vector<Token>& tokens,
+                                      std::size_t begin) {
+    if (!identifierIs(tokens, begin, kInternalVectorTypeMarker)) return {};
+    if (!tokenIs(tokens, begin + 1, TokenKind::Less)) {
+        return malformed(1, "expected '<' after internal vector type marker");
+    }
+    std::optional<ScalarKind> element = vectorElementAt(tokens, begin + 2);
+    if (!element) return malformed(2, "vector element type must be 'int' or 'float'");
+    if (!tokenIs(tokens, begin + 3, TokenKind::Comma)) {
+        return malformed(3, "expected ',' after vector element type");
+    }
+    std::optional<std::size_t> lanes = checkedLaneCount(tokens, begin + 4);
+    if (!lanes) return malformed(4, "vector lane count must be an integer literal");
+    if (!tokenIs(tokens, begin + 5, TokenKind::Greater)) {
+        return malformed(5, "expected '>' after vector lane count");
+    }
+    return preparedVector(*element, *lanes, 6, 4);
+}
+
+SourceTypeMatch matchCompact(const std::vector<Token>& tokens, std::size_t begin) {
+    if (!tokenIs(tokens, begin, TokenKind::Identifier)) return {};
+    const std::string_view name = tokens[begin].lexeme;
+    ScalarKind element = ScalarKind::Invalid;
+    std::size_t prefixLength = 0;
+    if (name.rfind(kCompactIntVectorTypeMarker, 0) == 0) {
+        element = ScalarKind::Int;
+        prefixLength = kCompactIntVectorTypeMarker.size();
+    } else if (name.rfind(kCompactFloatVectorTypeMarker, 0) == 0) {
+        element = ScalarKind::Float;
+        prefixLength = kCompactFloatVectorTypeMarker.size();
+    } else {
+        return {};
+    }
+    std::optional<std::size_t> lanes = parseLaneCount(name.substr(prefixLength));
+    if (!lanes) return {};
+    return preparedVector(element, *lanes, 1, 0);
+}
+
+SourceTypeMatch matchLanePrefixed(const std::vector<Token>& tokens,
+                                  std::size_t begin) {
+    if (!tokenIs(tokens, begin, TokenKind::Identifier)) return {};
+    const std::string_view name = tokens[begin].lexeme;
+    if (name.rfind(kLanePrefixedVectorTypeMarker, 0) != 0 ||
+        name.size() == kLanePrefixedVectorTypeMarker.size()) {
+        return {};
+    }
+    std::optional<std::size_t> lanes =
+        parseLaneCount(name.substr(kLanePrefixedVectorTypeMarker.size()));
+    if (!lanes) return {};
+    if (!tokenIs(tokens, begin + 1, TokenKind::Less)) {
+        return malformed(1, "expected '<' after lane-prefixed vector type");
+    }
+    std::optional<ScalarKind> element = vectorElementAt(tokens, begin + 2);
+    if (!element) return malformed(2, "vector element type must be 'int' or 'float'");
+    if (!tokenIs(tokens, begin + 3, TokenKind::Greater)) {
+        return malformed(3, "expected '>' after vector element type");
+    }
+    return preparedVector(*element, *lanes, 4, 0);
+}
+
+SourceTypeMatch matchElementLane(const std::vector<Token>& tokens,
+                                 std::size_t begin) {
+    if (!identifierIs(tokens, begin, kFinalVectorTypeMarker)) return {};
+    if (!tokenIs(tokens, begin + 1, TokenKind::Less)) {
+        return malformed(1, "expected '<' after vector type marker");
+    }
+    std::optional<ScalarKind> element = vectorElementAt(tokens, begin + 2);
+    if (!element) return malformed(2, "vector element type must be 'int' or 'float'");
+    if (!tokenIs(tokens, begin + 3, TokenKind::Comma)) {
+        return malformed(3, "expected ',' after vector element type");
+    }
+    std::optional<std::size_t> lanes = checkedLaneCount(tokens, begin + 4);
+    if (!lanes) return malformed(4, "vector lane count must be an integer literal");
+    if (!tokenIs(tokens, begin + 5, TokenKind::Greater)) {
+        return malformed(5, "expected '>' after vector lane count");
+    }
+    return preparedVector(*element, *lanes, 6, 4);
+}
+
+SourceTypeMatch matchNestedLane(const std::vector<Token>& tokens,
+                                std::size_t begin) {
+    if (!identifierIs(tokens, begin, kFinalVectorTypeMarker)) return {};
+    if (!tokenIs(tokens, begin + 1, TokenKind::Less)) {
+        return malformed(1, "expected '<' after vector type marker");
+    }
+    std::optional<ScalarKind> element = vectorElementAt(tokens, begin + 2);
+    if (!element) return malformed(2, "vector element type must be 'int' or 'float'");
+    if (!tokenIs(tokens, begin + 3, TokenKind::Greater)) {
+        return malformed(3, "expected '>' after vector element type");
+    }
+    if (!tokenIs(tokens, begin + 4, TokenKind::Less)) {
+        return malformed(4, "expected '<' before vector lane count");
+    }
+    std::optional<std::size_t> lanes = checkedLaneCount(tokens, begin + 5);
+    if (!lanes) return malformed(5, "vector lane count must be an integer literal");
+    if (!tokenIs(tokens, begin + 6, TokenKind::Greater)) {
+        return malformed(6, "expected '>' after vector lane count");
+    }
+    return preparedVector(*element, *lanes, 7, 5);
+}
+
+SourceTypeMatch matchFixedElement(const std::vector<Token>& tokens,
+                                  std::size_t begin) {
+    if (!identifierIs(tokens, begin, kFinalVectorTypeMarker)) return {};
+    if (!tokenIs(tokens, begin + 1, TokenKind::Less)) {
+        return malformed(1, "expected '<' after vector type marker");
+    }
+    std::optional<ScalarKind> element = vectorElementAt(tokens, begin + 2);
+    if (!element) return malformed(2, "vector element type must be 'int' or 'float'");
+    if (!tokenIs(tokens, begin + 3, TokenKind::Greater)) {
+        return malformed(3, "expected '>' after vector element type");
+    }
+    if (tokenIs(tokens, begin + 4, TokenKind::Less) ||
+        tokenIs(tokens, begin + 4, TokenKind::LBracket)) {
+        return malformed(4,
+                         "the selected vector type grammar fixes the lane count");
+    }
+    return preparedVector(*element, kFixedVectorLaneCount, 4, 0);
+}
+
+SourceTypeMatch matchBracketLane(const std::vector<Token>& tokens,
+                                 std::size_t begin) {
+    if (!identifierIs(tokens, begin, kFinalVectorTypeMarker)) return {};
+    if (!tokenIs(tokens, begin + 1, TokenKind::Less)) {
+        return malformed(1, "expected '<' after vector type marker");
+    }
+    std::optional<ScalarKind> element = vectorElementAt(tokens, begin + 2);
+    if (!element) return malformed(2, "vector element type must be 'int' or 'float'");
+    if (!tokenIs(tokens, begin + 3, TokenKind::Greater)) {
+        return malformed(3, "expected '>' after vector element type");
+    }
+    if (!tokenIs(tokens, begin + 4, TokenKind::LBracket)) {
+        return malformed(4, "expected '[' before vector lane count");
+    }
+    std::optional<std::size_t> lanes = checkedLaneCount(tokens, begin + 5);
+    if (!lanes) return malformed(5, "vector lane count must be an integer literal");
+    if (!tokenIs(tokens, begin + 6, TokenKind::RBracket)) {
+        return malformed(6, "expected ']' after vector lane count");
+    }
+    return preparedVector(*element, *lanes, 7, 5);
+}
+
+SourceTypeMatch matchLaneFirst(const std::vector<Token>& tokens,
+                               std::size_t begin) {
+    if (!identifierIs(tokens, begin, kFinalVectorTypeMarker)) return {};
+    if (!tokenIs(tokens, begin + 1, TokenKind::Less)) {
+        return malformed(1, "expected '<' after vector type marker");
+    }
+    std::optional<std::size_t> lanes = checkedLaneCount(tokens, begin + 2);
+    if (!lanes) return malformed(2, "vector lane count must be an integer literal");
+    if (!tokenIs(tokens, begin + 3, TokenKind::Comma)) {
+        return malformed(3, "expected ',' after vector lane count");
+    }
+    std::optional<ScalarKind> element = vectorElementAt(tokens, begin + 4);
+    if (!element) return malformed(4, "vector element type must be 'int' or 'float'");
+    if (!tokenIs(tokens, begin + 5, TokenKind::Greater)) {
+        return malformed(5, "expected '>' after vector element type");
+    }
+    return preparedVector(*element, *lanes, 6, 2);
+}
+
+SourceTypeMatch matchBareI32x4(const std::vector<Token>& tokens,
+                               std::size_t begin) {
+    if (!identifierIs(tokens, begin, kFinalVectorTypeMarker)) return {};
+    if (tokenIs(tokens, begin + 1, TokenKind::Less)) {
+        return malformed(1, "the selected vector type grammar has no type arguments");
+    }
+    return preparedVector(ScalarKind::Int, kFixedVectorLaneCount, 1, 0);
+}
+
+SourceTypeMatch matchSelectedVectorType(const std::vector<Token>& tokens,
+                                        std::size_t begin,
+                                        SourceVectorTypeSyntax syntax) {
+    switch (syntax) {
+        case SourceVectorTypeSyntax::InternalExplicit:
+            return matchInternalExplicit(tokens, begin);
+        case SourceVectorTypeSyntax::Compact:
+            return matchCompact(tokens, begin);
+        case SourceVectorTypeSyntax::LanePrefixed:
+            return matchLanePrefixed(tokens, begin);
+        case SourceVectorTypeSyntax::ElementLane:
+            return matchElementLane(tokens, begin);
+        case SourceVectorTypeSyntax::NestedLane:
+            return matchNestedLane(tokens, begin);
+        case SourceVectorTypeSyntax::FixedElement:
+            return matchFixedElement(tokens, begin);
+        case SourceVectorTypeSyntax::BracketLane:
+            return matchBracketLane(tokens, begin);
+        case SourceVectorTypeSyntax::LaneFirst:
+            return matchLaneFirst(tokens, begin);
+        case SourceVectorTypeSyntax::BareI32x4:
+            return matchBareI32x4(tokens, begin);
+    }
+    return {};
 }
 
 }  // namespace
 
 bool isPreparedVectorType(const Type& type) {
     if (!type.isVector()) return false;
-    const std::size_t bytesPerLane = 4;
+    constexpr std::size_t bytesPerLane = 4;
     const std::size_t bytes = type.vectorLanes * bytesPerLane;
     return bytes == 8 || bytes == 16;
 }
 
-SourceTypeMatch matchSourceType(const std::vector<Token>& tokens, std::size_t begin,
-                                bool allowVoid) {
-    // FINAL-SPEC SWITCHBOARD:
-    // Keep every source spelling in this function and canonicalize it to Type.
-    // Candidate A is int4, B is Vec4<int>, C is VecType<int,4>, D is
-    // VecType<int><4>, and E is fixed-width VecType<int>. Once the official
-    // EBNF is published, edit or retain the corresponding branch; do not
-    // propagate its spelling into AST consumers, MIR, CFG, or the backend.
+SourceTypeMatch matchSourceTypeForVectorSyntax(
+    const std::vector<Token>& tokens, std::size_t begin, bool allowVoid,
+    SourceVectorTypeSyntax vectorSyntax) {
     SourceTypeMatch result;
     if (begin >= tokens.size()) return result;
 
@@ -101,125 +290,13 @@ SourceTypeMatch matchSourceType(const std::vector<Token>& tokens, std::size_t be
         if (first.kind == TokenKind::KwVoid) result.type = Type::voidType();
         return result;
     }
+    return matchSelectedVectorType(tokens, begin, vectorSyntax);
+}
 
-    if (first.kind != TokenKind::Identifier) return result;
-
-    // Candidate A: int4 / float4.
-    if (std::optional<std::pair<ScalarKind, std::size_t>> compact =
-            compactVectorName(first.lexeme)) {
-        return preparedVector(compact->first, compact->second, 1, 0);
-    }
-
-    // Candidate B: Vec4<int>.
-    if (first.lexeme.rfind("Vec", 0) == 0 && first.lexeme.size() > 3) {
-        std::optional<std::size_t> lanes = parseLaneCount(first.lexeme.substr(3));
-        if (lanes) {
-            if (!tokenIs(tokens, begin + 1, TokenKind::Less)) {
-                return malformed(1, "expected '<' after VecN");
-            }
-            std::optional<ScalarKind> element = vectorElementAt(tokens, begin + 2);
-            if (!element) return malformed(2, "VecN element type must be 'int' or 'float'");
-            if (!tokenIs(tokens, begin + 3, TokenKind::Greater)) {
-                return malformed(3, "expected '>' after VecN element type");
-            }
-            return preparedVector(*element, *lanes, 4, 0);
-        }
-    }
-
-    const bool internalMarker = first.lexeme == "__macrohard_vec";
-    const bool vecTypeMarker = first.lexeme == "VecType";
-    if (!internalMarker && !vecTypeMarker) return result;
-
-#if MC_FINAL_VEC_TYPE_BARE_I32X4
-    // Candidate F: bare VecType, with both element and width fixed by EBNF.
-    if (vecTypeMarker && !tokenIs(tokens, begin + 1, TokenKind::Less)) {
-        return preparedVector(ScalarKind::Int, 4, 1, 0);
-    }
-#endif
-
-    // Candidate C: __macrohard_vec<int, 4> or VecType<int, 4>.
-    // Candidate D: VecType<int><4>.
-    // Candidate E: VecType<int>, with the documented temporary default of 4.
-    if (!tokenIs(tokens, begin + 1, TokenKind::Less)) {
-        return malformed(1, "expected '<' after vector type marker");
-    }
-#if MC_FINAL_VEC_TYPE_LANE_FIRST
-    // Candidate G: VecType<4, int>.
-    if (vecTypeMarker && tokenIs(tokens, begin + 2, TokenKind::IntLiteral) &&
-        tokenIs(tokens, begin + 3, TokenKind::Comma)) {
-        std::optional<std::size_t> lanes =
-            parseLaneCount(tokens[begin + 2].lexeme);
-        std::optional<ScalarKind> laneFirstElement =
-            vectorElementAt(tokens, begin + 4);
-        if (!lanes || !laneFirstElement) {
-            return malformed(4,
-                             "lane-first vector type requires an integer lane "
-                             "count and int/float element type");
-        }
-        if (!tokenIs(tokens, begin + 5, TokenKind::Greater)) {
-            return malformed(5, "expected '>' after vector element type");
-        }
-        return preparedVector(*laneFirstElement, *lanes, 6, 2);
-    }
-#endif
-
-    std::optional<ScalarKind> element = vectorElementAt(tokens, begin + 2);
-    if (!element) {
-        return malformed(2, "vector element type must be 'int' or 'float'");
-    }
-
-    if (tokenIs(tokens, begin + 3, TokenKind::Comma)) {
-        if (!tokenIs(tokens, begin + 4, TokenKind::IntLiteral)) {
-            return malformed(4, "vector lane count must be an integer literal");
-        }
-        std::optional<std::size_t> lanes = parseLaneCount(tokens[begin + 4].lexeme);
-        if (!lanes || *lanes > std::numeric_limits<std::uint16_t>::max()) {
-            return malformed(4, "invalid vector lane count");
-        }
-        if (!tokenIs(tokens, begin + 5, TokenKind::Greater)) {
-            return malformed(5, "expected '>' after vector lane count");
-        }
-        return preparedVector(*element, *lanes, 6, 4);
-    }
-
-    if (!tokenIs(tokens, begin + 3, TokenKind::Greater)) {
-        return malformed(3, "expected ',' or '>' after vector element type");
-    }
-#if MC_FINAL_VEC_TYPE_BRACKET_LANES
-    // Candidate H: VecType<int>[4]. The bracket belongs to the type and must
-    // be consumed here instead of becoming an ordinary array dimension.
-    if (vecTypeMarker && tokenIs(tokens, begin + 4, TokenKind::LBracket)) {
-        if (!tokenIs(tokens, begin + 5, TokenKind::IntLiteral)) {
-            return malformed(5, "vector lane count must be an integer literal");
-        }
-        std::optional<std::size_t> lanes =
-            parseLaneCount(tokens[begin + 5].lexeme);
-        if (!lanes || *lanes > std::numeric_limits<std::uint16_t>::max()) {
-            return malformed(5, "invalid vector lane count");
-        }
-        if (!tokenIs(tokens, begin + 6, TokenKind::RBracket)) {
-            return malformed(6, "expected ']' after vector lane count");
-        }
-        return preparedVector(*element, *lanes, 7, 5);
-    }
-#endif
-    if (!tokenIs(tokens, begin + 4, TokenKind::Less)) {
-        if (!vecTypeMarker) {
-            return malformed(4, "the internal vector spelling requires an explicit lane count");
-        }
-        return preparedVector(*element, 4, 4, 0);
-    }
-    if (!tokenIs(tokens, begin + 5, TokenKind::IntLiteral)) {
-        return malformed(5, "vector lane count must be an integer literal");
-    }
-    std::optional<std::size_t> lanes = parseLaneCount(tokens[begin + 5].lexeme);
-    if (!lanes || *lanes > std::numeric_limits<std::uint16_t>::max()) {
-        return malformed(5, "invalid vector lane count");
-    }
-    if (!tokenIs(tokens, begin + 6, TokenKind::Greater)) {
-        return malformed(6, "expected '>' after vector lane count");
-    }
-    return preparedVector(*element, *lanes, 7, 5);
+SourceTypeMatch matchSourceType(const std::vector<Token>& tokens,
+                                std::size_t begin, bool allowVoid) {
+    return matchSourceTypeForVectorSyntax(tokens, begin, allowVoid,
+                                          kConfiguredSourceVectorTypeSyntax);
 }
 
 std::string encodeAstType(const Type& type) {
@@ -245,8 +322,7 @@ Type decodeAstType(const std::string& encoding) {
     std::size_t separator = body.find(':');
     if (separator == std::string_view::npos) return Type::invalid();
     std::string_view elementName = body.substr(0, separator);
-    std::string laneText(body.substr(separator + 1));
-    std::optional<std::size_t> lanes = parseLaneCount(laneText);
+    std::optional<std::size_t> lanes = parseLaneCount(body.substr(separator + 1));
     if (!lanes) return Type::invalid();
     ScalarKind element = ScalarKind::Invalid;
     if (elementName == "i32") element = ScalarKind::Int;
@@ -255,10 +331,14 @@ Type decodeAstType(const std::string& encoding) {
 }
 
 ProvisionalVectorExpr classifyProvisionalVectorExpr(const std::string& name) {
+#if MC_FINAL_VEC_PROVISIONAL_INTRINSICS
     if (name == "__macrohard_vector") return ProvisionalVectorExpr::Construct;
     if (name == "__macrohard_splat") return ProvisionalVectorExpr::Splat;
     if (name == "__macrohard_extract") return ProvisionalVectorExpr::Extract;
     if (name == "__macrohard_insert") return ProvisionalVectorExpr::Insert;
+#else
+    (void)name;
+#endif
     return ProvisionalVectorExpr::None;
 }
 

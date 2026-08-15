@@ -33,11 +33,9 @@ run_expect_success("vector optimized assembly" "${COMPILER}" -S "${SOURCE}" -O1 
                    "${OUTPUT_DIR}/vector.o1.s")
 
 file(READ "${OUTPUT_DIR}/vector.ast.xml" ast)
-foreach(type "@fixed-vector:i32:4" "@fixed-vector:f32:2")
-  if(NOT ast MATCHES "${type}")
-    message(FATAL_ERROR "AST is missing canonical type encoding: ${type}")
-  endif()
-endforeach()
+if(NOT ast MATCHES "@fixed-vector:i32:4")
+  message(FATAL_ERROR "AST is missing canonical i32x4 type encoding")
+endif()
 
 if(ENABLE_CLANG_CHECK)
   run_expect_success("LLVM parser" "${CLANG}" --target=aarch64-linux-gnu -x ir -c
@@ -67,7 +65,7 @@ foreach(marker "VectorConstruct" "VectorSplat" "VectorExtract" "VectorInsert")
 endforeach()
 
 file(READ "${OUTPUT_DIR}/vector.linux.s" assembly)
-foreach(pattern "add v" "mul v" "fadd v" "fdiv v" "umov w" ".s\\[1\\]")
+foreach(pattern "add v" "mul v" "umov w" ".s\\[1\\]")
   if(NOT assembly MATCHES "${pattern}")
     message(FATAL_ERROR "assembly is missing expected pattern: ${pattern}")
   endif()

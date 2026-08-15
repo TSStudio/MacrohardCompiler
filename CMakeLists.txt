@@ -6,6 +6,62 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+set(MACROHARD_FINALS_VECTOR_TYPE_SYNTAX "internal-explicit" CACHE STRING
+    "Single accepted vector type grammar")
+set_property(CACHE MACROHARD_FINALS_VECTOR_TYPE_SYNTAX PROPERTY STRINGS
+  internal-explicit
+  compact
+  lane-prefixed
+  element-lane
+  nested-lane
+  fixed-element
+  bracket-lane
+  lane-first
+  bare-i32x4
+)
+
+if(MACROHARD_FINALS_VECTOR_TYPE_SYNTAX STREQUAL "internal-explicit")
+  set(MACROHARD_VECTOR_TYPE_SYNTAX_ID 0)
+  set(MACROHARD_TEST_I32X4_TYPE "__macrohard_vec<int, 4>")
+  set(MACROHARD_TEST_F32_TYPE "__macrohard_vec<float, 2>")
+elseif(MACROHARD_FINALS_VECTOR_TYPE_SYNTAX STREQUAL "compact")
+  set(MACROHARD_VECTOR_TYPE_SYNTAX_ID 1)
+  set(MACROHARD_TEST_I32X4_TYPE "int4")
+  set(MACROHARD_TEST_F32_TYPE "float2")
+elseif(MACROHARD_FINALS_VECTOR_TYPE_SYNTAX STREQUAL "lane-prefixed")
+  set(MACROHARD_VECTOR_TYPE_SYNTAX_ID 2)
+  set(MACROHARD_TEST_I32X4_TYPE "Vec4<int>")
+  set(MACROHARD_TEST_F32_TYPE "Vec2<float>")
+elseif(MACROHARD_FINALS_VECTOR_TYPE_SYNTAX STREQUAL "element-lane")
+  set(MACROHARD_VECTOR_TYPE_SYNTAX_ID 3)
+  set(MACROHARD_TEST_I32X4_TYPE "VecType<int, 4>")
+  set(MACROHARD_TEST_F32_TYPE "VecType<float, 2>")
+elseif(MACROHARD_FINALS_VECTOR_TYPE_SYNTAX STREQUAL "nested-lane")
+  set(MACROHARD_VECTOR_TYPE_SYNTAX_ID 4)
+  set(MACROHARD_TEST_I32X4_TYPE "VecType<int><4>")
+  set(MACROHARD_TEST_F32_TYPE "VecType<float><2>")
+elseif(MACROHARD_FINALS_VECTOR_TYPE_SYNTAX STREQUAL "fixed-element")
+  set(MACROHARD_VECTOR_TYPE_SYNTAX_ID 5)
+  set(MACROHARD_TEST_I32X4_TYPE "VecType<int>")
+  set(MACROHARD_TEST_F32_TYPE "VecType<float>")
+elseif(MACROHARD_FINALS_VECTOR_TYPE_SYNTAX STREQUAL "bracket-lane")
+  set(MACROHARD_VECTOR_TYPE_SYNTAX_ID 6)
+  set(MACROHARD_TEST_I32X4_TYPE "VecType<int>[4]")
+  set(MACROHARD_TEST_F32_TYPE "VecType<float>[2]")
+elseif(MACROHARD_FINALS_VECTOR_TYPE_SYNTAX STREQUAL "lane-first")
+  set(MACROHARD_VECTOR_TYPE_SYNTAX_ID 7)
+  set(MACROHARD_TEST_I32X4_TYPE "VecType<4, int>")
+  set(MACROHARD_TEST_F32_TYPE "VecType<2, float>")
+elseif(MACROHARD_FINALS_VECTOR_TYPE_SYNTAX STREQUAL "bare-i32x4")
+  set(MACROHARD_VECTOR_TYPE_SYNTAX_ID 8)
+  set(MACROHARD_TEST_I32X4_TYPE "VecType")
+  set(MACROHARD_TEST_F32_TYPE "")
+else()
+  message(FATAL_ERROR
+    "Unknown MACROHARD_FINALS_VECTOR_TYPE_SYNTAX: "
+    "${MACROHARD_FINALS_VECTOR_TYPE_SYNTAX}")
+endif()
+
 add_library(pugixml STATIC
   third_party/pugixml/pugixml.cpp
 )
@@ -217,8 +273,22 @@ target_link_libraries(compiler
     pugixml
 )
 
+target_compile_definitions(compiler PRIVATE
+  MC_FINAL_VECTOR_TYPE_SYNTAX=${MACROHARD_VECTOR_TYPE_SYNTAX_ID}
+)
+
+option(MACROHARD_ENABLE_PROVISIONAL_VECTOR_INTRINSICS
+       "Enable temporary __macrohard_* vector expression spellings" ON)
+if(MACROHARD_ENABLE_PROVISIONAL_VECTOR_INTRINSICS)
+  target_compile_definitions(compiler PRIVATE
+    MC_FINAL_VEC_PROVISIONAL_INTRINSICS=1)
+else()
+  target_compile_definitions(compiler PRIVATE
+    MC_FINAL_VEC_PROVISIONAL_INTRINSICS=0)
+endif()
+
 option(MACROHARD_ENABLE_FINALS_VECTOR_SYNTAX_TEMPLATES
-       "Enable the unpublished finals vector surface-syntax templates" OFF)
+       "Enable all prepared vector expression-syntax templates for testing" OFF)
 if(MACROHARD_ENABLE_FINALS_VECTOR_SYNTAX_TEMPLATES)
   target_compile_definitions(compiler PRIVATE
     MC_FINAL_VEC_BRACE_INITIALIZER=1
@@ -227,9 +297,6 @@ if(MACROHARD_ENABLE_FINALS_VECTOR_SYNTAX_TEMPLATES)
     MC_FINAL_VEC_SUBSCRIPT=1
     MC_FINAL_VEC_SWIZZLE=1
     MC_FINAL_VEC_DYNAMIC_LANE=1
-    MC_FINAL_VEC_TYPE_BRACKET_LANES=1
-    MC_FINAL_VEC_TYPE_LANE_FIRST=1
-    MC_FINAL_VEC_TYPE_BARE_I32X4=1
   )
   target_compile_definitions(macrohard_aarch64 PRIVATE
     MC_FINAL_VEC_BRACE_INITIALIZER=1
@@ -254,6 +321,51 @@ else()
 endif()
 
 enable_testing()
+
+set(MACROHARD_VECTOR_GENERATED_TEST_DIR
+    "${CMAKE_CURRENT_BINARY_DIR}/generated_vector_tests")
+file(MAKE_DIRECTORY "${MACROHARD_VECTOR_GENERATED_TEST_DIR}")
+foreach(vector_test
+        provisional_vector_frontend
+        provisional_vector_reject_lane
+        finals_vector_surface_syntax
+        finals_vector_surface_reject_lane
+        finals_vector_surface_reject_init)
+  configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/${vector_test}.sy.in"
+    "${MACROHARD_VECTOR_GENERATED_TEST_DIR}/${vector_test}.sy"
+    @ONLY)
+endforeach()
+if(MACROHARD_TEST_F32_TYPE)
+  configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/provisional_vector_float_frontend.sy.in"
+    "${MACROHARD_VECTOR_GENERATED_TEST_DIR}/provisional_vector_float_frontend.sy"
+    @ONLY)
+endif()
+
+add_executable(source_type_syntax_test
+  tests/source_type_syntax_test.cpp
+  src/frontend/source_type_syntax.cpp
+  src/common/type.cpp
+)
+
+target_include_directories(source_type_syntax_test PRIVATE
+  src
+  src/common
+  src/frontend
+)
+
+target_compile_definitions(source_type_syntax_test PRIVATE
+  MC_FINAL_VECTOR_TYPE_SYNTAX=${MACROHARD_VECTOR_TYPE_SYNTAX_ID}
+)
+
+if(MSVC)
+  target_compile_options(source_type_syntax_test PRIVATE /W4)
+else()
+  target_compile_options(source_type_syntax_test PRIVATE -Wall -Wextra -pedantic)
+endif()
+
+add_test(NAME vector_source_type_syntax COMMAND source_type_syntax_test)
 
 add_executable(fixed_vector_backend_test
   tests/fixed_vector_backend_test.cpp
@@ -287,18 +399,33 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   set(MACROHARD_VECTOR_CLANG_CHECK ON)
 endif()
 
-add_test(
-  NAME provisional_vector_frontend
-  COMMAND ${CMAKE_COMMAND}
-    -DCOMPILER=$<TARGET_FILE:compiler>
-    -DCLANG=${CMAKE_CXX_COMPILER}
-    -DENABLE_CLANG_CHECK=${MACROHARD_VECTOR_CLANG_CHECK}
-    -DHOST_APPLE=${APPLE}
-    -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/provisional_vector_frontend.sy
-    -DREJECT_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/provisional_vector_reject_lane.sy
-    -DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/vector_frontend_test
-    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_vector_frontend_e2e.cmake
-)
+if(MACROHARD_TEST_F32_TYPE)
+  add_test(
+    NAME vector_float_frontend
+    COMMAND ${CMAKE_COMMAND}
+      -DCOMPILER=$<TARGET_FILE:compiler>
+      -DCLANG=${CMAKE_CXX_COMPILER}
+      -DENABLE_CLANG_CHECK=${MACROHARD_VECTOR_CLANG_CHECK}
+      -DSOURCE=${MACROHARD_VECTOR_GENERATED_TEST_DIR}/provisional_vector_float_frontend.sy
+      -DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/vector_float_frontend_test
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_vector_float_frontend_e2e.cmake
+  )
+endif()
+
+if(MACROHARD_ENABLE_PROVISIONAL_VECTOR_INTRINSICS)
+  add_test(
+    NAME provisional_vector_frontend
+    COMMAND ${CMAKE_COMMAND}
+      -DCOMPILER=$<TARGET_FILE:compiler>
+      -DCLANG=${CMAKE_CXX_COMPILER}
+      -DENABLE_CLANG_CHECK=${MACROHARD_VECTOR_CLANG_CHECK}
+      -DHOST_APPLE=${APPLE}
+      -DSOURCE=${MACROHARD_VECTOR_GENERATED_TEST_DIR}/provisional_vector_frontend.sy
+      -DREJECT_SOURCE=${MACROHARD_VECTOR_GENERATED_TEST_DIR}/provisional_vector_reject_lane.sy
+      -DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/vector_frontend_test
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_vector_frontend_e2e.cmake
+  )
+endif()
 
 if(MACROHARD_ENABLE_FINALS_VECTOR_SYNTAX_TEMPLATES)
   add_test(
@@ -308,9 +435,9 @@ if(MACROHARD_ENABLE_FINALS_VECTOR_SYNTAX_TEMPLATES)
       -DCLANG=${CMAKE_CXX_COMPILER}
       -DENABLE_CLANG_CHECK=${MACROHARD_VECTOR_CLANG_CHECK}
       -DHOST_APPLE=${APPLE}
-      -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/finals_vector_surface_syntax.sy
-      -DREJECT_LANE_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/finals_vector_surface_reject_lane.sy
-      -DREJECT_INIT_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/finals_vector_surface_reject_init.sy
+      -DSOURCE=${MACROHARD_VECTOR_GENERATED_TEST_DIR}/finals_vector_surface_syntax.sy
+      -DREJECT_LANE_SOURCE=${MACROHARD_VECTOR_GENERATED_TEST_DIR}/finals_vector_surface_reject_lane.sy
+      -DREJECT_INIT_SOURCE=${MACROHARD_VECTOR_GENERATED_TEST_DIR}/finals_vector_surface_reject_init.sy
       -DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/finals_vector_surface_test
       -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_finals_vector_surface_e2e.cmake
   )

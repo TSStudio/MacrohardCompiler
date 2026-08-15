@@ -1,0 +1,4 @@
+int main() {
+  @MACROHARD_TEST_I32X4_TYPE@ value = {1, 2, 3, 4};
+  return value[4];
+}
