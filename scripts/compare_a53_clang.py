@@ -20,6 +20,25 @@ from a53_compare_results import (
     write_checkpoint,
 )
 
+def load_a53_env():
+    env_path = Path(__file__).resolve().parent.parent / ".a53.env"
+    if not env_path.is_file():
+        return
+    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[len("export "):].strip()
+        key, sep, value = line.partition("=")
+        if not sep or not key:
+            continue
+        if value and (
+            (value[0] == value[-1] == "\"") or (value[0] == value[-1] == "'")
+        ):
+            value = value[1:-1]
+        os.environ.setdefault(key, value)
+
 
 def run(command, *, cwd=None, check=True, capture_output=False):
     return subprocess.run(
@@ -39,16 +58,57 @@ def remote_command(control, target, command, *, check=True, capture_output=False
     )
 
 
+def detect_remote_time_binary(control, target):
+    for candidate in ("/usr/bin/time", "/bin/time"):
+        result = remote_command(
+            control,
+            target,
+            f"command -v {shlex.quote(candidate)} || true",
+            check=False,
+            capture_output=True,
+        )
+        path = result.stdout.strip()
+        if path:
+            return path
+    return ""
+
+
 def parse_args():
+    load_a53_env()
     root = Path(__file__).resolve().parent.parent
+    runtime_source = root / "runtime/sylib.cpp"
+    if not runtime_source.is_file():
+        runtime_source = root / "runtime/sylib.c"
+    if not runtime_source.is_file():
+        raise RuntimeError("missing runtime/sylib.cpp and runtime/sylib.c")
+    runtime_header = root / "runtime/sylib.h"
+    if not runtime_header.is_file():
+        raise RuntimeError(f"missing runtime header: {runtime_header}")
     parser = argparse.ArgumentParser(
-        description="Compare Clang -O3 -ffast-math and Macrohard -O1 on Cortex-A53."
+        description="Compare a selectable Clang optimization level and Macrohard -O1 on Cortex-A53."
     )
     parser.add_argument("cases", nargs="*", help="case basename(s); default: the whole suite")
     parser.add_argument("--suite", default="performance", help="directory below cases/")
     parser.add_argument("--compiler", type=Path, default=root / "build/compiler")
     parser.add_argument("--clang", default="clang")
-    parser.add_argument("--host", default=os.environ.get("A53_HOST", "192.168.5.200"))
+    parser.add_argument(
+        "--clang-opt-level",
+        type=int,
+        choices=(0, 1, 2, 3),
+        default=3,
+        help="Clang optimization level used for the reference assembly (default: 3)",
+    )
+    parser.add_argument(
+        "--mir-opt",
+        default="",
+        help="Additional comma-separated MacroIR passes for the Macrohard experiment",
+    )
+    parser.add_argument(
+        "--mir-disable",
+        default="",
+        help="Comma-separated MacroIR passes to disable for the Macrohard experiment",
+    )
+    parser.add_argument("--host", default=os.environ.get("A53_HOST", ""))
     parser.add_argument("--user", default=os.environ.get("A53_USER", "root"))
     parser.add_argument(
         "--remote-root",
@@ -73,6 +133,11 @@ def parse_args():
         type=Path,
         default=root / "docs/performance/local/a53_clang_o3_ffast_math_vs_macrohard.md",
     )
+    parser.add_argument(
+        "--runtime-source",
+        default=str(runtime_source),
+        help="Runtime source to upload and link on remote",
+    )
     parser.add_argument("--resume", action="store_true")
     parser.add_argument(
         "--report-only",
@@ -81,6 +146,8 @@ def parse_args():
     )
     args = parser.parse_args()
     args.root = root
+    if not args.host:
+        parser.error("--host or A53_HOST is required")
     if args.timeout <= 0:
         parser.error("--timeout must be positive")
     if args.repetitions <= 0:
@@ -89,6 +156,10 @@ def parse_args():
         parser.error("--cooldown must be at least 1 second for A53 measurements")
     if args.initial_cooldown < 0:
         parser.error("--initial-cooldown cannot be negative")
+    args.runtime_source = Path(args.runtime_source)
+    if not args.runtime_source.is_file():
+        raise RuntimeError(f"runtime source not found: {args.runtime_source}")
+    args.runtime_header = runtime_header
     return args
 
 
@@ -135,7 +206,7 @@ def compile_assemblies(args, sources):
             "-x",
             "c",
             "-std=gnu11",
-            "-O3",
+            f"-O{args.clang_opt_level}",
             "-ffast-math",
             "-fno-stack-protector",
             "-fno-addrsig",
@@ -156,6 +227,10 @@ def compile_assemblies(args, sources):
             "-o",
             macrohard_assembly,
         ]
+        if args.mir_opt:
+            macrohard_command.insert(-2, f"--mir-opt={args.mir_opt}")
+        if args.mir_disable:
+            macrohard_command.insert(-2, f"--mir-disable={args.mir_disable}")
         for implementation, command in (
             ("clang", clang_command),
             ("macrohard", macrohard_command),
@@ -220,8 +295,14 @@ def close_ssh_master(control, target):
 
 def upload_and_link(args, control, target, stage, archive, compile_failures):
     remote_root = shlex.quote(args.remote_root)
-    runtime_cpp = args.root / "runtime/sylib.cpp"
-    runtime_h = args.root / "runtime/sylib.h"
+    runtime_source = args.runtime_source
+    runtime_h = args.runtime_header
+    runtime_filename = runtime_source.name
+    runtime_compile = (
+        "g++ -O2 -std=c++17 -c sylib.cpp -o sylib.o"
+        if runtime_filename.endswith(".cpp")
+        else "gcc -O2 -x c -c sylib.c -o sylib.o"
+    )
     remote_command(
         control,
         target,
@@ -235,7 +316,7 @@ def upload_and_link(args, control, target, stage, archive, compile_failures):
             "-o",
             f"ControlPath={control}",
             archive,
-            runtime_cpp,
+            runtime_source,
             runtime_h,
             f"{target}:{args.remote_root}/",
         ]
@@ -244,7 +325,7 @@ def upload_and_link(args, control, target, stage, archive, compile_failures):
         control,
         target,
         f"cd {remote_root} && tar -xzf stage.tar.gz && "
-        "g++ -O2 -std=c++17 -c sylib.cpp -o sylib.o",
+        f"{runtime_compile}",
     )
 
     for index, name in enumerate((stage / "manifest").read_text().splitlines(), start=1):
@@ -267,9 +348,14 @@ def upload_and_link(args, control, target, stage, archive, compile_failures):
 def read_remote_run(args, control, target, name, implementation, cooldown):
     remote_case = f"{args.remote_root}/{name}"
     quoted_case = shlex.quote(remote_case)
+    time_prefix = (
+        f"{shlex.quote(args.time_binary)} -f '%e' -o {implementation}.wall "
+        if args.time_binary
+        else ""
+    )
     command = (
         f"sleep {cooldown:d}; cd {quoted_case}; "
-        f"/usr/bin/time -f '%e' -o {implementation}.wall "
+        f"{time_prefix}"
         f"timeout {args.timeout:d} ./{implementation}.exe "
         f"< input > {implementation}.stdout 2> {implementation}.stderr; "
         f"printf '%s\\n' $? > {implementation}.exit; exit 0"
@@ -281,9 +367,10 @@ def read_remote_run(args, control, target, name, implementation, cooldown):
     files = [
         f"{implementation}.stdout",
         f"{implementation}.stderr",
-        f"{implementation}.wall",
         f"{implementation}.exit",
     ]
+    if args.time_binary:
+        files.append(f"{implementation}.wall")
     for filename in files:
         run(
             [
@@ -302,9 +389,10 @@ def read_remote_run(args, control, target, name, implementation, cooldown):
     stderr = (local_case / f"{implementation}.stderr").read_text(
         encoding="utf-8", errors="replace"
     )
-    wall_text = (local_case / f"{implementation}.wall").read_text().strip()
+    wall_path = local_case / f"{implementation}.wall"
+    wall_text = wall_path.read_text().strip() if wall_path.is_file() else ""
     exit_code = int((local_case / f"{implementation}.exit").read_text().strip())
-    wall_seconds = parse_wall_time(wall_text)
+    wall_seconds = parse_wall_time(wall_text) if wall_text else 0.0
     timer_seconds = parse_timer(stderr)
     measured_seconds = timer_seconds if timer_seconds is not None else wall_seconds
     return {
@@ -435,6 +523,7 @@ def main():
     target = f"{args.user}@{args.host}"
     rows = []
     open_ssh_master(args, control)
+    args.time_binary = detect_remote_time_binary(control, target)
     try:
         remote_root = shlex.quote(args.remote_root)
         ready = False

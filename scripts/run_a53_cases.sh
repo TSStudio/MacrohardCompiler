@@ -3,14 +3,31 @@
 set -euo pipefail
 
 root_dir=$(cd "$(dirname "$0")/.." && pwd)
+env_file="$root_dir/.a53.env"
+if [[ -f "$env_file" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  source "$env_file"
+  set +a
+fi
+
 compiler=${COMPILER:-"$root_dir/build/compiler"}
-host=${A53_HOST:-192.168.5.200}
+host=${A53_HOST:-}
 user=${A53_USER:-root}
 remote_root=${A53_REMOTE_ROOT:-/tmp/macrohard-a53}
+runtime_source="$root_dir/runtime/sylib.cpp"
+if [[ ! -f "$runtime_source" ]]; then
+  runtime_source="$root_dir/runtime/sylib.c"
+fi
+if [[ ! -f "$runtime_source" ]]; then
+  echo "error: missing runtime source (runtime/sylib.cpp or runtime/sylib.c)" >&2
+  exit 2
+fi
 repetitions=${A53_RUN_REPETITIONS:-1}
 timeout_seconds=${A53_RUN_TIMEOUT:-30}
 initial_cooldown=${A53_INITIAL_COOLDOWN_SECONDS:-0}
 case_cooldown=${A53_CASE_COOLDOWN_SECONDS:-0}
+timing_source=${A53_TIMING_SOURCE:-runtime}
 result_csv=${A53_RESULT_CSV:-"$root_dir/docs/performance/local/a53_remote_latest.csv"}
 work_root=${A53_WORK_ROOT:-"$root_dir/build/a53-remote"}
 mir_opt=${MIR_OPT:-}
@@ -21,6 +38,10 @@ password_helper="$root_dir/scripts/expect_password.exp"
 target="$user@$host"
 control="$work_root/ssh-control"
 
+if [[ -z "$host" ]]; then
+  echo "error: set A53_HOST (or define it in .a53.env)" >&2
+  exit 2
+fi
 if [[ ! -x "$compiler" ]]; then
   echo "error: compiler is missing: $compiler" >&2
   exit 2
@@ -45,6 +66,10 @@ if [[ -n "$cpu_set" ]] && ! [[ "$cpu_set" =~ ^[0-9]+([,-][0-9]+)*$ ]]; then
   echo "error: A53_CPUSET must be a comma-separated CPU/range list" >&2
   exit 2
 fi
+if [[ "$timing_source" != runtime && "$timing_source" != wall ]]; then
+  echo "error: A53_TIMING_SOURCE must be runtime or wall" >&2
+  exit 2
+fi
 
 mkdir -p "$work_root" "$(dirname "$result_csv")"
 rm -f "$control"
@@ -60,12 +85,11 @@ trap cleanup EXIT
 
 ssh -o ControlPath="$control" "$target" \
   "mkdir -p '$remote_root' '$remote_root/inputs' && command -v g++ >/dev/null"
-remote_timeout=$(ssh -o ControlPath="$control" "$target" \
-  "command -v timeout || true")
-scp -q -o ControlPath="$control" "$root_dir/runtime/sylib.cpp" \
+scp -q -o ControlPath="$control" "$runtime_source" \
   "$root_dir/runtime/sylib.h" "$target:$remote_root/"
+runtime_basename=$(basename "$runtime_source")
 ssh -o ControlPath="$control" "$target" \
-  "cd '$remote_root' && g++ -O2 -c sylib.cpp -o sylib.o"
+  "cd '$remote_root' && if [ '$runtime_basename' = 'sylib.cpp' ]; then g++ -O2 -c sylib.cpp -o sylib.o; else gcc -O2 -x c -c sylib.c -o sylib.o; fi"
 affinity_runner=
 if [[ -n "$cpu_set" ]]; then
   scp -q -o ControlPath="$control" "$root_dir/tools/a53_affinity.c.in" \
@@ -74,16 +98,12 @@ if [[ -n "$cpu_set" ]]; then
     "cd '$remote_root' && gcc -D_GNU_SOURCE -O2 -x c a53_affinity.c.in -o a53_affinity"
   affinity_runner="'$remote_root/a53_affinity' '$cpu_set'"
 fi
-if [[ -n "$remote_timeout" ]]; then
-  timeout_runner="'$remote_timeout'"
-else
-  scp -q -o ControlPath="$control" "$root_dir/tools/a53_timeout.c.in" \
-    "$target:$remote_root/a53_timeout.c.in"
-  ssh -o ControlPath="$control" "$target" \
-    "cd '$remote_root' && gcc -O2 -x c -DMACROHARD_A53_TIMEOUT_STANDALONE=1 \
-     a53_timeout.c.in -o a53_timeout"
-  timeout_runner="'$remote_root/a53_timeout'"
-fi
+scp -q -o ControlPath="$control" "$root_dir/tools/a53_timeout.c.in" \
+  "$target:$remote_root/a53_timeout.c.in"
+ssh -o ControlPath="$control" "$target" \
+  "cd '$remote_root' && gcc -O2 -x c -DMACROHARD_A53_TIMEOUT_STANDALONE=1 \
+   a53_timeout.c.in -o a53_timeout"
+timeout_runner="'$remote_root/a53_timeout'"
 
 printf 'case,status,run_seconds,exit_code,output_match,repetitions\n' >"$result_csv"
 first_execution=true
@@ -127,7 +147,14 @@ for requested in "$@"; do
   upload=("$assembly")
   scp -q -o ControlPath="$control" "${upload[@]}" "$target:$remote_case/"
   if [[ -f "$input" ]]; then
-    input_hash=$(shasum -a 256 "$input" | awk '{print $1}')
+    if command -v sha256sum >/dev/null; then
+      input_hash=$(sha256sum "$input" | awk '{print $1}')
+    elif command -v shasum >/dev/null; then
+      input_hash=$(shasum -a 256 "$input" | awk '{print $1}')
+    else
+      echo "error: sha256sum and shasum are both missing" >&2
+      exit 2
+    fi
     cached_input="$remote_root/inputs/$input_hash.in"
     if ! ssh -o ControlPath="$control" "$target" "test -f '$cached_input'"; then
       compressed_input="$case_dir/$name.in.gz"
@@ -163,12 +190,19 @@ for requested in "$@"; do
     scp -q -o ControlPath="$control" "$target:$remote_case/stderr" "$case_dir/stderr"
     scp -q -o ControlPath="$control" "$target:$remote_case/exit_code" "$case_dir/exit_code"
     return_code=$(tr -d '[:space:]' <"$case_dir/exit_code")
-    sample=$(perl -ne '
-      if (/TOTAL:\s*(\d+)H-(\d+)M-(\d+)S-(\d+)us/) {
-        $last = $1 * 3600 + $2 * 60 + $3 + $4 / 1000000;
-      }
-      END { printf "%.6f", $last if defined $last }
-    ' "$case_dir/stderr")
+    if [[ "$timing_source" == wall ]]; then
+      sample=$(perl -ne '
+        if (/A53_WALL:\s*([0-9]+(?:\.[0-9]+)?)/) { $last = $1; }
+        END { printf "%.6f", $last if defined $last }
+      ' "$case_dir/stderr")
+    else
+      sample=$(perl -ne '
+        if (/TOTAL:\s*(\d+)H-(\d+)M-(\d+)S-(\d+)us/) {
+          $last = $1 * 3600 + $2 * 60 + $3 + $4 / 1000000;
+        }
+        END { printf "%.6f", $last if defined $last }
+      ' "$case_dir/stderr")
+    fi
     if [[ -z "$sample" ]]; then sample=0; fi
     printf '%s\n' "$sample" >>"$samples"
     if [[ "$return_code" -ne 0 ]]; then break; fi

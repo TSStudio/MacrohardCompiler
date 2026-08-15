@@ -252,7 +252,8 @@ def generate_report(args, rows):
             ),
             "- AC status is checked for both executables before a case contributes to any geometric mean.",
             "- Algorithm-level wins and ordinary code-generation differences are reported separately by the bounded diagnostic; neither is silently discarded from the primary mean.",
-            "- Absolute seconds are specific to this OpenWrt board. Only same-board paired ratios should be compared; they are not substitutes for official XCZU15EG times.",
+            "- Absolute seconds are specific to this A53 Linux board. Only same-board paired "
+            "ratios should be compared; they are not substitutes for official XCZU15EG times.",
         ]
     )
 
