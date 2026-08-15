@@ -40,17 +40,16 @@ SysY source
 | `third_party/pugixml/` | vendored pugixml；除升级依赖外不要修改 |
 | `cases/` | functional、h_functional、performance 和 optimizer compliance 用例 |
 | `scripts/` | 全量回归、定向测试、消融、A53 测量和报告比较 |
-| `docs/` | 架构、优化、合规、实验和性能记录 |
+| `docs/` | 当前优化说明、SysY 规范和决赛现场指南；历史说明在本地忽略归档 |
 | `artifacts/` | 本地生成的 AST/MIR/CFG/LLVM/assembly 调试产物 |
 | `build/` | CMake out-of-tree 构建及测试临时文件 |
 
 进一步阅读：
 
 - `report.md`：当前系统架构、实现和结果总览。
-- `docs/compiler_ir_design.md`：MacroIR 与编译管线设计。
-- `docs/macroir_passes_since_bb9c8cc.md`：MacroIR pass 实现与演进。
-- `docs/post_macroir_optimizations.md`：CFG、MachineIR、寄存器分配和后端优化。
-- `docs/optimization_compliance.md`：优化通用性与竞赛合规边界。
+- `docs/optimization_reference.md`：当前完整编译管线与优化实现。
+- `docs/sysy_language_standard.md`：当前 SysY 语言工作规范。
+- `docs/finals_vectype_on_site_guide.md`：正式 VecType EBNF 公布后的现场接入步骤。
 
 ## 3. 构建与常用命令
 
@@ -78,10 +77,13 @@ build/compiler --emit-llvm input.sy -O1 -o input.ll
 build/compiler -S input.sy -O1 -o input.s
 build/compiler -S input.sy -O1 --target=apple-silicon -o input.apple.s
 build/compiler --list-mir-pipeline -O1
+build/compiler --emit-mir input.sy -O1 --trace-mir-passes -o input.mir.xml
 ```
 
 `--mir-pipeline=a,b,a` 可以精确指定顺序并重复 pass；`--mir-opt` 在预设上增量启用，
 `--mir-disable` 删除该 pass 的全部 invocation。
+`--trace-mir-passes` 向 stderr 输出每次 pass invocation 的 `changed/no-change`，适合确认定向
+用例实际覆盖了哪些 pass。
 
 ## 4. 测试策略
 
@@ -165,6 +167,13 @@ A53_INITIAL_COOLDOWN_SECONDS=5 \
 A53_CASE_COOLDOWN_SECONDS=1 \
 A53_RESULT_CSV=docs/performance/local/a53_experiment.csv \
 scripts/run_a53_cases.sh case-name
+```
+
+The provisional finals vector/scalar suite has a wrapper that materializes all
+program/profile pairs and applies the same correctness and timing protocol:
+
+```sh
+python3 scripts/run_a53_finals_program_suite.py
 ```
 
 在 shell 或未跟踪的本地配置中设置 `A53_HOST`、`A53_USER`、`A53_PASSWORD` 等连接信息。
@@ -252,9 +261,8 @@ clang-format --dry-run --Werror path/to/changed.cpp path/to/changed.h
 新增、删除、重命名或改变默认 pass 时，同步更新：
 
 - `report.md`
-- `docs/macroir_passes_since_bb9c8cc.md`
-- `docs/post_macroir_optimizations.md`
-- 必要时更新 `docs/optimization_compliance.md` 和性能 CSV/摘要
+- `docs/optimization_reference.md`
+- 必要时更新 `docs/finals_vectype_on_site_guide.md` 和性能 CSV
 
 不要在仓库中记录真实主机地址、账号、密码、密钥、个人绝对路径、提交令牌或未公开评测数据。
 连接和认证信息使用环境变量或仓库外本地配置。日志和文档引用命令时也必须去除这些内容。

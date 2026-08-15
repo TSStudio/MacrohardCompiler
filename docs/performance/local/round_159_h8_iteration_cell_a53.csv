@@ -1,4 +1,0 @@
-case,status,run_seconds,exit_code,output_match,repetitions
-h-8-01,AC,4.201804,0,true,1
-h-8-02,AC,4.219140,0,true,1
-h-8-03,AC,4.214962,0,true,1

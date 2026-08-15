@@ -497,6 +497,7 @@ SSA 构造使用 sealed-block 方法：
 | `axis-swap-conditional-row` | [`mir_pass_axis_swap.cpp:411`](../src/mir/mir_pass_axis_swap.cpp#L411) | 实验 row kernel；只在相同完整关系上工作，因 cache 收益不稳定默认关闭 |
 | `unroll-and-jam` | [`mir_pass_unroll_jam.cpp:172`](../src/mir/mir_pass_unroll_jam.cpp#L172) | 按 def-use 语义角色发现外层/内层/归约/写回，证明仿射地址独立后复制相邻外层迭代并融合内循环 |
 | `ordered-recurrence-unroll` | [`mir_pass_partial_unroll.cpp:391`](../src/mir/mir_pass_partial_unroll.cpp#L391) | 对必须保序的 recurrence 每次复制两轮，严格维持源迭代顺序并保留尾循环 |
+| `piecewise-loop-partition` | [`mir_pass_loop_partition.cpp`](../src/mir/mir_pass_loop_partition.cpp) | 将有界 unit-step 循环按单调常量阈值链拆成连续区间；要求完整 induction/threshold proof、无 `break/continue`，嵌套复制受统一代码增长预算约束，失败保留原循环 |
 | `partial-unroll` | [`mir_pass_partial_unroll.cpp:428`](../src/mir/mir_pass_partial_unroll.cpp#L428) | [`makePartialUnrollGuard`](../src/mir/mir_pass_partial_unroll.cpp#L153) 周边逻辑建立 main/tail，受 statement cost 和控制流限制 |
 
 #### 自动并行
@@ -1069,7 +1070,7 @@ A53 三组配对最小值的族几何收益为 `1.0567x`；其中短输入受益
 `mod+` 的 outline guard 已证明初始值和每个 worker 结果均在 `[0,M)`，且 `M <= INT_MAX/2`，
 所以逐项合并的和位于 `[0,2M-2]`，只需一次 compare/subtract。`signed-mod+` 和任何范围
 失败路径仍使用原有 signed remainder。三组递归归约 workload 的家族几何收益为
-`1.0965x`，详见 `round_209_h1_relaxed_cache_mod_checkpoint.md`。
+`1.0965x`；原始配对 CSV 保留在 `docs/performance/local/`，阶段性文字结论不再作为当前设计文档。
 
 #### `representative-aggregate-forwarding`
 
@@ -1762,7 +1763,7 @@ O1 默认开启。
 从 `1.291090/1.267959/1.257827s` 降至
 `1.180046/1.173676/1.175374s`，几何平均提升 `1.081483x`，且输出全部一致。
 完整分析见
-[`round_94_many_register_tile_analysis.md`](performance/local/round_94_many_register_tile_analysis.md)。
+对应原始测量保留在 `docs/performance/local/`；历史分析已归档，不作为当前实现说明。
 
 ## 4. SSA CFG 优化
 
@@ -2724,7 +2725,7 @@ Phase G: 最终清理和分析
 
 2026-07 的严格合规复审删除了若干依赖完整算法轮廓的实验 pass；其中四类能力后来以
 参数角色、对象闭包、reaching definition、调用图 effect 和运行时 fallback 重新建立，
-详见 3.15.1 与 `optimization_compliance.md`。矩阵类优化仍只允许基于 affine dependence、
+详见本文件的向量与合规章节。矩阵类优化仍只允许基于 affine dependence、
 alias、reduction 和目标成本模型实现，不得以固定阶段链替代语义证明。
 
 不存在脱离目标程序分布、编译时间和代码尺寸约束的绝对最优顺序。这里最重要的策略不是“多跑所有 Pass”，而是：

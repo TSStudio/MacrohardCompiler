@@ -1,4 +1,0 @@
-case,status,run_seconds,exit_code,output_match,repetitions
-fft0,AC,0.422837,0,true,3
-fft1,AC,0.892200,0,true,3
-fft2,AC,0.003708,0,true,3

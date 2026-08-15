@@ -1,4 +1,0 @@
-case,status,enabled_min_seconds,disabled_min_seconds,pass_benefit,output_match,enabled_run1_seconds,disabled_run1_seconds,enabled_run2_seconds,disabled_run2_seconds,enabled_run3_seconds,disabled_run3_seconds,enabled_run4_seconds,disabled_run4_seconds,enabled_run5_seconds,disabled_run5_seconds
-h-1-01,AC,1.675704,3.663102,2.186008,true,1.733652,3.718317,1.728502,3.663102,1.727848,3.684622,1.675704,3.679909,1.703141,3.712458
-h-1-02,AC,0.158691,0.342487,2.158201,true,0.178185,0.351477,0.165287,0.344952,0.165330,0.344755,0.165670,0.347220,0.158691,0.342487
-h-1-03,AC,0.809118,1.782881,2.203487,true,0.866884,1.788903,0.827478,1.783774,0.809118,1.783889,0.812142,1.784278,0.809558,1.782881

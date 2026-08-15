@@ -76,7 +76,19 @@ CMake 使用 C++17，并采用 out-of-tree 构建，源码按前端、IR、CFG�
 
 决赛预告在 `BType`/`FuncType` 中保留了尚未公布正式 EBNF 的 `VecType`，并提示决赛阶段会开放 SIMD 指令文档。当前代码以集中式表面语法适配器隔离候选拼写，统一生成 `Type(element, lanes)`，并贯通 MacroIR/CFG 第一类向量值、向量构造与 lane 操作、SSA/phi/调用、`Vec64`/`Vec128` MachineIR、活跃性寄存器分配、对齐 spill 和基础 AArch64 NEON lowering。
 
-适配器临时接受 `VecType<int><4>`、`Vec4<int>`、`int4`、固定四 lane 的 `VecType<int>` 等候选，只用于准备和端到端回归；正式关键字、合法 lane 集合、字面量、比较、隐式转换和 ABI 均等待规格公布。详细边界见 `docs/finals_vector_type_readiness.md`，现场接入步骤见 `docs/finals_vectype_on_site_guide.md`。
+适配器临时接受 `VecType<int><4>`、`Vec4<int>`、`int4`、固定四 lane 的 `VecType<int>` 等候选，只用于准备和端到端回归；正式关键字、合法 lane 集合、字面量、比较、隐式转换和 ABI 均等待规格公布。完整边界和现场接入步骤见 `docs/finals_vectype_on_site_guide.md`。
+
+当前另有 28 个向量程序和 42 个纯标量 SysY2022 程序组成的决赛准备测试集，每个程序使用
+小规模、非规则值和较大规模三组输入，共 210 个程序/数据组合。它们同时由 GCC/Clang `-O2`、
+本项目 Apple 后端和真实 Cortex-A53 执行。`--trace-mir-passes` 会逐次输出 pass 名称及
+`changed/no-change`，测试脚本把每个程序的 trace 保存在
+`artifacts/finals_programs/pass_traces/`。当前 70 个程序实际激活生产 `-O1` 管线 81 个唯一
+MacroIR pass 中的 60 个（74.1%）；未激活项继续由专门的 optimizer-compliance 正反例验证。
+覆盖报告由 `scripts/report_finals_pass_coverage.py` 从 trace 随时重新生成，不作为静态设计文档提交。
+
+新增的长向量程序覆盖整数 MLA、浮点 triad、调用 ABI、寄存器压力、动态/稀疏 lane、copy/update
+和 branch phi。真实 Cortex-A53 上三组 profile 共 36 组均通过输出校验，相对修改前汇编的
+几何平均加速为 1.029569x；优化主要来自直接 lane 内存访问和安全的固定向量 MLA。
 
 ## 4. 前端设计与实现
 
@@ -174,7 +186,7 @@ O1 的顺序遵循“先改变复杂度，再建立范围与循环形式，再�
 
 ## 7. Structured MacroIR 优化
 
-下表覆盖当前注册的全部 83 个名称。状态“默认”表示 `-O1` 预设启用；“实验”表示实现保留但只可显式开启（这种大概率是启用后会更慢）；“别名”表示兼容旧 CLI 名称，不是独立算法。
+下表覆盖当前注册的全部 90 个名称。状态“默认”表示 `-O1` 预设启用；“实验”表示实现保留但只可显式开启（这种大概率是启用后会更慢）；“别名”表示兼容旧 CLI 名称，不是独立算法。
 
 ### 7.1 跨过程、递归与递推
 
@@ -231,6 +243,7 @@ O1 的顺序遵循“先改变复杂度，再建立范围与循环形式，再�
 | `loop-canon` | 默认 | 识别归纳变量初值、比较、步长和 latch，写入 canonical metadata | 非单调、复杂逃逸控制流或不唯一 latch 不标注 |
 | `loop-guard-clamp` | 默认 | 用单调上下界证明删除循环开头必为空的 continue 区间，支持上三角和下三角域 | 同时处理单调上界/下界；guard 之外有副作用则拒绝 |
 | `fixed-point-loop-collapse` | 默认 | 静态覆盖时执行一次；否则先执行两次并比较全部持久状态，若到达 fixed point 则停止，未到达则从当前状态继续原循环 | 不靠固定五条语句；检查调用效果、数组快照、live-out、trip count 和控制逃逸 |
+| `piecewise-loop-partition` | 默认 | 将固定步长、已知上界且包含单调常量阈值链的循环拆成连续迭代区间，在每个区间内删除不可能的分支 | 需要完整阈值、归纳变量和唯一 latch 证明；拒绝 `break/continue`、不受控代码膨胀和不确定边界，失败时保留原循环 |
 | `demand-driven-affine-replay` | 默认 | 从最终可见 load 反向求仿射 transfer 的需求闭包，只重放所需元素 | 未知别名/调用或需求集合过大时保留完整数组循环 |
 | `affine-aggregate-propagation` | 默认 | 跨纯函数传播数组总和等聚合量的仿射摘要，避免物化临时数组 | 聚合必须是全部可观察用途；调用屏障使摘要失效 |
 | `representative-aggregate-forwarding` | 默认 | 将链式/并查集容器中只用于最终聚合的值前推到代表节点 | 容器不逃逸，节点值与遍历顺序不可单独观察 |
@@ -240,10 +253,10 @@ O1 的顺序遵循“先改变复杂度，再建立范围与循环形式，再�
 | `lexicographic-sweep-forward` | 默认 | 在连续 sweep 间转发边界 def-use，删除重复初始化/读取 | 对象和仿射边界一致，中间无 clobber |
 | `affine-array-contraction` | 默认 | 将只保留有限后向依赖、最终仅输出少数切片的任意维仿射数组收缩为环形平面与输出快照 | 闭世界对象用途、规范循环域、唯一当前点写、无未来读/调用；无法完整证明则拒绝 |
 | `lexicographic-wavefront` | 默认 | 对任意秩规范 affine sweep 自动选择调度轴与正整数权重，构造 frontier 并行；常见首两轴调度复用 ring/row-snapshot 快路径，其他轴组合使用完整存储物化 | 每条跨任务依赖必须严格指向更早 frontier；无法证明、域为空或物化失败均保留原循环 |
-| `interval-dp-wavefront` | 默认 | 将按左端点递减、右端点递增求值的区间 DP 改为分块副对角线 wavefront | 每个目标写必须唯一，所有同表读取必须是当前单元或被当前区间包含的严格子区间；tile 内保留原序，frontier 间 barrier，证明失败保留串行循环 |
+| `interval-dp-wavefront` | 默认 | 将按左端点递减、右端点递增求值的区间 DP 改为分块副对角线 wavefront | 每个目标写必须唯一，所有同表读取必须是当前单元或被当前区间包含的严格子区间；tile 内保留原序，frontier 间 barrier；仅对循环外声明且确有 live-out 的 induction/split 写回，循环局部量由 worker 自有局部承载；证明失败保留串行循环 |
 | `triangular-frontier` | 实验 | 把三角域改写为 frontier 推进并并行同一前沿 | 证明正确但同步成本过高，默认关闭 |
 | `loop-unroll` | 默认 | 对小常量或成本合适的规范循环完整/定长展开 | 控制逃逸、代码膨胀和寄存器压力受限 |
-| `partial-unroll` | 默认 | 对一般规范循环生成定长展开主体和余数循环；按目标 lowering 成本估算 call、除余、宽模乘和向量节点的复制代价 | 动态 trip count 保留精确 remainder 路径；高成本主体受代码增长预算约束，短直接调用仍允许后续内联和展开 |
+| `partial-unroll` | 默认 | 对一般规范循环生成定长展开主体和余数循环；按目标 lowering 成本估算 call、除余和宽模乘的复制代价 | 动态 trip count 保留精确 remainder 路径；高成本主体受代码增长预算约束；第一类向量/lane 以及 `Vector*`/`ParallelFor` 隐含内存效果节点不进入标量只读索引展开，也不能被外层嵌套展开跨越 |
 | `ordered-recurrence-unroll` | 默认 | 对有顺序状态依赖的纯递推做多步组合，保留迭代顺序 | 不把非结合状态重排，尾部逐次执行 |
 | `unroll-and-jam` | 默认 | 依据嵌套循环、地址和依赖证明展开外层并合并内层 | 不要求固定语句数；别名、跨迭代依赖或压力过高即拒绝 |
 | `annihilator-recurrence-skip` | 默认 | 当状态进入代数吸收元后跳过后续无效果迭代 | 必须证明吸收性质和后续无其他可观察作用 |
@@ -257,6 +270,7 @@ O1 的顺序遵循“先改变复杂度，再建立范围与循环形式，再�
 | `row-update-interchange` | 默认 | 将矩阵行更新交换为 cache 连续的循环顺序 | 角色、仿射地址和无跨行依赖完整覆盖 |
 | `row-recurrence-interchange` | 默认 | 对带行递推和归约的矩阵循环交换/分块 | 保留递推顺序；只重排独立维度 |
 | `vectorize-copy` | 默认 | 连续 `i32` 前向 copy 生成 NEON 节点 | 运行时重叠 guard；可能破坏前向语义时标量 fallback |
+| `vector-lane-simplify` | 默认 | 按常量 lane 需求折叠 construct/splat/insert/extract，并把只消费少数 lane 的纯向量表达式转成标量表达式 | 直线区域可跟踪身份唯一的局部/全局对象；call、可能别名的参数数组写、循环入口和控制流合流杀死事实 |
 | `vectorize-muladd` | 默认 | 连续数组 `dst += lhs * rhs` 或相应模式向量化 | stride、类型、别名和 wrapping/float 语义匹配 |
 | `vectorize-axpy` | 默认 | 连续 `y = a*x + y` 范式向量化 | 标量系数不变，输入输出关系可证明 |
 | `vectorize-dot-reduction` | 默认 | 连续整数点积使用多 lane NEON 归约 | 整数 wrapping 归并；浮点顺序敏感时不使用 |
@@ -344,7 +358,7 @@ MacroIR 降为 SSA 后，`CfgOptimizationPipeline` 运行以下通用优化：
 4. **标量 fixed point**：平凡 phi、代数化简、常数乘除强度削减、余数测试简化、局部 CSE、单前驱 CSE、load/store forwarding、小 diamond if-conversion 和 DCE。
 5. **纯度与全局本地化**：调用图 fixed point 证明无写函数；将安全函数内频繁全局标量提升为 SSA 局部值，在可观察边界写回。
 6. **自然循环与 LICM**：基于 dominator 和 backedge 构造自然循环，只外提纯且内存安全的指令。
-7. **归纳变量强度削减**：把 `base+i*stride` 转为派生 phi 的逐轮加法；GEP 转为指针 phi，减少循环中的乘法和地址物化。
+7. **归纳变量强度削减**：把 `base+i*stride` 转为派生 phi 的逐轮加法；GEP 转为指针 phi，减少循环中的乘法和地址物化。多维 `a[i+c][j]` 的常量偏移按目标维 stride 换算，无法整除或溢出时保留原 GEP。
 
 不变量有符号除法的 reciprocal+correction 存在，但 A53 默认关闭，因为实测中 `sdiv` 对当前循环比展开序列更快。
 
@@ -456,12 +470,26 @@ Clang/宿主指纹和超时配置；仅历史成功结果可复用。性能消�
 
 最近的 split-barrier 轮次再次通过上述静态审计、91/91 O1 合规用例、140/140 O0 功能用例
 和 60/60 O1 性能用例；Apple 本地相对前一份全量报告的逆时间几何平均为 `1.1122x`。真实
-A53 的配对数据记录在 `docs/performance/local/round_237_split_barrier_summary.md`。
+A53 的原始配对 CSV 保留在 `docs/performance/local/`；阶段性文字分析已移入本地忽略归档，
+避免旧结论被误读为当前代码行为。
 
 此前扩展 `piecewise-affine-floor-sum` 的轮次通过 99/99 O1 合规、140/140 O0 功能和 60/60
 O1 性能回归。真实 A53 上三组命中用例均 AC，三次运行的代表时间为 `1.577 ms`、
 `2.530 ms` 和 `2.710 ms`，原始循环 fallback 仍保留。数据见
 `docs/performance/local/h4_piecewise_affine_floor_sum_a53.csv`。
+
+本轮 `piecewise-loop-partition` 在 `crypto` 上通过真实 A53 三次采样（首例冷却 5 秒、
+样例间冷却 1 秒，所有输出均匹配）：
+
+| 版本 | crypto-1 | crypto-2 | crypto-3 | 几何平均 |
+| --- | ---: | ---: | ---: | ---: |
+| Clang `-O2 -ffast-math` | 0.173645 s | 0.132102 s | 0.101631 s | 0.132597 s |
+| Macrohard，分段前 | 0.189759 s | 0.146543 s | 0.092246 s | 0.136890 s |
+| Macrohard，分段后 | 0.161085 s | 0.118201 s | 0.081493 s | 0.115771 s |
+
+分段后相对分段前的时间几何平均降低约 `15.4%`，相对 Clang 参考降低约 `12.7%`，即
+速度约为 `1.145x`。该变换按循环归纳变量、单调阈值链、控制流和成本证明触发，不读取
+函数名、文件名、输入或固定测试尺寸；无法证明时保留原始循环。
 
 统一整数区间与通用数组区域摘要重构后，真实 A53 定向验证全部 AC。三次运行取最小值的
 代表时间为 `fft0=0.330145 s`、`h-1-02=0.565433 s`、`h-4-01=0.001579 s`、

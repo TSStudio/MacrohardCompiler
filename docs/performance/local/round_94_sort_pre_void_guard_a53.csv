@@ -1,4 +1,0 @@
-case,status,run_seconds,exit_code,output_match,repetitions
-03_sort1,AC,0.759860,0,true,3
-03_sort2,AC,0.037004,0,true,3
-03_sort3,AC,0.102895,0,true,3

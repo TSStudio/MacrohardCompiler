@@ -1,4 +1,0 @@
-case,status,compile_seconds,run_seconds,exit_code,output_match
-01_mm1,AC,0.01,0.001283,0,true
-01_mm2,AC,0.01,0.000825,0,true
-01_mm3,AC,0.01,0.000684,0,true

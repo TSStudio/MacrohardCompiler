@@ -1,4 +1,0 @@
-case,status,run_seconds,exit_code,output_match,repetitions
-matmul1,AC,2.788413,0,true,1
-matmul2,AC,2.874791,0,true,1
-matmul3,AC,3.400981,0,true,1

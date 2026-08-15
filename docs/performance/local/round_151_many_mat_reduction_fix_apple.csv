@@ -1,4 +1,0 @@
-case,status,run_seconds,wall_seconds,measurement,output_match,cache_hit
-performance/many_mat_cal-1,passed,0.018412,0.446819,program_timer,true,false
-performance/many_mat_cal-2,passed,0.018471,0.446498,program_timer,true,false
-performance/many_mat_cal-3,passed,0.019772,0.445386,program_timer,true,false

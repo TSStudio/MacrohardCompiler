@@ -7,3 +7,4 @@ __pycache__/
 *.zip
 runtime/
 .a53.env
+.local-doc-archive/

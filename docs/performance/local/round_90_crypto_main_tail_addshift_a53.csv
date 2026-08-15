@@ -1,4 +1,0 @@
-case,clang_status,clang_seconds,clang_wall_seconds,clang_exit_code,macrohard_status,macrohard_seconds,macrohard_wall_seconds,macrohard_exit_code,macrohard_over_clang_time,macrohard_speed_vs_clang,clang_asm_bytes,macrohard_asm_bytes,repetitions
-crypto-1,AC,0.116500,0.120000,0,AC,0.212280,0.220000,0,1.822146,0.548803,44762,18281,3
-crypto-2,AC,0.081191,0.090000,0,AC,0.148608,0.150000,0,1.830351,0.546343,44762,18281,3
-crypto-3,AC,0.049476,0.060000,0,AC,0.087547,0.090000,0,1.769484,0.565136,44762,18281,3

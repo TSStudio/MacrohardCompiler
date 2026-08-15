@@ -1,4 +1,0 @@
-case,status,run_seconds,wall_seconds,measurement,output_match,cache_hit
-optimizer_compliance/arithmetic_recurrence_division,passed,0.397848,0.397848,wall,true,false
-optimizer_compliance/arithmetic_recurrence_generalized,passed,0.410637,0.410637,wall,true,true
-optimizer_compliance/arithmetic_recurrence_reject,passed,0.410130,0.410130,wall,true,true

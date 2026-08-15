@@ -1,4 +1,0 @@
-case,status,run_seconds,wall_seconds,measurement,output_match,cache_hit
-performance/sl1,passed,0.397566,0.865062,program_timer,true,false
-performance/sl2,passed,0.116651,0.520186,program_timer,true,false
-performance/sl3,passed,0.051478,0.329040,program_timer,true,false

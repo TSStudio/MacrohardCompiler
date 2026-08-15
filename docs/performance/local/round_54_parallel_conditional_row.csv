@@ -1,4 +1,0 @@
-case,status,enabled_min_seconds,disabled_min_seconds,pass_benefit,output_match,enabled_run1_seconds,disabled_run1_seconds,enabled_run2_seconds,disabled_run2_seconds,enabled_run3_seconds,disabled_run3_seconds,enabled_run4_seconds,disabled_run4_seconds,enabled_run5_seconds,disabled_run5_seconds
-matmul1,AC,0.038586,0.035719,0.925698,true,0.044162,0.035922,0.039050,0.035982,0.038649,0.036802,0.038586,0.035719,0.038975,0.035860
-matmul2,AC,0.039226,0.035862,0.914241,true,0.042057,0.035862,0.040497,0.036153,0.039295,0.036211,0.039279,0.036470,0.039226,0.036332
-matmul3,AC,0.039266,0.035927,0.914965,true,0.045048,0.035927,0.039717,0.036400,0.039584,0.036218,0.039266,0.036053,0.039725,0.036133

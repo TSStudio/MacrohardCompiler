@@ -1,4 +1,0 @@
-case,status,run_seconds,wall_seconds,measurement,output_match,cache_hit
-performance/matmul1,passed,0.026840,0.438041,program_timer,true,false
-performance/matmul2,passed,0.023732,0.444644,program_timer,true,false
-performance/matmul3,passed,0.022910,0.448688,program_timer,true,false

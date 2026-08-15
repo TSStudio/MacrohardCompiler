@@ -4,7 +4,6 @@
 
 详细文档请查阅 [Report](report.md)。
 
-决赛 `VecType` 尚未公布正式语法。仓库已准备集中式候选语法适配器、固定向量 AST/MacroIR/SSA、MachineIR、寄存器分配与基础 NEON 后端；候选拼写只供决赛准备和端到端测试，正式语义仍以届时文档为准。实现边界见 [决赛向量类型准备](docs/finals_vector_type_readiness.md)，现场修改步骤见 [VecType 现场适配教程](docs/finals_vectype_on_site_guide.md)。
 
 规划管线：
 
@@ -102,9 +101,6 @@ SSA CFG、MachineIR 和 A53 优化预设。部分通用 MIR pass 保留为显式
 
 ## 本地运行验证
 
-`runtime/sylib.cpp` 是用于本机输入输出回归测试的 SysY 运行库兼容实现。正式比赛
-仍应链接组委会提供的目标平台 `libsysy.a`，这个本地库不属于编译器后端。
-
 构建后可运行全部公开输入输出用例：
 
 ```sh
@@ -153,14 +149,7 @@ compiler testcase.sy -S -o testcase.s -O1
 
 - [编译系统分析、设计及实现报告](report.md)
 - [SysY 语言标准整理](docs/sysy_language_standard.md)
-- [编译器架构与 MacroIR 设计](docs/compiler_ir_design.md)
-- [`bb9c8cc` 之后的 MacroIR pass 与既有 pass 演进](docs/macroir_passes_since_bb9c8cc.md)
-- [MacroIR 之后的优化与 AArch64 后端实现](docs/post_macroir_optimizations.md)
-- [`bb9c8cc` 之后的优化通用性审计](docs/optimization_audit_since_bb9c8cc.md)
-- [优化通用性与竞赛合规说明](docs/optimization_compliance.md)
-- [AI 辅助开发说明](docs/ai_disclosure.md)
-
-原始赛题材料仍保留在 `docs/` 和根目录压缩包中。
+- [优化与性能设计完整说明](docs/optimization_reference.md)
 
 ## 样例与本地产物
 

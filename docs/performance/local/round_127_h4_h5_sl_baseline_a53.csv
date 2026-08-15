@@ -1,9 +1,0 @@
-case,status,run_seconds,exit_code,output_match,repetitions
-h-4-01,AC,2.769689,0,true,3
-h-4-02,RUNTIME_FAIL,0,137,false,3
-h-4-03,RUNTIME_FAIL,0,137,false,3
-h-5-01,AC,5.757784,0,true,3
-h-5-02,AC,6.028245,0,true,3
-h-5-03,AC,5.490077,0,true,3
-sl2,AC,3.309841,0,true,3
-sl3,AC,1.470297,0,true,3
