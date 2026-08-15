@@ -724,7 +724,7 @@ bool versionBitwiseLoopIdiom(MirFunction& function) {
     function.body->statements.insert(function.body->statements.begin(), std::move(guard));
     function.metadata["loop_idiom"] = "bitwise_versioned";
     function.metadata["bitwise_idiom_proof"] =
-        "exact_countdown_radix2_boolean_expression_" + proof.nativeOp + "_" +
+        "exact_fixed_width_radix2_boolean_expression_" + proof.nativeOp + "_" +
         std::to_string(proof.bitCount) + "_bits_nonnegative_guard";
     return true;
 }

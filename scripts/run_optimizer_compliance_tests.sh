@@ -227,7 +227,7 @@ check_proof "$root_dir/cases/optimizer_compliance/bitwise_truth_table.sy" \
   'predicate_proof="complete_two_bit_truth_table"'
 check_proof "$root_dir/cases/optimizer_compliance/bitwise_reject.sy" \
   "$mir_dir/bitwise_complement_generalized.mir.xml" \
-  'bitwise_idiom_proof="exact_countdown_radix2_boolean_expression_predicate'
+  'bitwise_idiom_proof="exact_fixed_width_radix2_boolean_expression_predicate'
 check_proof_absent \
   "$root_dir/cases/optimizer_compliance/bitwise_weight_order_reject.sy" \
   "$mir_dir/bitwise_weight_order_reject.mir.xml" 'bitwise_idiom_proof='
