@@ -331,12 +331,15 @@ CfgValue FunctionLowerer::lowerCall(const MirExpr& expr) {
         emitVoid("call", call.str(), expr.loc);
         lastInstruction().operands = args;
         lastInstruction().symbol = callee;
+        lastInstruction().instrumentationBarrier =
+            signature.instrumentationBarrier;
         return {"void", "void"};
     }
     CfgValue result =
         emitValue(llvmValueType(signature.returnType), "call", call.str(), expr.loc);
     lastInstruction().operands = args;
     lastInstruction().symbol = callee;
+    lastInstruction().instrumentationBarrier = signature.instrumentationBarrier;
     return result;
 }
 

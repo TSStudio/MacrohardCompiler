@@ -1,0 +1,9 @@
+int main() {
+    int input = getint();
+    int computed = input * input;
+    int adjacent = input + 1;
+    int following = input + 2;
+    int extra = getint();
+    putint(computed + extra + adjacent + following);
+    return 0;
+}

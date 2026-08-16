@@ -143,6 +143,83 @@ struct OrderedLoop {
     MirStmt* reductionBlock = nullptr;
 };
 
+void collectParallelCallees(const MirStmt& statement,
+                            std::set<std::string>& callees) {
+    const auto candidate = statement.metadata.find("parallel_candidate");
+    if ((statement.kind == MirStmtKind::While &&
+         candidate != statement.metadata.end() &&
+         candidate->second == "true") ||
+        statement.kind == MirStmtKind::ParallelFor) {
+        std::vector<const MirExpr*> calls;
+        collectCallExpressions(statement, calls);
+        for (const MirExpr* call : calls) callees.insert(call->callee);
+        return;
+    }
+    if (statement.thenStmt) {
+        collectParallelCallees(*statement.thenStmt, callees);
+    }
+    if (statement.elseStmt) {
+        collectParallelCallees(*statement.elseStmt, callees);
+    }
+    if (statement.body) collectParallelCallees(*statement.body, callees);
+    for (const MirStmtPtr& child : statement.statements) {
+        collectParallelCallees(*child, callees);
+    }
+}
+
+std::set<std::string> sharedBufferUnsafeFunctions(const MirModule& module) {
+    std::unordered_map<std::string, std::set<std::string>> calls;
+    std::set<std::string> functionNames;
+    for (const MirFunction& function : module.functions) {
+        functionNames.insert(function.name);
+    }
+    for (const MirFunction& function : module.functions) {
+        if (!function.body) continue;
+        std::vector<const MirExpr*> expressions;
+        collectCallExpressions(*function.body, expressions);
+        for (const MirExpr* call : expressions) {
+            if (functionNames.find(call->callee) != functionNames.end()) {
+                calls[function.name].insert(call->callee);
+            }
+        }
+    }
+
+    std::set<std::string> unsafe;
+    for (const MirFunction& function : module.functions) {
+        std::set<std::string> reachable;
+        std::vector<std::string> pending(calls[function.name].begin(),
+                                         calls[function.name].end());
+        while (!pending.empty()) {
+            std::string callee = std::move(pending.back());
+            pending.pop_back();
+            if (!reachable.insert(callee).second) continue;
+            const auto found = calls.find(callee);
+            if (found != calls.end()) {
+                pending.insert(pending.end(), found->second.begin(),
+                               found->second.end());
+            }
+        }
+        if (reachable.find(function.name) != reachable.end()) {
+            unsafe.insert(function.name);
+        }
+    }
+
+    for (const MirFunction& function : module.functions) {
+        if (function.body) collectParallelCallees(*function.body, unsafe);
+    }
+    std::vector<std::string> pending(unsafe.begin(), unsafe.end());
+    while (!pending.empty()) {
+        std::string caller = std::move(pending.back());
+        pending.pop_back();
+        const auto found = calls.find(caller);
+        if (found == calls.end()) continue;
+        for (const std::string& callee : found->second) {
+            if (unsafe.insert(callee).second) pending.push_back(callee);
+        }
+    }
+    return unsafe;
+}
+
 bool matchOrderedLoop(MirStmt& loop, OrderedLoop& match) {
     if (loop.kind != MirStmtKind::While ||
         loop.metadata["parallel_reason"] !=
@@ -406,6 +483,9 @@ bool transformOrderedLoop(
     consume->body->statements.push_back(makeIncrement(loc, consumeIndex));
     consume->metadata["ordered_parallel_consumer"] = "true";
     batchBody->statements.push_back(std::move(consume));
+    batchBody->statements.push_back(makeScalarStore(
+        loc, match.induction, Type::intType(),
+        makeScalarLoad(loc, batchEnd, Type::intType())));
 
     auto batchLoop = cloneMirStmt(*loop);
     batchLoop->body = std::move(batchBody);
@@ -477,6 +557,8 @@ public:
     std::string name() const override { return "parallel-ordered-map"; }
 
     bool run(MirModule& module) override {
+        const std::set<std::string> unsafeFunctions =
+            sharedBufferUnsafeFunctions(module);
         std::set<std::string> globals;
         std::unordered_map<std::string, Type> globalTypes;
         for (const MirDecl& global : module.globals) {
@@ -492,6 +574,10 @@ public:
         const std::size_t sourceFunctions = module.functions.size();
         for (std::size_t index = 0; index < sourceFunctions; ++index) {
             MirFunction& function = module.functions[index];
+            if (unsafeFunctions.find(function.name) !=
+                unsafeFunctions.end()) {
+                continue;
+            }
             std::unordered_map<std::string, Type> types = globalTypes;
             for (const ParameterInfo& parameter : function.params) {
                 types[parameter.name] = parameter.type;

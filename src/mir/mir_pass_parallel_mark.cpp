@@ -66,6 +66,7 @@ public:
 
     bool run(MirModule& module) override {
         bool changed = false;
+        const auto pureFunctions = analyzePureScalarFunctions(module);
         for (MirFunction& function : module.functions) {
             if (!function.body) continue;
             changed |= markConditionalModularAdds(function.body);
@@ -76,7 +77,7 @@ public:
             }
             std::size_t nextTemporary = 0;
             changed |= strengthReduceSignedModularReductions(
-                function.body, usedNames, nextTemporary);
+                function.body, pureFunctions, usedNames, nextTemporary);
             changed |= strengthReduceBoundedRemainders(
                 function.body, usedNames, nextTemporary);
         }

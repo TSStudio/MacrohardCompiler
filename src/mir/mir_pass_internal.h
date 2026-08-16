@@ -212,10 +212,14 @@ void guardModularReductionStores(MirStmtPtr& stmt,
 bool strengthReduceSignedModularStores(MirStmtPtr& stmt,
                                        const std::string& reduction,
                                        std::int64_t modulus,
+                                       const std::unordered_map<std::string, bool>&
+                                           pureFunctions,
                                        std::set<std::string>& usedNames,
                                        std::size_t& nextTemporary);
 bool strengthReduceSignedModularReductions(
-    MirStmtPtr& stmt, std::set<std::string>& usedNames,
+    MirStmtPtr& stmt,
+    const std::unordered_map<std::string, bool>& pureFunctions,
+    std::set<std::string>& usedNames,
     std::size_t& nextTemporary);
 bool strengthReduceBoundedRemainders(MirStmtPtr& stmt,
                                      std::set<std::string>& usedNames,

@@ -119,6 +119,29 @@ bool integerExpressionRange(const MirExpr& expr, std::int64_t& lower,
     return true;
 }
 
+bool expressionCallsOnlyProvenPureFunctions(
+    const MirExpr& expression,
+    const std::unordered_map<std::string, bool>& pureFunctions) {
+    if (expression.kind == MirExprKind::Call) {
+        const auto callee = pureFunctions.find(expression.callee);
+        if (callee == pureFunctions.end() || !callee->second) return false;
+    }
+    if (expression.address) {
+        for (const MirExprPtr& index : expression.address->indices) {
+            if (!expressionCallsOnlyProvenPureFunctions(*index,
+                                                        pureFunctions)) {
+                return false;
+            }
+        }
+    }
+    return std::all_of(
+        expression.operands.begin(), expression.operands.end(),
+        [&](const MirExprPtr& operand) {
+            return expressionCallsOnlyProvenPureFunctions(*operand,
+                                                          pureFunctions);
+        });
+}
+
 void guardModularReductionStores(MirStmtPtr& stmt, const std::string& reduction,
                                  std::int64_t modulus, std::set<std::string>& usedNames,
                                  std::size_t& nextTemporary,
@@ -194,11 +217,17 @@ void guardModularReductionStores(MirStmtPtr& stmt, const std::string& reduction,
 bool strengthReduceSignedModularStores(MirStmtPtr& stmt,
                                        const std::string& reduction,
                                        std::int64_t modulus,
+                                       const std::unordered_map<std::string, bool>&
+                                           pureFunctions,
                                        std::set<std::string>& usedNames,
                                        std::size_t& nextTemporary) {
     if (!stmt) return false;
     MirExprPtr contribution = modularReductionContribution(*stmt, reduction, modulus);
     if (contribution) {
+        if (!expressionCallsOnlyProvenPureFunctions(*contribution,
+                                                    pureFunctions)) {
+            return false;
+        }
         std::int64_t contributionLower = 0;
         std::int64_t contributionUpper = 0;
         if (!integerExpressionRange(*contribution, contributionLower,
@@ -287,39 +316,46 @@ bool strengthReduceSignedModularStores(MirStmtPtr& stmt,
 
     bool changed = false;
     changed |= strengthReduceSignedModularStores(
-        stmt->thenStmt, reduction, modulus, usedNames, nextTemporary);
+        stmt->thenStmt, reduction, modulus, pureFunctions, usedNames,
+        nextTemporary);
     changed |= strengthReduceSignedModularStores(
-        stmt->elseStmt, reduction, modulus, usedNames, nextTemporary);
+        stmt->elseStmt, reduction, modulus, pureFunctions, usedNames,
+        nextTemporary);
     changed |= strengthReduceSignedModularStores(
-        stmt->body, reduction, modulus, usedNames, nextTemporary);
+        stmt->body, reduction, modulus, pureFunctions, usedNames,
+        nextTemporary);
     for (MirStmtPtr& child : stmt->statements) {
         changed |= strengthReduceSignedModularStores(
-            child, reduction, modulus, usedNames, nextTemporary);
+            child, reduction, modulus, pureFunctions, usedNames,
+            nextTemporary);
     }
     return changed;
 }
 
 bool strengthReduceSignedModularReductions(
-    MirStmtPtr& stmt, std::set<std::string>& usedNames,
+    MirStmtPtr& stmt,
+    const std::unordered_map<std::string, bool>& pureFunctions,
+    std::set<std::string>& usedNames,
     std::size_t& nextTemporary) {
     if (!stmt) return false;
     std::string reduction;
     std::int64_t modulus = 0;
     if (matchNonnegativeModularReduction(*stmt, reduction, modulus)) {
         return strengthReduceSignedModularStores(
-            stmt, reduction, modulus, usedNames, nextTemporary);
+            stmt, reduction, modulus, pureFunctions, usedNames,
+            nextTemporary);
     }
 
     bool changed = false;
     changed |= strengthReduceSignedModularReductions(
-        stmt->thenStmt, usedNames, nextTemporary);
+        stmt->thenStmt, pureFunctions, usedNames, nextTemporary);
     changed |= strengthReduceSignedModularReductions(
-        stmt->elseStmt, usedNames, nextTemporary);
+        stmt->elseStmt, pureFunctions, usedNames, nextTemporary);
     changed |= strengthReduceSignedModularReductions(
-        stmt->body, usedNames, nextTemporary);
+        stmt->body, pureFunctions, usedNames, nextTemporary);
     for (MirStmtPtr& child : stmt->statements) {
         changed |= strengthReduceSignedModularReductions(
-            child, usedNames, nextTemporary);
+            child, pureFunctions, usedNames, nextTemporary);
     }
     return changed;
 }
@@ -578,6 +614,22 @@ void collectParallelExprAccesses(const MirExpr& expr, std::vector<ParallelAccess
     }
 }
 
+void collectParallelInitAccesses(const MirInit& init,
+                                 std::vector<ParallelAccess>& accesses) {
+    if (init.expr) collectParallelExprAccesses(*init.expr, accesses);
+    for (const MirInitPtr& child : init.children) {
+        collectParallelInitAccesses(*child, accesses);
+    }
+}
+
+void collectParallelAddressIndexAccesses(
+    const MirAddress* address, std::vector<ParallelAccess>& accesses) {
+    if (!address) return;
+    for (const MirExprPtr& index : address->indices) {
+        collectParallelExprAccesses(*index, accesses);
+    }
+}
+
 bool collectParallelStmtAccesses(const MirStmt& stmt,
                                  std::vector<ParallelAccess>& accesses) {
     // An already outlined parallel loop hides its worker's memory accesses.
@@ -600,8 +652,17 @@ bool collectParallelStmtAccesses(const MirStmt& stmt,
         if (stmt.coefficientAddress) {
             accesses.push_back({stmt.coefficientAddress.get(), false, &stmt});
         }
+        collectParallelAddressIndexAccesses(stmt.address.get(), accesses);
+        collectParallelAddressIndexAccesses(stmt.sourceAddress.get(), accesses);
+        collectParallelAddressIndexAccesses(stmt.coefficientAddress.get(), accesses);
         if (stmt.expr) collectParallelExprAccesses(*stmt.expr, accesses);
+        if (stmt.secondaryExpr) {
+            collectParallelExprAccesses(*stmt.secondaryExpr, accesses);
+        }
         if (stmt.condition) collectParallelExprAccesses(*stmt.condition, accesses);
+        for (const MirExprPtr& operand : stmt.operands) {
+            collectParallelExprAccesses(*operand, accesses);
+        }
         return true;
     }
     if (stmt.kind == MirStmtKind::VectorFill || stmt.kind == MirStmtKind::VectorAxpy ||
@@ -613,12 +674,19 @@ bool collectParallelStmtAccesses(const MirStmt& stmt,
         if (!stmt.address->indices.empty()) {
             accesses.push_back({stmt.address.get(), true});
         }
+        collectParallelAddressIndexAccesses(stmt.address.get(), accesses);
     }
-    if (stmt.local.init && stmt.local.init->expr) {
-        collectParallelExprAccesses(*stmt.local.init->expr, accesses);
+    if (stmt.local.init) {
+        collectParallelInitAccesses(*stmt.local.init, accesses);
     }
     if (stmt.expr) collectParallelExprAccesses(*stmt.expr, accesses);
+    if (stmt.secondaryExpr) {
+        collectParallelExprAccesses(*stmt.secondaryExpr, accesses);
+    }
     if (stmt.condition) collectParallelExprAccesses(*stmt.condition, accesses);
+    for (const MirExprPtr& operand : stmt.operands) {
+        collectParallelExprAccesses(*operand, accesses);
+    }
     if (stmt.thenStmt && !collectParallelStmtAccesses(*stmt.thenStmt, accesses)) {
         return false;
     }

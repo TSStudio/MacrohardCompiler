@@ -223,6 +223,72 @@ check_asm_present() {
   fi
 }
 
+check_cfg_instrumentation_barriers() {
+  local source=$1
+  local output=$2
+  if ! "$compiler" --emit-cfg -O1 --mir-opt="$full_strength_opts" "$source" \
+      -o "$output"; then
+    echo "FAIL CFG generation: $source" >&2
+    status=1
+    return
+  fi
+  local barrier_count
+  barrier_count=$(rg -c 'instrumentation_barrier="true"' "$output" || true)
+  if [[ "$barrier_count" != 2 ]]; then
+    echo "FAIL expected two CFG instrumentation barriers, got $barrier_count: $source" >&2
+    status=1
+  fi
+  if rg 'getint.*instrumentation_barrier|instrumentation_barrier.*getint' "$output"; then
+    echo "FAIL ordinary getint call marked as an instrumentation barrier: $source" >&2
+    status=1
+  fi
+}
+
+check_asm_pattern_order() {
+  local source=$1
+  local output=$2
+  local first=$3
+  local second=$4
+  local first_occurrence=${5:-1}
+  if ! "$compiler" -S -O1 --mir-opt="$full_strength_opts" "$source" \
+      -o "$output"; then
+    echo "FAIL A53 assembly generation: $source" >&2
+    status=1
+    return
+  fi
+  local first_line second_line
+  first_line=$(rg -n "$first" "$output" | sed -n "${first_occurrence}p" | cut -d: -f1)
+  second_line=$(rg -n -m1 "$second" "$output" | cut -d: -f1)
+  if [[ -z "$first_line" || -z "$second_line" || "$first_line" -ge "$second_line" ]]; then
+    echo "FAIL expected '$first' before '$second': $source" >&2
+    status=1
+  fi
+}
+
+check_proof \
+  "$root_dir/cases/optimizer_compliance/instrumentation_sink_boundary.sy" \
+  "$mir_dir/instrumentation_sink_boundary.mir.xml" \
+  'instrumentation_barrier="true"'
+check_cfg_instrumentation_barriers \
+  "$root_dir/cases/optimizer_compliance/instrumentation_sink_boundary.sy" \
+  "$mir_dir/instrumentation_sink_boundary.cfg.xml"
+check_cfg_instrumentation_barriers \
+  "$root_dir/cases/optimizer_compliance/instrumentation_cse_boundary.sy" \
+  "$mir_dir/instrumentation_cse_boundary.cfg.xml"
+if [[ $(rg -c 'opcode="mul"' \
+    "$mir_dir/instrumentation_cse_boundary.cfg.xml" || true) != 2 ]]; then
+  echo "FAIL CSE crossed an instrumentation barrier" >&2
+  status=1
+fi
+check_asm_pattern_order \
+  "$root_dir/cases/optimizer_compliance/instrumentation_sink_boundary.sy" \
+  "$mir_dir/instrumentation_sink_boundary.s" \
+  '^[[:space:]]+mul[[:space:]]' 'bl _sysy_starttime'
+check_asm_pattern_order \
+  "$root_dir/cases/optimizer_compliance/ordinary_extcall_sink.sy" \
+  "$mir_dir/ordinary_extcall_sink.s" \
+  'bl getint' '^[[:space:]]+madd[[:space:]]' 2
+
 check_proof "$root_dir/cases/optimizer_compliance/general_bitwise.sy" \
   "$mir_dir/general_bitwise.mir.xml" 'bitwise_idiom_proof='
 check_proof "$root_dir/cases/optimizer_compliance/bitwise_truth_table.sy" \
@@ -912,5 +978,25 @@ check_proof_absent_pipeline \
   "$mir_dir/affine_aggregate_side_effect_context_reject.mir.xml" \
   'loop-canon,affine-aggregate-propagation' \
   'producer_consumer_deforestation="pure-map-additive-fold"'
+check_proof_pipeline \
+  "$root_dir/cases/optimizer_compliance/parallel_mark_reanalysis.sy" \
+  "$mir_dir/parallel_mark_reanalysis_before.mir.xml" \
+  'loop-canon,parallel-mark' \
+  'parallel_reduction_op="mod\+"'
+check_proof_absent_pipeline \
+  "$root_dir/cases/optimizer_compliance/parallel_mark_reanalysis.sy" \
+  "$mir_dir/parallel_mark_reanalysis_after.mir.xml" \
+  'loop-canon,parallel-mark,const-fold,cf-simplify,dce,loop-canon,parallel-mark' \
+  'parallel_reduction_op="mod\+"'
+check_proof_absent_pipeline \
+  "$root_dir/cases/optimizer_compliance/ordered_parallel_map_reentrant_reject.sy" \
+  "$mir_dir/ordered_parallel_map_reentrant_reject.mir.xml" \
+  'loop-canon,parallel-mark,modular-add-strength-reduce,parallel-ordered-map' \
+  'ordered_parallel_map="true"'
+check_proof_absent_pipeline \
+  "$root_dir/cases/optimizer_compliance/parallel_local_init_alias_reject.sy" \
+  "$mir_dir/parallel_local_init_alias_reject.mir.xml" \
+  'loop-canon,parallel-mark' \
+  'parallel_candidate="true"'
 
 exit "$status"

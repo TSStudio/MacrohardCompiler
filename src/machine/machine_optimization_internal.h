@@ -39,7 +39,6 @@ void collectOperand(const MachineOperand& operand, std::vector<int>& uses);
 std::vector<int> instructionUses(const MachineInstruction& instruction);
 std::vector<int> terminatorUses(const MachineTerminator& terminator);
 bool isSinkable(const MachineInstruction& instruction);
-bool isTimingCall(const MachineInstruction& instruction);
 bool instructionUsesValue(const MachineInstruction& instruction, int value);
 bool isLoad(const MachineInstruction& instruction);
 bool isStore(const MachineInstruction& instruction);

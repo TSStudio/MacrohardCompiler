@@ -17,6 +17,15 @@ void addLocation(pugi::xml_node node, SourceLocation loc) {
   node.append_attribute("column").set_value(loc.column);
 }
 
+void addInstructionAttributes(pugi::xml_node node,
+                              const CfgInstruction& instruction) {
+  node.append_attribute("opcode").set_value(instruction.opcode.c_str());
+  node.append_attribute("result").set_value(instruction.result.c_str());
+  if (instruction.instrumentationBarrier) {
+    node.append_attribute("instrumentation_barrier").set_value(true);
+  }
+}
+
 std::string xmlTerminatorName(CfgTerminatorKind kind) {
   switch (kind) {
     case CfgTerminatorKind::None: return "none";
@@ -105,8 +114,7 @@ void writeCfgXml(std::ostream& out, const CfgModule& module) {
       if (block.id == 0) {
         for (const CfgInstruction& instruction : function.entryPrologue) {
           pugi::xml_node node = blockNode.append_child("Instruction");
-          node.append_attribute("opcode").set_value(instruction.opcode.c_str());
-          node.append_attribute("result").set_value(instruction.result.c_str());
+          addInstructionAttributes(node, instruction);
           std::string text = formatCfgInstruction(instruction);
           node.text().set(text.c_str());
           addLocation(node, instruction.loc);
@@ -114,8 +122,7 @@ void writeCfgXml(std::ostream& out, const CfgModule& module) {
       }
       for (const CfgInstruction& instruction : block.instructions) {
         pugi::xml_node node = blockNode.append_child("Instruction");
-        node.append_attribute("opcode").set_value(instruction.opcode.c_str());
-        node.append_attribute("result").set_value(instruction.result.c_str());
+        addInstructionAttributes(node, instruction);
         std::string text = formatCfgInstruction(instruction);
         node.text().set(text.c_str());
         addLocation(node, instruction.loc);

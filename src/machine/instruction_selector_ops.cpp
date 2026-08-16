@@ -84,6 +84,7 @@ void FunctionSelector::selectCall(const CfgInstruction& instruction, int blockId
     MachineInstruction& call =
         append(blockId, MachineOpcode::Call, definitionFor(instruction), instruction.loc);
     call.symbol = instruction.symbol;
+    call.instrumentationBarrier = instruction.instrumentationBarrier;
     call.operands = std::move(arguments);
 }
 

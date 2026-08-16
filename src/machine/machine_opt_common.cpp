@@ -102,12 +102,6 @@ bool isSinkable(const MachineInstruction& instruction) {
     }
 }
 
-bool isTimingCall(const MachineInstruction& instruction) {
-    return instruction.opcode == MachineOpcode::Call &&
-           (instruction.symbol == "_sysy_starttime" ||
-            instruction.symbol == "_sysy_stoptime");
-}
-
 bool instructionUsesValue(const MachineInstruction& instruction, int value) {
     std::vector<int> uses = instructionUses(instruction);
     return std::find(uses.begin(), uses.end(), value) != uses.end();

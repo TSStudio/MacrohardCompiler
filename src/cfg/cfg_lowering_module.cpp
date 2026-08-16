@@ -252,6 +252,7 @@ void ModuleLowerer::collectSignatures() {
     signature.returnType = fn.returnType;
     signature.variadic = fn.variadic;
     signature.builtin = true;
+    signature.instrumentationBarrier = fn.instrumentationBarrier;
     for (const ParameterInfo& param : fn.params) {
       signature.params.push_back(param.type);
     }

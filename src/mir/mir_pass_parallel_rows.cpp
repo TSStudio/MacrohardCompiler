@@ -213,6 +213,10 @@ bool interchangeParallelRowWorker(MirFunction& function,
       accumulator == column || accumulator == reduction) {
     return false;
   }
+  if (exprReadsName(reductionLoop.condition->operands[1].get(),
+                    accumulator)) {
+    return false;
+  }
 
   if (!product || product->kind != MirExprKind::Binary || product->op != "*" ||
       product->operands.size() != 2 || exprHasSideEffects(*product)) {
@@ -283,14 +287,18 @@ bool interchangeParallelRowWorker(MirFunction& function,
     const MirAddress* candidate = loadedVectorAddress(product->operands[side].get());
     const MirExpr* other = product->operands[1 - side].get();
     if (candidate && continuousVectorAddress(*candidate, column) &&
-        addressReadsName(*candidate, reduction) && !exprReadsName(other, column) &&
-        !exprHasSideEffects(*other)) {
+        addressReadsName(*candidate, reduction) &&
+        !addressReadsName(*candidate, accumulator) &&
+        !exprReadsName(other, column) &&
+        !exprReadsName(other, accumulator) && !exprHasSideEffects(*other)) {
       source = candidate;
       coefficient = other;
       break;
     }
   }
   if (!source || !coefficient || !exprReadsName(coefficient, reduction) ||
+      !outputStore.address ||
+      addressReadsName(*outputStore.address, accumulator) ||
       outputStore.expr->type.scalar != source->type.scalar ||
       (outputStore.expr->type.scalar != ScalarKind::Int &&
        outputStore.expr->type.scalar != ScalarKind::Float)) {

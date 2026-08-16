@@ -459,30 +459,54 @@ std::string joinParallelNames(const std::set<std::string>& names) {
     return result;
 }
 
+void clearParallelMarkMetadata(MirStmt& stmt) {
+    static const char* keys[] = {
+        "parallel_candidate",
+        "parallel_reason",
+        "parallel_private",
+        "parallel_reductions",
+        "parallel_reduction_op",
+        "parallel_reduction_modulus",
+        "parallel_modular_contribution_nonnegative",
+        "parallel_partition",
+    };
+    for (const char* key : keys) stmt.metadata.erase(key);
+}
+
 bool markParallelStmt(MirStmt& stmt, const std::set<std::string>& parameterArrays,
                       const std::set<std::string>& globalArrays,
                       const std::set<std::string>& distinctParameterPairs,
                       const std::unordered_map<std::string, bool>& pureFunctions) {
     bool changed = false;
+    const bool isLoop = stmt.kind == MirStmtKind::While;
+    MirMetadata originalMetadata;
+    if (isLoop) {
+        originalMetadata = stmt.metadata;
+        clearParallelMarkMetadata(stmt);
+    }
     if (stmt.kind == MirStmtKind::While &&
         stmt.metadata["fixed_point_support"] != "") {
         stmt.metadata["parallel_candidate"] = "false";
         stmt.metadata["parallel_reason"] = "fixed_point_support";
-        changed = true;
     } else if (stmt.kind == MirStmtKind::While &&
                (stmt.metadata["parallel_wavefront_proof"] ==
                     "affine-distance-negative" ||
                 stmt.metadata["parallel_wavefront_proof"] ==
                     "contained-strict-subinterval")) {
-        stmt.metadata["parallel_candidate"] = "true";
+        const bool effectsSafe =
+            stmt.body &&
+            stmtCallsOnlyPureScalarFunctions(*stmt.body, pureFunctions) &&
+            !stmtHasEscapingLoopControl(*stmt.body);
+        stmt.metadata["parallel_candidate"] = effectsSafe ? "true" : "false";
         stmt.metadata["parallel_private"] = "";
         stmt.metadata["parallel_reductions"] = "";
         stmt.metadata["parallel_reason"] =
-            stmt.metadata["parallel_wavefront_proof"] ==
-                    "contained-strict-subinterval"
-                ? "wavefront_independent_intervals"
-                : "wavefront_independent_rows";
-        changed = true;
+            effectsSafe
+                ? (stmt.metadata["parallel_wavefront_proof"] ==
+                           "contained-strict-subinterval"
+                       ? "wavefront_independent_intervals"
+                       : "wavefront_independent_rows")
+                : "side_effect_or_control";
     } else if (stmt.kind == MirStmtKind::While) {
         auto canonicalAttr = stmt.metadata.find("canonical");
         bool canonical = canonicalAttr != stmt.metadata.end() && canonicalAttr->second == "true";
@@ -574,8 +598,8 @@ bool markParallelStmt(MirStmt& stmt, const std::set<std::string>& parameterArray
                     : "associative_integer_reduction";
         else
             stmt.metadata["parallel_reason"] = "doall_partitioned";
-        changed = true;
     }
+    if (isLoop) changed |= stmt.metadata != originalMetadata;
     if (stmt.thenStmt) {
         changed |= markParallelStmt(*stmt.thenStmt, parameterArrays, globalArrays,
                                     distinctParameterPairs,

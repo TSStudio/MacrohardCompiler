@@ -6,16 +6,15 @@ namespace {
 
 constexpr std::size_t kReductionUnroll = 2;
 
+void renameScalarExpr(MirExprPtr& expression, const std::string& from,
+                      const std::string& to);
+
 void renameScalarAddress(MirAddress* address, const std::string& from,
                          const std::string& to) {
     if (!address) return;
     if (address->name == from && address->indices.empty()) address->name = to;
     for (MirExprPtr& index : address->indices) {
-        if (!index) continue;
-        renameScalarAddress(index->address.get(), from, to);
-        for (MirExprPtr& operand : index->operands) {
-            if (operand) renameScalarAddress(operand->address.get(), from, to);
-        }
+        renameScalarExpr(index, from, to);
     }
 }
 
@@ -33,17 +32,27 @@ void renameScalarExpr(MirExprPtr& expression, const std::string& from,
     }
 }
 
+void renameScalarInit(MirInit* init, const std::string& from,
+                      const std::string& to) {
+    if (!init) return;
+    renameScalarExpr(init->expr, from, to);
+    for (MirInitPtr& child : init->children) {
+        renameScalarInit(child.get(), from, to);
+    }
+}
+
 void renameScalarStmt(MirStmtPtr& statement, const std::string& from,
                       const std::string& to) {
     if (!statement) return;
     renameScalarAddress(statement->address.get(), from, to);
-    if (statement->address) {
-        for (MirExprPtr& index : statement->address->indices) {
-            renameScalarExpr(index, from, to);
-        }
+    renameScalarAddress(statement->sourceAddress.get(), from, to);
+    renameScalarAddress(statement->coefficientAddress.get(), from, to);
+    renameScalarInit(statement->local.init.get(), from, to);
+    for (MirExprPtr& operand : statement->operands) {
+        renameScalarExpr(operand, from, to);
     }
-    if (statement->local.init && statement->local.init->expr) {
-        renameScalarExpr(statement->local.init->expr, from, to);
+    for (ParameterInfo& capture : statement->captures) {
+        if (capture.name == from) capture.name = to;
     }
     renameScalarExpr(statement->expr, from, to);
     renameScalarExpr(statement->secondaryExpr, from, to);
@@ -135,6 +144,12 @@ bool unrollWideParallelReduction(MirFunction& function) {
     std::int64_t constantStep = 0;
     if (parseExactInt(step, constantStep) && constantStep <= 0) return false;
     if (loop.body->statements.empty()) return false;
+    std::set<std::string> bodyLocals;
+    collectDeclaredNames(*loop.body, bodyLocals);
+    if (bodyLocals.find(induction) != bodyLocals.end() ||
+        bodyLocals.find(accumulator) != bodyLocals.end()) {
+        return false;
+    }
     MirStmt* latch = loop.body->statements.back().get();
     std::string matchedStep;
     if (!latch || latch->kind != MirStmtKind::Store ||

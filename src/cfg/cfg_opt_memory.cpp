@@ -187,6 +187,7 @@ bool runLocalMemoryForwarding(CfgFunction& function) {
                 auto replacement = replacements.find(operand.name);
                 if (replacement != replacements.end()) operand = replacement->second;
             }
+            if (instruction->instrumentationBarrier) available.clear();
             if (instruction->resultValue.type == "i32" && instruction->operands.size() == 2) {
                 if (instruction->opcode == "add") {
                     affineValues[instruction->resultValue.name] =
@@ -301,6 +302,10 @@ bool runSinglePredecessorCse(CfgFunction& function) {
             for (CfgValue& operand : instruction.operands) {
                 operand = resolveValue(operand, replacements);
             }
+            if (instruction.instrumentationBarrier) {
+                expressions.clear();
+                loads.clear();
+            }
             if (instructionClobbersMemory(instruction)) loads.clear();
             if (instruction.opcode == "load" && instruction.operands.size() == 1 &&
                 instruction.resultValue.valid()) {
@@ -316,6 +321,10 @@ bool runSinglePredecessorCse(CfgFunction& function) {
         for (auto instruction = instructions.begin(); instruction != instructions.end();) {
             for (CfgValue& operand : instruction->operands) {
                 operand = resolveValue(operand, replacements);
+            }
+            if (instruction->instrumentationBarrier) {
+                expressions.clear();
+                loads.clear();
             }
             if (instruction->opcode == "load" && instruction->operands.size() == 1) {
                 auto found = loads.find(instruction->operands[0].name);

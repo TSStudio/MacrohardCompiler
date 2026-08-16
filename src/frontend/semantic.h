@@ -23,6 +23,7 @@ struct FunctionInfo {
     std::vector<ParameterInfo> params;
     bool variadic = false;
     bool builtin = false;
+    bool instrumentationBarrier = false;
 };
 
 struct SemanticResult {

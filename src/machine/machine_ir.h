@@ -164,6 +164,7 @@ struct MachineInstruction {
     std::string predicate;
     std::int64_t immediate = 0;
     int abiRegister = -1;
+    bool instrumentationBarrier = false;
     std::vector<CfgVectorExprNode> vectorExpression;
 };
 

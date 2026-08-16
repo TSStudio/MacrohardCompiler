@@ -679,11 +679,44 @@ bool fuseTriangularFrontier(
     return true;
 }
 
-bool findWorkerWrites(const MirFunction& worker,
-                      std::set<std::string>& writes) {
+bool findCallerVisibleWorkerWrites(const MirFunction& worker,
+                                   const MirStmt& parallel,
+                                   std::set<std::string>& writes) {
     if (!worker.body) return false;
     std::set<std::string> reads;
-    collectStmtReadsWrites(*worker.body, reads, writes);
+    std::set<std::string> rawWrites;
+    collectStmtReadsWrites(*worker.body, reads, rawWrites);
+    std::set<std::string> locals;
+    collectDeclaredNames(*worker.body, locals);
+    for (const std::string& write : rawWrites) {
+        if (locals.find(write) != locals.end()) continue;
+        auto parameter = std::find_if(
+            worker.params.begin(), worker.params.end(),
+            [&](const ParameterInfo& candidate) {
+                return candidate.name == write;
+            });
+        if (parameter == worker.params.end()) {
+            writes.insert(write);
+            continue;
+        }
+        if (!parameter->type.isArray()) continue;
+        const std::size_t parameterIndex = static_cast<std::size_t>(
+            std::distance(worker.params.begin(), parameter));
+        if (parameterIndex < 2) return false;
+        const std::size_t captureIndex = parameterIndex - 2;
+        if (captureIndex >= parallel.operands.size() ||
+            captureIndex >= parallel.captures.size() ||
+            parallel.captures[captureIndex].name != parameter->name) {
+            return false;
+        }
+        const MirExpr& actual = *parallel.operands[captureIndex];
+        if ((actual.kind != MirExprKind::Address &&
+             actual.kind != MirExprKind::Load) ||
+            !actual.address) {
+            return false;
+        }
+        writes.insert(actual.address->name);
+    }
     return true;
 }
 
@@ -774,7 +807,10 @@ bool fuseOuterLoop(MirStmtPtr& loopPtr, const MirStmt& initialization,
                                            : distinct->second);
     if (requirePartitionProof && !partitionPreserving) return false;
     std::set<std::string> workerWrites;
-    if (!findWorkerWrites(*worker->second, workerWrites)) return false;
+    if (!findCallerVisibleWorkerWrites(*worker->second, parallel,
+                                       workerWrites)) {
+        return false;
+    }
 
     std::size_t dynamicOuterCapture = parallel.operands.size();
     for (std::size_t index = 0; index < parallel.operands.size(); ++index) {

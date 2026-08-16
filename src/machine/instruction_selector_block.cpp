@@ -39,6 +39,27 @@ void FunctionSelector::selectBlock(const CfgBlock& cfgBlock) {
     }
     const CfgInstruction* fusedComparison = nullptr;
     const CfgInstruction* fusedBitTest = nullptr;
+    std::unordered_map<const CfgInstruction*, std::size_t> instructionIndices;
+    for (std::size_t index = 0; index < cfgBlock.instructions.size(); ++index) {
+        instructionIndices[&cfgBlock.instructions[index]] = index;
+    }
+    auto crossesInstrumentationBarrier =
+        [&](const CfgInstruction* producer, const CfgInstruction* consumer) {
+            const auto producerIndex = instructionIndices.find(producer);
+            const auto consumerIndex = instructionIndices.find(consumer);
+            if (producerIndex == instructionIndices.end() ||
+                consumerIndex == instructionIndices.end() ||
+                producerIndex->second >= consumerIndex->second) {
+                return true;
+            }
+            for (std::size_t index = producerIndex->second + 1;
+                 index < consumerIndex->second; ++index) {
+                if (cfgBlock.instructions[index].instrumentationBarrier) {
+                    return true;
+                }
+            }
+            return false;
+        };
     if (cfgBlock.terminator.kind == CfgTerminatorKind::CondBranch &&
         !cfgBlock.instructions.empty()) {
         const CfgInstruction& candidate = cfgBlock.instructions.back();
@@ -96,7 +117,11 @@ void FunctionSelector::selectBlock(const CfgBlock& cfgBlock) {
                 return (candidate.opcode == "icmp" || candidate.opcode == "fcmp") &&
                        candidate.resultValue.name == select.operands[0].name;
             });
-        if (comparison == cfgBlock.instructions.end() || comparison->opcode != "icmp") continue;
+        if (comparison == cfgBlock.instructions.end() ||
+            comparison->opcode != "icmp" ||
+            crossesInstrumentationBarrier(&*comparison, &select)) {
+            continue;
+        }
         fusedSelectComparisons[&select] = &*comparison;
         comparisonsUsedBySelect.insert(&*comparison);
     }
@@ -129,7 +154,10 @@ void FunctionSelector::selectBlock(const CfgBlock& cfgBlock) {
                 break;
             }
         }
-        if (!producer || producer->operands.size() != 2) continue;
+        if (!producer || producer->operands.size() != 2 ||
+            crossesInstrumentationBarrier(producer, &add)) {
+            continue;
+        }
         bool addPattern = add.opcode == "add" &&
                           (add.operands[0].name == producer->resultValue.name ||
                            add.operands[1].name == producer->resultValue.name);

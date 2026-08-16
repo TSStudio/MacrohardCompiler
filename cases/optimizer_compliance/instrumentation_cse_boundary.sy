@@ -1,0 +1,10 @@
+int main() {
+    int input = getint();
+    int before = input * input + 7;
+    starttime();
+    int after = input * input + 7;
+    stoptime();
+    putint(before + after);
+    putch(10);
+    return 0;
+}

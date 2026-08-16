@@ -360,6 +360,9 @@ void appendExternals(pugi::xml_node module, const MirModule& mir) {
         ext.append_attribute("name").set_value(fn.name.c_str());
         ext.append_attribute("return").set_value(fn.returnType.str().c_str());
         ext.append_attribute("variadic").set_value(fn.variadic);
+        if (fn.instrumentationBarrier) {
+            ext.append_attribute("instrumentation_barrier").set_value(true);
+        }
         for (const ParameterInfo& param : fn.params) {
             pugi::xml_node p = ext.append_child("Param");
             p.append_attribute("type").set_value(param.type.str().c_str());

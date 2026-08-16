@@ -46,6 +46,7 @@ struct UpdateMatch {
     const MirStmt* matrixStore = nullptr;
     const MirStmt* shadowStore = nullptr;
     const MirStmt* latch = nullptr;
+    const MirStmt* mirroredInit = nullptr;
     std::string column;
     std::string end;
     std::string row;
@@ -137,6 +138,7 @@ bool matchPartitionedUpdate(MirFunction& function, UpdateMatch& match) {
         }
         if (!match.mirroredValue.empty()) return false;
         match.mirroredValue = statement->local.name;
+        match.mirroredInit = statement;
         consumed.insert(statement);
     }
     if (match.mirroredValue.empty()) match.mirroredValue = match.accumulator;
@@ -180,8 +182,26 @@ bool matchPartitionedUpdate(MirFunction& function, UpdateMatch& match) {
             }
         }
     }
-    return match.reductionInit && match.accumulatorInit && match.matrixStore &&
-           match.shadowStore && consumed.size() == statements.size();
+    if (!match.reductionInit || !match.accumulatorInit || !match.matrixStore ||
+        !match.shadowStore || consumed.size() != statements.size()) {
+        return false;
+    }
+    std::unordered_map<const MirStmt*, std::size_t> order;
+    for (std::size_t index = 0; index < statements.size(); ++index) {
+        order[statements[index]] = index;
+    }
+    if (!(order[match.reductionInit] < order[match.dot] &&
+          order[match.accumulatorInit] < order[match.dot] &&
+          order[match.dot] < order[match.matrixStore] &&
+          order[match.dot] < order[match.shadowStore] &&
+          order[match.matrixStore] < order[match.latch] &&
+          order[match.shadowStore] < order[match.latch])) {
+        return false;
+    }
+    return !match.mirroredInit ||
+           (order[match.dot] < order[match.mirroredInit] &&
+            order[match.mirroredInit] < order[match.matrixStore] &&
+            order[match.mirroredInit] < order[match.shadowStore]);
 }
 
 MirStmtPtr makeVectorUpdate(const UpdateMatch& match) {

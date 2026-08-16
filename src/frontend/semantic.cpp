@@ -55,12 +55,15 @@ SemanticResult SemanticAnalyzer::analyze(const AstNode& root) {
 }
 
 void SemanticAnalyzer::addBuiltins() {
-    auto add = [&](std::string name, Type ret, std::vector<Type> params, bool variadic = false) {
+    auto add = [&](std::string name, Type ret, std::vector<Type> params,
+                   bool variadic = false,
+                   bool instrumentationBarrier = false) {
         FunctionInfo fn;
         fn.name = std::move(name);
         fn.returnType = std::move(ret);
         fn.variadic = variadic;
         fn.builtin = true;
+        fn.instrumentationBarrier = instrumentationBarrier;
         for (std::size_t i = 0; i < params.size(); ++i) {
             fn.params.push_back({"arg" + std::to_string(i), params[i]});
         }
@@ -83,8 +86,8 @@ void SemanticAnalyzer::addBuiltins() {
     add("putarray", Type::voidType(), {Type::intType(), intArray});
     add("putfarray", Type::voidType(), {Type::intType(), floatArray});
     add("putf", Type::voidType(), {Type::stringType()}, true);
-    add("starttime", Type::voidType(), {});
-    add("stoptime", Type::voidType(), {});
+    add("starttime", Type::voidType(), {}, false, true);
+    add("stoptime", Type::voidType(), {}, false, true);
 }
 
 void SemanticAnalyzer::declareFunctions(const AstNode& root) {

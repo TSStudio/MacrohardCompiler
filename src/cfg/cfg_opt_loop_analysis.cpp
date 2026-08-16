@@ -198,6 +198,21 @@ bool analyzeLoopsAndLicm(CfgFunction& function) {
         info.preheader = preheader;
         info.hasPreheader = true;
 
+        const bool containsInstrumentationBarrier =
+            std::any_of(info.blocks.begin(), info.blocks.end(),
+                        [&](std::size_t blockId) {
+                            return std::any_of(
+                                function.blocks[blockId]->instructions.begin(),
+                                function.blocks[blockId]->instructions.end(),
+                                [](const CfgInstruction& instruction) {
+                                    return instruction.instrumentationBarrier;
+                                });
+                        });
+        if (containsInstrumentationBarrier) {
+            function.loops.push_back(std::move(info));
+            continue;
+        }
+
         std::unordered_set<std::string> invariantValues;
         bool progress = true;
         while (progress) {

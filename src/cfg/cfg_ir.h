@@ -57,6 +57,7 @@ struct CfgInstruction {
     std::int64_t immediate = 0;
     bool flag = false;
     bool pureCall = false;
+    bool instrumentationBarrier = false;
     std::vector<CfgVectorExprNode> vectorExpression;
 };
 

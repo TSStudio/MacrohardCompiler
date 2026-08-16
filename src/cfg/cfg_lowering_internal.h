@@ -15,6 +15,7 @@ struct Signature {
     std::vector<Type> params;
     bool variadic = false;
     bool builtin = false;
+    bool instrumentationBarrier = false;
 };
 
 enum class BindingStorage {

@@ -423,6 +423,10 @@ bool runLocalCse(CfgFunction& function) {
         auto& instructions = block->instructions;
         instructions.erase(std::remove_if(instructions.begin(), instructions.end(),
                                           [&](const CfgInstruction& instruction) {
+                                              if (instruction.instrumentationBarrier) {
+                                                  available.clear();
+                                                  return false;
+                                              }
                                               if (!instruction.resultValue.valid()) return false;
                                               std::string key = expressionKey(instruction);
                                               if (key.empty()) return false;

@@ -52,15 +52,18 @@ void sinkPureComputations(MachineFunction& function) {
         }
         if (firstUse <= index + 1 || firstUse > count) continue;
 
-        bool crossesTimingCall = false;
+        bool crossesInstrumentationBarrier = false;
         int crossedCalls = 0;
         for (std::size_t between = index + 1; between < firstUse; ++between) {
-          crossesTimingCall |= isTimingCall(block.instructions[between]);
-          crossedCalls += block.instructions[between].opcode == MachineOpcode::Call ? 1 : 0;
+          const MachineInstruction& crossed = block.instructions[between];
+          if (crossed.opcode != MachineOpcode::Call) continue;
+          crossesInstrumentationBarrier |= crossed.instrumentationBarrier;
+          ++crossedCalls;
         }
-        if (crossesTimingCall) continue;
+        if (crossesInstrumentationBarrier) continue;
 
-        double benefit = static_cast<double>(firstUse - index - 1 + crossedCalls * 4);
+        double benefit =
+            static_cast<double>(firstUse - index - 1 + crossedCalls * 4);
         std::unordered_set<int> operands;
         for (int operand : instructionUses(instruction)) operands.insert(operand);
         for (int operand : operands) {
