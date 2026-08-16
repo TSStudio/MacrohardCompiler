@@ -29,11 +29,28 @@ MirExprPtr expandFillTemporary(
         }
     }
     MirExprPtr result = cloneMirExpr(expression);
+    if (result->address) {
+        for (MirExprPtr& index : result->address->indices) {
+            index = expandFillTemporary(*index, definitions, active);
+            if (!index) return nullptr;
+        }
+    }
     for (MirExprPtr& operand : result->operands) {
         operand = expandFillTemporary(*operand, definitions, active);
         if (!operand) return nullptr;
     }
     return result;
+}
+
+bool expandFillAddress(
+    MirAddress& address,
+    const std::unordered_map<std::string, MirExprPtr>& definitions) {
+    std::set<std::string> active;
+    for (MirExprPtr& index : address.indices) {
+        index = expandFillTemporary(*index, definitions, active);
+        if (!index) return false;
+    }
+    return !addressHasSideEffects(address);
 }
 
 bool matchFillLoop(MirStmtPtr& loop, std::size_t storeCount,
@@ -62,6 +79,7 @@ bool matchFillLoop(MirStmtPtr& loop, std::size_t storeCount,
     bool sawLatch = false;
     std::size_t lastStoreIndex = 0;
     std::size_t latchIndex = 0;
+    std::set<std::string> visibleWrites;
     for (std::size_t index = 0; index < statements.size(); ++index) {
         MirStmt& statement = *statements[index];
         if (statement.kind == MirStmtKind::Eval &&
@@ -98,6 +116,7 @@ bool matchFillLoop(MirStmtPtr& loop, std::size_t storeCount,
         }
         if (statement.address->indices.empty() &&
             scalarLocals.count(statement.address->name)) {
+            if (exprHasSideEffects(*statement.expr)) return false;
             std::set<std::string> active;
             MirExprPtr expanded =
                 expandFillTemporary(*statement.expr, definitions, active);
@@ -113,13 +132,23 @@ bool matchFillLoop(MirStmtPtr& loop, std::size_t storeCount,
         MirStmtPtr store = cloneMirStmt(statement);
         std::set<std::string> active;
         store->expr = expandFillTemporary(*statement.expr, definitions, active);
-        if (!store->expr || exprHasSideEffects(*store->expr)) return false;
+        if (!store->expr || !store->address ||
+            !expandFillAddress(*store->address, definitions) ||
+            exprHasSideEffects(*store->expr)) {
+            return false;
+        }
+        visibleWrites.insert(statement.address->name);
         result.stores.push_back(std::move(store));
         lastStoreIndex = index;
     }
     if (!sawLatch || result.stores.size() != storeCount ||
         lastStoreIndex >= latchIndex) {
         return false;
+    }
+    std::set<std::string> upperReads;
+    collectExprReads(*loop->condition->operands[1], upperReads);
+    for (const std::string& write : visibleWrites) {
+        if (upperReads.count(write) != 0) return false;
     }
     result.count = result.lower == 0
                        ? cloneMirExpr(*loop->condition->operands[1])
@@ -215,9 +244,12 @@ bool tryVectorizePeriodicIotaFill(MirStmtPtr& loop) {
     }
     std::vector<const MirStmt*> statements;
     collectTransparentStatements(*loop->body, statements);
-    const MirStmt* initial = nullptr;
-    const MirStmt* overrideIf = nullptr;
+    MirStmtPtr initial;
+    MirStmtPtr overrideStore;
+    MirExprPtr overrideCondition;
     const MirStmt* update = nullptr;
+    std::unordered_map<std::string, MirExprPtr> definitions;
+    std::set<std::string> scalarLocals;
     std::size_t initialIndex = 0;
     std::size_t overrideIndex = 0;
     std::size_t updateIndex = 0;
@@ -232,45 +264,93 @@ bool tryVectorizePeriodicIotaFill(MirStmtPtr& loop) {
             statement->local.init->kind == MirInitKind::Expr &&
             statement->local.init->expr &&
             !exprHasSideEffects(*statement->local.init->expr)) {
+            scalarLocals.insert(statement->local.name);
+            std::set<std::string> active;
+            MirExprPtr expanded = expandFillTemporary(
+                *statement->local.init->expr, definitions, active);
+            if (!expanded) return false;
+            definitions[statement->local.name] = std::move(expanded);
             continue;
         }
-        if (statement->kind == MirStmtKind::If && !overrideIf) {
-            overrideIf = statement;
+        if (statement->kind == MirStmtKind::Store && statement->address &&
+            statement->address->indices.empty() &&
+            scalarLocals.count(statement->address->name) != 0) {
+            if (!statement->expr || exprHasSideEffects(*statement->expr)) {
+                return false;
+            }
+            std::set<std::string> active;
+            MirExprPtr expanded = expandFillTemporary(
+                *statement->expr, definitions, active);
+            if (!expanded) return false;
+            definitions[statement->address->name] = std::move(expanded);
+            continue;
+        }
+        if (statement->kind == MirStmtKind::If && !overrideCondition) {
+            if (!statement->condition) return false;
+            const MirStmt* candidate = statement->elseStmt
+                                           ? nullptr
+                                           : unwrapSingleStatement(
+                                                 statement->thenStmt.get());
+            if (!candidate || candidate->kind != MirStmtKind::Store ||
+                !candidate->address || !candidate->expr) {
+                return false;
+            }
+            std::set<std::string> active;
+            overrideCondition = expandFillTemporary(
+                *statement->condition, definitions, active);
+            overrideStore = cloneMirStmt(*candidate);
+            active.clear();
+            overrideStore->expr = expandFillTemporary(
+                *candidate->expr, definitions, active);
+            if (!overrideCondition || exprHasSideEffects(*overrideCondition) ||
+                !overrideStore->expr ||
+                exprHasSideEffects(*overrideStore->expr) ||
+                !expandFillAddress(*overrideStore->address, definitions)) {
+                return false;
+            }
             overrideIndex = index;
         } else if (statement->kind == MirStmtKind::Store && statement->address &&
                    isScalarAddressOf(statement->address.get(), induction) &&
                    !update) {
             update = statement;
             updateIndex = index;
-        } else if (statement->kind == MirStmtKind::Store && !initial) {
-            initial = statement;
+        } else if (statement->kind == MirStmtKind::Store && !initial &&
+                   statement->address && statement->expr) {
+            initial = cloneMirStmt(*statement);
+            std::set<std::string> active;
+            initial->expr = expandFillTemporary(
+                *statement->expr, definitions, active);
+            if (!initial->expr || exprHasSideEffects(*initial->expr) ||
+                !expandFillAddress(*initial->address, definitions)) {
+                return false;
+            }
             initialIndex = index;
         } else {
             return false;
         }
     }
-    if (!initial || !overrideIf || !update || initialIndex >= overrideIndex ||
+    if (!initial || !overrideCondition || !overrideStore || !update ||
+        initialIndex >= overrideIndex ||
         overrideIndex >= updateIndex) {
         return false;
     }
-    const MirStmt* overrideStore =
-        overrideIf->kind == MirStmtKind::If && !overrideIf->elseStmt
-            ? unwrapSingleStatement(overrideIf->thenStmt.get())
-            : nullptr;
     std::int64_t period = 0;
     std::string step;
     if (initial->kind != MirStmtKind::Store || !initial->address ||
         !isLoadOf(initial->expr.get(), induction) ||
-        !continuousVectorAddress(*initial->address, induction) || !overrideStore ||
+        !continuousVectorAddress(*initial->address, induction) ||
         overrideStore->kind != MirStmtKind::Store || !overrideStore->address ||
         !sameVectorAddress(*initial->address, *overrideStore->address) ||
         !overrideStore->expr || !isScalarConst(*overrideStore->expr) ||
-        !matchPeriodicIotaCondition(overrideIf->condition.get(), induction, period) ||
+        !matchPeriodicIotaCondition(overrideCondition.get(), induction, period) ||
         update->kind != MirStmtKind::Store ||
         !isScalarAddressOf(update->address.get(), induction) ||
         !matchStepExpr(update->expr.get(), induction, step) || step != "1") {
         return false;
     }
+    std::set<std::string> upperReads;
+    collectExprReads(*loop->condition->operands[1], upperReads);
+    if (upperReads.count(initial->address->name) != 0) return false;
 
     MirStmtPtr vector = std::make_unique<MirStmt>();
     vector->kind = MirStmtKind::VectorFill;

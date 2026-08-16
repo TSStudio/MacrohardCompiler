@@ -7,7 +7,7 @@ const MirAddress* loadedVectorAddress(const MirExpr* expr) {
 }
 
 bool continuousVectorAddress(const MirAddress& address, const std::string& induction) {
-    if (address.indices.empty() ||
+    if (addressHasSideEffects(address) || address.indices.empty() ||
         !isLoadOf(address.indices.back().get(), induction)) {
         return false;
     }
@@ -61,6 +61,17 @@ MirExprPtr expandVectorTemporary(
     return result;
 }
 
+bool expandVectorAddress(
+    MirAddress& address,
+    const std::unordered_map<std::string, MirExprPtr>& definitions) {
+    std::set<std::string> active;
+    for (MirExprPtr& index : address.indices) {
+        index = expandVectorTemporary(*index, definitions, active);
+        if (!index) return false;
+    }
+    return !addressHasSideEffects(address);
+}
+
 bool matchVectorLoop(MirStmtPtr& loop, VectorLoopMatch& result,
                      bool allowScalarVisibleStore = false) {
     if (!loop || loop->kind != MirStmtKind::While || !loop->condition ||
@@ -89,6 +100,7 @@ bool matchVectorLoop(MirStmtPtr& loop, VectorLoopMatch& result,
     std::size_t visibleStoreIndex = 0;
     std::size_t latchIndex = 0;
     bool sawLatch = false;
+    std::set<std::string> visibleWrites;
     for (std::size_t index = 0; index < statements.size(); ++index) {
         MirStmt& statement = *statements[index];
         if (statement.kind == MirStmtKind::Eval &&
@@ -143,14 +155,23 @@ bool matchVectorLoop(MirStmtPtr& loop, VectorLoopMatch& result,
         std::set<std::string> active;
         result.store->expr =
             expandVectorTemporary(*statement.expr, definitions, active);
-        if (!result.store->expr || exprHasSideEffects(*result.store->expr)) {
+        if (!result.store->expr || !result.store->address ||
+            !expandVectorAddress(*result.store->address, definitions) ||
+            exprHasSideEffects(*result.store->expr)) {
             return false;
         }
+        visibleWrites.insert(statement.address->name);
     }
     if (!visibleStore || !sawLatch || visibleStoreIndex >= latchIndex ||
         (!allowScalarVisibleStore &&
-         !continuousVectorAddress(*visibleStore->address, result.induction))) {
+         !continuousVectorAddress(*result.store->address, result.induction))) {
         return false;
+    }
+
+    std::set<std::string> upperReads;
+    collectExprReads(*loop->condition->operands[1], upperReads);
+    for (const std::string& write : visibleWrites) {
+        if (upperReads.count(write) != 0) return false;
     }
 
     if (result.lower == 0) {

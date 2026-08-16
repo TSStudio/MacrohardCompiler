@@ -1,0 +1,11 @@
+int main() {
+  int4 value = {1, 2, 3, 4};
+  int inner = 0;
+  {
+    int4 value = {9, 8, 7, 6};
+    inner = value[0];
+  }
+  putint(value[0] * 10 + inner);
+  putch(10);
+  return 0;
+}

@@ -10,15 +10,29 @@ public:
         bool changed = false;
         const auto distinctPairs = computeDistinctArrayParameterPairs(module);
         const auto pureFunctions = analyzePureScalarFunctions(module);
+        std::set<std::string> globalArrays;
+        for (const MirDecl& global : module.globals) {
+            if (global.type.isArray()) globalArrays.insert(global.name);
+        }
         for (MirFunction& fn : module.functions) {
             if (fn.body) {
                 std::set<std::string> parameterArrays;
                 for (const ParameterInfo& parameter : fn.params) {
                     if (parameter.type.isArray()) parameterArrays.insert(parameter.name);
                 }
+                std::set<std::string> visibleGlobalArrays = globalArrays;
+                std::set<std::string> localNames;
+                collectDeclaredNames(*fn.body, localNames);
+                for (const std::string& local : localNames) {
+                    visibleGlobalArrays.erase(local);
+                }
+                for (const ParameterInfo& parameter : fn.params) {
+                    visibleGlobalArrays.erase(parameter.name);
+                }
                 auto pairs = distinctPairs.find(fn.name);
                 static const std::set<std::string> none;
                 changed |= markParallelStmt(*fn.body, parameterArrays,
+                                            visibleGlobalArrays,
                                             pairs == distinctPairs.end() ? none : pairs->second,
                                             pureFunctions);
             }

@@ -1,0 +1,31 @@
+int source[32];
+int destination[32];
+
+int copy_with_temporary(int count, int source_base, int destination_base) {
+  int i = 0;
+  while (i < count) {
+    int source_index = source_base + i;
+    int destination_index;
+    destination_index = destination_base + i;
+    int value = source[source_index];
+    destination[destination_index] = value;
+    i = i + 1;
+  }
+  return i;
+}
+
+int main() {
+  int i = 0;
+  while (i < 32) {
+    source[i] = i * 3 + 1;
+    i = i + 1;
+  }
+  int copied = copy_with_temporary(20, 3, 5);
+  putint(destination[5]);
+  putch(32);
+  putint(destination[24]);
+  putch(32);
+  putint(copied);
+  putch(10);
+  return 0;
+}

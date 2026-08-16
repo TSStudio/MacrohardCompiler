@@ -325,6 +325,9 @@ check_proof_absent "$root_dir/cases/optimizer_compliance/vector_stencil_alias_re
 check_proof "$root_dir/cases/optimizer_compliance/vector_copy_generalized.sy" \
   "$mir_dir/vector_copy_generalized.mir.xml" \
   'vector_copy="forward-i32-runtime-overlap-v1"'
+check_proof "$root_dir/cases/optimizer_compliance/vector_copy_temporary.sy" \
+  "$mir_dir/vector_copy_temporary.mir.xml" \
+  'vector_copy="forward-i32-runtime-overlap-v1"'
 check_proof_absent \
   "$root_dir/cases/optimizer_compliance/vector_copy_variant_base_reject.sy" \
   "$mir_dir/vector_copy_variant_base_reject.mir.xml" \
@@ -773,6 +776,16 @@ check_proof_pipeline \
   'loop-canon,vectorize-axpy' \
   'vector_lower="3"'
 check_proof_pipeline \
+  "$root_dir/cases/optimizer_compliance/vector_address_temporary.sy" \
+  "$mir_dir/vector_address_temporary.mir.xml" \
+  'loop-canon,vectorize-axpy' \
+  '<VectorAxpy'
+check_proof_absent_pipeline \
+  "$root_dir/cases/optimizer_compliance/vector_bound_write_reject.sy" \
+  "$mir_dir/vector_bound_write_reject.mir.xml" \
+  'loop-canon,vectorize-axpy' \
+  '<VectorAxpy'
+check_proof_pipeline \
   "$root_dir/cases/optimizer_compliance/luna_vector_dot_nonzero_temp.sy" \
   "$mir_dir/luna_vector_dot_nonzero_temp.mir.xml" \
   'loop-canon,vectorize-dot-reduction' \
@@ -782,6 +795,11 @@ check_proof_pipeline \
   "$mir_dir/luna_vector_fill_nonzero_transparent.mir.xml" \
   'loop-canon,vectorize-fill' \
   'vector_lower="3"'
+check_proof_absent_pipeline \
+  "$root_dir/cases/optimizer_compliance/vector_fill_side_effect_reject.sy" \
+  "$mir_dir/vector_fill_side_effect_reject.mir.xml" \
+  'loop-canon,vectorize-fill' \
+  '<VectorFill'
 check_proof_pipeline \
   "$root_dir/cases/optimizer_compliance/luna_vector_periodic_iota_nonzero.sy" \
   "$mir_dir/luna_vector_periodic_iota_nonzero.mir.xml" \
@@ -795,6 +813,21 @@ check_proof_pipeline \
 check_proof_pipeline \
   "$root_dir/cases/optimizer_compliance/luna_fixed_vector_multi_source.sy" \
   "$mir_dir/luna_fixed_vector_multi_source.mir.xml" \
+  'vectorize-fixed-update' \
+  'fixed_vector_update="lane-wise-pure-noalias-v1"'
+check_proof_pipeline \
+  "$root_dir/cases/optimizer_compliance/fixed_vector_entry_state.sy" \
+  "$mir_dir/fixed_vector_entry_state.mir.xml" \
+  'vectorize-fixed-update' \
+  'fixed_vector_update="lane-wise-pure-noalias-v1"'
+check_proof_absent_pipeline \
+  "$root_dir/cases/optimizer_compliance/fixed_vector_induction_value_reject.sy" \
+  "$mir_dir/fixed_vector_induction_value_reject.mir.xml" \
+  'vectorize-fixed-update' \
+  'fixed_vector_update="lane-wise-pure-noalias-v1"'
+check_proof_absent_pipeline \
+  "$root_dir/cases/optimizer_compliance/fixed_vector_prefix_induction_reject.sy" \
+  "$mir_dir/fixed_vector_prefix_induction_reject.mir.xml" \
   'vectorize-fixed-update' \
   'fixed_vector_update="lane-wise-pure-noalias-v1"'
 check_proof_absent_pipeline \

@@ -382,11 +382,106 @@ void rememberVector(const std::string& name, const MirExpr& expression,
 bool rewriteStatement(MirStmt& statement, const std::set<std::string>& trackableNames,
                       VectorEnvironment& environment);
 
+bool expressionContainsCall(const MirExprPtr& expression) {
+    if (!expression) return false;
+    if (expression->kind == MirExprKind::Call) return true;
+    if (expression->address) {
+        for (const MirExprPtr& index : expression->address->indices) {
+            if (expressionContainsCall(index)) return true;
+        }
+    }
+    for (const MirExprPtr& operand : expression->operands) {
+        if (expressionContainsCall(operand)) return true;
+    }
+    return false;
+}
+
+bool initializerContainsCall(const MirInit* initializer) {
+    if (!initializer) return false;
+    if (expressionContainsCall(initializer->expr)) return true;
+    for (const MirInitPtr& child : initializer->children) {
+        if (initializerContainsCall(child.get())) return true;
+    }
+    return false;
+}
+
+void collectEscapingMutations(const MirStmt& statement,
+                              std::set<std::string> shadowedNames,
+                              std::set<std::string>& mutations,
+                              bool& containsCall) {
+    containsCall |= initializerContainsCall(statement.local.init.get()) ||
+                    expressionContainsCall(statement.expr) ||
+                    expressionContainsCall(statement.secondaryExpr) ||
+                    expressionContainsCall(statement.condition);
+    for (const MirExprPtr& operand : statement.operands) {
+        containsCall |= expressionContainsCall(operand);
+    }
+
+    if (statement.kind == MirStmtKind::Block) {
+        for (const MirStmtPtr& child : statement.statements) {
+            collectEscapingMutations(*child, shadowedNames, mutations,
+                                     containsCall);
+            if (child->kind == MirStmtKind::Local) {
+                shadowedNames.insert(child->local.name);
+            }
+        }
+        return;
+    }
+    if (statement.kind == MirStmtKind::Store && statement.address &&
+        shadowedNames.count(statement.address->name) == 0) {
+        mutations.insert(statement.address->name);
+    }
+    if (statement.thenStmt) {
+        collectEscapingMutations(*statement.thenStmt, shadowedNames, mutations,
+                                 containsCall);
+    }
+    if (statement.elseStmt) {
+        collectEscapingMutations(*statement.elseStmt, shadowedNames, mutations,
+                                 containsCall);
+    }
+    if (statement.body) {
+        collectEscapingMutations(*statement.body, shadowedNames, mutations,
+                                 containsCall);
+    }
+    for (const MirStmtPtr& child : statement.statements) {
+        collectEscapingMutations(*child, shadowedNames, mutations, containsCall);
+    }
+}
+
 bool rewriteBlock(MirStmt& block, const std::set<std::string>& trackableNames,
                   VectorEnvironment& environment) {
+    VectorEnvironment entryEnvironment = cloneEnvironment(environment);
+    std::set<std::string> localNames;
+    std::set<std::string> escapingMutations;
+    bool containsCall = false;
     bool changed = false;
     for (MirStmtPtr& child : block.statements) {
+        collectEscapingMutations(*child, localNames, escapingMutations,
+                                 containsCall);
         changed |= rewriteStatement(*child, trackableNames, environment);
+        if (child->kind == MirStmtKind::Local) {
+            localNames.insert(child->local.name);
+        }
+    }
+
+    for (const std::string& localName : localNames) {
+        invalidateDependency(environment, localName);
+        const auto saved = entryEnvironment.find(localName);
+        if (saved == entryEnvironment.end() || containsCall ||
+            escapingMutations.count(localName) != 0) {
+            continue;
+        }
+        const bool dependencyChanged = std::any_of(
+            saved->second.dependencies.begin(), saved->second.dependencies.end(),
+            [&](const std::string& dependency) {
+                return escapingMutations.count(dependency) != 0;
+            });
+        if (!dependencyChanged) {
+            TrackedVector restored;
+            restored.expression = cloneMirExpr(*saved->second.expression);
+            restored.dependencies = saved->second.dependencies;
+            environment[localName] = std::move(restored);
+        }
     }
     return changed;
 }

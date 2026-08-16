@@ -152,6 +152,8 @@ void analyzePrivateAssignments(const MirStmt& stmt,
                                std::set<std::string>& assigned,
                                std::set<std::string>& exposed);
 void collectParallelScalars(const MirStmt& stmt, ParallelScalarUse& scalars);
+void collectParallelExprAccesses(const MirExpr& expr,
+                                 std::vector<ParallelAccess>& accesses);
 bool collectParallelStmtAccesses(const MirStmt& stmt,
                                  std::vector<ParallelAccess>& accesses);
 bool affineInductionIndex(const MirExpr& expr, const std::string& induction,
@@ -168,6 +170,7 @@ bool vectorizeAxisSwapConditionalDots(
     bool allowRowKernel);
 bool markParallelStmt(
     MirStmt& stmt, const std::set<std::string>& parameterArrays,
+    const std::set<std::string>& globalArrays,
     const std::set<std::string>& distinctParameterPairs,
     const std::unordered_map<std::string, bool>& pureFunctions);
 bool interchangeRowRecurrences(MirStmt& stmt,

@@ -9,16 +9,16 @@ namespace {
 constexpr std::size_t kVectorLanes = 4;
 
 void collectLocalArrays(const MirStmt& statement,
-                        std::set<std::string>& names) {
+                        std::map<std::string, std::size_t>& counts) {
     if (statement.kind == MirStmtKind::Local &&
         !statement.local.type.dims.empty()) {
-        names.insert(statement.local.name);
+        ++counts[statement.local.name];
     }
-    if (statement.thenStmt) collectLocalArrays(*statement.thenStmt, names);
-    if (statement.elseStmt) collectLocalArrays(*statement.elseStmt, names);
-    if (statement.body) collectLocalArrays(*statement.body, names);
+    if (statement.thenStmt) collectLocalArrays(*statement.thenStmt, counts);
+    if (statement.elseStmt) collectLocalArrays(*statement.elseStmt, counts);
+    if (statement.body) collectLocalArrays(*statement.body, counts);
     for (const MirStmtPtr& child : statement.statements) {
-        collectLocalArrays(*child, names);
+        collectLocalArrays(*child, counts);
     }
 }
 
@@ -147,6 +147,13 @@ MirExprPtr liftLaneExpression(const MirExpr& expression, std::size_t lane,
         if (!expression.address->indices.empty()) {
             const std::string& name = expression.address->name;
             if (!vectorArrays.count(name)) return nullptr;
+            for (std::size_t index = 0;
+                 index + 1 < expression.address->indices.size(); ++index) {
+                if (exprReadsName(expression.address->indices[index].get(),
+                                  induction)) {
+                    return nullptr;
+                }
+            }
             if (!isLaneIndex(*expression.address->indices.back(), lane,
                              induction)) {
                 return nullptr;
@@ -160,6 +167,7 @@ MirExprPtr liftLaneExpression(const MirExpr& expression, std::size_t lane,
             result->address = std::move(address);
             return result;
         }
+        if (expression.address->name == induction) return nullptr;
         auto result = std::make_unique<MirExpr>();
         result->kind = MirExprKind::VectorSplat;
         result->loc = expression.loc;
@@ -219,35 +227,6 @@ MirExprPtr liftLaneExpression(const MirExpr& expression, std::size_t lane,
     return result;
 }
 
-MirStmtPtr vectorInductionStep(const MirStmt& latch) {
-    auto result = std::make_unique<MirStmt>();
-    result->kind = MirStmtKind::Store;
-    result->loc = latch.loc;
-    result->address = cloneMirAddress(*latch.address);
-
-    auto load = std::make_unique<MirExpr>();
-    load->kind = MirExprKind::Load;
-    load->loc = latch.loc;
-    load->type = latch.address->type;
-    load->address = cloneMirAddress(*latch.address);
-
-    auto step = std::make_unique<MirExpr>();
-    step->kind = MirExprKind::Const;
-    step->loc = latch.loc;
-    step->type = latch.address->type;
-    step->value = std::to_string(kVectorLanes);
-
-    auto expression = std::make_unique<MirExpr>();
-    expression->kind = MirExprKind::Binary;
-    expression->loc = latch.loc;
-    expression->type = latch.address->type;
-    expression->op = "+";
-    expression->operands.push_back(std::move(load));
-    expression->operands.push_back(std::move(step));
-    result->expr = std::move(expression);
-    return result;
-}
-
 bool tryBundle(std::vector<MirStmtPtr>& statements, std::size_t start,
                const std::set<std::string>& localArrays) {
     if (start + kVectorLanes > statements.size()) return false;
@@ -263,6 +242,7 @@ bool tryBundle(std::vector<MirStmtPtr>& statements, std::size_t start,
     if (!first || !first->address || first->address->indices.empty() ||
         first->address->type.scalar != ScalarKind::Int ||
         !first->address->type.dims.empty() || !first->expr ||
+        addressHasSideEffects(*first->address) ||
         exprHasSideEffects(*first->expr)) {
         return false;
     }
@@ -305,6 +285,7 @@ bool tryBundle(std::vector<MirStmtPtr>& statements, std::size_t start,
         if (!store || !store->address || !store->expr ||
             store->address->name != destination ||
             store->address->indices.size() != first->address->indices.size() ||
+            addressHasSideEffects(*store->address) ||
             exprHasSideEffects(*store->expr)) {
             return false;
         }
@@ -332,8 +313,11 @@ bool tryBundle(std::vector<MirStmtPtr>& statements, std::size_t start,
         }
         for (std::size_t index = 0; index + 1 < store->address->indices.size();
              ++index) {
-            if (exprSummary(*store->address->indices[index]) !=
-                exprSummary(*first->address->indices[index])) {
+            if (exprReadsName(store->address->indices[index].get(), induction)) {
+                return false;
+            }
+            if (!sameVectorExpr(*store->address->indices[index],
+                                *first->address->indices[index])) {
                 return false;
             }
         }
@@ -362,8 +346,10 @@ bool tryBundle(std::vector<MirStmtPtr>& statements, std::size_t start,
     vectorStore->address->type = vectorType;
     vectorStore->expr = std::move(vectorExpression);
 
-    MirStmtPtr vectorLatch =
-        vectorInductionStep(*lanes.back().latch);
+    MirStmtPtr vectorLatch = makeScalarStore(
+        lanes.back().latch->loc, induction, lanes.back().latch->address->type,
+        makeIntConst(lanes.back().latch->loc,
+                     static_cast<std::int64_t>(kVectorLanes)));
     statements.erase(statements.begin() + static_cast<std::ptrdiff_t>(start),
                      statements.begin() +
                          static_cast<std::ptrdiff_t>(start + kVectorLanes));
@@ -403,8 +389,18 @@ public:
         bool changed = false;
         for (MirFunction& function : module.functions) {
             if (!function.body) continue;
+            std::map<std::string, std::size_t> localArrayCounts;
+            collectLocalArrays(*function.body, localArrayCounts);
             std::set<std::string> localArrays;
-            collectLocalArrays(*function.body, localArrays);
+            for (const auto& [name, count] : localArrayCounts) {
+                if (count == 1) localArrays.insert(name);
+            }
+            for (const MirDecl& global : module.globals) {
+                localArrays.erase(global.name);
+            }
+            for (const ParameterInfo& parameter : function.params) {
+                localArrays.erase(parameter.name);
+            }
             changed |= vectorizeStmt(*function.body, localArrays);
         }
         return changed;

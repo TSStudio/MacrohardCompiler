@@ -327,6 +327,7 @@ bool disjointTriangularFrontierRead(const ParallelAccess& read,
 bool parallelMemoryIsPartitioned(const std::vector<ParallelAccess>& accesses,
                                  const std::string& induction,
                                  const std::set<std::string>& parameterArrays,
+                                 const std::set<std::string>& globalArrays,
                                  const std::set<std::string>& distinctParameterPairs,
                                  const MirStmt* loopBody, const MirStmt* loop,
                                  bool* usedEqualSlices = nullptr) {
@@ -366,11 +367,17 @@ bool parallelMemoryIsPartitioned(const std::vector<ParallelAccess>& accesses,
         if (access.write && access.address) writtenBases.insert(access.address->name);
     }
     for (const std::string& written : writtenBases) {
-        if (parameterArrays.find(written) == parameterArrays.end()) continue;
         for (const ParallelAccess& access : accesses) {
-            if (access.address && access.address->name != written &&
-                parameterArrays.find(access.address->name) != parameterArrays.end() &&
-                distinctParameterPairs.find(parallelAliasPair(written, access.address->name)) ==
+            if (!access.address || access.address->name == written) continue;
+            const std::string& other = access.address->name;
+            const bool mayAliasByParameter =
+                (parameterArrays.count(written) != 0 &&
+                 (parameterArrays.count(other) != 0 ||
+                  globalArrays.count(other) != 0)) ||
+                (globalArrays.count(written) != 0 &&
+                 parameterArrays.count(other) != 0);
+            if (mayAliasByParameter &&
+                distinctParameterPairs.find(parallelAliasPair(written, other)) ==
                     distinctParameterPairs.end()) {
                 return false;
             }
@@ -466,6 +473,7 @@ bool stmtCallsOnlyPureScalarFunctions(
 }
 
 bool markParallelStmt(MirStmt& stmt, const std::set<std::string>& parameterArrays,
+                      const std::set<std::string>& globalArrays,
                       const std::set<std::string>& distinctParameterPairs,
                       const std::unordered_map<std::string, bool>& pureFunctions) {
     bool changed = false;
@@ -524,10 +532,14 @@ bool markParallelStmt(MirStmt& stmt, const std::set<std::string>& parameterArray
         }
         std::vector<ParallelAccess> accesses;
         scalarSafe = scalarSafe && collectParallelStmtAccesses(*stmt.body, accesses);
+        if (stmt.condition) {
+            collectParallelExprAccesses(*stmt.condition, accesses);
+        }
         const bool callsAreSafe = stmtCallsOnlyPureScalarFunctions(*stmt.body, pureFunctions);
         bool usedEqualSlices = false;
         const bool memoryPartitioned = parallelMemoryIsPartitioned(
-            accesses, induction, parameterArrays, distinctParameterPairs,
+            accesses, induction, parameterArrays, globalArrays,
+            distinctParameterPairs,
             stmt.body.get(), &stmt, &usedEqualSlices);
         bool ok = scalarSafe && callsAreSafe &&
                   !stmtHasEscapingLoopControl(*stmt.body) &&
@@ -578,19 +590,23 @@ bool markParallelStmt(MirStmt& stmt, const std::set<std::string>& parameterArray
         changed = true;
     }
     if (stmt.thenStmt) {
-        changed |= markParallelStmt(*stmt.thenStmt, parameterArrays, distinctParameterPairs,
+        changed |= markParallelStmt(*stmt.thenStmt, parameterArrays, globalArrays,
+                                    distinctParameterPairs,
                                     pureFunctions);
     }
     if (stmt.elseStmt) {
-        changed |= markParallelStmt(*stmt.elseStmt, parameterArrays, distinctParameterPairs,
+        changed |= markParallelStmt(*stmt.elseStmt, parameterArrays, globalArrays,
+                                    distinctParameterPairs,
                                     pureFunctions);
     }
     if (stmt.body) {
-        changed |= markParallelStmt(*stmt.body, parameterArrays, distinctParameterPairs,
+        changed |= markParallelStmt(*stmt.body, parameterArrays, globalArrays,
+                                    distinctParameterPairs,
                                     pureFunctions);
     }
     for (auto& child : stmt.statements) {
-        changed |= markParallelStmt(*child, parameterArrays, distinctParameterPairs,
+        changed |= markParallelStmt(*child, parameterArrays, globalArrays,
+                                    distinctParameterPairs,
                                     pureFunctions);
     }
     return changed;

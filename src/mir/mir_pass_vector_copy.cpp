@@ -4,17 +4,58 @@ namespace mc::mir_detail {
 namespace {
 
 void collectLocalArrayNames(const MirStmt& statement,
-                            std::set<std::string>& names) {
+                            std::map<std::string, std::size_t>& counts) {
     if (statement.kind == MirStmtKind::Local &&
         !statement.local.type.dims.empty()) {
-        names.insert(statement.local.name);
+        ++counts[statement.local.name];
     }
-    if (statement.thenStmt) collectLocalArrayNames(*statement.thenStmt, names);
-    if (statement.elseStmt) collectLocalArrayNames(*statement.elseStmt, names);
-    if (statement.body) collectLocalArrayNames(*statement.body, names);
+    if (statement.thenStmt) collectLocalArrayNames(*statement.thenStmt, counts);
+    if (statement.elseStmt) collectLocalArrayNames(*statement.elseStmt, counts);
+    if (statement.body) collectLocalArrayNames(*statement.body, counts);
     for (const MirStmtPtr& child : statement.statements) {
-        collectLocalArrayNames(*child, names);
+        collectLocalArrayNames(*child, counts);
     }
+}
+
+MirExprPtr expandCopyTemporary(
+    const MirExpr& expression,
+    const std::unordered_map<std::string, MirExprPtr>& definitions,
+    std::set<std::string>& active) {
+    if (expression.kind == MirExprKind::Load && expression.address &&
+        expression.address->indices.empty()) {
+        auto definition = definitions.find(expression.address->name);
+        if (definition != definitions.end()) {
+            if (!active.insert(expression.address->name).second) return nullptr;
+            MirExprPtr expanded =
+                expandCopyTemporary(*definition->second, definitions, active);
+            active.erase(expression.address->name);
+            return expanded;
+        }
+    }
+    MirExprPtr result = cloneMirExpr(expression);
+    if (result->address) {
+        for (MirExprPtr& index : result->address->indices) {
+            index = expandCopyTemporary(*index, definitions, active);
+            if (!index) return nullptr;
+        }
+    }
+    for (MirExprPtr& operand : result->operands) {
+        operand = expandCopyTemporary(*operand, definitions, active);
+        if (!operand) return nullptr;
+    }
+    return result;
+}
+
+std::unique_ptr<MirAddress> expandCopyAddress(
+    const MirAddress& address,
+    const std::unordered_map<std::string, MirExprPtr>& definitions) {
+    std::unique_ptr<MirAddress> result = cloneMirAddress(address);
+    std::set<std::string> active;
+    for (MirExprPtr& index : result->indices) {
+        index = expandCopyTemporary(*index, definitions, active);
+        if (!index) return nullptr;
+    }
+    return addressHasSideEffects(*result) ? nullptr : std::move(result);
 }
 
 bool isStableScalarExpr(const MirExpr& expression,
@@ -98,7 +139,6 @@ bool tryVectorizeCopy(MirStmtPtr& loop,
     }
     std::vector<MirStmt*> statements;
     collectTransparentStatements(*loop->body, statements);
-    if (statements.size() != 2) return false;
     const std::string induction = loop->metadata["induction"];
     const MirExpr& upper = *loop->condition->operands[1];
     // Four 128-bit transfers are enough to amortize the overlap checks on
@@ -109,24 +149,87 @@ bool tryVectorizeCopy(MirStmtPtr& loop,
         intValue(upper) < kMinRuntimeCheckedVectorCopyElements) {
         return false;
     }
-    MirStmt& store = *statements[0];
-    MirStmt& latch = *statements[1];
+    std::unordered_map<std::string, MirExprPtr> definitions;
+    std::set<std::string> scalarLocals;
+    MirStmt* store = nullptr;
+    MirStmt* latch = nullptr;
+    std::size_t storeIndex = 0;
+    std::size_t latchIndex = 0;
+    MirExprPtr copiedValue;
+    std::unique_ptr<MirAddress> copiedDestination;
     std::string step;
     if (induction.empty() ||
-        !isLoadOf(loop->condition->operands[0].get(), induction) ||
-        store.kind != MirStmtKind::Store || !store.address || !store.expr ||
-        store.expr->kind != MirExprKind::Load || !store.expr->address ||
-        store.expr->type.scalar != ScalarKind::Int ||
-        !store.expr->type.isScalar() ||
-        latch.kind != MirStmtKind::Store ||
-        !isScalarAddressOf(latch.address.get(), induction) ||
-        !matchStepExpr(latch.expr.get(), induction, step) || step != "1") {
+        !isLoadOf(loop->condition->operands[0].get(), induction)) {
+        return false;
+    }
+    for (std::size_t index = 0; index < statements.size(); ++index) {
+        MirStmt& statement = *statements[index];
+        if (statement.kind == MirStmtKind::Eval &&
+            (!statement.expr || !exprHasSideEffects(*statement.expr))) {
+            continue;
+        }
+        if (statement.kind == MirStmtKind::Local &&
+            statement.local.type.isScalar() &&
+            scalarLocals.insert(statement.local.name).second) {
+            if (!statement.local.init) continue;
+            if (statement.local.init->kind != MirInitKind::Expr ||
+                !statement.local.init->expr ||
+                exprHasSideEffects(*statement.local.init->expr)) {
+                return false;
+            }
+            std::set<std::string> active;
+            MirExprPtr expanded = expandCopyTemporary(
+                *statement.local.init->expr, definitions, active);
+            if (!expanded) return false;
+            definitions[statement.local.name] = std::move(expanded);
+            continue;
+        }
+        if (statement.kind != MirStmtKind::Store || !statement.address ||
+            !statement.expr) {
+            return false;
+        }
+        if (isScalarAddressOf(statement.address.get(), induction)) {
+            if (latch ||
+                !matchStepExpr(statement.expr.get(), induction, step) ||
+                step != "1") {
+                return false;
+            }
+            latch = &statement;
+            latchIndex = index;
+            continue;
+        }
+        if (statement.address->indices.empty() &&
+            scalarLocals.count(statement.address->name) != 0) {
+            if (exprHasSideEffects(*statement.expr)) return false;
+            std::set<std::string> active;
+            MirExprPtr expanded =
+                expandCopyTemporary(*statement.expr, definitions, active);
+            if (!expanded) return false;
+            definitions[statement.address->name] = std::move(expanded);
+            continue;
+        }
+        if (store) return false;
+        store = &statement;
+        storeIndex = index;
+        copiedDestination = expandCopyAddress(*statement.address, definitions);
+        std::set<std::string> active;
+        copiedValue =
+            expandCopyTemporary(*statement.expr, definitions, active);
+        if (!copiedDestination || !copiedValue ||
+            exprHasSideEffects(*copiedValue)) {
+            return false;
+        }
+    }
+    if (!store || !latch || storeIndex >= latchIndex ||
+        copiedValue->kind != MirExprKind::Load || !copiedValue->address ||
+        copiedValue->type.scalar != ScalarKind::Int ||
+        !copiedValue->type.isScalar()) {
         return false;
     }
     std::unique_ptr<MirAddress> destination =
-        copyBaseAddress(*store.address, induction);
+        copyBaseAddress(*copiedDestination, induction);
     std::unique_ptr<MirAddress> source =
-        copyBaseAddress(*store.expr->address, induction);
+        copyBaseAddress(*copiedValue->address, induction);
     if (!destination || !source) return false;
     const std::string destinationName = destination->name;
     const std::string sourceName = source->name;
@@ -183,8 +286,18 @@ public:
         bool changed = false;
         for (MirFunction& function : module.functions) {
             if (!function.body) continue;
+            std::map<std::string, std::size_t> localArrayCounts;
+            collectLocalArrayNames(*function.body, localArrayCounts);
             std::set<std::string> localArrayNames;
-            collectLocalArrayNames(*function.body, localArrayNames);
+            for (const auto& [name, count] : localArrayCounts) {
+                if (count == 1) localArrayNames.insert(name);
+            }
+            for (const MirDecl& global : module.globals) {
+                localArrayNames.erase(global.name);
+            }
+            for (const ParameterInfo& parameter : function.params) {
+                localArrayNames.erase(parameter.name);
+            }
             changed |= vectorizeCopyStmt(function.body, localArrayNames);
         }
         return changed;

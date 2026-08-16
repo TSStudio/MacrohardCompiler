@@ -1,0 +1,24 @@
+int main() {
+  int destination[4];
+  int source[4] = {1, 2, 3, 4};
+  int index = 0;
+  {
+    destination[0] = source[0] + index;
+    index = 1;
+  }
+  {
+    destination[index] = source[index] + index;
+    index = index + 1;
+  }
+  {
+    destination[index] = source[index] + index;
+    index = index + 1;
+  }
+  {
+    destination[index] = source[index] + index;
+    index = index + 1;
+  }
+  putint(destination[0] + destination[1] + destination[2] + destination[3]);
+  putch(10);
+  return 0;
+}

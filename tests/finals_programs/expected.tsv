@@ -209,3 +209,6 @@ v27_vector_branch_phi_hot	large	-31978025
 v28_vector_row_batches	small	874351299
 v28_vector_row_batches	irregular	403383431
 v28_vector_row_batches	large	817699009
+v29_shadowed_vector_local	small	19
+v29_shadowed_vector_local	irregular	19
+v29_shadowed_vector_local	large	19

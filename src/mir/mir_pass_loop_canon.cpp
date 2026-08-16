@@ -29,7 +29,73 @@ void collectCanonicalPredecessors(MirStmt& statement,
     result.push_back(&statement);
 }
 
-bool markLoopCanonInBlock(MirStmt& block);
+bool hasTimingBoundaryCall(const MirExpr* expression) {
+    if (!expression) return false;
+    if (expression->kind == MirExprKind::Call &&
+        (expression->callee == "starttime" ||
+         expression->callee == "stoptime")) {
+        return true;
+    }
+    if (expression->address) {
+        for (const MirExprPtr& index : expression->address->indices) {
+            if (hasTimingBoundaryCall(index.get())) return true;
+        }
+    }
+    return std::any_of(
+        expression->operands.begin(), expression->operands.end(),
+        [](const MirExprPtr& operand) {
+            return hasTimingBoundaryCall(operand.get());
+        });
+}
+
+bool hasTimingBoundaryCall(const MirInit* initializer) {
+    if (!initializer) return false;
+    if (hasTimingBoundaryCall(initializer->expr.get())) return true;
+    return std::any_of(
+        initializer->children.begin(), initializer->children.end(),
+        [](const MirInitPtr& child) {
+            return hasTimingBoundaryCall(child.get());
+        });
+}
+
+bool hasTimingBoundaryCall(const MirStmt& statement) {
+    if (hasTimingBoundaryCall(statement.local.init.get()) ||
+        hasTimingBoundaryCall(statement.expr.get()) ||
+        hasTimingBoundaryCall(statement.secondaryExpr.get()) ||
+        hasTimingBoundaryCall(statement.condition.get())) {
+        return true;
+    }
+    for (const MirExprPtr& operand : statement.operands) {
+        if (hasTimingBoundaryCall(operand.get())) return true;
+    }
+    auto addressHasTimingCall = [](const std::unique_ptr<MirAddress>& address) {
+        return address && std::any_of(
+                              address->indices.begin(), address->indices.end(),
+                              [](const MirExprPtr& index) {
+                                  return hasTimingBoundaryCall(index.get());
+                              });
+    };
+    if (addressHasTimingCall(statement.address) ||
+        addressHasTimingCall(statement.sourceAddress) ||
+        addressHasTimingCall(statement.coefficientAddress)) {
+        return true;
+    }
+    if (statement.thenStmt && hasTimingBoundaryCall(*statement.thenStmt)) {
+        return true;
+    }
+    if (statement.elseStmt && hasTimingBoundaryCall(*statement.elseStmt)) {
+        return true;
+    }
+    if (statement.body && hasTimingBoundaryCall(*statement.body)) return true;
+    return std::any_of(
+        statement.statements.begin(), statement.statements.end(),
+        [](const MirStmtPtr& child) {
+            return hasTimingBoundaryCall(*child);
+        });
+}
+
+bool markLoopCanonInBlock(MirStmt& block,
+                          const std::set<std::string>& inheritedLocals);
 
 bool clearLoopAnalysisMetadata(MirStmt& stmt) {
     bool changed = false;
@@ -164,10 +230,12 @@ bool hasExactlyOneInductionUpdatePerIteration(const MirStmt& body,
                        [](unsigned count) { return count == 1; });
 }
 
-bool tryMarkLoopCanon(MirStmt& stmt, MirStmt* previous) {
+bool tryMarkLoopCanon(MirStmt& stmt, MirStmt* previous,
+                      const std::set<std::string>& visibleLocals,
+                      bool crossedCall) {
     std::string iv;
     const MirExpr* lower = nullptr;
-    bool locallyDeclaredInduction = false;
+    bool candidateDeclaresInduction = false;
     if (previous != nullptr && previous->kind == MirStmtKind::Store && previous->address &&
         previous->address->indices.empty()) {
         iv = previous->address->name;
@@ -177,8 +245,11 @@ bool tryMarkLoopCanon(MirStmt& stmt, MirStmt* previous) {
                previous->local.init->kind == MirInitKind::Expr && previous->local.init->expr) {
         iv = previous->local.name;
         lower = previous->local.init->expr.get();
-        locallyDeclaredInduction = true;
+        candidateDeclaresInduction = true;
     }
+    const bool inductionIsLocal =
+        candidateDeclaresInduction || visibleLocals.count(iv) != 0;
+    if (crossedCall && !inductionIsLocal) return false;
     if (stmt.kind == MirStmtKind::While && !iv.empty() && lower != nullptr) {
         std::string op;
         std::string bound;
@@ -188,7 +259,7 @@ bool tryMarkLoopCanon(MirStmt& stmt, MirStmt* previous) {
             tail->kind == MirStmtKind::Store && isScalarAddressOf(tail->address.get(), iv) &&
             matchStepExpr(tail->expr.get(), iv, step) &&
             hasExactlyOneInductionUpdatePerIteration(*stmt.body, iv, step) &&
-            (locallyDeclaredInduction || !stmtHasCall(*stmt.body))) {
+            (candidateDeclaresInduction || !stmtHasCall(*stmt.body))) {
             std::set<std::string> bodyLocals;
             collectDeclaredNames(*stmt.body, bodyLocals);
             if (bodyLocals.count(iv) != 0) return false;
@@ -204,36 +275,41 @@ bool tryMarkLoopCanon(MirStmt& stmt, MirStmt* previous) {
     return false;
 }
 
-bool markLoopCanonStmt(MirStmt& stmt) {
+bool markLoopCanonStmt(MirStmt& stmt,
+                       const std::set<std::string>& visibleLocals) {
     bool changed = false;
     if (stmt.kind == MirStmtKind::Block) {
-        changed |= markLoopCanonInBlock(stmt);
+        changed |= markLoopCanonInBlock(stmt, visibleLocals);
     }
     if (stmt.thenStmt) {
-        changed |= markLoopCanonStmt(*stmt.thenStmt);
+        changed |= markLoopCanonStmt(*stmt.thenStmt, visibleLocals);
     }
     if (stmt.elseStmt) {
-        changed |= markLoopCanonStmt(*stmt.elseStmt);
+        changed |= markLoopCanonStmt(*stmt.elseStmt, visibleLocals);
     }
     if (stmt.body) {
-        changed |= markLoopCanonStmt(*stmt.body);
+        changed |= markLoopCanonStmt(*stmt.body, visibleLocals);
     }
     return changed;
 }
 
-bool markLoopCanonInBlock(MirStmt& block) {
+bool markLoopCanonInBlock(MirStmt& block,
+                          const std::set<std::string>& inheritedLocals) {
     bool changed = false;
+    std::set<std::string> visibleLocals = inheritedLocals;
     for (std::size_t i = 0; i < block.statements.size(); ++i) {
         MirStmt& stmt = *block.statements[i];
         if (stmt.kind == MirStmtKind::While) {
             bool stop = false;
+            bool crossedCall = false;
             for (std::size_t j = i; j > 0; --j) {
-                if (stmtHasCall(*block.statements[j - 1])) break;
+                if (hasTimingBoundaryCall(*block.statements[j - 1])) break;
                 std::vector<MirStmt*> candidates;
                 collectCanonicalPredecessors(*block.statements[j - 1], candidates);
                 for (auto candidate = candidates.rbegin();
                      candidate != candidates.rend(); ++candidate) {
-                    if (tryMarkLoopCanon(stmt, *candidate)) {
+                    if (tryMarkLoopCanon(stmt, *candidate, visibleLocals,
+                                         crossedCall)) {
                         changed = true;
                         stop = true;
                         break;
@@ -246,9 +322,13 @@ bool markLoopCanonInBlock(MirStmt& block) {
                     }
                 }
                 if (stop) break;
+                crossedCall |= stmtHasCall(*block.statements[j - 1]);
             }
         }
-        changed |= markLoopCanonStmt(stmt);
+        changed |= markLoopCanonStmt(stmt, visibleLocals);
+        if (stmt.kind == MirStmtKind::Local && stmt.local.type.isScalar()) {
+            visibleLocals.insert(stmt.local.name);
+        }
     }
     return changed;
 }
@@ -261,8 +341,14 @@ public:
         bool changed = false;
         for (MirFunction& fn : module.functions) {
             if (fn.body) {
+                std::set<std::string> visibleLocals;
+                for (const ParameterInfo& parameter : fn.params) {
+                    if (parameter.type.isScalar()) {
+                        visibleLocals.insert(parameter.name);
+                    }
+                }
                 changed |= clearLoopAnalysisMetadata(*fn.body);
-                changed |= markLoopCanonInBlock(*fn.body);
+                changed |= markLoopCanonInBlock(*fn.body, visibleLocals);
             }
         }
         return changed;

@@ -128,7 +128,7 @@ MirExprPtr expandPureLocals(
 }
 
 bool sameExpression(const MirExpr& lhs, const MirExpr& rhs) {
-    return exprSummary(lhs) == exprSummary(rhs);
+    return sameVectorExpr(lhs, rhs);
 }
 
 bool minMaxSelect(const MirExpr& expression) {
@@ -299,11 +299,12 @@ bool vectorizeWorker(MirFunction& function) {
     }
     if (!contribution || !step || recognizedStores != 2) return false;
 
+    const std::string* dynamicStep = nullptr;
     if (isScalarConst(*step)) {
         if (intValue(*step) <= 0) return false;
     } else {
-        const std::string* stepName = scalarLoadName(step.get());
-        if (!stepName) return false;
+        dynamicStep = scalarLoadName(step.get());
+        if (!dynamicStep) return false;
     }
 
     std::set<std::string> parameters;
@@ -314,6 +315,7 @@ bool vectorizeWorker(MirFunction& function) {
         }
         parameters.insert(parameter.name);
     }
+    if (dynamicStep && parameters.count(*dynamicStep) == 0) return false;
     std::set<std::string> active;
     std::size_t budget = 0;
     MirExprPtr expanded =

@@ -1,0 +1,23 @@
+int source[2][16];
+int destination[2][16];
+
+int main() {
+  int limit = getint();
+  int index = 0;
+  while (index < limit) {
+    int row = 1;
+    int column = index;
+    int product = source[row][column] * 3;
+    destination[row][column] = destination[row][column] + product;
+    index = index + 1;
+  }
+  int sum = 0;
+  index = 0;
+  while (index < limit) {
+    sum = sum + destination[1][index];
+    index = index + 1;
+  }
+  putint(sum);
+  putch(10);
+  return 0;
+}
