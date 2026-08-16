@@ -1,0 +1,62 @@
+int affine_prefix(int seed, int limit, int stride) {
+  if (limit != 7) {
+    return seed;
+  }
+  if (stride != 2) {
+    return seed;
+  }
+  int aggregate = seed;
+  int cursor = -3;
+  while (cursor <= limit) {
+    {
+      aggregate = aggregate + (3 * cursor - 2);
+    }
+    cursor = cursor + stride;
+  }
+  return aggregate + cursor;
+}
+
+int descending_prefix(int seed) {
+  int aggregate = seed;
+  int cursor = 8;
+  while (cursor >= -4) {
+    aggregate = aggregate + (-2 * cursor + 5);
+    cursor = cursor - 3;
+  }
+  return aggregate + cursor;
+}
+
+int empty_prefix(int seed) {
+  int aggregate = seed;
+  int cursor = 5;
+  while (cursor < 2) {
+    aggregate = aggregate + cursor;
+    cursor = cursor + 1;
+  }
+  return aggregate + cursor;
+}
+
+int wrapping_prefix() {
+  int aggregate = 2147483647;
+  int cursor = 0;
+  while (cursor < 3) {
+    aggregate = aggregate + (cursor + 1);
+    cursor = cursor + 1;
+  }
+  return aggregate;
+}
+
+int main() {
+  int seed = getint();
+  int limit = getint();
+  int stride = getint();
+  putint(affine_prefix(seed, limit, stride));
+  putch(10);
+  putint(descending_prefix(seed));
+  putch(10);
+  putint(empty_prefix(seed));
+  putch(10);
+  putint(wrapping_prefix());
+  putch(10);
+  return 0;
+}

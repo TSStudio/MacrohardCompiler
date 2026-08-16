@@ -498,6 +498,26 @@ bool proveLinearReduction(const MirStmt& loop, const Prefix& prefix,
                            induction, step)) {
     return false;
   }
+  const MirExpr* initialInduction = latestScalarDefinition(prefix, induction);
+  std::string inductionTarget;
+  const MirExpr* inductionExpr =
+      assignedScalarExpr(*inductionUpdate, inductionTarget);
+  const MirExpr* stepValue = nullptr;
+  bool negateStepValue = false;
+  if (inductionExpr && inductionExpr->kind == MirExprKind::Binary &&
+      inductionExpr->operands.size() == 2) {
+    if (inductionExpr->op == "+") {
+      if (isLoadOf(inductionExpr->operands[0].get(), induction)) {
+        stepValue = inductionExpr->operands[1].get();
+      } else if (isLoadOf(inductionExpr->operands[1].get(), induction)) {
+        stepValue = inductionExpr->operands[0].get();
+      }
+    } else if (inductionExpr->op == "-" &&
+               isLoadOf(inductionExpr->operands[0].get(), induction)) {
+      stepValue = inductionExpr->operands[1].get();
+      negateStepValue = true;
+    }
+  }
 
   for (const StatementRef& item : body) {
     if (item.stmt == inductionUpdate) continue;
@@ -546,6 +566,14 @@ bool proveLinearReduction(const MirStmt& loop, const Prefix& prefix,
       proof.anchor = &loop;
       proof.stateRoles = {{"accumulator", accumulator},
                           {"induction", induction}};
+      proof.expressionRoles["contribution"] = contribution;
+      if (initialInduction) {
+        proof.expressionRoles["initial_induction"] = initialInduction;
+      }
+      if (stepValue) {
+        proof.expressionRoles["step_value"] = stepValue;
+        proof.facts["step_sign"] = negateStepValue ? "-" : "+";
+      }
       proof.facts["operation"] = op;
       proof.facts["contribution"] = exprSummary(*contribution);
       proof.transition = "accumulator combines the next contribution with " +

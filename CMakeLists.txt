@@ -180,6 +180,7 @@ add_executable(compiler
   src/mir/mir_pass_symmetric_contraction.cpp
   src/mir/mir_pass_affine_aggregate.cpp
   src/mir/mir_pass_arithmetic_recurrence.cpp
+  src/mir/mir_pass_arithmetic_recurrence_affine.cpp
   src/mir/mir_pass_arithmetic_recurrence_collapse.cpp
   src/mir/mir_pass_arithmetic_recurrence_loops.cpp
   src/mir/mir_pass_axis_swap.cpp

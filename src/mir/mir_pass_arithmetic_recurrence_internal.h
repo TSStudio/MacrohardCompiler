@@ -76,5 +76,7 @@ bool provePowerOfTwoDivision(
     ArithmeticRecurrenceProof& proof);
 std::vector<ArithmeticRecurrenceProof> proveLoopArithmeticRecurrences(
     const MirFunction& function);
+MirStmtPtr buildConstantAffineReductionClosedForm(
+    const MirStmt& loop, const ArithmeticRecurrenceProof& proof);
 
 }  // namespace mc::mir_detail::recurrence_detail

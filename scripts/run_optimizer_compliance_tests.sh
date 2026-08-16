@@ -307,6 +307,12 @@ check_proof "$root_dir/cases/optimizer_compliance/arithmetic_recurrence_generali
 check_proof_absent "$root_dir/cases/optimizer_compliance/arithmetic_recurrence_reject.sy" \
   "$mir_dir/arithmetic_recurrence_reject.mir.xml" \
   'arithmetic_recurrence_kind='
+check_proof "$root_dir/cases/optimizer_compliance/constant_affine_reduction.sy" \
+  "$mir_dir/constant_affine_reduction.mir.xml" \
+  'constant_affine_reduction_collapsed="true"'
+check_proof_absent "$root_dir/cases/optimizer_compliance/constant_affine_reduction_reject.sy" \
+  "$mir_dir/constant_affine_reduction_reject.mir.xml" \
+  'constant_affine_reduction_collapsed="true"'
 check_proof "$root_dir/cases/optimizer_compliance/vector_stencil_generalized.sy" \
   "$mir_dir/vector_stencil_generalized.mir.xml" \
   'stencil_proof="canonical-affine-zero-padding-distinct-objects"'

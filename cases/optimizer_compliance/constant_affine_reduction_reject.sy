@@ -1,0 +1,26 @@
+int visible_prefix() {
+  int aggregate = 0;
+  int cursor = 0;
+  while (cursor < 3) {
+    putint(cursor);
+    aggregate = aggregate + cursor;
+    cursor = cursor + 1;
+  }
+  return aggregate;
+}
+
+int changing_step() {
+  int aggregate = 1;
+  int cursor = 0;
+  while (cursor < 10) {
+    aggregate = aggregate + cursor;
+    cursor = cursor + aggregate;
+  }
+  return aggregate + cursor;
+}
+
+int main() {
+  putint(visible_prefix());
+  putch(10);
+  return 0;
+}

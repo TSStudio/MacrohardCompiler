@@ -555,18 +555,43 @@ bool rewriteDigitCalls(
     return changed;
 }
 
-bool collapseInStmt(MirFunction& function, MirStmt& stmt);
+using RecurrenceProofs = std::vector<ArithmeticRecurrenceProof>;
 
-bool collapseInBlock(MirFunction& function, MirStmt& block) {
+const ArithmeticRecurrenceProof* proofForLoop(
+    const MirStmt& loop, const RecurrenceProofs& proofs) {
+    auto found = std::find_if(
+        proofs.begin(), proofs.end(), [&](const ArithmeticRecurrenceProof& proof) {
+            return proof.anchor == &loop;
+        });
+    return found == proofs.end() ? nullptr : &*found;
+}
+
+bool collapseInStmt(MirFunction& function, MirStmt& stmt,
+                    const RecurrenceProofs& proofs);
+
+bool collapseInBlock(MirFunction& function, MirStmt& block,
+                     const RecurrenceProofs& proofs) {
     bool changed = false;
     std::vector<const MirStmt*> prefix;
     for (MirStmtPtr& child : block.statements) {
         if (!child) continue;
         if (child->kind == MirStmtKind::While) {
             bool replaced = false;
+            if (const ArithmeticRecurrenceProof* reduction =
+                    proofForLoop(*child, proofs)) {
+                MirStmtPtr closed =
+                    recurrence_detail::buildConstantAffineReductionClosedForm(
+                        *child, *reduction);
+                if (closed) {
+                    function.metadata["constant_affine_reduction_collapsed"] =
+                        "true";
+                    child = std::move(closed);
+                    changed = true;
+                    replaced = true;
+                }
+            }
             ArithmeticRecurrenceProof proof;
-            if (recurrence_detail::provePowerOfTwoDivision(
-                    *child, prefix, proof) &&
+            if (!replaced && recurrence_detail::provePowerOfTwoDivision(*child, prefix, proof) &&
                 proof.kind == ArithmeticRecurrenceKind::PowerOfTwoDivision) {
                 MirStmtPtr replacement =
                     buildPowerOfTwoDivisionClosedForm(*child, proof);
@@ -588,20 +613,25 @@ bool collapseInBlock(MirFunction& function, MirStmt& block) {
                 }
             }
         }
-        changed |= collapseInStmt(function, *child);
+        changed |= collapseInStmt(function, *child, proofs);
         prefix.push_back(child.get());
     }
     return changed;
 }
 
-bool collapseInStmt(MirFunction& function, MirStmt& stmt) {
+bool collapseInStmt(MirFunction& function, MirStmt& stmt,
+                    const RecurrenceProofs& proofs) {
     bool changed = false;
     if (stmt.kind == MirStmtKind::Block) {
-        changed |= collapseInBlock(function, stmt);
+        changed |= collapseInBlock(function, stmt, proofs);
     }
-    if (stmt.thenStmt) changed |= collapseInStmt(function, *stmt.thenStmt);
-    if (stmt.elseStmt) changed |= collapseInStmt(function, *stmt.elseStmt);
-    if (stmt.body) changed |= collapseInStmt(function, *stmt.body);
+    if (stmt.thenStmt) {
+        changed |= collapseInStmt(function, *stmt.thenStmt, proofs);
+    }
+    if (stmt.elseStmt) {
+        changed |= collapseInStmt(function, *stmt.elseStmt, proofs);
+    }
+    if (stmt.body) changed |= collapseInStmt(function, *stmt.body, proofs);
     return changed;
 }
 
@@ -615,7 +645,9 @@ public:
         bool changed = false;
         for (MirFunction& function : module.functions) {
             if (function.body) {
-                changed |= collapseInStmt(function, *function.body);
+                RecurrenceProofs proofs =
+                    recurrence_detail::proveLoopArithmeticRecurrences(function);
+                changed |= collapseInStmt(function, *function.body, proofs);
             }
         }
         std::unordered_map<std::string, PowerOfTwoDigitSummary> summaries;
