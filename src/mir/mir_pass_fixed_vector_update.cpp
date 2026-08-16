@@ -131,6 +131,10 @@ MirExprPtr liftLaneExpression(const MirExpr& expression, std::size_t lane,
                               const std::string& induction,
                               const std::set<std::string>& vectorArrays,
                               const Type& vectorType) {
+    if (!expression.type.isScalar() ||
+        expression.type.scalar != vectorType.scalar) {
+        return nullptr;
+    }
     if (expression.kind == MirExprKind::Const) {
         auto result = std::make_unique<MirExpr>();
         result->kind = MirExprKind::VectorSplat;

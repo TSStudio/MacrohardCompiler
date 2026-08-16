@@ -42,6 +42,7 @@ struct AnalysisContext {
     bool annotate = false;
     const std::unordered_set<std::string>* mutableGlobals = nullptr;
     const ModularMultiplySummaries* modularMultiply = nullptr;
+    unsigned loopDepth = 0;
 };
 
 bool isIntegerType(const Type& type) {
@@ -632,13 +633,61 @@ FlowState widenLoopState(const FlowState& previous, const FlowState& next) {
     return widened;
 }
 
+void forgetScalarRanges(FlowState& state) {
+    for (auto& [name, range] : state.scalars) {
+        (void)name;
+        range = IntegerRange::top(range.bits);
+    }
+}
+
+void analyzeDeepLoopConservatively(MirStmt& statement, FlowState& state,
+                                   AnalysisContext& context) {
+    FlowState bodyState = state;
+    forgetScalarRanges(bodyState);
+    evaluateExpression(*statement.condition, bodyState, context);
+    refineCondition(*statement.condition, true, bodyState, context);
+
+    FlowState breaks;
+    breaks.reachable = false;
+    FlowState continues;
+    continues.reachable = false;
+    FlowState* savedBreaks = context.breaks;
+    FlowState* savedContinues = context.continues;
+    context.breaks = &breaks;
+    context.continues = &continues;
+    if (statement.body && bodyState.reachable) {
+        analyzeStatement(*statement.body, bodyState, context);
+    }
+    context.breaks = savedBreaks;
+    context.continues = savedContinues;
+
+    FlowState exit = state;
+    forgetScalarRanges(exit);
+    evaluateExpression(*statement.condition, exit, context);
+    refineCondition(*statement.condition, false, exit, context);
+    if (breaks.reachable) forgetScalarRanges(breaks);
+    state = joinStates(exit, breaks);
+}
+
 void analyzeWhile(MirStmt& statement, FlowState& state,
                   AnalysisContext& context) {
+    constexpr int kIterationLimits[] = {16, 8, 4};
+    if (context.loopDepth >= std::size(kIterationLimits)) {
+        ++context.loopDepth;
+        analyzeDeepLoopConservatively(statement, state, context);
+        --context.loopDepth;
+        return;
+    }
+    const std::size_t depthIndex =
+        std::min<std::size_t>(context.loopDepth,
+                              std::size(kIterationLimits) - 1);
+    const int iterationLimit = kIterationLimits[depthIndex];
+    ++context.loopDepth;
     FlowState entry = state;
     FlowState header = entry;
     FlowState breaks;
     breaks.reachable = false;
-    for (int iteration = 0; iteration < 16; ++iteration) {
+    for (int iteration = 0; iteration < iterationLimit; ++iteration) {
         FlowState bodyState = header;
         evaluateExpression(*statement.condition, bodyState, context);
         refineCondition(*statement.condition, true, bodyState, context);
@@ -656,7 +705,9 @@ void analyzeWhile(MirStmt& statement, FlowState& state,
         context.continues = savedContinues;
         bodyState = joinStates(bodyState, continues);
         FlowState next = joinStates(entry, bodyState);
-        if (iteration >= 4) next = widenLoopState(header, next);
+        if (iteration >= 4 || iteration + 1 == iterationLimit) {
+            next = widenLoopState(header, next);
+        }
         if (sameState(header, next)) {
             header = std::move(next);
             break;
@@ -667,6 +718,7 @@ void analyzeWhile(MirStmt& statement, FlowState& state,
     evaluateExpression(*statement.condition, exit, context);
     refineCondition(*statement.condition, false, exit, context);
     state = joinStates(exit, breaks);
+    --context.loopDepth;
 }
 
 void analyzeStatement(MirStmt& statement, FlowState& state,

@@ -1,0 +1,25 @@
+int main() {
+  int destination[4];
+  int integers[4] = {1, 2, 3, 4};
+  float fractions[4] = {0.5, 0.5, 0.5, 0.5};
+  int index = 0;
+  {
+    destination[0] = integers[0] - fractions[0];
+    index = 1;
+  }
+  {
+    destination[index] = integers[index] - fractions[index];
+    index = index + 1;
+  }
+  {
+    destination[index] = integers[index] - fractions[index];
+    index = index + 1;
+  }
+  {
+    destination[index] = integers[index] - fractions[index];
+    index = index + 1;
+  }
+  putint(destination[0] + destination[1] + destination[2] + destination[3]);
+  putch(10);
+  return 0;
+}

@@ -760,6 +760,11 @@ check_proof_pipeline \
   "$mir_dir/luna_fixed_vector_multi_source.mir.xml" \
   'vectorize-fixed-update' \
   'fixed_vector_update="lane-wise-pure-noalias-v1"'
+check_proof_absent_pipeline \
+  "$root_dir/cases/optimizer_compliance/fixed_vector_mixed_type_reject.sy" \
+  "$mir_dir/fixed_vector_mixed_type_reject.mir.xml" \
+  'vectorize-fixed-update' \
+  'fixed_vector_update="lane-wise-pure-noalias-v1"'
 check_proof_pipeline \
   "$root_dir/cases/optimizer_compliance/luna_affine_aggregate_multi_update.sy" \
   "$mir_dir/luna_affine_aggregate_multi_update.mir.xml" \
