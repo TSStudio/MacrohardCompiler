@@ -1,0 +1,15 @@
+int g;
+
+int set_global() {
+    g = 2;
+    return 0;
+}
+
+int main() {
+    int ignored;
+    g = 1;
+    ignored = set_global();
+    putint(g);
+    putch(10);
+    return 0;
+}

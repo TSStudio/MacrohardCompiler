@@ -1,0 +1,17 @@
+int iteration;
+int value;
+
+int read_iteration() {
+    return iteration;
+}
+
+int main() {
+    iteration = 0;
+    while (iteration < 4) {
+        value = 1;
+        iteration = iteration + 1;
+    }
+    putint(read_iteration());
+    putch(10);
+    return 0;
+}

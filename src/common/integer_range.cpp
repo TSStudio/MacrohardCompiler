@@ -36,6 +36,14 @@ IntegerRange boundedWide(unsigned bits, WideInteger lower, WideInteger upper) {
                                  static_cast<std::int64_t>(upper));
 }
 
+IntegerRange arithmeticWide(unsigned bits, WideInteger lower, WideInteger upper) {
+    bits = normalizedBits(bits);
+    if (lower < wideMinimum(bits) || upper > wideMaximum(bits)) {
+        return IntegerRange::top(bits);
+    }
+    return boundedWide(bits, lower, upper);
+}
+
 WideInteger lowerBound(const IntegerRange& range) {
     return range.isTop() ? wideMinimum(range.bits) : range.lower;
 }
@@ -139,16 +147,16 @@ IntegerRange addIntegerRanges(const IntegerRange& lhs,
                               const IntegerRange& rhs) {
     if (lhs.isEmpty() || rhs.isEmpty()) return IntegerRange::empty(lhs.bits);
     if (!compatible(lhs, rhs)) return IntegerRange::top(std::max(lhs.bits, rhs.bits));
-    return boundedWide(lhs.bits, lowerBound(lhs) + lowerBound(rhs),
-                       upperBound(lhs) + upperBound(rhs));
+    return arithmeticWide(lhs.bits, lowerBound(lhs) + lowerBound(rhs),
+                          upperBound(lhs) + upperBound(rhs));
 }
 
 IntegerRange subtractIntegerRanges(const IntegerRange& lhs,
                                    const IntegerRange& rhs) {
     if (lhs.isEmpty() || rhs.isEmpty()) return IntegerRange::empty(lhs.bits);
     if (!compatible(lhs, rhs)) return IntegerRange::top(std::max(lhs.bits, rhs.bits));
-    return boundedWide(lhs.bits, lowerBound(lhs) - upperBound(rhs),
-                       upperBound(lhs) - lowerBound(rhs));
+    return arithmeticWide(lhs.bits, lowerBound(lhs) - upperBound(rhs),
+                          upperBound(lhs) - lowerBound(rhs));
 }
 
 IntegerRange multiplyIntegerRanges(const IntegerRange& lhs,
@@ -158,13 +166,14 @@ IntegerRange multiplyIntegerRanges(const IntegerRange& lhs,
     const std::array<WideInteger, 4> products = {
         lowerBound(lhs) * lowerBound(rhs), lowerBound(lhs) * upperBound(rhs),
         upperBound(lhs) * lowerBound(rhs), upperBound(lhs) * upperBound(rhs)};
-    return boundedWide(lhs.bits, *std::min_element(products.begin(), products.end()),
-                       *std::max_element(products.begin(), products.end()));
+    return arithmeticWide(lhs.bits,
+                          *std::min_element(products.begin(), products.end()),
+                          *std::max_element(products.begin(), products.end()));
 }
 
 IntegerRange negateIntegerRange(const IntegerRange& value) {
     if (value.isEmpty()) return value;
-    return boundedWide(value.bits, -upperBound(value), -lowerBound(value));
+    return arithmeticWide(value.bits, -upperBound(value), -lowerBound(value));
 }
 
 IntegerRange divideIntegerRanges(const IntegerRange& dividend,
@@ -172,6 +181,9 @@ IntegerRange divideIntegerRanges(const IntegerRange& dividend,
     if (dividend.isEmpty() || divisor.isEmpty()) return IntegerRange::empty(dividend.bits);
     if (!compatible(dividend, divisor)) {
         return IntegerRange::top(std::max(dividend.bits, divisor.bits));
+    }
+    if (dividend.contains(integerTypeMinimum(dividend.bits)) && divisor.contains(-1)) {
+        return IntegerRange::top(dividend.bits);
     }
     std::array<std::pair<WideInteger, WideInteger>, 2> divisorSegments = {
         std::pair<WideInteger, WideInteger>{lowerBound(divisor),
@@ -189,7 +201,6 @@ IntegerRange divideIntegerRanges(const IntegerRange& dividend,
                                                          segment.second};
         for (WideInteger numerator : numerators) {
             for (WideInteger denominator : denominators) {
-                if (numerator == wideMinimum(dividend.bits) && denominator == -1) continue;
                 const WideInteger quotient = numerator / denominator;
                 if (!found) {
                     minimum = maximum = quotient;
@@ -229,13 +240,10 @@ IntegerRange shiftLeftIntegerRange(const IntegerRange& value,
         amount.lower >= static_cast<std::int64_t>(value.bits)) {
         return IntegerRange::top(value.bits);
     }
-    IntegerRange definedValue =
-        intersectIntegerRanges(value, IntegerRange::bounded(value.bits, 0,
-                                                            integerTypeMaximum(value.bits)));
-    if (definedValue.isEmpty()) return definedValue;
+    if (lowerBound(value) < 0) return IntegerRange::top(value.bits);
     const WideInteger factor = WideInteger{1} << amount.lower;
-    return boundedWide(value.bits, lowerBound(definedValue) * factor,
-                       upperBound(definedValue) * factor);
+    return arithmeticWide(value.bits, lowerBound(value) * factor,
+                          upperBound(value) * factor);
 }
 
 IntegerRange shiftRightIntegerRange(const IntegerRange& value,

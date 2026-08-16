@@ -220,7 +220,8 @@ bool proveForMultiplier(
     std::size_t multiplierIndex = parameterIndex(function, multiplier);
     std::set<std::string> roles = {multiplicand, multiplier, modulus, current};
     if (multiplicandIndex == function.params.size() ||
-        multiplierIndex == function.params.size() || roles.size() != 4) {
+        multiplierIndex == function.params.size() || roles.size() != 4 ||
+        declarations.count(modulus) != 0) {
         return false;
     }
 

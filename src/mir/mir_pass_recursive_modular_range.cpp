@@ -19,6 +19,7 @@ struct RegionFact {
     std::string array;
     std::string offset;
     std::string extent;
+    std::set<std::string> dependencies;
     std::int64_t lower = 0;
     std::int64_t upper = 0;
 };
@@ -50,7 +51,7 @@ std::optional<std::int64_t> consistentStoredModulus(
     const MirStmt& loop, const std::string& array,
     const std::unordered_map<std::string, std::int64_t>& constants) {
     if (loop.kind != MirStmtKind::While || !loop.body ||
-        loop.body->kind != MirStmtKind::Block) {
+        loop.body->kind != MirStmtKind::Block || stmtHasCall(loop)) {
         return std::nullopt;
     }
     std::int64_t modulus = 0;
@@ -76,6 +77,27 @@ std::optional<std::int64_t> consistentStoredModulus(
         modulus = *candidate;
         ++stores;
     }
+    std::set<std::string> reads;
+    std::set<std::string> writes;
+    collectStmtReadsWrites(loop, reads, writes);
+    if (writes.count(array) != 0) {
+        std::size_t totalStores = 0;
+        std::function<void(const MirStmt&)> countStores =
+            [&](const MirStmt& statement) {
+                if (statement.kind == MirStmtKind::Store && statement.address &&
+                    statement.address->name == array) {
+                    ++totalStores;
+                }
+                if (statement.thenStmt) countStores(*statement.thenStmt);
+                if (statement.elseStmt) countStores(*statement.elseStmt);
+                if (statement.body) countStores(*statement.body);
+                for (const MirStmtPtr& child : statement.statements) {
+                    countStores(*child);
+                }
+            };
+        countStores(loop);
+        if (totalStores != stores) return std::nullopt;
+    }
     return stores >= 2 && modulus > 0
                ? std::optional<std::int64_t>{modulus}
                : std::optional<std::int64_t>{};
@@ -96,6 +118,23 @@ std::vector<RegionEffect> discoverRegionEffects(
     const MirFunction& function,
     const std::unordered_map<std::string, std::int64_t>& constants,
     const std::set<std::string>& names, std::size_t nextTemporary) {
+    std::set<std::string> parameterNames;
+    for (const ParameterInfo& parameter : function.params) {
+        parameterNames.insert(parameter.name);
+    }
+    std::set<std::string> declaredNames;
+    if (function.body) collectDeclaredNames(*function.body, declaredNames);
+    if (std::any_of(declaredNames.begin(), declaredNames.end(),
+                    [&](const std::string& name) {
+                        return parameterNames.count(name) != 0 ||
+                               constants.count(name) != 0;
+                    }) ||
+        std::any_of(function.params.begin(), function.params.end(),
+                    [&](const ParameterInfo& parameter) {
+                        return constants.count(parameter.name) != 0;
+                    })) {
+        return {};
+    }
     std::vector<RegionEffect> result;
     std::vector<const MirStmt*> loops;
     collectLoops(function.body.get(), loops);
@@ -164,9 +203,12 @@ std::vector<RegionFact> instantiateEffects(const MirExpr& call,
         if (call.operands.size() <= largest) continue;
         std::string array;
         if (!isAddressValue(*call.operands[effect.arrayParameter], array)) continue;
+        std::set<std::string> dependencies;
+        collectExprReads(*call.operands[effect.offsetParameter], dependencies);
+        collectExprReads(*call.operands[effect.extentParameter], dependencies);
         facts.push_back({array, exprSummary(*call.operands[effect.offsetParameter]),
                          exprSummary(*call.operands[effect.extentParameter]),
-                         -effect.proof.modulus + 1,
+                         std::move(dependencies), -effect.proof.modulus + 1,
                          effect.proof.modulus - 1});
     }
     return facts;
@@ -218,7 +260,13 @@ void invalidateWrittenRegions(const MirStmt& statement,
     collectStmtReadsWrites(statement, reads, writes);
     facts.erase(std::remove_if(facts.begin(), facts.end(),
                                [&](const RegionFact& fact) {
-                                   return writes.find(fact.array) != writes.end();
+                                   return writes.find(fact.array) != writes.end() ||
+                                          std::any_of(
+                                              fact.dependencies.begin(),
+                                              fact.dependencies.end(),
+                                              [&](const std::string& name) {
+                                                  return writes.count(name) != 0;
+                                              });
                                }),
                 facts.end());
 }
@@ -238,6 +286,24 @@ bool annotateRegionConsumers(MirStmt& statement,
         for (MirStmtPtr& child : statement.statements) {
             if (isTerminatingGuard(*child)) continue;
             if (const MirExpr* call = directCall(*child)) {
+                std::set<std::string> addressArguments;
+                for (const MirExprPtr& operand : call->operands) {
+                    std::string name;
+                    if (isAddressValue(*operand, name)) {
+                        addressArguments.insert(std::move(name));
+                    }
+                }
+                if (effects.count(call->callee) == 0) {
+                    facts.clear();
+                } else {
+                    facts.erase(
+                        std::remove_if(
+                            facts.begin(), facts.end(),
+                            [&](const RegionFact& fact) {
+                                return addressArguments.count(fact.array) != 0;
+                            }),
+                        facts.end());
+                }
                 std::vector<RegionFact> produced = instantiateEffects(*call, effects);
                 invalidateWrittenRegions(*child, facts);
                 facts.insert(facts.end(), produced.begin(), produced.end());
@@ -252,7 +318,9 @@ bool annotateRegionConsumers(MirStmt& statement,
                     }
                 }
             }
-            if (child->kind == MirStmtKind::Block) {
+            if (stmtHasCall(*child)) {
+                facts.clear();
+            } else if (child->kind == MirStmtKind::Block) {
                 changed |= annotateRegionConsumers(*child, localEffects, effects,
                                                    facts);
             } else {

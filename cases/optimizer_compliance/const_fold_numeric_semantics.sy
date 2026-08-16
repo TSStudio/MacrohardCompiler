@@ -1,0 +1,21 @@
+int main() {
+  if ((2147483647 + 1) < 0) {
+    putint(1);
+  } else {
+    putint(0);
+  }
+  putch(32);
+  if ((16777216.0 + 1.0) == 16777216.0) {
+    putint(1);
+  } else {
+    putint(0);
+  }
+  putch(32);
+  if ((16777216.0 + 2.0) > 16777216.0) {
+    putint(1);
+  } else {
+    putint(0);
+  }
+  putch(10);
+  return 0;
+}

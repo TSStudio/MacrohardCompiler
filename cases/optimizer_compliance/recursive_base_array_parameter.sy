@@ -1,0 +1,17 @@
+int first_zero(int values[], int n) {
+    if (values[0] == 0) {
+        return 1;
+    }
+    if (n == 0) {
+        return 0;
+    }
+    return first_zero(values, n - 1);
+}
+
+int main() {
+    int data[1];
+    data[0] = 0;
+    putint(first_zero(data, 3));
+    putch(10);
+    return 0;
+}

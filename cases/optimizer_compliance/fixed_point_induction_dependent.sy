@@ -1,0 +1,11 @@
+int main() {
+    int i = 0;
+    int value = 0;
+    while (i < 4) {
+        value = i / 2;
+        i = i + 1;
+    }
+    putint(value);
+    putch(10);
+    return 0;
+}

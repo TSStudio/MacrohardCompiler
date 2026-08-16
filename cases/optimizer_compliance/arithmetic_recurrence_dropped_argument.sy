@@ -1,0 +1,24 @@
+int calls;
+
+int bump() {
+  calls = calls + 1;
+  return calls;
+}
+
+int digit_at(int value, int position, int unused) {
+  int index = 0;
+  while (index < position) {
+    value = value / 8;
+    index = index + 1;
+  }
+  return value % 8;
+}
+
+int main() {
+  calls = 0;
+  putint(digit_at(17, 1, bump()));
+  putch(32);
+  putint(calls);
+  putch(10);
+  return 0;
+}

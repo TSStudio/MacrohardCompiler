@@ -1,0 +1,37 @@
+int divide_from_conditional_start(int value, int count, int flag) {
+  int index = 1;
+  if (flag) {
+    index = 1;
+  } else {
+    index = 0;
+  }
+  while (index < count) {
+    value = value / 8;
+    index = index + 1;
+  }
+  return value + index;
+}
+
+int affine_sum_from_conditional_start(int flag) {
+  int index = 1;
+  int sum = 0;
+  if (flag) {
+    index = 1;
+  } else {
+    index = 0;
+  }
+  while (index < 3) {
+    sum = sum + index + 5;
+    index = index + 1;
+  }
+  return sum;
+}
+
+int main() {
+  int flag = getint();
+  putint(divide_from_conditional_start(64, 2, flag));
+  putch(32);
+  putint(affine_sum_from_conditional_start(flag));
+  putch(10);
+  return 0;
+}

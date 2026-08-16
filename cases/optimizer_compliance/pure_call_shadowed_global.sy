@@ -1,0 +1,21 @@
+int g;
+
+int update_global(int x) {
+    {
+        int g;
+        g = 0;
+    }
+    g = g + 1;
+    return x;
+}
+
+int main() {
+    int result;
+    g = 0;
+    result = update_global(1) + update_global(1);
+    putint(result);
+    putch(32);
+    putint(g);
+    putch(10);
+    return 0;
+}

@@ -103,6 +103,11 @@ bool tryFoldRepeatedModularAdd(MirStmtPtr& loop, const MirStmt& parent,
                       2) {
         return false;
     }
+    std::set<std::string> declared;
+    collectDeclaredNames(*loop->body, declared);
+    if (declared.count(*induction) != 0 || declared.count(accumulator) != 0) {
+        return false;
+    }
 
     SourceLocation loc = loop->loc;
     MirStmtPtr original = cloneMirStmt(*loop);

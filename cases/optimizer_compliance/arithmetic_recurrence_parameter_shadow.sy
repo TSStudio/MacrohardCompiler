@@ -1,0 +1,17 @@
+int digit_at(int value, int position) {
+  {
+    int value = 64;
+    int index = 0;
+    while (index < position) {
+      value = value / 8;
+      index = index + 1;
+    }
+    return value % 8;
+  }
+}
+
+int main() {
+  putint(digit_at(17, 1));
+  putch(10);
+  return 0;
+}

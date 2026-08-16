@@ -69,32 +69,6 @@ bool propagateInit(MirInit& init, ConstEnv& env) {
 
 bool propagateBlock(MirStmt& block, ConstEnv& env);
 
-bool propagateImmutableInit(MirInit& init, ConstEnv& constants) {
-    bool changed = false;
-    if (init.expr) changed |= propagateExpr(init.expr, constants);
-    for (MirInitPtr& child : init.children) {
-        changed |= propagateImmutableInit(*child, constants);
-    }
-    return changed;
-}
-
-bool propagateImmutableStmt(MirStmt& stmt, ConstEnv& constants) {
-    bool changed = false;
-    if (stmt.local.init) {
-        changed |= propagateImmutableInit(*stmt.local.init, constants);
-    }
-    if (stmt.address) changed |= propagateAddress(*stmt.address, constants);
-    if (stmt.expr) changed |= propagateExpr(stmt.expr, constants);
-    if (stmt.condition) changed |= propagateExpr(stmt.condition, constants);
-    if (stmt.thenStmt) changed |= propagateImmutableStmt(*stmt.thenStmt, constants);
-    if (stmt.elseStmt) changed |= propagateImmutableStmt(*stmt.elseStmt, constants);
-    if (stmt.body) changed |= propagateImmutableStmt(*stmt.body, constants);
-    for (MirStmtPtr& child : stmt.statements) {
-        changed |= propagateImmutableStmt(*child, constants);
-    }
-    return changed;
-}
-
 bool propagateStmt(MirStmt& stmt, ConstEnv& env) {
     bool changed = false;
     switch (stmt.kind) {
@@ -119,6 +93,10 @@ bool propagateStmt(MirStmt& stmt, ConstEnv& env) {
             if (stmt.expr) {
                 // propagate the expression
                 changed |= propagateExpr(stmt.expr, env);
+            }
+            if ((stmt.address && addressHasSideEffects(*stmt.address)) ||
+                (stmt.expr && exprHasSideEffects(*stmt.expr))) {
+                killForCall(env);
             }
             if (stmt.address && stmt.address->indices.empty() && stmt.expr && exprIsPlainConst(stmt.expr)) {
                 // if the store is to a scalar variable and the expression is a constant, add it to the environment
@@ -150,6 +128,7 @@ bool propagateStmt(MirStmt& stmt, ConstEnv& env) {
         case MirStmtKind::If: {
             if (stmt.condition) {
                 changed |= propagateExpr(stmt.condition, env);
+                if (exprHasSideEffects(*stmt.condition)) killForCall(env);
             }
             ConstEnv thenEnv = cloneEnv(env);
             ConstEnv elseEnv = cloneEnv(env);
@@ -176,6 +155,7 @@ bool propagateStmt(MirStmt& stmt, ConstEnv& env) {
             }
             if (stmt.condition) {
                 changed |= propagateExpr(stmt.condition, env);
+                if (exprHasSideEffects(*stmt.condition)) killForCall(env);
             }
             if (stmt.body) {
                 ConstEnv bodyEnv = cloneEnv(env);
@@ -203,6 +183,7 @@ bool propagateBlock(MirStmt& block, ConstEnv& env) {
             newlyDeclared.insert(stmt->local.name).second) {
             auto outer = env.find(stmt->local.name);
             if (outer != env.end()) shadowed[stmt->local.name] = cloneMirExpr(*outer->second);
+            env.erase(stmt->local.name);
         }
         changed |= propagateStmt(*stmt, env);
     }
@@ -246,10 +227,11 @@ public:
         bool changed = false;
         for (MirFunction& fn : module.functions) {
             if (fn.body) {
-                changed |= propagateImmutableStmt(*fn.body, globals);  // propagate constants from globals into the function body
-                ConstEnv env;
+                ConstEnv env = cloneEnv(globals);
+                for (const ParameterInfo& parameter : fn.params) {
+                    env.erase(parameter.name);
+                }
                 changed |= propagateBlock(*fn.body, env);
-                // propagate constants from the function body into itself
             }
         }
         return changed;

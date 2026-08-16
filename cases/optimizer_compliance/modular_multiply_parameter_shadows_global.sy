@@ -1,0 +1,19 @@
+const int modulus = 97;
+
+int iterative_product(int value, int multiplier, int modulus) {
+  int result = 0;
+  while (multiplier) {
+    if (multiplier % 2 == 1) {
+      result = (result + value) % modulus;
+    }
+    value = (value + value) % modulus;
+    multiplier = multiplier / 2;
+  }
+  return result;
+}
+
+int main() {
+  putint(iterative_product(7, 3, 5));
+  putch(10);
+  return 0;
+}

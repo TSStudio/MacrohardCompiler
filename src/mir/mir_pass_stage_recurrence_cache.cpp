@@ -131,7 +131,8 @@ bool matchLoopShape(const MirStmt& inductionInit, const MirStmt& loopStmt,
     if (loopStmt.kind != MirStmtKind::While || !loopStmt.condition ||
         loopStmt.condition->kind != MirExprKind::Binary ||
         loopStmt.condition->op != "<" ||
-        loopStmt.condition->operands.size() != 2 || !loopStmt.body) {
+        loopStmt.condition->operands.size() != 2 || !loopStmt.body ||
+        stmtHasCall(loopStmt)) {
         return false;
     }
     std::vector<const MirStmt*> statements;
@@ -143,6 +144,7 @@ bool matchLoopShape(const MirStmt& inductionInit, const MirStmt& loopStmt,
     if (!induction || !scalarZeroInitialization(inductionInit, initialized) ||
         initialized != *induction ||
         !matchScalarStore(statements.back(), *induction, "+", *induction, 1) ||
+        scalarStoreCount(loopStmt, *induction) != 1 ||
         exprHasSideEffects(*loopStmt.condition->operands[1])) {
         return false;
     }
@@ -175,7 +177,9 @@ bool matchStateUpdate(
     std::vector<const MirStmt*> statements;
     collectTransparentStatements(*loopStmt.body, statements);
     const MirStmt* update = nullptr;
-    for (const MirStmt* statement : statements) {
+    std::size_t updateIndex = 0;
+    for (std::size_t index = 0; index < statements.size(); ++index) {
+        const MirStmt* statement = statements[index];
         if (statement->kind != MirStmtKind::Store || !statement->address ||
             !statement->address->indices.empty() ||
             statement->address->name != match.state) {
@@ -183,12 +187,19 @@ bool matchStateUpdate(
         }
         if (update) return false;
         update = statement;
+        updateIndex = index;
     }
     if (!update || !update->expr || exprHasSideEffects(*update->expr) ||
         containsIndexedAccess(*update->expr) ||
         !exprReadsName(update->expr.get(), match.state) ||
         scalarStoreCount(loopStmt, match.state) != 1) {
         return false;
+    }
+    for (std::size_t index = updateIndex + 1; index < statements.size(); ++index) {
+        std::set<std::string> laterReads;
+        std::set<std::string> laterWrites;
+        collectStmtReadsWrites(*statements[index], laterReads, laterWrites);
+        if (laterReads.count(match.state) != 0) return false;
     }
 
     std::set<std::string> reads;
@@ -461,6 +472,19 @@ std::int64_t cacheCapacity(const MirModule& module) {
     return largest * 2;
 }
 
+bool shadowsConstGlobal(const MirFunction& function,
+                        const std::set<std::string>& constGlobals) {
+    for (const ParameterInfo& parameter : function.params) {
+        if (constGlobals.count(parameter.name) != 0) return true;
+    }
+    std::set<std::string> declared;
+    if (function.body) collectDeclaredNames(*function.body, declared);
+    return std::any_of(declared.begin(), declared.end(),
+                       [&](const std::string& name) {
+                           return constGlobals.count(name) != 0;
+                       });
+}
+
 bool markPartitionableRecurrencesInBlock(
     MirStmt& blockStmt, const std::set<std::string>& constGlobals,
     const std::unordered_map<std::string, std::int64_t>& constantValues,
@@ -563,7 +587,8 @@ public:
         bool changed = false;
         for (MirFunction& function : module.functions) {
             if (!function.body ||
-                function.body->kind != MirStmtKind::Block) {
+                function.body->kind != MirStmtKind::Block ||
+                shadowsConstGlobal(function, constGlobals)) {
                 continue;
             }
             std::unordered_map<std::string, Type> types;
@@ -601,7 +626,8 @@ public:
         for (MirFunction& function : module.functions) {
             if (!function.body ||
                 function.body->kind != MirStmtKind::Block ||
-                function.metadata.count("recursive_base_original") != 0) {
+                function.metadata.count("recursive_base_original") != 0 ||
+                shadowsConstGlobal(function, constGlobals)) {
                 continue;
             }
             std::unordered_map<std::string, Type> types;

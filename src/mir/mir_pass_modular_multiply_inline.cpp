@@ -8,6 +8,8 @@ struct ProvenModularMultiply {
     std::string modulus;
     bool modulusNonzero = false;
     bool negativeMultiplierReturnsZero = false;
+    bool doublesMultiplicand = false;
+    std::int64_t modulusValue = 0;
 };
 
 bool inlineModularMultiplyExpr(
@@ -54,6 +56,27 @@ bool inlineModularMultiplyExpr(
         checks.push_back(makeBinaryExpr(
             loc, "!=", cloneMirExpr(*modulus), makeIntConst(loc, 0)));
     }
+    const std::int64_t lowerBound = match->second.doublesMultiplicand
+                                        ? -(std::int64_t{1} << 30)
+                                        : std::numeric_limits<std::int32_t>::min() +
+                                              match->second.modulusValue - 1;
+    const std::int64_t upperBound = match->second.doublesMultiplicand
+                                        ? (std::int64_t{1} << 30) - 1
+                                        : std::numeric_limits<std::int32_t>::max() -
+                                              match->second.modulusValue + 1;
+    const IntegerRange multiplicandRange = integerRangeOf(*multiplicand);
+    if (!multiplicandRange.isBounded() ||
+        multiplicandRange.lower < lowerBound) {
+        checks.push_back(makeBinaryExpr(
+            loc, ">=", cloneMirExpr(*multiplicand),
+            makeIntConst(loc, lowerBound)));
+    }
+    if (!multiplicandRange.isBounded() ||
+        multiplicandRange.upper > upperBound) {
+        checks.push_back(makeBinaryExpr(
+            loc, "<=", cloneMirExpr(*multiplicand),
+            makeIntConst(loc, upperBound)));
+    }
 
     auto fast = std::make_unique<MirExpr>();
     fast->kind = MirExprKind::WideMulMod;
@@ -72,17 +95,9 @@ bool inlineModularMultiplyExpr(
         guard = makeBinaryExpr(loc, "&&", std::move(guard),
                                std::move(checks[index]));
     }
-    MirExprPtr fallback;
-    if (match->second.negativeMultiplierReturnsZero &&
-        match->second.modulusNonzero) {
-        fallback = makeIntConst(loc, 0);
-        fallback->metadata["modular_negative_domain"] =
-            "proved_zero_by_truncating_halving";
-    } else {
-        fallback = std::move(expr);
-        fallback->metadata["modular_fastpath_inlined"] = "true";
-        fallback->metadata["base_guarded"] = "true";
-    }
+    MirExprPtr fallback = std::move(expr);
+    fallback->metadata["modular_fastpath_inlined"] = "true";
+    fallback->metadata["base_guarded"] = "true";
     auto select = std::make_unique<MirExpr>();
     select->kind = MirExprKind::Select;
     select->loc = loc;
@@ -134,15 +149,11 @@ public:
     }
 
     bool run(MirModule& module) override {
-        std::set<std::string> constGlobals;
-        std::unordered_map<std::string, bool> nonzeroConstGlobals;
+        std::unordered_map<std::string, std::int64_t> constGlobals;
         for (const MirDecl& global : module.globals) {
-            if (global.isConst && global.type.isScalar()) {
-                constGlobals.insert(global.name);
-                nonzeroConstGlobals[global.name] =
-                    global.init && global.init->expr &&
-                    isScalarConst(*global.init->expr) &&
-                    intValue(*global.init->expr) != 0;
+            if (global.isConst && global.type.isScalar() && global.init &&
+                global.init->expr && isScalarConst(*global.init->expr)) {
+                constGlobals[global.name] = intValue(*global.init->expr);
             }
         }
         std::unordered_map<std::string, ProvenModularMultiply> proven;
@@ -151,22 +162,38 @@ public:
                 function.metadata.find("modular_multiplicand_index");
             auto multiplier = function.metadata.find("modular_multiplier_index");
             auto modulus = function.metadata.find("modular_modulus");
+            auto doubles =
+                function.metadata.find("modular_doubles_multiplicand");
+            const bool modulusIsParameter =
+                modulus != function.metadata.end() &&
+                std::any_of(function.params.begin(), function.params.end(),
+                            [&](const ParameterInfo& parameter) {
+                                return parameter.name == modulus->second;
+                            });
             if (function.metadata.count("modular_multiply_proof") == 0 ||
                 multiplicand == function.metadata.end() ||
                 multiplier == function.metadata.end() ||
                 modulus == function.metadata.end() ||
-                constGlobals.find(modulus->second) == constGlobals.end()) {
+                doubles == function.metadata.end() ||
+                modulusIsParameter ||
+                constGlobals.find(modulus->second) == constGlobals.end() ||
+                constGlobals.at(modulus->second) <= 0 ||
+                constGlobals.at(modulus->second) > (std::int64_t{1} << 30)) {
                 continue;
             }
             proven[function.name] = {
                 static_cast<std::size_t>(parseInt(multiplicand->second)),
                 static_cast<std::size_t>(parseInt(multiplier->second)),
                 modulus->second,
-                nonzeroConstGlobals[modulus->second],
+                true,
                 function.metadata.count(
                     "modular_negative_multiplier_result") != 0 &&
                     function.metadata.at(
                         "modular_negative_multiplier_result") == "zero"};
+            proven[function.name].doublesMultiplicand =
+                doubles->second == "true";
+            proven[function.name].modulusValue =
+                constGlobals.at(modulus->second);
         }
         bool changed = false;
         for (MirFunction& function : module.functions) {

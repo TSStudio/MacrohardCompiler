@@ -340,6 +340,12 @@ std::unordered_map<std::string, RecursiveBaseCase> collectRecursiveBaseCases(
         if (!function.body || !stmtMentionsCallTo(*function.body, function.name)) {
             continue;
         }
+        if (std::any_of(function.params.begin(), function.params.end(),
+                        [](const ParameterInfo& parameter) {
+                            return parameter.type.isArray();
+                        })) {
+            continue;
+        }
         std::vector<const MirStmt*> statements;
         collectTransparentStatements(*function.body, statements);
         if (statements.empty()) continue;

@@ -125,7 +125,16 @@ private:
             if (parameter.type.isArray()) result.valid = false;
         }
         if (function.body) {
-            collectDeclaredNames(*function.body, locals);
+            std::set<std::string> declared;
+            collectDeclaredNames(*function.body, declared);
+            if (std::any_of(declared.begin(), declared.end(),
+                            [&](const std::string& name) {
+                                return globals_.count(name) != 0;
+                            })) {
+                result.valid = false;
+                return result;
+            }
+            locals.insert(declared.begin(), declared.end());
             scanStmt(*function.body, locals, result);
         }
         for (const std::string& callee : result.calls) {
@@ -233,11 +242,17 @@ std::int64_t constantTripCount(const MirStmt& loop) {
         (step < 0 && (op == "<" || op == "<="))) {
         return -1;
     }
-    const std::int64_t distance = step > 0 ? upper - lower : lower - upper;
-    const std::int64_t magnitude = step > 0 ? step : -step;
+    const __int128 distance = step > 0
+                                  ? static_cast<__int128>(upper) - lower
+                                  : static_cast<__int128>(lower) - upper;
+    const __int128 magnitude = step > 0 ? static_cast<__int128>(step)
+                                        : -static_cast<__int128>(step);
     if (distance < 0 || magnitude <= 0) return -1;
-    if (op == "<" || op == ">") return (distance + magnitude - 1) / magnitude;
-    return distance / magnitude + 1;
+    const __int128 trips = op == "<" || op == ">"
+                               ? (distance + magnitude - 1) / magnitude
+                               : distance / magnitude + 1;
+    if (trips > std::numeric_limits<std::int64_t>::max()) return -1;
+    return static_cast<std::int64_t>(trips);
 }
 
 bool gatherCalls(const MirExpr* expr, std::set<std::string>& calls) {
@@ -404,6 +419,7 @@ bool collapseLoop(MirStmtPtr& loop, const std::set<std::string>& liveAfter,
     std::set<std::string> reads;
     std::set<std::string> persistent;
     collectStmtReadsWrites(coreBlock, reads, persistent);
+    if (reads.find(induction) != reads.end()) return false;
     persistent.erase(induction);
     std::set<std::string> calls;
     gatherCalls(coreBlock, calls);
@@ -536,6 +552,9 @@ public:
                 for (std::size_t later = index + 1; later < function.body->statements.size(); ++later) {
                     std::set<std::string> writes;
                     collectStmtReadsWrites(*function.body->statements[later], liveAfter, writes);
+                    if (stmtHasCall(*function.body->statements[later])) {
+                        liveAfter.insert(globalNames.begin(), globalNames.end());
+                    }
                 }
                 changed |= collapseLoop(function.body->statements[index], liveAfter,
                                         types, effects, names);

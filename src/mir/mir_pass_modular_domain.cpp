@@ -35,7 +35,7 @@ MirExprPtr extentHalf(SourceLocation location, const std::string& extent) {
 bool matchInductionLoop(const MirStmt& loop, const std::string& extent,
                         std::string& induction) {
     if (loop.kind != MirStmtKind::While || !loop.condition || !loop.body ||
-        loop.body->kind != MirStmtKind::Block) {
+        loop.body->kind != MirStmtKind::Block || stmtHasCall(loop)) {
         return false;
     }
     const MirExpr& condition = *loop.condition;
@@ -68,7 +68,17 @@ bool matchInductionLoop(const MirStmt& loop, const std::string& extent,
             isIntegerConstant(*statement->expr->operands[0], 1);
         updates += forward || reverse;
     }
-    return updates == 1;
+    if (updates != 1 || scalarStoreCount(loop, induction) != 1) return false;
+    const bool generatedZeroBased =
+        loop.metadata.count("generated_induction_proof") != 0 &&
+        loop.metadata.at("generated_induction_proof") ==
+            "zero_based_unit_stride";
+    const bool canonicalZeroBased =
+        loop.metadata.count("canonical") != 0 &&
+        loop.metadata.at("canonical") == "true" &&
+        loop.metadata.count("lower") != 0 && loop.metadata.at("lower") == "0" &&
+        loop.metadata.count("step") != 0 && loop.metadata.at("step") == "1";
+    return generatedZeroBased || canonicalZeroBased;
 }
 
 MirExprPtr lowerIndex(SourceLocation location, const Proof& proof,
@@ -380,6 +390,13 @@ bool transformProvenLoop(
     std::string induction;
     if (!loop || !matchInductionLoop(*loop, proof.extent, induction) ||
         !loop->body || loop->body->kind != MirStmtKind::Block) {
+        return false;
+    }
+    std::set<std::string> loopReads;
+    std::set<std::string> loopWrites;
+    collectStmtReadsWrites(*loop, loopReads, loopWrites);
+    if (loopWrites.count(proof.offset) != 0 ||
+        loopWrites.count(proof.extent) != 0) {
         return false;
     }
 

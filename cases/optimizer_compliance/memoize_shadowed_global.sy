@@ -1,0 +1,22 @@
+int g;
+
+int fib_with_count(int n) {
+    if (n <= 1) {
+        return n;
+    }
+    {
+        int g;
+        g = 0;
+    }
+    g = g + 1;
+    return fib_with_count(n - 1) + fib_with_count(n - 2);
+}
+
+int main() {
+    g = 0;
+    putint(fib_with_count(5));
+    putch(32);
+    putint(g);
+    putch(10);
+    return 0;
+}

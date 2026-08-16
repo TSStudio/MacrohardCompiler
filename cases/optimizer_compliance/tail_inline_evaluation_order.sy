@@ -1,0 +1,22 @@
+int g;
+
+int read_after(int n) {
+    if (n == 0) {
+        return g;
+    }
+    return read_after(n - 1);
+}
+
+int bump() {
+    g = g + 1;
+    return 0;
+}
+
+int main() {
+    int result;
+    g = 0;
+    result = bump() + read_after(2);
+    putint(result);
+    putch(10);
+    return 0;
+}

@@ -8,6 +8,7 @@ using recurrence_detail::ArithmeticRecurrenceKind;
 using recurrence_detail::ArithmeticRecurrenceProof;
 
 struct PowerOfTwoDigitSummary {
+    std::size_t parameterCount = 0;
     std::size_t valueParameter = 0;
     std::size_t countParameter = 0;
     int shift = 0;
@@ -219,6 +220,7 @@ MirStmtPtr collapseBoundedScalarRecurrence(const MirStmt& loop) {
     std::int64_t radix = 0;
     std::set<std::string> loopLocals;
     collectRecurrenceLocals(*loop.body, loopLocals);
+    if (loopLocals.count(induction) != 0) return nullptr;
     for (const MirStmtPtr& statement : loop.body->statements) {
         if (!statement || statement->kind == MirStmtKind::Nop) continue;
         if (transparentRecurrenceStatement(*statement)) continue;
@@ -364,6 +366,10 @@ bool summarizePowerOfTwoDigitHelper(const MirFunction& function,
 
     std::vector<const MirStmt*> statements;
     collectSummaryStatements(*function.body, statements);
+    std::set<std::string> parameterNames;
+    for (const ParameterInfo& parameter : function.params) {
+        parameterNames.insert(parameter.name);
+    }
     const MirExpr* recurrence = nullptr;
     const MirExpr* returned = nullptr;
     std::string state;
@@ -374,6 +380,7 @@ bool summarizePowerOfTwoDigitHelper(const MirFunction& function,
                 break;
             case MirStmtKind::Local:
                 if (!statement->local.type.isScalar() ||
+                    parameterNames.count(statement->local.name) != 0 ||
                     (statement->local.init && statement->local.init->expr &&
                      exprHasSideEffects(*statement->local.init->expr))) {
                     return false;
@@ -432,6 +439,7 @@ bool summarizePowerOfTwoDigitHelper(const MirFunction& function,
                             countParameter);
     if (!valueName || !countName || *valueName != state) return false;
 
+    summary.parameterCount = function.params.size();
     summary.valueParameter = valueParameter;
     summary.countParameter = countParameter;
     summary.shift = static_cast<int>(parsedShift);
@@ -459,13 +467,16 @@ bool rewriteDigitCalls(
     auto found = summaries.find(expression->callee);
     if (found == summaries.end()) return changed;
     const PowerOfTwoDigitSummary& summary = found->second;
-    if (summary.valueParameter >= expression->operands.size() ||
+    if (expression->operands.size() != summary.parameterCount ||
+        summary.valueParameter >= expression->operands.size() ||
         summary.countParameter >= expression->operands.size()) {
         return changed;
     }
+    for (const MirExprPtr& operand : expression->operands) {
+        if (exprHasSideEffects(*operand)) return changed;
+    }
     const MirExpr& value = *expression->operands[summary.valueParameter];
     const MirExpr& count = *expression->operands[summary.countParameter];
-    if (exprHasSideEffects(value) || exprHasSideEffects(count)) return changed;
 
     SourceLocation loc = expression->loc;
     auto quotient = std::make_unique<MirExpr>();

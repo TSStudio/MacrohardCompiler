@@ -1,0 +1,17 @@
+int main() {
+    int x;
+    int y;
+    x = getint();
+    if (x > 2147483645) {
+        y = x + 1;
+        if (y < 0) {
+            putint(1);
+        } else {
+            putint(0);
+        }
+    } else {
+        putint(2);
+    }
+    putch(10);
+    return 0;
+}

@@ -1,0 +1,12 @@
+int main() {
+    int i = 0;
+    int accumulator = 7;
+    while (i < 3) {
+        int accumulator = 0;
+        accumulator = (accumulator + 1) % 5;
+        i = i + 1;
+    }
+    putint(accumulator);
+    putch(10);
+    return 0;
+}

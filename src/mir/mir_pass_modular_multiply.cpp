@@ -49,8 +49,38 @@ MirStmtPtr buildGuardedFastPath(const MirFunction& function,
         loc, ">=", makeScalarLoad(loc, *multiplier, Type::intType()),
         makeIntConst(loc, 0)));
     checks.push_back(makeBinaryExpr(
-        loc, "!=", makeScalarLoad(loc, *modulus, Type::intType()),
+        loc, ">", makeScalarLoad(loc, *modulus, Type::intType()),
         makeIntConst(loc, 0)));
+    checks.push_back(makeBinaryExpr(
+        loc, "<=", makeScalarLoad(loc, *modulus, Type::intType()),
+        makeIntConst(loc, std::int64_t{1} << 30)));
+
+    MirExprPtr lowerBound;
+    MirExprPtr upperBound;
+    if (proof.fact("doubles_multiplicand")) {
+        lowerBound = makeIntConst(loc, -(std::int64_t{1} << 30));
+        upperBound = makeIntConst(loc, (std::int64_t{1} << 30) - 1);
+    } else {
+        lowerBound = makeBinaryExpr(
+            loc, "+",
+            makeIntConst(loc, std::numeric_limits<std::int32_t>::min()),
+            makeBinaryExpr(
+                loc, "-", makeScalarLoad(loc, *modulus, Type::intType()),
+                makeIntConst(loc, 1)));
+        upperBound = makeBinaryExpr(
+            loc, "+",
+            makeBinaryExpr(
+                loc, "-",
+                makeIntConst(loc, std::numeric_limits<std::int32_t>::max()),
+                makeScalarLoad(loc, *modulus, Type::intType())),
+            makeIntConst(loc, 1));
+    }
+    checks.push_back(makeBinaryExpr(
+        loc, ">=", makeScalarLoad(loc, *multiplicand, Type::intType()),
+        std::move(lowerBound)));
+    checks.push_back(makeBinaryExpr(
+        loc, "<=", makeScalarLoad(loc, *multiplicand, Type::intType()),
+        std::move(upperBound)));
 
     MirStmtPtr guard = std::move(fastReturn);
     for (auto check = checks.rbegin(); check != checks.rend(); ++check) {
@@ -83,6 +113,8 @@ bool versionModularMultiplyIdiom(MirFunction& function) {
     function.metadata["modular_multiplier_index"] =
         std::to_string(proof.parameter("multiplier", function.params.size()));
     function.metadata["modular_modulus"] = *proof.state("modulus");
+    function.metadata["modular_doubles_multiplicand"] =
+        proof.fact("doubles_multiplicand") ? "true" : "false";
     if (proof.fact("negative_multiplier_returns_zero")) {
         function.metadata["modular_negative_multiplier_result"] = "zero";
     }

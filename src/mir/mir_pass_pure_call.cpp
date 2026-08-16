@@ -12,6 +12,12 @@ void collectFunctionLocalNames(const MirStmt& stmt, std::set<std::string>& names
     }
 }
 
+bool namesOverlap(const std::set<std::string>& lhs,
+                  const std::set<std::string>& rhs) {
+    return std::any_of(lhs.begin(), lhs.end(),
+                       [&](const std::string& name) { return rhs.count(name) != 0; });
+}
+
 bool pureFunctionExpr(const MirExpr& expr, const std::set<std::string>& scalarNames,
                       const std::set<std::string>& constGlobals,
                       const std::unordered_map<std::string, bool>& pureFunctions);
@@ -312,12 +318,17 @@ bool proveStableReadIdempotentCacheEffect(const MirModule& module,
     }
     if (!storageFound) return false;
 
-    std::set<std::string> localNames;
+    std::set<std::string> declaredLocals;
+    collectFunctionLocalNames(*function.body, declaredLocals);
+    std::set<std::string> visibleGlobals = stableGlobals;
+    visibleGlobals.insert(cacheGlobals.begin(), cacheGlobals.end());
+    if (namesOverlap(declaredLocals, visibleGlobals)) return false;
+
+    std::set<std::string> localNames = std::move(declaredLocals);
     for (const ParameterInfo& parameter : function.params) {
         if (!parameter.type.isScalar()) return false;
         localNames.insert(parameter.name);
     }
-    collectFunctionLocalNames(*function.body, localNames);
 
     StableCacheEffectProof proof;
     return validateStableCacheStmt(*function.body, localNames, stableGlobals,
@@ -327,7 +338,9 @@ bool proveStableReadIdempotentCacheEffect(const MirModule& module,
 
 std::unordered_map<std::string, bool> analyzePureScalarFunctions(const MirModule& module) {
     std::set<std::string> constGlobals;
+    std::set<std::string> allGlobals;
     for (const MirDecl& global : module.globals) {
+        allGlobals.insert(global.name);
         if (global.isConst && global.type.isScalar()) constGlobals.insert(global.name);
     }
 
@@ -351,9 +364,15 @@ std::unordered_map<std::string, bool> analyzePureScalarFunctions(const MirModule
                 proveStableReadIdempotentCacheEffect(module, function)) {
                 continue;
             }
-            std::set<std::string> scalarNames;
+            std::set<std::string> declaredLocals;
+            collectFunctionLocalNames(*function.body, declaredLocals);
+            if (namesOverlap(declaredLocals, allGlobals)) {
+                pureFunctions[function.name] = false;
+                changed = true;
+                continue;
+            }
+            std::set<std::string> scalarNames = std::move(declaredLocals);
             for (const ParameterInfo& parameter : function.params) scalarNames.insert(parameter.name);
-            collectFunctionLocalNames(*function.body, scalarNames);
             if (!pureFunctionStmt(*function.body, scalarNames, constGlobals, pureFunctions)) {
                 pureFunctions[function.name] = false;
                 changed = true;
@@ -396,11 +415,15 @@ std::unordered_map<std::string, bool> analyzeMemoryOnlyCallBarriers(
             continue;
         }
 
-        std::set<std::string> locals;
+        std::set<std::string> declaredLocals;
+        collectFunctionLocalNames(*function.body, declaredLocals);
+        if (namesOverlap(declaredLocals, mutableScalarGlobals)) {
+            effect.unknown = true;
+        }
+        std::set<std::string> locals = std::move(declaredLocals);
         for (const ParameterInfo& parameter : function.params) {
             locals.insert(parameter.name);
         }
-        collectFunctionLocalNames(*function.body, locals);
 
         std::set<std::string> reads;
         std::set<std::string> writes;

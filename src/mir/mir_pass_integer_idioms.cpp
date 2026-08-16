@@ -93,6 +93,10 @@ bool markExactDivisionExpr(MirExprPtr& expr, const std::string& dividend,
 bool markExactDivisionsUnderFact(MirStmt& stmt, const std::string& dividend,
                                  std::int64_t divisor, bool& available) {
     if (!available) return false;
+    if (stmt.kind != MirStmtKind::Block && stmtHasCall(stmt)) {
+        available = false;
+        return false;
+    }
     bool changed = false;
     if (stmt.local.init && stmt.local.init->expr) {
         changed |= markExactDivisionExpr(stmt.local.init->expr, dividend, divisor);
@@ -127,8 +131,8 @@ bool markExactDivisionsUnderFact(MirStmt& stmt, const std::string& dividend,
         }
     }
 
-    if ((stmt.kind == MirStmtKind::Store && stmt.address &&
-         stmt.address->indices.empty() && stmt.address->name == dividend) ||
+    if ((stmt.address && stmt.address->indices.empty() &&
+         stmt.address->name == dividend) ||
         (stmt.kind == MirStmtKind::Local && stmt.local.name == dividend)) {
         available = false;
     }

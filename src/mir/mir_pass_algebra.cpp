@@ -10,6 +10,40 @@ bool replaceWithOperand(MirExprPtr& expression, std::size_t index) {
     return true;
 }
 
+bool expressionAlreadyBoolean(const MirExpr& expression) {
+    if (expression.kind == MirExprKind::Unary && expression.op == "!") {
+        return true;
+    }
+    if (expression.kind == MirExprKind::Binary) {
+        const std::string& op = expression.op;
+        return op == "==" || op == "!=" || op == "<" || op == "<=" ||
+               op == ">" || op == ">=" || op == "&&" || op == "||";
+    }
+    return isScalarConst(expression) && expression.type.scalar != ScalarKind::Float &&
+           (intValue(expression) == 0 || intValue(expression) == 1);
+}
+
+bool replaceWithTruthValue(MirExprPtr& expression, std::size_t index) {
+    SourceLocation location = expression->loc;
+    Type resultType = expression->type;
+    MirExprPtr operand = std::move(expression->operands.at(index));
+    if (operand->type == resultType && expressionAlreadyBoolean(*operand)) {
+        expression = std::move(operand);
+        return true;
+    }
+
+    auto comparison = std::make_unique<MirExpr>();
+    comparison->kind = MirExprKind::Binary;
+    comparison->loc = location;
+    comparison->type = resultType;
+    comparison->op = "!=";
+    comparison->operands.push_back(std::move(operand));
+    comparison->operands.push_back(
+        makeConst(location, comparison->operands.front()->type, "0"));
+    expression = std::move(comparison);
+    return true;
+}
+
 bool powerOfTwoMinusOne(std::int64_t value) {
     if (value <= 0) return false;
     const std::uint64_t successor = static_cast<std::uint64_t>(value) + 1;
@@ -90,24 +124,32 @@ bool simplifyBinary(MirExprPtr& expression) {
     MirExpr& rhs = *expression->operands[1];
     const std::string& op = expression->op;
 
-    if ((op == "+" || op == "||") && isZero(rhs) &&
-        !exprHasSideEffects(rhs)) {
+    if (op == "+" && isZero(rhs) && !exprHasSideEffects(rhs)) {
         return replaceWithOperand(expression, 0);
     }
-    if ((op == "+" || op == "||") && isZero(lhs) &&
-        !exprHasSideEffects(lhs)) {
+    if (op == "+" && isZero(lhs) && !exprHasSideEffects(lhs)) {
         return replaceWithOperand(expression, 1);
+    }
+    if (op == "||" && isZero(rhs) && !exprHasSideEffects(rhs)) {
+        return replaceWithTruthValue(expression, 0);
+    }
+    if (op == "||" && isZero(lhs) && !exprHasSideEffects(lhs)) {
+        return replaceWithTruthValue(expression, 1);
     }
     if (op == "-" && isZero(rhs) && !exprHasSideEffects(rhs)) {
         return replaceWithOperand(expression, 0);
     }
-    if ((op == "*" || op == "&&") && isOne(rhs) &&
-        !exprHasSideEffects(rhs)) {
+    if (op == "*" && isOne(rhs) && !exprHasSideEffects(rhs)) {
         return replaceWithOperand(expression, 0);
     }
-    if ((op == "*" || op == "&&") && isOne(lhs) &&
-        !exprHasSideEffects(lhs)) {
+    if (op == "*" && isOne(lhs) && !exprHasSideEffects(lhs)) {
         return replaceWithOperand(expression, 1);
+    }
+    if (op == "&&" && isOne(rhs) && !exprHasSideEffects(rhs)) {
+        return replaceWithTruthValue(expression, 0);
+    }
+    if (op == "&&" && isOne(lhs) && !exprHasSideEffects(lhs)) {
+        return replaceWithTruthValue(expression, 1);
     }
     if (op == "/" && isOne(rhs) && !exprHasSideEffects(rhs)) {
         return replaceWithOperand(expression, 0);
@@ -141,8 +183,10 @@ bool simplifyExpr(MirExprPtr& expression, bool simplifyRootWithRanges = true) {
         MirExpr& inner = *expression->operands.front();
         if (inner.kind == MirExprKind::Unary && inner.op == "!" &&
             inner.operands.size() == 1) {
-            expression = std::move(inner.operands.front());
-            return true;
+            MirExprPtr value = std::move(inner.operands.front());
+            expression->operands.clear();
+            expression->operands.push_back(std::move(value));
+            return replaceWithTruthValue(expression, 0);
         }
     }
     if (expression->kind == MirExprKind::Binary) {

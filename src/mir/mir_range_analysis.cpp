@@ -253,6 +253,50 @@ IntegerRange rangeForMinMaxSelect(MirExpr& expression,
 IntegerRange evaluateExpression(MirExpr& expression, FlowState& state,
                                 AnalysisContext& context) {
     const unsigned bits = mirIntegerBitWidth(expression.type);
+    if (expression.address) {
+        for (MirExprPtr& index : expression.address->indices) {
+            evaluateExpression(*index, state, context);
+        }
+    }
+    if (expression.kind == MirExprKind::Call) {
+        std::vector<IntegerRange> operands;
+        operands.reserve(expression.operands.size());
+        for (MirExprPtr& operand : expression.operands) {
+            operands.push_back(evaluateExpression(*operand, state, context));
+        }
+        recordIncomingCall(expression, operands, context);
+
+        IntegerRange result = IntegerRange::top(bits);
+        if (isIntegerType(expression.type)) {
+            const auto summary = context.summaries.find(expression.callee);
+            if (summary != context.summaries.end()) {
+                result = summary->second.returned;
+            }
+            if (context.modularMultiply) {
+                const auto transfer =
+                    context.modularMultiply->find(expression.callee);
+                if (transfer != context.modularMultiply->end() &&
+                    transfer->second.multiplicand < operands.size() &&
+                    transfer->second.multiplier < operands.size() &&
+                    operands[transfer->second.multiplicand].isNonnegative() &&
+                    operands[transfer->second.multiplier].isNonnegative() &&
+                    transfer->second.modulus > 0 &&
+                    transfer->second.modulus <= integerTypeMaximum(bits)) {
+                    result = IntegerRange::bounded(
+                        bits, 0, transfer->second.modulus - 1);
+                }
+            }
+        }
+        if (context.mutableGlobals) {
+            for (const std::string& global : *context.mutableGlobals) {
+                state.scalars.erase(global);
+            }
+        }
+        if (context.annotate && isIntegerType(expression.type)) {
+            setRangeMetadata(expression, result);
+        }
+        return result;
+    }
     if (!isIntegerType(expression.type)) {
         for (MirExprPtr& operand : expression.operands) {
             evaluateExpression(*operand, state, context);
@@ -348,36 +392,6 @@ IntegerRange evaluateExpression(MirExpr& expression, FlowState& state,
             evaluateExpression(*operand, state, context);
         }
         result = IntegerRange::bounded(bits, 0, bits);
-    } else if (expression.kind == MirExprKind::Call) {
-        std::vector<IntegerRange> operands;
-        operands.reserve(expression.operands.size());
-        for (MirExprPtr& operand : expression.operands) {
-            operands.push_back(evaluateExpression(*operand, state, context));
-        }
-        recordIncomingCall(expression, operands, context);
-        const auto summary = context.summaries.find(expression.callee);
-        if (summary != context.summaries.end()) {
-            result = summary->second.returned;
-        }
-        if (context.modularMultiply) {
-            const auto transfer =
-                context.modularMultiply->find(expression.callee);
-            if (transfer != context.modularMultiply->end() &&
-                transfer->second.multiplicand < operands.size() &&
-                transfer->second.multiplier < operands.size() &&
-                operands[transfer->second.multiplicand].isNonnegative() &&
-                operands[transfer->second.multiplier].isNonnegative() &&
-                transfer->second.modulus > 0 &&
-                transfer->second.modulus <= integerTypeMaximum(bits)) {
-                result = IntegerRange::bounded(
-                    bits, 0, transfer->second.modulus - 1);
-            }
-        }
-        if (context.mutableGlobals) {
-            for (const std::string& global : *context.mutableGlobals) {
-                state.scalars.erase(global);
-            }
-        }
     } else {
         for (MirExprPtr& operand : expression.operands) {
             evaluateExpression(*operand, state, context);
@@ -553,15 +567,21 @@ void refineCondition(MirExpr& condition, bool truth, FlowState& state,
                                                current.upper - 1));
         }
     } else if (predicate == "<") {
+        if (upper == minimum) {
+            state.reachable = false;
+            return;
+        }
         refineScalar(state, *name,
-                     strictBound(bits, minimum,
-                                 upper == minimum ? minimum : upper - 1));
+                     strictBound(bits, minimum, upper - 1));
     } else if (predicate == "<=") {
         refineScalar(state, *name, strictBound(bits, minimum, upper));
     } else if (predicate == ">") {
+        if (lower == maximum) {
+            state.reachable = false;
+            return;
+        }
         refineScalar(state, *name,
-                     strictBound(bits, lower == maximum ? maximum : lower + 1,
-                                 maximum));
+                     strictBound(bits, lower + 1, maximum));
     } else if (predicate == ">=") {
         refineScalar(state, *name, strictBound(bits, lower, maximum));
     }
@@ -584,23 +604,25 @@ void analyzeAddress(MirAddress* address, FlowState& state,
 }
 
 void analyzeBlock(MirStmt& block, FlowState& state, AnalysisContext& context) {
-    const std::set<std::string> outerNames = [&]() {
-        std::set<std::string> names;
-        for (const auto& [name, range] : state.scalars) {
-            (void)range;
-            names.insert(name);
-        }
-        return names;
-    }();
+    MirScalarRanges shadowed;
+    std::set<std::string> declared;
     for (MirStmtPtr& child : block.statements) {
         if (!state.reachable) break;
+        if (child->kind == MirStmtKind::Local &&
+            declared.insert(child->local.name).second) {
+            const auto outer = state.scalars.find(child->local.name);
+            if (outer != state.scalars.end()) {
+                shadowed.emplace(child->local.name, outer->second);
+            }
+        }
         analyzeStatement(*child, state, context);
     }
-    for (auto iterator = state.scalars.begin(); iterator != state.scalars.end();) {
-        if (outerNames.find(iterator->first) == outerNames.end()) {
-            iterator = state.scalars.erase(iterator);
+    for (const std::string& name : declared) {
+        const auto outer = shadowed.find(name);
+        if (outer == shadowed.end()) {
+            state.scalars.erase(name);
         } else {
-            ++iterator;
+            state.scalars[name] = outer->second;
         }
     }
 }
@@ -803,12 +825,28 @@ void collectCallsExpression(const MirExpr* expression,
     }
 }
 
+void collectCallsInitializer(const MirInit* initializer,
+                             std::unordered_set<std::string>& calls) {
+    if (!initializer) return;
+    collectCallsExpression(initializer->expr.get(), calls);
+    for (const MirInitPtr& child : initializer->children) {
+        collectCallsInitializer(child.get(), calls);
+    }
+}
+
 void collectCallsStatement(const MirStmt* statement,
                            std::unordered_set<std::string>& calls) {
     if (!statement) return;
-    if (statement->local.init && statement->local.init->expr) {
-        collectCallsExpression(statement->local.init->expr.get(), calls);
-    }
+    collectCallsInitializer(statement->local.init.get(), calls);
+    auto collectAddress = [&](const MirAddress* address) {
+        if (!address) return;
+        for (const MirExprPtr& index : address->indices) {
+            collectCallsExpression(index.get(), calls);
+        }
+    };
+    collectAddress(statement->address.get());
+    collectAddress(statement->sourceAddress.get());
+    collectAddress(statement->coefficientAddress.get());
     collectCallsExpression(statement->expr.get(), calls);
     collectCallsExpression(statement->secondaryExpr.get(), calls);
     collectCallsExpression(statement->condition.get(), calls);
@@ -956,11 +994,17 @@ void clearRangeMetadataExpression(MirExpr* expression) {
     }
 }
 
+void clearRangeMetadataInitializer(MirInit* initializer) {
+    if (!initializer) return;
+    clearRangeMetadataExpression(initializer->expr.get());
+    for (MirInitPtr& child : initializer->children) {
+        clearRangeMetadataInitializer(child.get());
+    }
+}
+
 void clearRangeMetadataStatement(MirStmt* statement) {
     if (!statement) return;
-    if (statement->local.init && statement->local.init->expr) {
-        clearRangeMetadataExpression(statement->local.init->expr.get());
-    }
+    clearRangeMetadataInitializer(statement->local.init.get());
     auto clearAddress = [](MirAddress* address) {
         if (!address) return;
         for (MirExprPtr& index : address->indices) {

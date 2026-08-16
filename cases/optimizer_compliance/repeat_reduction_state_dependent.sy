@@ -1,0 +1,13 @@
+int main() {
+    int i = 0;
+    int accumulator = 1;
+    int copied = 0;
+    while (i < 3) {
+        copied = accumulator;
+        accumulator = accumulator + copied;
+        i = i + 1;
+    }
+    putint(accumulator);
+    putch(10);
+    return 0;
+}

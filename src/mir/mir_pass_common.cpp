@@ -31,12 +31,23 @@ double parseFloat(const std::string& text) {
 }
 
 double numericValue(const MirExpr& expr) {
-    return isFloatType(expr.type) ? parseFloat(expr.value) : static_cast<double>(parseInt(expr.value));
+    if (isFloatType(expr.type)) {
+        return static_cast<double>(static_cast<float>(parseFloat(expr.value)));
+    }
+    return static_cast<double>(intValue(expr));
 }
 
 std::int64_t intValue(const MirExpr& expr) {
-    return isFloatType(expr.type) ? static_cast<std::int64_t>(parseFloat(expr.value))
-                                  : parseInt(expr.value);
+    if (isFloatType(expr.type)) {
+        return static_cast<std::int64_t>(static_cast<float>(parseFloat(expr.value)));
+    }
+    const std::int64_t value = parseInt(expr.value);
+    if (expr.type.scalar != ScalarKind::Int) return value;
+    const std::uint32_t bits = static_cast<std::uint32_t>(value);
+    if (bits <= static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max())) {
+        return bits;
+    }
+    return static_cast<std::int64_t>(bits) - (std::int64_t{1} << 32);
 }
 
 std::string formatFloat(double value) {
@@ -277,6 +288,16 @@ void collectStmtReadsWrites(const MirStmt& stmt, std::set<std::string>& reads,
         case MirStmtKind::Continue:
             break;
     }
+
+    // Pseudo statements gained additional expression and address fields over time.
+    // Treat every non-destination field as a read even when a kind-specific case
+    // above already visited it; sets make duplicate visits harmless.
+    if (stmt.sourceAddress) collectAddressReads(*stmt.sourceAddress, reads);
+    if (stmt.coefficientAddress) collectAddressReads(*stmt.coefficientAddress, reads);
+    if (stmt.secondaryExpr) collectExprReads(*stmt.secondaryExpr, reads);
+    for (const MirExprPtr& operand : stmt.operands) {
+        if (operand) collectExprReads(*operand, reads);
+    }
 }
 
 void collectTransparentStatements(MirStmt& stmt,
@@ -346,13 +367,22 @@ bool stmtHasCall(const MirStmt& stmt) {
     if (stmt.condition && exprHasCall(*stmt.condition)) {
         return true;
     }
-    if (stmt.address) {
-        for (const auto& index : stmt.address->indices) {
+    if (stmt.secondaryExpr && exprHasCall(*stmt.secondaryExpr)) return true;
+    for (const MirExprPtr& operand : stmt.operands) {
+        if (operand && exprHasCall(*operand)) return true;
+    }
+    auto addressHasCall = [&](const std::unique_ptr<MirAddress>& address) {
+        if (!address) return false;
+        for (const auto& index : address->indices) {
             if (exprHasCall(*index)) {
                 return true;
             }
         }
-    }
+        return false;
+    };
+    if (addressHasCall(stmt.address) || addressHasCall(stmt.sourceAddress) ||
+        addressHasCall(stmt.coefficientAddress))
+        return true;
     if (stmt.thenStmt && stmtHasCall(*stmt.thenStmt)) {
         return true;
     }

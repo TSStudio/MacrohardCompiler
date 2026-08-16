@@ -1,0 +1,17 @@
+int g;
+
+void make_odd_negative() {
+    g = -3;
+}
+
+int main() {
+    g = 2;
+    if (g % 2 == 0) {
+        int quotient;
+        make_odd_negative();
+        quotient = g / 2;
+        putint(quotient);
+        putch(10);
+    }
+    return 0;
+}
