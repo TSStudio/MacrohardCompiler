@@ -5,6 +5,9 @@ namespace mc::mir_detail::affine_storage {
 std::string freshGlobalName(const MirModule& module, const std::string& stem) {
     std::set<std::string> names;
     for (const MirDecl& global : module.globals) names.insert(global.name);
+    for (const MirFunction& function : module.functions) {
+        names.insert(function.name);
+    }
     if (!names.count(stem)) return stem;
     for (std::size_t suffix = 1;; ++suffix) {
         std::string candidate = stem + "_" + std::to_string(suffix);
@@ -39,6 +42,11 @@ void rewriteObjectExpr(MirExprPtr& expression, const std::string& object,
 
 void rewriteObjectStmt(MirStmt& statement, const std::string& object,
                        const std::string& ring, std::size_t ringPlanes) {
+    auto rewriteInit = [&](MirInit* init, auto&& self) -> void {
+        if (!init) return;
+        rewriteObjectExpr(init->expr, object, ring, ringPlanes);
+        for (MirInitPtr& child : init->children) self(child.get(), self);
+    };
     auto rewriteAddress = [&](std::unique_ptr<MirAddress>& address) {
         if (!address) return;
         if (address->name == object) {
@@ -56,10 +64,7 @@ void rewriteObjectStmt(MirStmt& statement, const std::string& object,
     rewriteObjectExpr(statement.expr, object, ring, ringPlanes);
     rewriteObjectExpr(statement.secondaryExpr, object, ring, ringPlanes);
     rewriteObjectExpr(statement.condition, object, ring, ringPlanes);
-    if (statement.local.init && statement.local.init->expr) {
-        rewriteObjectExpr(statement.local.init->expr, object, ring,
-                          ringPlanes);
-    }
+    rewriteInit(statement.local.init.get(), rewriteInit);
     for (MirExprPtr& operand : statement.operands) {
         rewriteObjectExpr(operand, object, ring, ringPlanes);
     }
@@ -171,21 +176,36 @@ bool materialize(MirModule& module, ContractionProof& proof,
     ringDecl.metadata["ring_planes"] = std::to_string(proof.ringPlanes);
     module.globals.push_back(std::move(ringDecl));
 
-    std::unordered_map<std::string, std::string> snapshots;
+    struct SnapshotKey {
+        std::vector<MirExprPtr> prefix;
+        std::string name;
+    };
+    std::vector<SnapshotKey> snapshots;
     for (SliceDemand& demand : demands) {
-        std::string key;
-        for (const MirExprPtr& index : demand.prefix) {
-            key += exprSummary(*index) + ":";
-        }
-        auto existing = snapshots.find(key);
+        auto existing = std::find_if(
+            snapshots.begin(), snapshots.end(), [&](const SnapshotKey& item) {
+                if (item.prefix.size() != demand.prefix.size()) return false;
+                for (std::size_t index = 0; index < item.prefix.size(); ++index) {
+                    if (!sameVectorExpr(*item.prefix[index],
+                                        *demand.prefix[index])) {
+                        return false;
+                    }
+                }
+                return true;
+            });
         if (existing != snapshots.end()) {
-            demand.snapshot = existing->second;
+            demand.snapshot = existing->name;
             continue;
         }
         demand.snapshot = freshGlobalName(
             module, "__mc_affine_slice_" + proof.object + "_" +
                         std::to_string(snapshots.size()));
-        snapshots.emplace(key, demand.snapshot);
+        SnapshotKey key;
+        key.name = demand.snapshot;
+        for (const MirExprPtr& index : demand.prefix) {
+            key.prefix.push_back(cloneMirExpr(*index));
+        }
+        snapshots.push_back(std::move(key));
         MirDecl snapshot;
         snapshot.loc = proof.update->loc;
         snapshot.name = demand.snapshot;
@@ -218,6 +238,13 @@ bool materialize(MirModule& module, ContractionProof& proof,
     proof.update->metadata["affine_ring"] = ring;
 
     std::set<std::string> usedLocals;
+    for (const MirDecl& global : module.globals) usedLocals.insert(global.name);
+    for (const MirFunction& function : module.functions) {
+        usedLocals.insert(function.name);
+    }
+    for (const ParameterInfo& parameter : proof.function->params) {
+        usedLocals.insert(parameter.name);
+    }
     collectFunctionLocalNames(*proof.function->body, usedLocals);
     std::size_t suffix = 0;
     auto nextLocal = [&](const std::string& stem) {
@@ -240,10 +267,9 @@ bool materialize(MirModule& module, ContractionProof& proof,
                            cloneMirExpr(*originalFillUpper)),
             std::move(originalFillUpper),
             makeIntConst(fillOuter.loop->loc, fillOuter.lower))));
-    for (const auto& [key, snapshot] : snapshots) {
-        (void)key;
+    for (const SnapshotKey& item : snapshots) {
         afterFill.push_back(makeSnapshotInitialization(
-            proof, snapshot, nextLocal("__mc_snapshot_init")));
+            proof, item.name, nextLocal("__mc_snapshot_init")));
     }
     top.insert(top.begin() + static_cast<std::ptrdiff_t>(proof.fillIndex + 1),
                std::make_move_iterator(afterFill.begin()),
@@ -292,21 +318,115 @@ bool materialize(MirModule& module, ContractionProof& proof,
 
 bool interveningStatementsSafe(const MirStmt& block, std::size_t first,
                                std::size_t second,
-                               const std::string& object) {
+                               const std::string& object,
+                               const std::unordered_map<std::string, bool>&
+                                   pureFunctions) {
+    static const std::set<std::string> memoryNeutralRuntimeCalls = {
+        "getint", "getch", "getfloat", "putint", "putch", "putfloat",
+        "starttime", "stoptime", "_sysy_starttime", "_sysy_stoptime"};
+    auto callsAreSafe = [&](const MirExpr* expression, auto&& self) -> bool {
+        if (!expression) return true;
+        if (expression->kind == MirExprKind::Call) {
+            const auto pure = pureFunctions.find(expression->callee);
+            if ((pure == pureFunctions.end() || !pure->second) &&
+                memoryNeutralRuntimeCalls.count(expression->callee) == 0) {
+                return false;
+            }
+        }
+        if (expression->address) {
+            for (const MirExprPtr& index : expression->address->indices) {
+                if (!self(index.get(), self)) return false;
+            }
+        }
+        for (const MirExprPtr& operand : expression->operands) {
+            if (!self(operand.get(), self)) return false;
+        }
+        return true;
+    };
+    auto statementCallsAreSafe = [&](const MirStmt& statement,
+                                     auto&& self) -> bool {
+        auto initializerIsSafe = [&](const MirInit* initializer,
+                                     auto&& visitInit) -> bool {
+            if (!initializer) return true;
+            if (!callsAreSafe(initializer->expr.get(), callsAreSafe)) {
+                return false;
+            }
+            for (const MirInitPtr& child : initializer->children) {
+                if (!visitInit(child.get(), visitInit)) return false;
+            }
+            return true;
+        };
+        if (!initializerIsSafe(statement.local.init.get(), initializerIsSafe) ||
+            !callsAreSafe(statement.expr.get(), callsAreSafe) ||
+            !callsAreSafe(statement.secondaryExpr.get(), callsAreSafe) ||
+            !callsAreSafe(statement.condition.get(), callsAreSafe)) {
+            return false;
+        }
+        auto addressIsSafe = [&](const std::unique_ptr<MirAddress>& address) {
+            if (!address) return true;
+            for (const MirExprPtr& index : address->indices) {
+                if (!callsAreSafe(index.get(), callsAreSafe)) return false;
+            }
+            return true;
+        };
+        if (!addressIsSafe(statement.address) ||
+            !addressIsSafe(statement.sourceAddress) ||
+            !addressIsSafe(statement.coefficientAddress)) {
+            return false;
+        }
+        for (const MirExprPtr& operand : statement.operands) {
+            if (!callsAreSafe(operand.get(), callsAreSafe)) return false;
+        }
+        if (statement.thenStmt && !self(*statement.thenStmt, self)) return false;
+        if (statement.elseStmt && !self(*statement.elseStmt, self)) return false;
+        if (statement.body && !self(*statement.body, self)) return false;
+        for (const MirStmtPtr& child : statement.statements) {
+            if (!self(*child, self)) return false;
+        }
+        return true;
+    };
     for (std::size_t index = first + 1; index < second; ++index) {
-        if (containsObjectStmt(*block.statements[index], object)) return false;
+        if (containsObjectStmt(*block.statements[index], object) ||
+            !statementCallsAreSafe(*block.statements[index],
+                                   statementCallsAreSafe)) {
+            return false;
+        }
     }
     return true;
 }
 
+bool objectIsShadowedAtFill(const MirFunction& function, const MirStmt& block,
+                            std::size_t fillIndex,
+                            const std::string& object) {
+    for (const ParameterInfo& parameter : function.params) {
+        if (parameter.name == object) return true;
+    }
+    for (std::size_t index = 0; index < fillIndex; ++index) {
+        const MirStmt& statement = *block.statements[index];
+        if (statement.kind == MirStmtKind::Local &&
+            statement.local.name == object) {
+            return true;
+        }
+    }
+    std::set<std::string> nestedDeclarations;
+    collectDeclaredNames(*block.statements[fillIndex], nestedDeclarations);
+    return nestedDeclarations.count(object) != 0;
+}
+
 bool transformOne(MirModule& module) {
+    const auto pureFunctions = analyzePureScalarFunctions(module);
     for (MirFunction& function : module.functions) {
         if (!function.body || function.body->kind != MirStmtKind::Block) continue;
         MirStmt& top = *function.body;
         for (std::size_t fillIndex = 0; fillIndex < top.statements.size();
              ++fillIndex) {
             ContractionProof proof;
-            if (!proveConstantFill(*top.statements[fillIndex], proof)) continue;
+            if (!proveConstantFill(*top.statements[fillIndex], proof,
+                                   pureFunctions) ||
+                objectIsShadowedAtFill(function, top, fillIndex,
+                                       proof.object)) {
+                continue;
+            }
             auto global = std::find_if(
                 module.globals.begin(), module.globals.end(),
                 [&](const MirDecl& declaration) {
@@ -328,7 +448,7 @@ bool transformOne(MirModule& module) {
             for (std::size_t updateIndex = fillIndex + 1;
                  updateIndex < top.statements.size(); ++updateIndex) {
                 if (!interveningStatementsSafe(top, fillIndex, updateIndex,
-                                               proof.object)) {
+                                               proof.object, pureFunctions)) {
                     break;
                 }
                 proof.updateNest.axes.clear();

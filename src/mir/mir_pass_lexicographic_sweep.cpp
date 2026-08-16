@@ -101,7 +101,10 @@ void collectStores(MirStmt& statement, std::vector<MirStmt*>& stores,
                    bool& nestedControl) {
     if (statement.kind == MirStmtKind::While ||
         statement.kind == MirStmtKind::ParallelFor ||
-        statement.kind == MirStmtKind::If) {
+        statement.kind == MirStmtKind::If ||
+        statement.kind == MirStmtKind::Break ||
+        statement.kind == MirStmtKind::Continue ||
+        statement.kind == MirStmtKind::Return) {
         nestedControl = true;
         return;
     }
@@ -129,7 +132,9 @@ struct FillProof {
 };
 
 bool proveConstantFill(MirStmt& statement, FillProof& proof) {
-    if (!extractLoopNest(statement, proof.nest)) return false;
+    if (!extractLoopNest(statement, proof.nest) || stmtHasCall(statement)) {
+        return false;
+    }
     MirStmt& body = *proof.nest.loops.back()->body;
     std::vector<MirStmt*> stores;
     bool nestedControl = false;
@@ -270,6 +275,8 @@ void inspectLoads(const MirExpr* expression, const FillProof& fill,
     }
 }
 
+bool unitLatch(const MirStmt& statement, const std::string& induction);
+
 bool proveUpdate(MirStmt& statement, const FillProof& fill,
                  UpdateProof& proof) {
     if (!extractLoopNest(statement, proof.nest) ||
@@ -299,6 +306,24 @@ bool proveUpdate(MirStmt& statement, const FillProof& fill,
         !proof.store->address->type.dims.empty()) {
         return false;
     }
+    std::set<std::string> privateScalars;
+    collectDeclaredNames(body, privateScalars);
+    for (MirStmt* store : stores) {
+        if (!store->address) return false;
+        if (!store->address->indices.empty()) {
+            if (store != proof.store) return false;
+            continue;
+        }
+        const std::string& target = store->address->name;
+        if (privateScalars.count(target) != 0) continue;
+        if (std::find(proof.nest.inductions.begin(),
+                      proof.nest.inductions.end(), target) ==
+                proof.nest.inductions.end() ||
+            !unitLatch(*store, target)) {
+            return false;
+        }
+    }
+    if (stmtHasCall(body)) return false;
     for (std::size_t index = 0; index < body.statements.size(); ++index) {
         if (body.statements[index].get() == proof.store) {
             proof.storeIndex = index;
@@ -427,6 +452,12 @@ void renameExpr(MirExprPtr& expression,
     for (MirExprPtr& operand : expression->operands) renameExpr(operand, names);
 }
 
+void renameInit(MirInit& init,
+                const std::unordered_map<std::string, std::string>& names) {
+    renameExpr(init.expr, names);
+    for (MirInitPtr& child : init.children) renameInit(*child, names);
+}
+
 void renameStmt(MirStmt& statement,
                 const std::unordered_map<std::string, std::string>& names) {
     if (statement.kind == MirStmtKind::Local) {
@@ -442,9 +473,7 @@ void renameStmt(MirStmt& statement,
     renameExpr(statement.secondaryExpr, names);
     renameExpr(statement.condition, names);
     for (MirExprPtr& operand : statement.operands) renameExpr(operand, names);
-    if (statement.local.init && statement.local.init->expr) {
-        renameExpr(statement.local.init->expr, names);
-    }
+    if (statement.local.init) renameInit(*statement.local.init, names);
     if (statement.thenStmt) renameStmt(*statement.thenStmt, names);
     if (statement.elseStmt) renameStmt(*statement.elseStmt, names);
     if (statement.body) renameStmt(*statement.body, names);
@@ -474,10 +503,14 @@ MirExprPtr tripCount(SourceLocation loc, const MirExpr& upper,
 
 MirExprPtr tileCount(SourceLocation loc, const MirExpr& trip, int tileSize) {
     return makeBinaryExpr(
-        loc, "/",
-        makeBinaryExpr(loc, "+", cloneMirExpr(trip),
-                       makeIntConst(loc, tileSize - 1)),
-        makeIntConst(loc, tileSize));
+        loc, "+",
+        makeBinaryExpr(loc, "/", cloneMirExpr(trip),
+                       makeIntConst(loc, tileSize)),
+        makeBinaryExpr(
+            loc, "!=",
+            makeBinaryExpr(loc, "%", cloneMirExpr(trip),
+                           makeIntConst(loc, tileSize)),
+            makeIntConst(loc, 0)));
 }
 
 const MirExpr* findArrayLoad(const MirExpr* expression,
@@ -496,6 +529,19 @@ const MirExpr* findArrayLoad(const MirExpr* expression,
     }
     for (const MirExprPtr& operand : expression->operands) {
         if (const MirExpr* found = findArrayLoad(operand.get(), array)) {
+            return found;
+        }
+    }
+    return nullptr;
+}
+
+const MirExpr* findArrayLoad(const MirInit* init, const std::string& array) {
+    if (!init) return nullptr;
+    if (const MirExpr* found = findArrayLoad(init->expr.get(), array)) {
+        return found;
+    }
+    for (const MirInitPtr& child : init->children) {
+        if (const MirExpr* found = findArrayLoad(child.get(), array)) {
             return found;
         }
     }
@@ -521,10 +567,8 @@ const MirExpr* findArrayLoad(const MirStmt& statement,
         return found;
     }
     if (const MirExpr* found = findArrayLoad(statement.condition.get(), array)) return found;
-    if (statement.local.init && statement.local.init->expr) {
-        if (const MirExpr* found = findArrayLoad(statement.local.init->expr.get(), array)) {
-            return found;
-        }
+    if (const MirExpr* found = findArrayLoad(statement.local.init.get(), array)) {
+        return found;
     }
     for (const MirExprPtr& operand : statement.operands) {
         if (const MirExpr* found = findArrayLoad(operand.get(), array)) return found;
@@ -637,8 +681,19 @@ bool readWavefrontScheduleMetadata(const MirStmt& loop,
     return true;
 }
 
+void seedUsedNames(const MirFunction& function,
+                   const std::set<std::string>& reserved,
+                   std::set<std::string>& used) {
+    used = reserved;
+    for (const ParameterInfo& parameter : function.params) {
+        used.insert(parameter.name);
+    }
+    if (function.body) collectFunctionLocalNames(*function.body, used);
+}
+
 MirStmtPtr makeContractedRowWavefrontSweep(MirFunction& function,
-                                           const UpdateProof& update) {
+                                           const UpdateProof& update,
+                                           const std::set<std::string>& reserved) {
     if (update.nest.loops.size() < 2 || !update.wavefrontSafe ||
         !supportsContractedRowMaterialization(update.wavefrontSchedule)) {
         return nullptr;
@@ -657,7 +712,7 @@ MirStmtPtr makeContractedRowWavefrontSweep(MirFunction& function,
     }
 
     std::set<std::string> used;
-    collectFunctionLocalNames(*function.body, used);
+    seedUsedNames(function, reserved, used);
     const std::string wave = freshName(used, "__macrohard_wavefront");
     used.insert(wave);
     const std::string task = freshName(used, "__macrohard_wavefront_task");
@@ -1026,7 +1081,8 @@ bool exactCanonicalNestForReconstruction(const UpdateProof& update) {
 }
 
 MirStmtPtr makeGeneralWavefrontSweep(MirFunction& function,
-                                     const UpdateProof& update) {
+                                     const UpdateProof& update,
+                                     const std::set<std::string>& reserved) {
     if (!update.wavefrontSafe || update.nest.loops.size() < 2 ||
         update.wavefrontSchedule.axes.size() < 2 ||
         update.wavefrontSchedule.axes.size() !=
@@ -1044,7 +1100,7 @@ MirStmtPtr makeGeneralWavefrontSweep(MirFunction& function,
     }
 
     std::set<std::string> used;
-    collectFunctionLocalNames(*function.body, used);
+    seedUsedNames(function, reserved, used);
     const std::string wave = freshName(used, "__macrohard_affine_frontier");
     used.insert(wave);
     const std::string task = freshName(used, "__macrohard_affine_task");
@@ -1295,17 +1351,19 @@ MirStmtPtr makeGeneralWavefrontSweep(MirFunction& function,
 }
 
 MirStmtPtr makeWavefrontSweep(MirFunction& function,
-                              const UpdateProof& update) {
+                              const UpdateProof& update,
+                              const std::set<std::string>& reserved) {
     if (supportsContractedRowMaterialization(update.wavefrontSchedule)) {
-        return makeContractedRowWavefrontSweep(function, update);
+        return makeContractedRowWavefrontSweep(function, update, reserved);
     }
-    return makeGeneralWavefrontSweep(function, update);
+    return makeGeneralWavefrontSweep(function, update, reserved);
 }
 
 bool transformUpdate(MirFunction& function, const FillProof& fill,
-                     UpdateProof& update) {
+                     UpdateProof& update,
+                     const std::set<std::string>& reserved) {
     std::set<std::string> used;
-    collectFunctionLocalNames(*function.body, used);
+    seedUsedNames(function, reserved, used);
     std::string carry;
     std::string next;
     const bool wavefrontOwnsInnermostAxis =
@@ -1382,7 +1440,8 @@ bool interveningStatementsSafe(const MirStmt& block, std::size_t first,
     return true;
 }
 
-bool transformFunction(MirFunction& function, bool enableWavefront) {
+bool transformFunction(MirFunction& function, bool enableWavefront,
+                       const std::set<std::string>& reserved) {
     if (!function.body || function.body->kind != MirStmtKind::Block) return false;
     MirStmt& block = *function.body;
     bool changed = false;
@@ -1413,7 +1472,7 @@ bool transformFunction(MirFunction& function, bool enableWavefront) {
                     rewriteFutureLoads(update.store->expr, fill, update.nest,
                                        "");
                     MirStmtPtr wavefront =
-                        makeGeneralWavefrontSweep(function, update);
+                        makeGeneralWavefrontSweep(function, update, reserved);
                     if (!wavefront) continue;
                     block.statements[updateIndex] = std::move(wavefront);
                     function.metadata["wavefront_sweep"] =
@@ -1423,7 +1482,7 @@ bool transformFunction(MirFunction& function, bool enableWavefront) {
                     "affine-dependence-schedule";
                 changed = true;
             } else {
-                changed |= transformUpdate(function, fill, update);
+                changed |= transformUpdate(function, fill, update, reserved);
             }
             break;
         }
@@ -1435,7 +1494,8 @@ bool transformFunction(MirFunction& function, bool enableWavefront) {
     return changed;
 }
 
-bool transformContractedFunction(MirFunction& function) {
+bool transformContractedFunction(MirFunction& function,
+                                 const std::set<std::string>& reserved) {
     if (!function.body || function.body->kind != MirStmtKind::Block) return false;
     for (MirStmtPtr& statement : function.body->statements) {
         if (!statement ||
@@ -1456,7 +1516,7 @@ bool transformContractedFunction(MirFunction& function) {
         update.wavefrontTileSize = update.wavefrontSchedule.tileSize;
         update.maximumWavefrontDistance =
             update.wavefrontSchedule.maximumFrontierDistance;
-        MirStmtPtr wavefront = makeWavefrontSweep(function, update);
+        MirStmtPtr wavefront = makeWavefrontSweep(function, update, reserved);
         if (!wavefront) continue;
         statement = std::move(wavefront);
         function.metadata["wavefront_sweep"] =
@@ -1474,9 +1534,14 @@ public:
 
     bool run(MirModule& module) override {
         bool changed = false;
+        std::set<std::string> reserved;
+        for (const MirDecl& global : module.globals) reserved.insert(global.name);
+        for (const MirFunction& function : module.functions) {
+            reserved.insert(function.name);
+        }
         for (MirFunction& function : module.functions) {
-            changed |= transformContractedFunction(function);
-            changed |= transformFunction(function, true);
+            changed |= transformContractedFunction(function, reserved);
+            changed |= transformFunction(function, true, reserved);
         }
         return changed;
     }
@@ -1488,8 +1553,13 @@ public:
 
     bool run(MirModule& module) override {
         bool changed = false;
+        std::set<std::string> reserved;
+        for (const MirDecl& global : module.globals) reserved.insert(global.name);
+        for (const MirFunction& function : module.functions) {
+            reserved.insert(function.name);
+        }
         for (MirFunction& function : module.functions) {
-            changed |= transformFunction(function, false);
+            changed |= transformFunction(function, false, reserved);
         }
         return changed;
     }

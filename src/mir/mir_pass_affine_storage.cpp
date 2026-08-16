@@ -188,8 +188,91 @@ bool compatibleDomains(const LoopNest& fill, const LoopNest& update) {
     return true;
 }
 
-bool proveConstantFill(MirStmt& statement, ContractionProof& proof) {
-    if (!extractNest(statement, proof.fillNest)) return false;
+bool expressionCallsOnlyPure(
+    const MirExpr* expression,
+    const std::unordered_map<std::string, bool>& pureFunctions) {
+    if (!expression) return true;
+    if (expression->kind == MirExprKind::Call) {
+        const auto found = pureFunctions.find(expression->callee);
+        if (found == pureFunctions.end() || !found->second) return false;
+    }
+    if (expression->address) {
+        for (const MirExprPtr& index : expression->address->indices) {
+            if (!expressionCallsOnlyPure(index.get(), pureFunctions)) {
+                return false;
+            }
+        }
+    }
+    for (const MirExprPtr& operand : expression->operands) {
+        if (!expressionCallsOnlyPure(operand.get(), pureFunctions)) return false;
+    }
+    return true;
+}
+
+bool initializerCallsOnlyPure(
+    const MirInit* initializer,
+    const std::unordered_map<std::string, bool>& pureFunctions) {
+    if (!initializer) return true;
+    if (!expressionCallsOnlyPure(initializer->expr.get(), pureFunctions)) {
+        return false;
+    }
+    for (const MirInitPtr& child : initializer->children) {
+        if (!initializerCallsOnlyPure(child.get(), pureFunctions)) return false;
+    }
+    return true;
+}
+
+bool statementCallsOnlyPure(
+    const MirStmt& statement,
+    const std::unordered_map<std::string, bool>& pureFunctions) {
+    if (!initializerCallsOnlyPure(statement.local.init.get(), pureFunctions) ||
+        !expressionCallsOnlyPure(statement.expr.get(), pureFunctions) ||
+        !expressionCallsOnlyPure(statement.secondaryExpr.get(), pureFunctions) ||
+        !expressionCallsOnlyPure(statement.condition.get(), pureFunctions)) {
+        return false;
+    }
+    auto addressCallsOnlyPure = [&](const std::unique_ptr<MirAddress>& address) {
+        if (!address) return true;
+        for (const MirExprPtr& index : address->indices) {
+            if (!expressionCallsOnlyPure(index.get(), pureFunctions)) {
+                return false;
+            }
+        }
+        return true;
+    };
+    if (!addressCallsOnlyPure(statement.address) ||
+        !addressCallsOnlyPure(statement.sourceAddress) ||
+        !addressCallsOnlyPure(statement.coefficientAddress)) {
+        return false;
+    }
+    for (const MirExprPtr& operand : statement.operands) {
+        if (!expressionCallsOnlyPure(operand.get(), pureFunctions)) return false;
+    }
+    if (statement.thenStmt &&
+        !statementCallsOnlyPure(*statement.thenStmt, pureFunctions)) {
+        return false;
+    }
+    if (statement.elseStmt &&
+        !statementCallsOnlyPure(*statement.elseStmt, pureFunctions)) {
+        return false;
+    }
+    if (statement.body &&
+        !statementCallsOnlyPure(*statement.body, pureFunctions)) {
+        return false;
+    }
+    for (const MirStmtPtr& child : statement.statements) {
+        if (!statementCallsOnlyPure(*child, pureFunctions)) return false;
+    }
+    return true;
+}
+
+bool proveConstantFill(
+    MirStmt& statement, ContractionProof& proof,
+    const std::unordered_map<std::string, bool>& pureFunctions) {
+    if (!extractNest(statement, proof.fillNest) ||
+        !statementCallsOnlyPure(statement, pureFunctions)) {
+        return false;
+    }
     MirStmt& body = *proof.fillNest.axes.back().loop->body;
     std::vector<MirStmt*> stores;
     bool nestedControl = false;
@@ -277,11 +360,18 @@ bool inspectUpdateStmt(const MirStmt& statement, ContractionProof& proof,
                            maximumBackwardDistance)) {
         return false;
     }
-    if (statement.local.init && statement.local.init->expr &&
-        !inspectObjectExpr(statement.local.init->expr.get(), proof,
-                           maximumBackwardDistance)) {
-        return false;
-    }
+    auto inspectInit = [&](const MirInit* init, auto&& self) -> bool {
+        if (!init) return true;
+        if (!inspectObjectExpr(init->expr.get(), proof,
+                               maximumBackwardDistance)) {
+            return false;
+        }
+        for (const MirInitPtr& child : init->children) {
+            if (!self(child.get(), self)) return false;
+        }
+        return true;
+    };
+    if (!inspectInit(statement.local.init.get(), inspectInit)) return false;
     for (const MirExprPtr& operand : statement.operands) {
         if (!inspectObjectExpr(operand.get(), proof,
                                maximumBackwardDistance)) {
@@ -384,10 +474,15 @@ bool containsObjectStmt(const MirStmt& statement, const std::string& object) {
         containsObjectExpr(statement.condition.get(), object)) {
         return true;
     }
-    if (statement.local.init && statement.local.init->expr &&
-        containsObjectExpr(statement.local.init->expr.get(), object)) {
-        return true;
-    }
+    auto initContains = [&](const MirInit* init, auto&& self) -> bool {
+        if (!init) return false;
+        if (containsObjectExpr(init->expr.get(), object)) return true;
+        for (const MirInitPtr& child : init->children) {
+            if (self(child.get(), self)) return true;
+        }
+        return false;
+    };
+    if (initContains(statement.local.init.get(), initContains)) return true;
     for (const MirExprPtr& operand : statement.operands) {
         if (containsObjectExpr(operand.get(), object)) return true;
     }

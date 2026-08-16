@@ -45,7 +45,9 @@ MirExprPtr makeArrayLoad(SourceLocation loc, const std::string& name,
                          std::vector<MirExprPtr> indices);
 MirStmtPtr makeArrayStore(SourceLocation loc, const std::string& name,
                           std::vector<MirExprPtr> indices, MirExprPtr value);
-bool proveConstantFill(MirStmt& statement, ContractionProof& proof);
+bool proveConstantFill(
+    MirStmt& statement, ContractionProof& proof,
+    const std::unordered_map<std::string, bool>& pureFunctions);
 bool proveUpdate(MirStmt& statement, ContractionProof& proof);
 bool containsObjectStmt(const MirStmt& statement, const std::string& object);
 bool collectDemands(const MirModule& module, ContractionProof& proof,

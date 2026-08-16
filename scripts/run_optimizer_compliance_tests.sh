@@ -611,6 +611,26 @@ check_proof \
   "$root_dir/cases/optimizer_compliance/affine_array_contraction_2d.sy" \
   "$mir_dir/affine_array_contraction_2d.mir.xml" \
   'affine_array_contraction="bounded-distance-ring-with-observable-snapshots"'
+check_proof_pipeline \
+  "$root_dir/cases/optimizer_compliance/affine_array_contraction_2d.sy" \
+  "$mir_dir/affine_array_contraction_2d_isolated.mir.xml" \
+  'loop-canon,lexicographic-wavefront,lexicographic-sweep-forward,affine-array-contraction' \
+  'affine_array_contraction="bounded-distance-ring-with-observable-snapshots"'
+check_proof_absent_pipeline \
+  "$root_dir/cases/optimizer_compliance/affine_array_contraction_fill_call_reject.sy" \
+  "$mir_dir/affine_array_contraction_fill_call_reject.mir.xml" \
+  'loop-canon,lexicographic-wavefront,lexicographic-sweep-forward,affine-array-contraction' \
+  'affine_array_contraction="bounded-distance-ring-with-observable-snapshots"'
+check_proof_absent_pipeline \
+  "$root_dir/cases/optimizer_compliance/affine_array_contraction_intervening_call_reject.sy" \
+  "$mir_dir/affine_array_contraction_intervening_call_reject.mir.xml" \
+  'loop-canon,lexicographic-wavefront,lexicographic-sweep-forward,affine-array-contraction' \
+  'affine_array_contraction="bounded-distance-ring-with-observable-snapshots"'
+check_proof_absent_pipeline \
+  "$root_dir/cases/optimizer_compliance/affine_array_contraction_shadow_reject.sy" \
+  "$mir_dir/affine_array_contraction_shadow_reject.mir.xml" \
+  'loop-canon,lexicographic-wavefront,lexicographic-sweep-forward,affine-array-contraction' \
+  'affine_array_contraction="bounded-distance-ring-with-observable-snapshots"'
 check_proof \
   "$root_dir/cases/optimizer_compliance/affine_array_contraction_2d.sy" \
   "$mir_dir/affine_array_contraction_2d.mir.xml" \
