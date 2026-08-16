@@ -134,12 +134,11 @@ IR 不变。工厂宏在 [`mir_pass_support.h:20-21`](../src/mir/mir_pass_suppor
 4. 第 51-53 行删除被禁用名称的全部 invocation，并按顺序创建实例。
 5. 第 56-71 行逐个运行，并把实际 pass 序列写入模块 metadata，方便 XML 审计。
 
-O1 的模板在
-[`mir_pass_registry.cpp:44-91`](../src/mir/mir_pass_registry.cpp#L44-L91)，默认集合在
-[`mir_pass_registry.cpp:353-385`](../src/mir/mir_pass_registry.cpp#L353-L385)。当前注册
-70 个可枚举名称（含兼容别名），临时降档的 O1 默认启用 51 个，默认管线共有
-58 次 invocation；恢复 11 个通用 pass 后，完整模板共有 113 次 invocation。运行
-`build/compiler --list-mir-pipeline -O1` 得到的输出是判断真实顺序的最终依据。
+O1 的模板和默认集合均由
+[`mir_pass_registry.cpp`](../src/mir/mir_pass_registry.cpp) 构造。当前生产模板共有 139 次
+invocation，其中有意重复若干清理、范围传播和生产者/消费者 pass；兼容别名不另行进入默认
+管线。运行 `build/compiler --list-mir-pipeline -O1` 得到的输出是判断真实顺序的最终依据，
+文档中的阶段列表只负责解释设计意图。
 
 ### 0.5 sealed-block SSA 是怎样构造的
 
@@ -434,8 +433,8 @@ SSA 构造使用 sealed-block 方法：
 |---|---|---|
 | `memoize-pure-recursion` | [`mir_pass_recursion.cpp:5`](../src/mir/mir_pass_recursion.cpp#L5) | 外层 driver；实际纯度、参数单调下降、调用收集、cache 作用域和返回改写在 [`mir_pass_memoize.cpp`](../src/mir/mir_pass_memoize.cpp#L21) |
 | `repeat-reduction` | [`mir_pass_reductions.cpp:272`](../src/mir/mir_pass_reductions.cpp#L272) | 前半文件匹配相同状态转移、闭式重复次数和副作用边界；只替换已证明的完整循环 |
-| `repeat-modular-add` | [`mir_pass_modular_add.cpp:109`](../src/mir/mir_pass_modular_add.cpp#L109) | [`tryFoldRepeatedModularAdd`](../src/mir/mir_pass_modular_add.cpp#L5) 同时验证 induction、正增量、正模数和归约形状 |
-| `bitwise-loop-idiom` | [`mir_pass_integer_idioms.cpp:409`](../src/mir/mir_pass_integer_idioms.cpp#L409) | [`versionBitwiseLoopIdiom`](../src/mir/mir_pass_integer_idioms.cpp#L235) 匹配逐 bit 运算并生成有范围保护的等价快路径 |
+| `repeat-modular-add` | [`mir_pass_modular_add.cpp`](../src/mir/mir_pass_modular_add.cpp) | 角色扫描唯一 induction 与模状态更新，允许透明语句；以 i64 摘要和 i32 首步溢出 guard 生成等价快路径 |
+| `bitwise-loop-idiom` | [`mir_pass_integer_idioms.cpp`](../src/mir/mir_pass_integer_idioms.cpp) | 将任意数量 radix-2 bit 上的布尔表达式同态提升为整字按位表达式；支持正向/倒数计数并保留非负 guard/fallback |
 | `arithmetic-recurrence` | [`mir_pass_modular_multiply.cpp`](../src/mir/mir_pass_modular_multiply.cpp) | 通用证书及 metadata 在 [`mir_pass_arithmetic_recurrence.cpp`](../src/mir/mir_pass_arithmetic_recurrence.cpp)，GCD/powmod/checksum/polynomial hash 证明见 [`mir_pass_arithmetic_recurrence_loops.cpp`](../src/mir/mir_pass_arithmetic_recurrence_loops.cpp)；模乘递归/循环证明及唯一 guarded 改写仍位于 modular-multiply 文件组。`modular-multiply-idiom` 仅为 CLI 兼容别名 |
 | `inline-modular-multiply-fastpath` | [`mir_pass_modular_multiply_inline.cpp:121`](../src/mir/mir_pass_modular_multiply_inline.cpp#L121) | O1 默认启用；只消费前一 pass 写下的参数角色和证明 metadata，以完整范围 guard 选择宽乘快速路径，失败时保留未再次展开的原调用 |
 | `inline-tail-recursive` | [`mir_pass_tail_inline.cpp:92`](../src/mir/mir_pass_tail_inline.cpp#L92) | 验证小型尾递归函数、无逃逸控制流、参数替换安全后在调用点展开 |
@@ -464,11 +463,12 @@ SSA 构造使用 sealed-block 方法：
 | `axis-swapped-shadow` | [`mir_pass_shadow_layout.cpp`](../src/mir/mir_pass_shadow_layout.cpp) | 闭世界证明 concrete 2D global 不逃逸、无未知 alias，识别同一热循环的行流和轴交换流；对深层单跨步 reduction 使用矩阵规模盈利门槛，并与 `row-update-interchange` 协作，在连续行更新结束后一次性同步转置 shadow |
 | `loop-canon` | [`mir_pass_loop_canon.cpp:106`](../src/mir/mir_pass_loop_canon.cpp#L106) | [`tryMarkLoopCanon`](../src/mir/mir_pass_loop_canon.cpp#L34) 识别 init/header/latch，写入 induction、lower、upper、step、bound-op metadata |
 | `loop-guard-clamp` | [`mir_pass_loop_canon.cpp`](../src/mir/mir_pass_loop_canon.cpp) | `matchMonotonicGuard` 将前置 continue guard 规范成 exclusive lower/upper；证明边界循环不变、无 call/escaping control 后，对称地抬高 lower 或压低 upper |
-| `fixed-point-loop-collapse` | [`mir_pass_fixed_point.cpp:493`](../src/mir/mir_pass_fixed_point.cpp#L493) | 详细实现见 3.17.1 和 3.17.2；入口只在 O1 默认 pipeline 中运行一次 |
+| `fixed-point-loop-collapse` | [`mir_pass_fixed_point.cpp`](../src/mir/mir_pass_fixed_point.cpp) | 详细实现见 3.17.1 和 3.17.2；动态状态快照按显式 1 MiB A53 栈预算约束 |
 | `pure-call-licm` | [`mir_pass_licm.cpp:103`](../src/mir/mir_pass_licm.cpp#L103) | [`guardPureCallsInStmt`](../src/mir/mir_pass_licm.cpp#L25) 只外提闭世界纯函数，并为可能零次执行的 loop 生成 guard |
 | `licm-lite` | [`mir_pass_licm.cpp:123`](../src/mir/mir_pass_licm.cpp#L123) | 依赖 loop write set、无 call、无未知 memory read；默认重复三次以外提依赖链 |
-| `arithmetic-recurrence-collapse` | [`mir_pass_arithmetic_recurrence_collapse.cpp`](../src/mir/mir_pass_arithmetic_recurrence_collapse.cpp) | 消费 `ArithmeticRecurrenceProof`，在原循环位置局部改写已证明的递推；首个 consumer 将重复有符号 2 次幂除法闭合，不约束函数尾部或值来源 |
-| `nonnegative-range-prop` | [`mir_pass_nonnegative_range.cpp`](../src/mir/mir_pass_nonnegative_range.cpp) | 在结构化控制流中传播保守整数区间；只读常量、比较 guard、模结果及已证明的模乘结果可建立非负事实，分支合并取事实交集，未知 call/store 清除受影响事实 |
+| `arithmetic-recurrence-collapse` | [`mir_pass_arithmetic_recurrence_collapse.cpp`](../src/mir/mir_pass_arithmetic_recurrence_collapse.cpp)、[`mir_pass_arithmetic_recurrence_affine.cpp`](../src/mir/mir_pass_arithmetic_recurrence_affine.cpp) | 优先消费幂二除法闭式 proof；将常量 trip count 的 i32 仿射加法归约闭式求和；对其余有界、纯、单状态 recurrence 以最多 8 份原 step expression 做条件保序展开 |
+| `integer-range-prop` | [`mir_range_analysis.cpp`](../src/mir/mir_range_analysis.cpp) | 用 `Empty/Bounded/Top` 格传播 i1/i32/i64、分支约束、调用实参与返回摘要；循环 fixed point 使用深度感知预算，第四层起以 `Top` 保守遍历一次，避免嵌套分析指数增长 |
+| `nonnegative-range-prop` | [`mir_pass_registry.cpp`](../src/mir/mir_pass_registry.cpp) | 兼容旧 CLI 的别名，创建完整 `integer-range-prop`，不再维护另一套较弱分析 |
 | `divide-conquer-modular-domain` | [`mir_pass_recursive_modular_range.cpp`](../src/mir/mir_pass_recursive_modular_range.cpp) | 证明单位基例与两个不交半区间调用完整覆盖目标切片，验证安全 gap 和统一正模数后，附加显式 paired-halves access pattern 与 positive-power-of-two guard；不改写算术 |
 | `bounded-remainder-reduce` | [`mir_pass_modular_domain.cpp`](../src/mir/mir_pass_modular_domain.cpp) | 不读取递归结构，只消费 producer 的模域 proof，在 signed/canonical 两种区间中计算 `% M` 所需的精确条件修正次数；运行时 guard 失败执行原有符号余数路径 |
 | `recursive-modular-range` | [`mir_pass_recursive_modular_range.cpp`](../src/mir/mir_pass_recursive_modular_range.cpp) | 兼容旧 CLI 的组合别名，依次执行 `divide-conquer-modular-domain` 与 `bounded-remainder-reduce`；O1 直接调度二者而不调度别名 |
@@ -482,13 +482,14 @@ SSA 构造使用 sealed-block 方法：
 
 | Pass | 实现入口 | 关键证明与改写 |
 |---|---|---|
-| `vectorize-muladd` | [`mir_pass_vector_basic.cpp:111`](../src/mir/mir_pass_vector_basic.cpp#L111) | 匹配 canonical 连续地址和整数 mul-add reduction，生成 `MirStmtKind::VectorMulAdd` |
+| `vectorize-muladd` | [`mir_pass_vector_basic.cpp`](../src/mir/mir_pass_vector_basic.cpp) | 角色扫描唯一 store/latch，展开纯标量临时，支持非负常量 lower 后生成 `MirStmtKind::VectorMulAdd`；AXPY/dot 共用该 matcher |
 | `vectorize-copy` | [`mir_pass_vector_copy.cpp`](../src/mir/mir_pass_vector_copy.cpp) | 匹配单位步长连续 i32 前向拷贝；运行时证明不重叠时生成 8-lane NEON copy，重叠时执行原方向的标量循环 |
 | `row-update-interchange` | [`mir_pass_vector_rows.cpp:220`](../src/mir/mir_pass_vector_rows.cpp#L220) | 证明目标行、系数和源行不重叠后交换 `j/k`，保持每个元素的 k 顺序 |
 | `vectorize-axpy` | [`mir_pass_vector_basic.cpp:304`](../src/mir/mir_pass_vector_basic.cpp#L304) | 匹配连续 i32/f32 `dst += coeff*src`；检查方向和 overlap，生成 `VectorAxpy` |
 | `vectorize-affine` | [`mir_pass_vector_basic.cpp:282`](../src/mir/mir_pass_vector_basic.cpp#L282) | 实验 pass；两个连续 source 的线性组合，需要完整 no-overlap guard |
 | `vectorize-divadd` | [`mir_pass_vector_rows.cpp:287`](../src/mir/mir_pass_vector_rows.cpp#L287) | 匹配连续 float 除加，divisor/addend 必须循环不变且求值无副作用 |
-| `vectorize-fill` | [`mir_pass_vector_fill.cpp:136`](../src/mir/mir_pass_vector_fill.cpp#L136) | 识别常量 fill、周期 2 fill 和 iota fill；尾部由 emitter 标量处理 |
+| `vectorize-fill` | [`mir_pass_vector_fill.cpp`](../src/mir/mir_pass_vector_fill.cpp) | 角色扫描常量 fill 和周期 iota，允许透明语句/纯临时/非零 lower；周期 256 上限是 A53 成本策略，尾部由 emitter 标量处理 |
+| `vectorize-fixed-update` | [`mir_pass_fixed_vector_update.cpp`](../src/mir/mir_pass_fixed_vector_update.cpp) | 证明四个展开 block lane-equivalent，允许透明语句和任意数量互异局部源数组；四 lane 由 A53 128-bit 目标宽度决定 |
 | `row-recurrence-interchange` | [`mir_pass_row_recurrence_interchange.cpp:387`](../src/mir/mir_pass_row_recurrence_interchange.cpp#L387) | 按循环、latch、guard 和向量递推语义角色建模，以 affine row partition 和闭世界 alias facts 证明矩形循环交换 |
 | `annihilator-recurrence-skip` | [`mir_pass_recurrence.cpp:151`](../src/mir/mir_pass_recurrence.cpp#L151) | 证明某 recurrence 状态进入吸收元后后续迭代不再改变可观察状态 |
 | `vector-noalias-propagation` | [`mir_pass_recurrence.cpp:183`](../src/mir/mir_pass_recurrence.cpp#L183) | 把已证明 distinct 的 array roots 传播给后续向量/行 kernel，不凭类型默认 `restrict` |
@@ -588,8 +589,10 @@ i = i + 1;
 
 **目的：** 把 `x = (x + C) % M` 的重复 stepping 循环从 `O(count)` 精确摘要为 `O(1)`。
 
-**识别条件：** 归纳变量从 0 开始、步长 1、严格上界在循环内不变；循环体只包含加正常数、
-对正常数取模和归纳更新。要求 `0 < C < M <= INT32_MAX/2`。
+**识别条件：** 归纳变量从 0 开始、步长 1、严格上界在循环内不变。实现不再检查 body
+长度或固定 child：先展平透明 block，再按角色寻找唯一 latch 和一至两个组成正模更新的
+store；纯 `Eval`、纯标量 local 和不携带可观察状态的透明 block 可插入任意位置。要求
+`0 < C < M <= INT32_MAX/2`。
 
 **变换：** 在 `count > 0 && x <= INT32_MAX-C` 的 guard 下计算
 `(x % M + (count*C) % M) % M`，其中乘法在 i64 中完成；guard 不成立时执行原循环。
@@ -600,7 +603,7 @@ i = i + 1;
 
 ### 3.3 `bitwise-loop-idiom`
 
-**目的：** 识别通过逐位 `%2`、`/2` 和权值累加实现的 AND/OR/XOR。
+**目的：** 识别通过逐位 `%2`、`/2` 和权值累加实现的任意 radix-2 布尔函数。
 
 **实现入口：** `src/mir/mir_pass_integer_idioms.cpp` 中的
 `proveBitwiseLoopIdiom()` 只负责构造 `BitwiseLoopProof`，证明成功后
@@ -609,28 +612,27 @@ i = i + 1;
 
 **证明条件：**
 
-1. 函数可见行为由整数局部变量、唯一循环和返回值组成；局部初始化只能是整数常量，
+1. 函数可见行为由整数局部变量、唯一循环和返回值组成；无关纯初始化和透明 block 可保留，
    角色名称必须互不相同，重复声明或参数/局部冲突直接拒绝。
-2. 循环计数器从 `[1, 32]` 内的常量开始，条件等价于 `counter != 0`，循环体恰好一次
-   `counter = counter - 1`，并且没有 break、continue、call、数组写入或其他状态更新。
-   因而循环精确执行 `bitCount` 次。
-3. 两个不同整数参数各自先以 `% 2` 写入不同临时位，再以 `/ 2` 更新自身；每个取位都
+2. 循环要么从 `[1,32]` 内常量倒数到零，要么从零按 `index < width` 正向计数；唯一
+   unit latch 与 condition 共同证明循环精确执行 `bitCount` 次。
+3. 一个或多个不同整数输入各自先以 `% 2` 写入不同临时位，再以 `/ 2` 更新自身；每个取位都
    支配对应的除法和条件判断。位权从 1 开始，每轮条件累加之后恰好乘 2。
 4. then 分支除透明 block/Nop 外只有 `result = result + power`；结果从 0 开始并且是唯一
    返回值。额外 else、额外 store 或不同依赖顺序均拒绝。
-5. 条件表达式只能由两个位临时量、整数常量、`!`、比较、逻辑和按位布尔运算构成。
-   证明器枚举 `(0,0)、(0,1)、(1,0)、(1,1)`，只有完整真值表精确等于 AND、OR 或 XOR
-   时才选取对应原生运算；它不依赖固定 AST 写法。
+5. 条件表达式只能由已证明的位临时量、布尔常量、`!`、`==/!=`、逻辑和按位布尔运算构成。
+   证明器把 lane 的 `0/1` 分别提升为整字的全零/逐位值，将布尔 AST 同态变换为整字
+   `&/|/^/~`；二输入 AND/OR/XOR 仍走原生紧凑形式以保持既有汇编。
 
-**范围证明：** 快速路径带有两个输入均非负的运行时 guard。guard 成立时，有符号
+**范围证明：** 快速路径带有全部输入均非负的运行时 guard。guard 成立时，有符号
 `% 2` 的结果必在 `{0,1}`，有符号 `/ 2` 等于逐位右移，因此上述递推逐位重建原生逻辑
 运算的低 `bitCount` 位。少于 32 位时显式加 mask；32 位路径按语言 i32 回绕语义保留
 完整位模式。guard 不成立时执行原循环，所以负数的向零除法与负余数行为不会被猜测。
 
-**变换：** 在原函数前插入 guarded fast path，直接返回原生 `&`、`|` 或 `^`；负数等未证明范围继续执行原循环。
+**变换：** 在原函数前插入 guarded fast path，直接返回提升后的整字布尔表达式；负数等未证明范围继续执行原循环。
 
 **审计信息：** 成功后函数携带
-`bitwise_idiom_proof="exact_countdown_radix2_truth_table_..."`，快速分支携带
+`bitwise_idiom_proof="exact_fixed_width_radix2_boolean_expression_..."`，快速分支携带
 `predicate_proof="complete_two_bit_truth_table"`。合规测试同时包含等价语法的正向用例
 和非目标真值表、错误位权顺序的拒绝用例。
 
@@ -1049,6 +1051,11 @@ acquire/release 屏障。缓存未命中、状态越界或路径容量不足时�
 会使递归工作量恢复到原数量级，因此属于 O1 preset；仍可用
 `--mir-disable=affine-state-cache` 做消融。
 
+缓存容量不再是无条件的 `1<<24` 指纹常量。模块先统计全部可证明候选，从 64 MiB 总预算
+按候选数均分，每张表取不超过份额的 2 次幂，单表上限仍为 16M 个 i32 槽；若份额不足
+4096 项则整项拒绝。路径暂存容量同理由 2 KiB 快照预算除以每步两个 i32 推导为 256。
+因此多个候选不会突破模块预算，越界状态和路径溢出仍走原 resolver。
+
 #### `affine-cache-fastpath`
 
 实现位于 `src/mir/mir_pass_affine_cache_fastpath.cpp`，并固定放在 O1 schedule 最后。它不重新
@@ -1066,11 +1073,25 @@ A53 三组配对最小值的族几何收益为 `1.0567x`；其中短输入受益
 增大并引入 callee-save，真实 A53 负收益，故未保留。正反例由
 `affine_state_cache_generalized.sy` 与 `affine_state_cache_reject.sy` 覆盖。
 
+#### `affine-aggregate-propagation`
+
+该 pass 不是按固定“两条内循环”识别某个矩阵函数。对无调用的 void producer，它先寻找
+一个 canonical outer row loop，再把 inner loop 按语义分成：首个完整线性数组归约，以及
+一个或多个同宽 update pass。每个 update 必须满足
+`array[row*width+column] = old - accumulator`，拥有不同且被零初始化支配的 column induction；
+outer body 除这些循环、角色初始化和唯一 row latch 外不得有可观察语句。
+
+若后续只观察该数组的 additive fold，单个 update 对总和的影响系数为 `1-width`，连续
+`p` 个 update 一般化为 `1-p*width`。调用点据此直接传播 aggregate，并删除已经不可观察的
+数组写回。`p` 来自通过相同 def-use/地址证明的 update 集合，不是固定 statement 数；任一
+循环宽度不同、索引非线性、额外调用或对象用途逃逸都会保留原程序。正例额外覆盖两个 update
+pass，metadata `partition_update_passes` 记录证明所得数量。
+
 2026-08 的后续 A53 配对又把无效的缓存屏障与 `mod+` 并行归并中的完整除法一并移除。
 `mod+` 的 outline guard 已证明初始值和每个 worker 结果均在 `[0,M)`，且 `M <= INT_MAX/2`，
 所以逐项合并的和位于 `[0,2M-2]`，只需一次 compare/subtract。`signed-mod+` 和任何范围
 失败路径仍使用原有 signed remainder。三组递归归约 workload 的家族几何收益为
-`1.0965x`；原始配对 CSV 保留在 `docs/performance/local/`，阶段性文字结论不再作为当前设计文档。
+`1.0965x`；原始配对 CSV 已移入本地忽略归档，阶段性文字结论不再作为当前设计文档。
 
 #### `representative-aggregate-forwarding`
 
@@ -1205,8 +1226,9 @@ Pass 首先要求 canonical loop 具有静态 trip count，归纳变量除 latch
 3. 状态完全相同表示确定性变换满足 `F(S) = S`，直接跳过剩余轮次；
 4. 任一状态不同则从第二轮后的原始状态继续执行原循环。
 
-比较不使用哈希，因此不存在碰撞；不检查函数名、源码字符串或输入特征。快照总元素数有
-固定上限，且只有静态长循环、传递调用中含循环、并实际写数组时才启用动态版本化。
+比较不使用哈希，因此不存在碰撞；不检查函数名、源码字符串或输入特征。快照按字节计入
+A53 栈帧预算，总量硬限 1 MiB，且只有静态长循环、传递调用中含循环、并实际写数组时才
+启用动态版本化。
 编译器生成的复制和比较循环明确禁止自动并行化，避免为一次性检查启动线程池。
 
 ### 3.17.2 `fixed-point-loop-collapse` 源码逐段讲解
@@ -1228,8 +1250,9 @@ Pass 首先要求 canonical loop 具有静态 trip count，归纳变量除 latch
 6. [`staticallyOverwritesState`](../src/mir/mir_pass_fixed_point.cpp#L274-L294) 检查循环体是否
    按顺序完整覆盖 persistent scalar。某个 store RHS 若读取尚未在本轮覆盖的旧 persistent
    值，立即失败。只有 `assigned` 覆盖全部 persistent 才证明 \(F(F(S))=F(S)\)。
-7. [`arrayElements`](../src/mir/mir_pass_fixed_point.cpp#L296-L306) 对动态版本化限制数组必须
-   静态定长且总元素数不超过 262144，防止编译器注入不受控的大快照。
+7. [`arrayElements`](../src/mir/mir_pass_fixed_point.cpp) 使用 `size_t` 饱和检查计算静态元素
+   数；调用者再按每个 i32 四字节累加，要求全部数组快照不超过显式的 1 MiB A53 栈预算，
+   防止元素计数溢出或编译器注入不受控大栈帧。
 8. [`makeArrayCopy`](../src/mir/mir_pass_fixed_point.cpp#L308-L332) 和
    [`makeArrayCompare`](../src/mir/mir_pass_fixed_point.cpp#L334-L365) 生成普通 MIR 循环逐元素
    复制/比较，不使用 hash，因此“相等”没有碰撞概率。
@@ -1268,11 +1291,25 @@ while (i < n) {
 
 `stride` 的计算被移到循环前。这是一版结构化、局部而保守的 LICM；SSA 层还会运行更一般的自然循环 LICM。
 
+### 3.18.1 `integer-range-prop`
+
+统一整数区间分析在 `Empty/Bounded/Top` 格上处理 i1、i32 和内部 i64。函数参数先从入口
+调用点收集 incoming range，再与返回摘要分别求 fixed point；表达式、真假分支、scalar
+store、`break` 和 `continue` 共用同一 flow state。所有可能溢出的算术、未知 call clobber
+或不完整信息只能把结果推向 `Top`，不能据此删除循环退出边。
+
+循环分析采用深度感知预算。最外三层分别最多迭代 `16/8/4` 次，预算最后一轮执行
+widening；从第四层起，分析器把进入循环的全部 scalar range 置为 `Top`，在这个保守状态下
+遍历 body 一次以继续收集 call、return 和表达式 metadata，再以 `Top` 合并正常退出与
+`break` 退出。这样浅层热点仍获得原有区间精度，而深层复杂度从近似 `16^depth` 降为有界
+遍历。退化只会丢失优化机会，不会产生过窄区间。多层 `break/continue` 和混合嵌套循环由
+O1 functional 回归覆盖。
+
 ### 3.19 `arithmetic-recurrence-collapse`
 
-**目的：** 消费通用算术递推证书，在递推循环所在位置生成闭式，而不是识别整个函数
-模板。首个 consumer 处理重复有符号 2 次幂除法；循环后的余数、赋值、debug store、
-类型转换和其他用途均不参与 matcher，也不会被删除。
+**目的：** 在递推循环所在位置优先生成已证明闭式；若没有闭式但循环是短小纯单状态
+recurrence，则保序展开原 step expression。它不识别整个函数模板，循环后的余数、赋值、
+debug store、类型转换和其他用途均不会被删除。
 
 **证明与改写：**
 
@@ -1291,6 +1328,26 @@ while (i < n) {
    最后选择负 count 的原值、累计 shift 达到 32 时的零或有效商。这避免在热循环内为
    每次求值建立五个 CFG block，同时严格保持 C/SysY 有符号除法向零取整；不存在专用
    runtime helper、MachineOpcode 或 emitter 模板。
+6. 闭式证明失败时，第二层 matcher 按角色寻找唯一 induction latch 和唯一 i32 state store。
+   bound 必须是有界纯表达式且不读取 state/induction；step 必须读取旧 state，但不得读取
+   induction、循环内 local 或产生 call/内存副作用。A53 代码尺寸预算最多复制 8 个 step；
+   每份复制仍受原 `bound > lower+iteration` 条件保护，所以运行期较短 trip count 不会多执行。
+7. `state*radix + state%radix` 只作为可读 metadata 分类，不再是命中必要条件；普通
+   `state=state*3+1` 等纯 recurrence 也走同一个证明框架。幂二除法闭式先运行，避免通用
+   展开遮蔽收益更高的 closed form。
+8. 第三个 consumer 位于 `mir_pass_arithmetic_recurrence_affine.cpp`。它只处理
+   `ChecksumReduction` 中唯一的 i32 加法 accumulator，并要求 contribution 可写成
+   `a*i+b`；bound 和动态 step 表达式必须纯、循环不变且不读取 accumulator/induction。
+9. lower、upper 和 step 可以是字面常量，也可以由统一整数区间分析证明为 singleton。
+   matcher 支持 `<`、`<=`、`>`、`>=` 及正负非零步长，并用 i128 在编译期精确计算 trip
+   count 和最终 induction；最终 induction 不能超出 i32。
+10. 对 `i_k=lower+k*step`，贡献和为
+    `n*(a*lower+b) + a*step*n*(n-1)/2`。实现先在 i128 中建立各项，再在
+    `Z/(2^32)` 中相乘和相加，严格等价于原循环逐次 i32 wrapping add；它不利用宿主 C++
+    signed-overflow UB。
+11. 变换只用一个 `accumulator += wrapped_sum` 和一个最终 induction store 替换原
+    `While`，循环前后的其他 statement 保持不动。任意 call、额外可观察状态、非仿射贡献、
+    非 singleton 边界或不稳定步长都会保留原循环。
 
 **识别示例：**
 
@@ -1301,6 +1358,20 @@ int result = value % 8;
 debug_value = 0;
 return result + i;
 ```
+
+常量仿射归约示例：
+
+```c
+int sum = seed;
+int i = 0;
+while (i < 1000) {
+  sum = sum + i;
+  i = i + 1;
+}
+```
+
+闭式化后等价于 `sum += 499500; i = 1000;`。若 `1000` 改为运行时未知 `n`，该
+consumer 不命中，后续一般循环优化继续处理。
 
 ### 3.20 `pure-call-licm`
 
@@ -1361,9 +1432,14 @@ if (loop_condition) {
 
 **目的：** 将连续 i32 数组上的乘加循环替换为专用 NEON 操作。
 
-**识别条件：** canonical `i=0; i<n; i++`，body 只有一条连续 store 和归纳变量更新；表达式匹配 destination load、循环不变 coefficient 和连续 source load 的乘加形式。
+**识别条件：** canonical unit-step、非负常量 lower；按角色扫描唯一可见 store 和唯一
+latch，其余只允许纯 `Eval`、纯标量 local/赋值。标量临时通过 def-use 递归展开后，表达式
+须匹配 destination load、循环不变 coefficient 和连续 source load 的乘加形式。
 
-**变换：** 生成 `VectorMulAdd`，记录三个基址、count、vector width=4 和 runtime alias guard。AArch64 后端生成 NEON 主循环与标量尾部。
+**变换：** 生成 `VectorMulAdd`，把每个数组基址推进到 lower，count 规范为 `upper-lower`，
+记录 vector width=4 和 runtime alias guard。CFG 在向量节点后恢复绝对 induction
+`processed+lower`；AArch64 后端生成 NEON 主循环与标量尾部。AXPY、affine map 和 dot
+reduction 复用同一角色 matcher，因此非零 lower 与纯临时的处理保持一致。
 
 **识别示例：** `for (i=0; i<n; i++) dst[i] = dst[i] * coefficient + src[i];` 生成每次处理 4 个 i32 元素的 NEON 主循环。
 
@@ -1417,9 +1493,22 @@ while (i < n) {
 1. 同一循环中对两个连续 i32 数组填充两个常量；
 2. 周期为 2 到 256 的 2 的幂、形如 `a[i]=i; if (i%period==0) a[i]=constant` 的 periodic iota fill。
 
-第一类生成 width=4 的双数组 NEON fill，并保留运行期 alias guard；第二类生成 width=8 的专用周期 iota 向量序列。两者都要求从 0 开始、步长 1、连续最后一维访问和无副作用上界。
+第一类生成 width=4 的双数组 NEON fill，并保留运行期 alias guard；第二类生成 width=8 的专用周期 iota 向量序列。两者都按角色寻找 store/override/latch，允许透明 block、纯 Eval、
+可展开的纯标量临时和非负常量 lower。基址推进到 lower、count 使用 `upper-lower`，后端
+返回绝对 induction。周期上限 256 明确是 A53 代码尺寸/常量物化成本策略，而非输入指纹。
 
 **识别示例：** `a[i]=3; b[i]=7;` 的双数组常量填充，或 `a[i]=i; if (i%16==0) a[i]=0;` 的周期 iota 填充。
+
+### 3.25a `vectorize-fixed-update`
+
+该 pass 面向 A53 固定 128-bit NEON 宽度，将四个连续 lane-equivalent 展开块合并成一个
+fixed-vector store。每个块按角色寻找唯一数组 store 和唯一标量 latch，允许任意数量不被
+结果读取的纯 local、纯 Eval 和透明 block，不再要求 block 恰好两条 statement。RHS 中所有
+带 lane 下标的对象通过集合分析发现，可以来自任意数量的互异局部数组；每个 lane 必须拥有
+完全同构的表达式和连续索引。局部数组根对象提供 noalias，任一参数数组、额外可见 store、
+动态 lane 差异或副作用都会拒绝。表达式树的每个节点还必须是与 destination 元素完全一致的
+i32 标量类型；浮点 load、混合类型算术和隐式 float-to-int 转换不能被错误提升成整数 NEON。
+固定四 lane 是本项目 A53 目标宽度，不是测试尺寸条件。
 
 ### 3.25.1 `unroll-and-jam`
 
@@ -1738,8 +1827,8 @@ MIR 生成 `partitioned-row-recurrence-block-i32`，CFG 和 MachineIR 分别保�
 
 `persistent_parallel_fusion` 合规用例同时验证 state stride 64、coefficient stride 4、
 四行快路径和最终可观察输出。三组 `many_mat_cal` 在 Apple Silicon 上进行三次交错配对，
-输出全部一致；以最小值计算的几何平均收益为 `5.417779x`，原始数据见
-[`round_76_partition_row_block.csv`](performance/local/round_76_partition_row_block.csv)。
+输出全部一致；以最小值计算的几何平均收益为 `5.417779x`。对应历史原始数据已移入本地
+忽略归档，不作为当前源码附件。
 但是提交 `46f5b75` 的 Cortex-A53 官方评测中三组用例均未通过，而顺序 dot-row
 基线此前正确。真实目标调试确认这是后端寄存器破坏问题，而不是该 MIR 变换的
 依赖证明或 pthread 运行时问题。
@@ -1762,8 +1851,7 @@ O1 默认开启。
 后续寄存器驻留 microkernel 在同一真实 A53 上与旧动态栈版本各运行三次，三组分别
 从 `1.291090/1.267959/1.257827s` 降至
 `1.180046/1.173676/1.175374s`，几何平均提升 `1.081483x`，且输出全部一致。
-完整分析见
-对应原始测量保留在 `docs/performance/local/`；历史分析已归档，不作为当前实现说明。
+对应原始测量和历史分析已移入本地忽略归档，不作为当前实现说明。
 
 ## 4. SSA CFG 优化
 
@@ -2357,8 +2445,7 @@ Apple Silicon 本地时间不用于决定该调度器是否启用，因为 Apple
 - O1 performance：60/60，无超时；
 - 60 份 Cortex-A53 汇编全部通过
   `clang -target aarch64-linux-gnu -c`；
-- 同一源码的旧/新编译器 A53 汇编统计见
-  [`scheduler_review_a53_static_2026-07-24.csv`](performance/local/scheduler_review_a53_static_2026-07-24.csv)。
+- 同一源码的旧/新编译器 A53 汇编统计已移入本地忽略归档。
 
 静态统计中寄存器分配和 spill 布局不变，`ldp/stp` 数量不变；总指令增加 9 条
 （31,398 -> 31,407，约 0.029%），来自 post-RA producer/copy 相邻机会变化。这个结果
@@ -2608,9 +2695,11 @@ instruction selection
 - register allocation：当前后端没有 spill rewrite 后重新建图的多轮 allocator；盲目重复不会改善已固定的分配。
 - post-RA scheduler：再次调度可能在相同评分下往返或破坏第一次形成的 pair 邻接，不应无条件重复。
 
-### 10.4 当前采用的 MIR 顺序
+### 10.4 当前 MIR 阶段顺序
 
-当前实现采用下面的顺序。它允许同一 Pass 重复，同时继续限制代码增长型变换。
+下面按职责概括当前顺序。为便于阅读，它合并了重复的清理和 producer/consumer invocation，
+不是 139 项 CLI 输出的逐项抄录；实际顺序始终以 `--list-mir-pipeline -O1` 和
+`mir_pass_registry.cpp` 为准。管线允许同一 pass 重复，同时继续限制代码增长型变换。
 
 ```text
 Phase A: 一次性高层复杂度和递归 idiom
@@ -2914,7 +3003,8 @@ scripts/analyze_mir_ablation.sh
 当前最近一次完整正确性结果：
 
 - O0 functional + h_functional：140/140；
-- O1 optimizer compliance：40/40；
+- O1 functional + h_functional：140/140；
+- O1 optimizer compliance：118/118，静态合规扫描通过；
 - O1 performance：60/60；
 - 手写 Apple AArch64 输出与样例匹配；
 - 关键 Cortex-A53 汇编通过 AArch64 assembler 检查。
@@ -3044,5 +3134,5 @@ Apple Silicon target 主要用于本机功能验证，不用其乱序核心的�
 | 常数除法与 select | [`aarch64_emit_scalar.cpp`](../src/backend/aarch64/aarch64_emit_scalar.cpp#L55) |
 | pthread runtime | [`aarch64_module_emitter.cpp:51`](../src/backend/aarch64/aarch64_module_emitter.cpp#L51) |
 
-本文档以仓库当前 `main` 分支源码为准。评审前若修改优化代码，应重新运行文档中的
+本文档以仓库当前源码为准。评审前若修改优化代码，应重新运行文档中的
 pass 数量、默认 pipeline、行号链接和全量测试检查。

@@ -1,6 +1,7 @@
 # MacrohardCompiler 编译系统分析、设计与实现报告
 
-> 本文描述仓库当前提交的实现。Pass 名称及 O1 默认状态以 `src/mir/mir_pass_registry.cpp` 为准，性能数据以仓库内已归档报告为准。
+> 本文描述仓库当前提交的实现。Pass 名称及 O1 默认状态以 `src/mir/mir_pass_registry.cpp` 为准；
+> 当前性能结论以可复现脚本、官方结果和本地忽略归档中的原始记录为准。
 
 ## 1. 项目概述
 
@@ -68,7 +69,7 @@ LLVM IR writer 在实际竞赛中（即源代码直接生成 .s）不被调用�
 | AArch64 后端 | `src/backend/aarch64/` | Linux/Apple ABI、标量/向量指令和最终汇编文本发射 |
 | 本地运行库 | `runtime/` | 本地输入输出回归使用的 SysY runtime 兼容实现 |
 | 第三方库 | `third_party/pugixml/` | 用于 XML 序列化 |
-| 测试与实验 | `scripts/`、`cases/`、`docs/performance/` | 测试（含 SQLite 提供的同一汇编缓存）、A53 实机比较、消融和报告归档 |
+| 测试与实验 | `scripts/`、`cases/`、`artifacts/` | 测试（含 SQLite 提供的同一汇编缓存）、A53 实机比较、消融和调试产物；历史性能记录放在本地忽略归档 |
 
 CMake 使用 C++17，并采用 out-of-tree 构建，源码按前端、IR、CFG、机器层和目标后端拆成独立编译单元。
 
@@ -186,13 +187,13 @@ O1 的顺序遵循“先改变复杂度，再建立范围与循环形式，再�
 
 ## 7. Structured MacroIR 优化
 
-下表覆盖当前注册的全部 90 个名称。状态“默认”表示 `-O1` 预设启用；“实验”表示实现保留但只可显式开启（这种大概率是启用后会更慢）；“别名”表示兼容旧 CLI 名称，不是独立算法。
+下表覆盖当前注册的全部 91 个名称。状态“默认”表示 `-O1` 预设启用；“实验”表示实现保留但只可显式开启（这种大概率是启用后会更慢）；“别名”表示兼容旧 CLI 名称，不是独立算法。
 
 ### 7.1 跨过程、递归与递推
 
 | Pass | 状态 | 识别与变换 | 正确性边界 |
 | --- | --- | --- | --- |
-| `affine-state-cache` | 默认 | 证明递归/迭代返回可写成初始深度加路径摘要，建立编译器私有幂等单字缓存和路径压缩 | 纯转移、稳定不变量、确定编码、终止路径和 cache 对象所有权；未知效果即拒绝 |
+| `affine-state-cache` | 默认 | 证明递归/迭代返回可写成初始深度加路径摘要，建立编译器私有幂等单字缓存和路径压缩；表容量按模块候选数从 64 MiB 总预算中分配 | 纯转移、稳定不变量、确定编码、终止路径和 cache 对象所有权；份额低于最小可盈利容量或未知效果即拒绝 |
 | `affine-cache-fastpath` | 默认 | 在全部消费者完成分析和并行 outline 后，把已证明的 affine cache resolver 版本化为命中包装器与冷 resolver；命中只做一次普通对齐 load 和摘要解码 | 只消费 `affine-state-cache` 证书，校验参数角色、缓存类型/容量和无残留自递归；未命中、越界及零槽完整调用原 resolver |
 | `memoize-pure-recursion` | 默认 | 对确定性纯递归结果按参数值记忆化 | 参数必须完整决定结果；可变全局、数组别名或 I/O 阻止变换 |
 | `inline-tail-recursive` | 默认 | 在调用点内联小型尾递归路径，暴露 guard 和状态更新 | 成本限制、参数替换无副作用、递归边位置合法 |
@@ -204,10 +205,10 @@ O1 的顺序遵循“先改变复杂度，再建立范围与循环形式，再�
 | `guarded-recurrence-batching` | 默认 | 识别由 guard 控制的单状态纯递推，将连续转移批量执行 | 状态转移、guard 和退出用途完整证明；余数迭代走原路径 |
 | `inline-simple` | 默认 | 内联小型非递归表达式或简单返回函数 | 数组、复杂 void、递归、重复有副作用实参拒绝 |
 | `repeat-reduction` | 默认 | 把相同纯贡献的重复加/乘归约变为计数乘法或幂式摘要 | 运算语义和溢出模型必须允许；浮点不改变求值顺序 |
-| `repeat-modular-add` | 默认 | 合并正模域中的重复模加归约 | 正模数、贡献范围和组合范围必须证明，失败保留逐次 `%` |
-| `bitwise-loop-idiom` | 默认 | 通过位级真值和归纳关系识别移位、掩码、ctz/clz 类循环 | 不依赖固定语句数；signed 输入和零输入均有显式边界 |
+| `repeat-modular-add` | 默认 | 按 def-use 角色寻找唯一归纳更新和一至两个模状态更新，忽略透明 block、纯局部和纯 Eval 后合并重复模加归约 | 正模数、贡献范围、组合范围和 i32 首步无溢出必须证明，失败保留逐次 `%` |
+| `bitwise-loop-idiom` | 默认 | 将任意数量 radix-2 bit extract 上的纯布尔谓词逐 lane 提升为整字按位表达式，同时支持定宽正向计数和倒计数 | 所有 extract/shift/weight/counter 顺序由 def-use 证明；signed 输入由非负 guard 和原循环 fallback 覆盖 |
 | `arithmetic-recurrence` | 默认 | `ArithmeticRecurrenceProof` 识别 gcd、powmod、checksum、rolling hash、mulmod 等代数递推 | 用 def-use、代数身份和循环/递归终止证明，不检查函数名 |
-| `arithmetic-recurrence-collapse` | 默认 | 对已证明递推求闭式、数字提取或位操作形式，删除逐步循环 | 闭式必须覆盖所有输入域并保持 signed 截断和 wrapping 语义 |
+| `arithmetic-recurrence-collapse` | 默认 | 闭式求解幂二除法递推和常量 trip count 的 i32 仿射加法归约；对最多 8 步的任意纯单状态 recurrence 使用带原条件的保序展开 | 仿射和在模 `2^32` 环中计算并恢复最终 induction；闭式优先于展开，动态边界、非仿射贡献或副作用均保留原循环 |
 | `piecewise-affine-floor-sum` | 默认 | 将等差归纳变量上的一般分段仿射映射、仿射整除和双层有符号模归约闭式求和；也处理普通 `sum += (a*i+b)/m` | `AffineSegment` 证明覆盖 `i`、`C-i`、一般安全 affine 与 `max` 组合；运行时验证非负起点、正步长、无归纳/分子溢出，失败执行原循环；signed-mod 路径按符号段精确保留 C `%`；后端从 segment 语义识别常见双段 max，使用等价的紧凑 lowering |
 | `modular-multiply-idiom` | 别名 | 兼容旧命令，实际创建 `arithmetic-recurrence` | 不存在单独的样例专用 matcher |
 | `stage-recurrence-cache` | 实验 | 缓存多个阶段复用的标量状态流 | 需要稳定 key、容量 guard 和原循环 fallback；A53 收益不稳定 |
@@ -227,7 +228,7 @@ O1 的顺序遵循“先改变复杂度，再建立范围与循环形式，再�
 | `localize-entry-globals` | 默认 | 把单一函数私有使用的标量全局降为局部，使后续 SSA 和寄存器分配可见 | 地址不逃逸，且函数从入口至多执行一次，或存在支配全部使用的无条件初始化；递归和同名遮蔽时拒绝 |
 | `local-array-init` | 默认 | 把局部数组清零延后到 guard 后，并只初始化可能读前未写的下标区间 | read-before-write 与逃逸分析；高地址未读区才可裁剪 |
 | `copy-store-back` | 默认 | 转发临时副本中的写并删除无必要 copy-back/load | 对象、区间、方向和别名必须证明，重叠时保留原序 |
-| `integer-range-prop` | 默认 | 用共享 `Empty/Bounded/Top` 格传播 i1/i32/i64、真假路径、循环 fixed point、调用实参和返回摘要；已证明的宽模乘向调用点传播 `[0,M)` | 内部函数从 `Empty` 求最小不动点；溢出或未知 call 回到 `Top`；写 pass 后清除旧快照；不以循环头事实删除 `while` 的退出 guard |
+| `integer-range-prop` | 默认 | 用共享 `Empty/Bounded/Top` 格传播 i1/i32/i64、真假路径、循环 fixed point、调用实参和返回摘要；已证明的宽模乘向调用点传播 `[0,M)` | 内部函数从 `Empty` 求最小不动点；循环深度预算为 16/8/4，第四层起以 `Top` 保守遍历一次；溢出或未知 call 回到 `Top`，不以循环头事实删除退出 guard |
 | `nonnegative-range-prop` | 兼容别名 | 调用完整 `integer-range-prop`，兼容旧 CLI | 不再存在独立、较弱的非负推断器 |
 | `inline-modular-multiply-fastpath` | 默认 | 将已证明非负的宽乘模内联，去掉函数调用和多余检查 | 使用内部 `i64` 精确乘积、正模数和范围证明；否则原调用 |
 | `array-region-range-prop` | 默认 | 总结函数对连续数组子区域的值域效果，在递归、迭代或 staged 调用点组合切片 proof | 依赖仿射地址、覆盖、不相交区域、正模数和无 clobber；不要求函数递归、固定语句数或固定调用数 |
@@ -242,10 +243,10 @@ O1 的顺序遵循“先改变复杂度，再建立范围与循环形式，再�
 | --- | --- | --- | --- |
 | `loop-canon` | 默认 | 识别归纳变量初值、比较、步长和 latch，写入 canonical metadata | 非单调、复杂逃逸控制流或不唯一 latch 不标注 |
 | `loop-guard-clamp` | 默认 | 用单调上下界证明删除循环开头必为空的 continue 区间，支持上三角和下三角域 | 同时处理单调上界/下界；guard 之外有副作用则拒绝 |
-| `fixed-point-loop-collapse` | 默认 | 静态覆盖时执行一次；否则先执行两次并比较全部持久状态，若到达 fixed point 则停止，未到达则从当前状态继续原循环 | 不靠固定五条语句；检查调用效果、数组快照、live-out、trip count 和控制逃逸 |
+| `fixed-point-loop-collapse` | 默认 | 静态覆盖时执行一次；否则先执行两次并比较全部持久状态，若到达 fixed point 则停止，未到达则从当前状态继续原循环 | 不靠固定五条语句；检查调用效果、数组快照、live-out、trip count 和控制逃逸；A53 栈快照总量硬限 1 MiB |
 | `piecewise-loop-partition` | 默认 | 将固定步长、已知上界且包含单调常量阈值链的循环拆成连续迭代区间，在每个区间内删除不可能的分支 | 需要完整阈值、归纳变量和唯一 latch 证明；拒绝 `break/continue`、不受控代码膨胀和不确定边界，失败时保留原循环 |
 | `demand-driven-affine-replay` | 默认 | 从最终可见 load 反向求仿射 transfer 的需求闭包，只重放所需元素 | 未知别名/调用或需求集合过大时保留完整数组循环 |
-| `affine-aggregate-propagation` | 默认 | 跨纯函数传播数组总和等聚合量的仿射摘要，避免物化临时数组 | 聚合必须是全部可观察用途；调用屏障使摘要失效 |
+| `affine-aggregate-propagation` | 默认 | 跨纯函数传播数组总和等聚合量的仿射摘要，支持一个 reduction 后任意多个同宽线性 update pass，避免物化临时数组 | 每个 update 都必须按相同 accumulator 线性更新且 induction 有支配零初始化；聚合必须覆盖全部可观察用途 |
 | `representative-aggregate-forwarding` | 默认 | 将链式/并查集容器中只用于最终聚合的值前推到代表节点 | 容器不逃逸，节点值与遍历顺序不可单独观察 |
 | `closed-container-repartition` | 默认 | 对模块内封闭整数 key 容器扩大或直接化桶域，移除冲突链 | key 范围、容器不逃逸、节点身份不可观察；否则原容器 |
 | `pure-call-licm` | 默认 | 将参数循环不变的纯调用外提 | callee 纯度、实参不变和内存读集合不被循环写破坏 |
@@ -271,12 +272,13 @@ O1 的顺序遵循“先改变复杂度，再建立范围与循环形式，再�
 | `row-recurrence-interchange` | 默认 | 对带行递推和归约的矩阵循环交换/分块 | 保留递推顺序；只重排独立维度 |
 | `vectorize-copy` | 默认 | 连续 `i32` 前向 copy 生成 NEON 节点 | 运行时重叠 guard；可能破坏前向语义时标量 fallback |
 | `vector-lane-simplify` | 默认 | 按常量 lane 需求折叠 construct/splat/insert/extract，并把只消费少数 lane 的纯向量表达式转成标量表达式 | 直线区域可跟踪身份唯一的局部/全局对象；call、可能别名的参数数组写、循环入口和控制流合流杀死事实 |
-| `vectorize-muladd` | 默认 | 连续数组 `dst += lhs * rhs` 或相应模式向量化 | stride、类型、别名和 wrapping/float 语义匹配 |
-| `vectorize-axpy` | 默认 | 连续 `y = a*x + y` 范式向量化 | 标量系数不变，输入输出关系可证明 |
-| `vectorize-dot-reduction` | 默认 | 连续整数点积使用多 lane NEON 归约 | 整数 wrapping 归并；浮点顺序敏感时不使用 |
+| `vectorize-muladd` | 默认 | 连续数组 `dst += lhs * rhs` 或相应模式向量化；支持非负常量下界和纯标量临时量展开 | 唯一可见 store/latch、stride、类型、别名和 wrapping/float 语义匹配 |
+| `vectorize-axpy` | 默认 | 连续 `y = a*x + y` 范式向量化；基址按非零 lower 归一化 | 标量系数不变，输入输出关系可证明，其他 store/call 拒绝 |
+| `vectorize-dot-reduction` | 默认 | 连续整数点积使用多 lane NEON 归约；支持纯临时和非零 lower | 整数 wrapping 归并；浮点顺序敏感时不使用 |
 | `vectorize-stencil` | 默认 | 固定有限邻域、零边界二维 stencil 分离 interior/boundary | kernel 只读、输入输出 noalias、边界语义精确 |
 | `vectorize-divadd` | 默认 | 连续元素除法后加/归约的向量或批处理 lowering | 除数范围和 signed 修正规则必须证明 |
-| `vectorize-fill` | 默认 | 连续常量、iota 或周期值填充转为 NEON/批量清零 | 保留尾部和最终归纳变量值 |
+| `vectorize-fill` | 默认 | 角色扫描连续常量、iota 或周期值填充并转为 NEON/批量清零，允许透明语句、纯临时和非零 lower | 周期上限 256 是 A53 代码成本策略；保留尾部和最终绝对归纳变量值 |
+| `vectorize-fixed-update` | 默认 | 把四个 lane-equivalent 展开块合并为 A53 128-bit fixed-vector 更新，表达式可读取任意数量的互异局部源数组 | 四 lane 是目标宽度；要求唯一 store/latch、连续 lane、局部对象不别名、表达式同构，且每个节点都是同质 i32；混合浮点/隐式转换拒绝 |
 | `vectorize-affine` | 实验 | 一般连续仿射 map 的向量化 | guard 和代码膨胀在默认工作负载收益不稳 |
 | `vector-noalias-propagation` | 默认 | 把已证明分区/noalias contract 传播到生成的向量 worker | metadata 只有在 producer ownership 与地址证明成立时可信 |
 | `axis-swap-conditional-dot` | 默认 | 对条件选择轴的连续 dot 建立运行时版本，选择 cache 连续方向 | 两个版本均有完整范围和 alias guard |
@@ -457,53 +459,27 @@ Emitter 覆盖：
 Apple 汇编测试使用 SQLite 持久缓存。缓存 key 包括完整 `.s`、输入、期望输出、runtime、
 Clang/宿主指纹和超时配置；仅历史成功结果可复用。性能消融不使用缓存，以免复用旧计时。
 
-本轮统一整数区间重构后的验证结果：
+当前提交的发布检查结果：
 
 | 验证项 | 结果 |
 | --- | --- |
-| CMake clean build | 通过 |
+| CMake 增量构建 | 通过 |
+| CTest | 4/4 |
 | 静态 optimizer compliance | 通过 |
-| O1 compliance 定向用例 | 103/103 |
+| O1 compliance 定向用例 | 118/118 |
 | O0 functional + h_functional | 140/140 |
-| 上一高风险检查点 O1 functional + h_functional | 140/140 |
-| 上一全量检查点 O1 performance 输出正确性 | 60/60 |
+| O1 functional + h_functional | 140/140 |
+| O1 performance 输出正确性 | 60/60，无超时 |
 
-最近的 split-barrier 轮次再次通过上述静态审计、91/91 O1 合规用例、140/140 O0 功能用例
-和 60/60 O1 性能用例；Apple 本地相对前一份全量报告的逆时间几何平均为 `1.1122x`。真实
-A53 的原始配对 CSV 保留在 `docs/performance/local/`；阶段性文字分析已移入本地忽略归档，
-避免旧结论被误读为当前代码行为。
+本次 O1 functional 额外发现并修复了两类发布风险。`vectorize-fixed-update` 曾把混合
+float/int lane 表达式误提升成 i32 NEON，现已逐节点验证同质类型并加入拒绝反例。统一整数
+区间分析曾对每层循环各做最多 16 次 fixed point，深层嵌套最坏呈指数增长；当前前三层采用
+16/8/4 预算，第四层起以 `Top` 保守遍历一次。三个病理用例的单文件 O1 编译由超过
+17 分钟降至约 `0.5 s`、`0.5 s` 和 `1.5 s` 量级，且多层 `break/continue` 输出保持正确。
 
-此前扩展 `piecewise-affine-floor-sum` 的轮次通过 99/99 O1 合规、140/140 O0 功能和 60/60
-O1 性能回归。真实 A53 上三组命中用例均 AC，三次运行的代表时间为 `1.577 ms`、
-`2.530 ms` 和 `2.710 ms`，原始循环 fallback 仍保留。数据见
-`docs/performance/local/h4_piecewise_affine_floor_sum_a53.csv`。
-
-本轮 `piecewise-loop-partition` 在 `crypto` 上通过真实 A53 三次采样（首例冷却 5 秒、
-样例间冷却 1 秒，所有输出均匹配）：
-
-| 版本 | crypto-1 | crypto-2 | crypto-3 | 几何平均 |
-| --- | ---: | ---: | ---: | ---: |
-| Clang `-O2 -ffast-math` | 0.173645 s | 0.132102 s | 0.101631 s | 0.132597 s |
-| Macrohard，分段前 | 0.189759 s | 0.146543 s | 0.092246 s | 0.136890 s |
-| Macrohard，分段后 | 0.161085 s | 0.118201 s | 0.081493 s | 0.115771 s |
-
-分段后相对分段前的时间几何平均降低约 `15.4%`，相对 Clang 参考降低约 `12.7%`，即
-速度约为 `1.145x`。该变换按循环归纳变量、单调阈值链、控制流和成本证明触发，不读取
-函数名、文件名、输入或固定测试尺寸；无法证明时保留原始循环。
-
-统一整数区间与通用数组区域摘要重构后，真实 A53 定向验证全部 AC。三次运行取最小值的
-代表时间为 `fft0=0.330145 s`、`h-1-02=0.565433 s`、`h-4-01=0.001579 s`、
-`h-4-03=0.002706 s`、`h-8-01=2.113621 s`、`many_mat_cal-1=1.147396 s`。与提交
-`cff1c60` 的五个可配对样例相比，逆时间几何平均为 `1.0014x`，没有超过 5% 的退化。
-加权展开成本将一度膨胀到 1988 行的 FFT 汇编压到 1428 行，并把同轮 A53 时间从
-`0.339110 s` 降到 `0.330145 s`；短叶调用的中等成本又保留了 8 路有序展开。原始数据、
-冷却策略和逐项比较见 `docs/performance/local/a53_integer_range_summary.md`。
-
-逐样例 SHA-256 记录在 `docs/performance/local/audit_bb9c8cc_generalization_assembly_identity.csv`。
-
-每个性能变更均保留独立 Git 提交和 CSV 基线。脚本 `scripts/rebuild_historical_assembly.py` 可在临时 worktree 中按提交重建指定 `.sy` 的 Apple/A53 汇编。
-
-因此当前性能结论是：编译器已经在若干范式上达到领先水平；剩余差距主要来自 cache tiling、递推/DP 依赖、模运算常数、线程同步成本和后端标量质量，而不是前端或基本 SSA 能力。下一步应继续以真实 A53 的配对消融选择默认项，避免为单个公开样例引入无法泛化的算法替换。
+Apple Silicon 的 60 项 performance 只用于本地负优化排雷和输出校验，不能替代 Cortex-A53
+计时。当前性能设计仍以连续内存、模运算范围、递推摘要、NEON、分块并行和 A53 顺序双发射
+调度为主；无法由依赖、范围、alias 或成本模型证明的 whole-algorithm 替换不进入生产管线。
 
 ## 14. AI 辅助开发披露
 
