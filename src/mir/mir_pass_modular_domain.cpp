@@ -32,10 +32,28 @@ MirExprPtr extentHalf(SourceLocation location, const std::string& extent) {
                           makeIntConst(location, 2));
 }
 
+bool hasOnlyProvenScalarFallbackCalls(const MirStmt& statement) {
+    std::vector<const MirExpr*> calls;
+    collectCallExpressions(statement, calls);
+    return std::all_of(calls.begin(), calls.end(), [](const MirExpr* call) {
+        const auto inlined = call->metadata.find("modular_fastpath_inlined");
+        const auto guarded = call->metadata.find("base_guarded");
+        return call->type.isScalar() &&
+               inlined != call->metadata.end() && inlined->second == "true" &&
+               guarded != call->metadata.end() && guarded->second == "true" &&
+               std::all_of(call->operands.begin(), call->operands.end(),
+                           [](const MirExprPtr& operand) {
+                               return operand->type.isScalar() &&
+                                      !exprHasSideEffects(*operand);
+                           });
+    });
+}
+
 bool matchInductionLoop(const MirStmt& loop, const std::string& extent,
                         std::string& induction) {
     if (loop.kind != MirStmtKind::While || !loop.condition || !loop.body ||
-        loop.body->kind != MirStmtKind::Block || stmtHasCall(loop)) {
+        loop.body->kind != MirStmtKind::Block ||
+        !hasOnlyProvenScalarFallbackCalls(loop)) {
         return false;
     }
     const MirExpr& condition = *loop.condition;
@@ -110,7 +128,101 @@ bool intervalForExpression(
     for (const auto& [name, value] : constants) {
         facts[name] = IntegerRange::constant(32, value);
     }
-    const IntegerRange range = integerRangeOf(expression, facts);
+    auto rangeWithFacts = [&](const MirExpr& operand) {
+        const IntegerRange derived = integerRangeOf(operand, facts);
+        const IntegerRange annotated = integerRangeOf(operand);
+        if (annotated.isEmpty() || annotated.isTop()) return derived;
+        if (derived.isEmpty() || derived.isTop()) return annotated;
+        return intersectIntegerRanges(derived, annotated);
+    };
+    if (expression.kind == MirExprKind::Select &&
+        expression.operands.size() == 3 &&
+        expression.metadata.find("modular_fastpath") !=
+            expression.metadata.end() &&
+        expression.metadata.at("modular_fastpath") ==
+            "proven_versioned_inline") {
+        const MirExpr& fast = *expression.operands[1];
+        const MirExpr& fallback = *expression.operands[2];
+        const auto modulusMetadata =
+            expression.metadata.find("modular_fastpath_modulus");
+        const auto inlined =
+            fallback.metadata.find("modular_fastpath_inlined");
+        const auto guarded = fallback.metadata.find("base_guarded");
+        const auto negativeDomain =
+            fallback.metadata.find("modular_negative_domain");
+        std::int64_t modulus = 0;
+        if (modulusMetadata != expression.metadata.end() &&
+            parseExactInt(modulusMetadata->second, modulus) && modulus > 0 &&
+            fast.kind == MirExprKind::WideMulMod &&
+            fast.operands.size() == 3) {
+            const bool exactCallFallback =
+                fallback.kind == MirExprKind::Call &&
+                inlined != fallback.metadata.end() &&
+                inlined->second == "true" && guarded != fallback.metadata.end() &&
+                guarded->second == "true";
+            const bool provenZeroFallback =
+                isScalarConst(fallback) && intValue(fallback) == 0 &&
+                negativeDomain != fallback.metadata.end() &&
+                negativeDomain->second ==
+                    "proved_zero_by_truncating_halving";
+            if (!exactCallFallback && !provenZeroFallback) return false;
+            const IntegerRange multiplicandRange =
+                rangeWithFacts(*fast.operands[0]);
+            const IntegerRange multiplierRange = rangeWithFacts(*fast.operands[1]);
+            const bool nonnegative = multiplicandRange.isNonnegative() &&
+                                     multiplierRange.isNonnegative();
+            const bool canonicalOperands =
+                multiplicandRange.isBounded() && multiplierRange.isBounded() &&
+                multiplicandRange.lower >= 0 &&
+                multiplicandRange.upper < modulus && multiplierRange.lower >= 0 &&
+                multiplierRange.upper < modulus;
+            result = ((provenZeroFallback && nonnegative) ||
+                      (exactCallFallback && canonicalOperands))
+                         ? Interval{0, modulus - 1}
+                         : Interval{-modulus + 1, modulus - 1};
+            return true;
+        }
+    }
+    if (expression.kind == MirExprKind::Binary &&
+        expression.operands.size() == 2) {
+        Interval lhsInterval;
+        Interval rhsInterval;
+        if (intervalForExpression(*expression.operands[0], scalarRanges,
+                                  constants, lhsInterval) &&
+            intervalForExpression(*expression.operands[1], scalarRanges,
+                                  constants, rhsInterval)) {
+            const IntegerRange lhs = IntegerRange::bounded(
+                32, lhsInterval.lower, lhsInterval.upper);
+            const IntegerRange rhs = IntegerRange::bounded(
+                32, rhsInterval.lower, rhsInterval.upper);
+            IntegerRange combined = IntegerRange::top(32);
+            if (expression.op == "+")
+                combined = addIntegerRanges(lhs, rhs);
+            else if (expression.op == "-")
+                combined = subtractIntegerRanges(lhs, rhs);
+            else if (expression.op == "*")
+                combined = multiplyIntegerRanges(lhs, rhs);
+            else if (expression.op == "/")
+                combined = divideIntegerRanges(lhs, rhs);
+            else if (expression.op == "%")
+                combined = remainderIntegerRanges(lhs, rhs);
+            else if (expression.op == "<<")
+                combined = shiftLeftIntegerRange(lhs, rhs);
+            else if (expression.op == ">>")
+                combined = shiftRightIntegerRange(lhs, rhs);
+            else if (expression.op == "&")
+                combined = bitAndIntegerRanges(lhs, rhs);
+            else if (expression.op == "|")
+                combined = bitOrIntegerRanges(lhs, rhs);
+            else if (expression.op == "^")
+                combined = bitXorIntegerRanges(lhs, rhs);
+            if (combined.isBounded()) {
+                result = {combined.lower, combined.upper};
+                return true;
+            }
+        }
+    }
+    const IntegerRange range = rangeWithFacts(expression);
     if (!range.isBounded()) return false;
     result = {range.lower, range.upper};
     return true;
@@ -310,8 +422,8 @@ bool reduceRemainderStore(
     }
 
     Interval interval;
-    if (!intervalForExpression(*statement->expr->operands[0], ranges, constants,
-                               interval) ||
+    if (!intervalForExpression(*statement->expr->operands[0], ranges,
+                               constants, interval) ||
         interval.lower <= -4 * proof.modulus ||
         interval.upper >= 4 * proof.modulus) {
         return false;
@@ -390,12 +502,90 @@ bool transformProvenLoop(
         return false;
     }
 
+    static constexpr const char* kConsumedProofMetadata[] = {
+        "modular_domain_proof",
+        "modular_domain_access_pattern",
+        "modular_domain_version_guard",
+        "modular_domain_array",
+        "modular_domain_offset",
+        "modular_domain_extent",
+        "modular_domain_modulus",
+    };
+    auto clearConsumedProof = [](MirStmt& statement) {
+        for (const char* key : kConsumedProofMetadata) {
+            statement.metadata.erase(key);
+        }
+    };
+
     MirStmtPtr fast = cloneMirStmt(*loop);
+    clearConsumedProof(*fast);
     materializeRepeatedLoopExpression(*fast, proof, names, nextTemporary);
 
+    std::set<std::string> modularScalarGuards;
+    std::function<void(const MirExpr&)> collectModularScalarGuards =
+        [&](const MirExpr& expression) {
+            const auto kind = expression.metadata.find("modular_fastpath");
+            const auto encodedModulus =
+                expression.metadata.find("modular_fastpath_modulus");
+            if (expression.kind == MirExprKind::Select &&
+                expression.operands.size() == 3 &&
+                kind != expression.metadata.end() &&
+                kind->second == "proven_versioned_inline" &&
+                encodedModulus != expression.metadata.end()) {
+                std::int64_t modulus = 0;
+                if (parseExactInt(encodedModulus->second, modulus) &&
+                    modulus == proof.modulus) {
+                    const MirExpr& fast = *expression.operands[1];
+                    const auto collectOperand = [&](std::size_t operandIndex) {
+                        if (fast.kind != MirExprKind::WideMulMod ||
+                            operandIndex >= fast.operands.size())
+                            return;
+                        const std::string* name =
+                            scalarLoadName(fast.operands[operandIndex].get());
+                        if (name) modularScalarGuards.insert(*name);
+                    };
+                    collectOperand(0);
+                    collectOperand(1);
+                }
+            }
+            for (const MirExprPtr& operand : expression.operands) {
+                collectModularScalarGuards(*operand);
+            }
+        };
+    std::function<void(const MirStmt&)> collectModularScalarGuardsInStmt =
+        [&](const MirStmt& statement) {
+            if (statement.local.init && statement.local.init->expr) {
+                collectModularScalarGuards(*statement.local.init->expr);
+            }
+            if (statement.expr) collectModularScalarGuards(*statement.expr);
+            if (statement.secondaryExpr) {
+                collectModularScalarGuards(*statement.secondaryExpr);
+            }
+            if (statement.condition) {
+                collectModularScalarGuards(*statement.condition);
+            }
+            if (statement.thenStmt) {
+                collectModularScalarGuardsInStmt(*statement.thenStmt);
+            }
+            if (statement.elseStmt) {
+                collectModularScalarGuardsInStmt(*statement.elseStmt);
+            }
+            if (statement.body) collectModularScalarGuardsInStmt(*statement.body);
+            for (const MirStmtPtr& child : statement.statements) {
+                collectModularScalarGuardsInStmt(*child);
+            }
+        };
+    collectModularScalarGuardsInStmt(*fast->body);
+
     auto collectRanges = [&](const Interval& arrayRange,
+                             bool assumeModularScalarsNonnegative,
                              std::vector<std::string>* arrayLocals = nullptr) {
         std::unordered_map<std::string, Interval> ranges;
+        if (assumeModularScalarsNonnegative) {
+            for (const std::string& name : modularScalarGuards) {
+                ranges[name] = {0, std::numeric_limits<std::int32_t>::max()};
+            }
+        }
         for (MirStmtPtr& statement : fast->body->statements) {
             if (statement->kind != MirStmtKind::Local ||
                 !statement->local.type.isScalar() || !statement->local.init ||
@@ -433,9 +623,9 @@ bool transformProvenLoop(
     }
 
     std::vector<std::string> arrayLocals;
-    auto signedRanges =
-        collectRanges({-proof.modulus + 1, proof.modulus - 1}, &arrayLocals);
-    auto canonicalRanges = collectRanges({0, proof.modulus - 1});
+    auto signedRanges = collectRanges(
+        {-proof.modulus + 1, proof.modulus - 1}, false, &arrayLocals);
+    auto canonicalRanges = collectRanges({0, proof.modulus - 1}, true);
     if (arrayLocals.empty()) return false;
 
     auto signedBlock = std::make_unique<MirStmt>();
@@ -447,27 +637,26 @@ bool transformProvenLoop(
     canonicalBlock->loc = fast->loc;
     canonicalBlock->metadata["recursive_modular_domain"] = "nonnegative";
 
-    std::size_t signedTransformed = 0;
     std::size_t canonicalTransformed = 0;
     for (std::size_t index : targetIndices) {
         MirStmtPtr signedStore = cloneMirStmt(*fast->body->statements[index]);
         MirStmtPtr canonicalStore = cloneMirStmt(*fast->body->statements[index]);
-        signedTransformed += reduceRemainderStore(
-            signedStore, proof, induction, signedRanges, constants, names,
-            nextTemporary);
+        reduceRemainderStore(signedStore, proof, induction, signedRanges,
+                             constants, names, nextTemporary);
         canonicalTransformed += reduceRemainderStore(
             canonicalStore, proof, induction, canonicalRanges, constants, names,
             nextTemporary);
         signedBlock->statements.push_back(std::move(signedStore));
         canonicalBlock->statements.push_back(std::move(canonicalStore));
     }
-    if (signedTransformed != targetIndices.size() ||
-        canonicalTransformed != targetIndices.size()) {
-        return false;
-    }
+    if (canonicalTransformed != targetIndices.size()) return false;
 
+    std::set<std::string> nonnegativeNames(arrayLocals.begin(),
+                                           arrayLocals.end());
+    nonnegativeNames.insert(modularScalarGuards.begin(),
+                            modularScalarGuards.end());
     MirExprPtr nonnegative;
-    for (const std::string& local : arrayLocals) {
+    for (const std::string& local : nonnegativeNames) {
         MirExprPtr check = makeBinaryExpr(
             fast->loc, ">=", makeScalarLoad(fast->loc, local, Type::intType()),
             makeIntConst(fast->loc, 0));
@@ -514,6 +703,7 @@ bool transformProvenLoop(
     const bool resetGeneratedInduction =
         loop->metadata["generated_induction_proof"] ==
         "zero_based_unit_stride";
+    clearConsumedProof(*loop);
     MirStmtPtr fallback = std::move(loop);
     auto makeVersionArm = [&](MirStmtPtr arm) {
         if (!resetGeneratedInduction) return arm;

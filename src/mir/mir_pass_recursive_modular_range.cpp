@@ -51,7 +51,7 @@ std::optional<std::int64_t> consistentStoredModulus(
     const MirStmt& loop, const std::string& array,
     const std::unordered_map<std::string, std::int64_t>& constants) {
     if (loop.kind != MirStmtKind::While || !loop.body ||
-        loop.body->kind != MirStmtKind::Block || stmtHasCall(loop)) {
+        loop.body->kind != MirStmtKind::Block) {
         return std::nullopt;
     }
     std::int64_t modulus = 0;
@@ -159,8 +159,8 @@ std::vector<RegionEffect> discoverRegionEffects(
                         "positive_power_of_two_extent", array,
                         function.params[offsetParameter].name,
                         function.params[extentParameter].name, *modulus};
-                    if (!modular_domain::canReduceLoop(*loop, proof, constants, names,
-                                                       nextTemporary)) {
+                    if (!modular_domain::canReduceLoop(
+                            *loop, proof, constants, names, nextTemporary)) {
                         continue;
                     }
                     result.push_back({function.name, arrayParameter, offsetParameter,

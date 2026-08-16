@@ -86,6 +86,63 @@ MirStmt* orderedReductionBlock(MirStmt* stmt, const std::string& reduction,
     return nullptr;
 }
 
+MirExprPtr orderedReductionContribution(const MirStmt& stmt,
+                                        const std::string& reduction) {
+    if (stmt.kind != MirStmtKind::Store || !stmt.address ||
+        !stmt.address->indices.empty() || stmt.address->name != reduction ||
+        !stmt.expr || stmt.expr->kind != MirExprKind::Binary ||
+        stmt.expr->op != "%" || stmt.expr->operands.size() != 2 ||
+        exprHasSideEffects(*stmt.expr->operands[1])) {
+        return nullptr;
+    }
+    std::function<MirExprPtr(const MirExpr&, std::size_t&, bool&)>
+        removeAccumulator = [&](const MirExpr& expression,
+                                std::size_t& occurrences,
+                                bool& valid) -> MirExprPtr {
+        if (isLoadOf(&expression, reduction)) {
+            ++occurrences;
+            return nullptr;
+        }
+        if (expression.kind == MirExprKind::Binary && expression.op == "+" &&
+            expression.operands.size() == 2) {
+            MirExprPtr lhs = removeAccumulator(*expression.operands[0],
+                                               occurrences, valid);
+            MirExprPtr rhs = removeAccumulator(*expression.operands[1],
+                                               occurrences, valid);
+            if (!valid) return nullptr;
+            if (!lhs) return rhs;
+            if (!rhs) return lhs;
+            return makeBinaryExpr(expression.loc, "+", std::move(lhs),
+                                  std::move(rhs));
+        }
+        if (exprReadsName(&expression, reduction)) {
+            valid = false;
+            return nullptr;
+        }
+        return cloneMirExpr(expression);
+    };
+    std::size_t occurrences = 0;
+    bool valid = true;
+    MirExprPtr contribution = removeAccumulator(
+        *stmt.expr->operands[0], occurrences, valid);
+    return valid && occurrences == 1 ? std::move(contribution) : nullptr;
+}
+
+void collectDirectReductionStores(MirStmt* stmt, const std::string& reduction,
+                                  std::vector<MirStmt*>& stores) {
+    if (!stmt) return;
+    if (orderedReductionContribution(*stmt, reduction)) {
+        stores.push_back(stmt);
+        return;
+    }
+    collectDirectReductionStores(stmt->thenStmt.get(), reduction, stores);
+    collectDirectReductionStores(stmt->elseStmt.get(), reduction, stores);
+    collectDirectReductionStores(stmt->body.get(), reduction, stores);
+    for (MirStmtPtr& child : stmt->statements) {
+        collectDirectReductionStores(child.get(), reduction, stores);
+    }
+}
+
 bool replaceContributionInitializer(MirStmt& block,
                                     const std::string& contribution,
                                     MirExprPtr value) {
@@ -123,6 +180,42 @@ bool replaceWorkerReduction(MirStmt& block, const std::string& contribution,
     return true;
 }
 
+bool replaceDirectWorkerReduction(MirStmt& store,
+                                  const std::string& reduction,
+                                  const std::string& buffer,
+                                  const std::string& ordinal) {
+    MirExprPtr contribution = orderedReductionContribution(store, reduction);
+    if (!contribution) return false;
+    MirStmtPtr replacement = indexedStore(
+        store.loc, buffer,
+        makeScalarLoad(store.loc, ordinal, Type::intType()),
+        std::move(contribution));
+    replacement->metadata["ordered_parallel_map"] = "contribution_store";
+    store = std::move(*replacement);
+    return true;
+}
+
+bool replaceDirectConsumerReduction(MirStmt& store,
+                                    const std::string& reduction,
+                                    const std::string& buffer,
+                                    const std::string& ordinal) {
+    if (!store.expr || store.expr->kind != MirExprKind::Binary ||
+        store.expr->op != "%" || store.expr->operands.size() != 2 ||
+        !orderedReductionContribution(store, reduction)) {
+        return false;
+    }
+    MirExprPtr modulusExpression = cloneMirExpr(*store.expr->operands[1]);
+    MirExprPtr sum = makeBinaryExpr(
+        store.loc, "+",
+        makeScalarLoad(store.loc, reduction, Type::intType()),
+        indexedLoad(store.loc, buffer,
+                    makeScalarLoad(store.loc, ordinal, Type::intType())));
+    store.expr = makeBinaryExpr(store.loc, "%", std::move(sum),
+                                std::move(modulusExpression));
+    store.metadata["ordered_parallel_map"] = "ordered_modular_consume";
+    return true;
+}
+
 MirExprPtr wide(SourceLocation loc, MirExprPtr value) {
     return makeCastExpr(loc, "sext", Type::int64Type(), std::move(value));
 }
@@ -141,7 +234,31 @@ struct OrderedLoop {
     std::string contribution;
     std::int64_t modulus = 0;
     MirStmt* reductionBlock = nullptr;
+    MirStmt* reductionStore = nullptr;
+    bool unitStride = false;
+    bool inclusiveUpper = false;
 };
+
+bool isUnitStride(const std::string& step) {
+    errno = 0;
+    char* end = nullptr;
+    const long long value = std::strtoll(step.c_str(), &end, 0);
+    return errno == 0 && end != step.c_str() && *end == '\0' && value == 1;
+}
+
+MirExprPtr orderedStrideValue(SourceLocation loc, const OrderedLoop& match) {
+    return match.unitStride
+               ? makeIntConst(loc, 1)
+               : makeScalarLoad(loc, match.stride, Type::intType());
+}
+
+MirExprPtr orderedExclusiveUpper(const MirStmt& loop,
+                                 const OrderedLoop& match) {
+    MirExprPtr upper = cloneMirExpr(*loop.condition->operands[1]);
+    if (!match.inclusiveUpper) return upper;
+    return makeBinaryExpr(loop.loc, "+", std::move(upper),
+                          makeIntConst(loop.loc, 1));
+}
 
 void collectParallelCallees(const MirStmt& statement,
                             std::set<std::string>& callees) {
@@ -222,12 +339,15 @@ std::set<std::string> sharedBufferUnsafeFunctions(const MirModule& module) {
 
 bool matchOrderedLoop(MirStmt& loop, OrderedLoop& match) {
     if (loop.kind != MirStmtKind::While ||
-        loop.metadata["parallel_reason"] !=
-            "signed_modular_stride_not_composable" ||
+        (loop.metadata["parallel_reason"] !=
+             "signed_modular_stride_not_composable" &&
+         loop.metadata["parallel_reason"] !=
+             "signed_modular_order_required") ||
         loop.metadata["parallel_reduction_op"] != "mod+" ||
-        loop.metadata["canonical"] != "true" || loop.metadata["step"] == "1" ||
+        loop.metadata["canonical"] != "true" ||
         !loop.condition || loop.condition->kind != MirExprKind::Binary ||
-        loop.condition->op != "<" || loop.condition->operands.size() != 2 ||
+        (loop.condition->op != "<" && loop.condition->op != "<=") ||
+        loop.condition->operands.size() != 2 ||
         !loop.body || exprHasSideEffects(*loop.condition->operands[1])) {
         return false;
     }
@@ -236,6 +356,8 @@ bool matchOrderedLoop(MirStmt& loop, OrderedLoop& match) {
     if (reductions.size() != 1) return false;
     match.induction = loop.metadata["induction"];
     match.stride = loop.metadata["step"];
+    match.unitStride = isUnitStride(match.stride);
+    match.inclusiveUpper = loop.condition->op == "<=";
     match.reduction = *reductions.begin();
     match.modulus = parseInt(loop.metadata["parallel_reduction_modulus"]);
     if (match.induction.empty() || match.stride.empty() ||
@@ -245,10 +367,17 @@ bool matchOrderedLoop(MirStmt& loop, OrderedLoop& match) {
     }
     match.reductionBlock =
         orderedReductionBlock(loop.body.get(), match.reduction, match.modulus);
-    if (!match.reductionBlock) return false;
-    match.contribution =
-        match.reductionBlock->metadata["modular_contribution"];
-    return !match.contribution.empty();
+    if (match.reductionBlock) {
+        match.contribution =
+            match.reductionBlock->metadata["modular_contribution"];
+        return !match.contribution.empty();
+    }
+    std::vector<MirStmt*> directStores;
+    collectDirectReductionStores(loop.body.get(), match.reduction,
+                                 directStores);
+    if (directStores.size() != 1) return false;
+    match.reductionStore = directStores.front();
+    return true;
 }
 
 std::string freshName(const std::set<std::string>& reserved,
@@ -266,14 +395,19 @@ bool transformOrderedLoop(
     OrderedLoop match;
     if (!matchOrderedLoop(*loop, match)) return false;
 
-    auto strideType = types.find(match.stride);
     auto reductionType = types.find(match.reduction);
-    if (strideType == types.end() || reductionType == types.end() ||
-        strideType->second.scalar != ScalarKind::Int ||
-        !strideType->second.dims.empty() ||
+    if (reductionType == types.end() ||
         reductionType->second.scalar != ScalarKind::Int ||
         !reductionType->second.dims.empty()) {
         return false;
+    }
+    if (!match.unitStride) {
+        auto strideType = types.find(match.stride);
+        if (strideType == types.end() ||
+            strideType->second.scalar != ScalarKind::Int ||
+            !strideType->second.dims.empty()) {
+            return false;
+        }
     }
 
     std::set<std::string> declared;
@@ -307,7 +441,9 @@ bool transformOrderedLoop(
             break;
         }
     }
-    if (strideCapture < 0 || captures.size() + 3 > 8) return false;
+    if ((!match.unitStride && strideCapture < 0) || captures.size() + 3 > 8) {
+        return false;
+    }
 
     std::string workerName =
         "__macrohard_ordered_map_worker_" + std::to_string(nextWorker++);
@@ -343,25 +479,45 @@ bool transformOrderedLoop(
     }
     workerBody->statements.push_back(makeInitializedScalarLocal(
         loop->loc, ordinalName, Type::intType(),
-        makeBinaryExpr(
-            loop->loc, "/",
-            makeBinaryExpr(
-                loop->loc, "-",
-                makeScalarLoad(loop->loc, match.induction, Type::intType()),
-                makeScalarLoad(loop->loc, originName, Type::intType())),
-            makeScalarLoad(loop->loc, match.stride, Type::intType()))));
+        match.unitStride
+            ? makeBinaryExpr(
+                  loop->loc, "-",
+                  makeScalarLoad(loop->loc, match.induction, Type::intType()),
+                  makeScalarLoad(loop->loc, originName, Type::intType()))
+            : makeBinaryExpr(
+                  loop->loc, "/",
+                  makeBinaryExpr(
+                      loop->loc, "-",
+                      makeScalarLoad(loop->loc, match.induction,
+                                     Type::intType()),
+                      makeScalarLoad(loop->loc, originName,
+                                     Type::intType())),
+                  orderedStrideValue(loop->loc, match))));
 
     MirStmtPtr workerLoop = cloneMirStmt(*loop);
+    workerLoop->condition->op = "<";
     workerLoop->condition->operands[1] =
         makeScalarLoad(loop->loc, endName, Type::intType());
     workerLoop->metadata["parallel_candidate"] = "false";
     workerLoop->metadata["parallel_worker_loop"] = "true";
-    MirStmt* workerReduction = orderedReductionBlock(
-        workerLoop->body.get(), match.reduction, match.modulus);
-    if (!workerReduction ||
-        !replaceWorkerReduction(*workerReduction, match.contribution, buffer,
-                                ordinalName) ||
-        workerLoop->body->kind != MirStmtKind::Block) {
+    bool workerReplaced = false;
+    if (match.reductionBlock) {
+        MirStmt* workerReduction = orderedReductionBlock(
+            workerLoop->body.get(), match.reduction, match.modulus);
+        workerReplaced =
+            workerReduction &&
+            replaceWorkerReduction(*workerReduction, match.contribution, buffer,
+                                   ordinalName);
+    } else {
+        std::vector<MirStmt*> workerStores;
+        collectDirectReductionStores(workerLoop->body.get(), match.reduction,
+                                     workerStores);
+        workerReplaced =
+            workerStores.size() == 1 &&
+            replaceDirectWorkerReduction(*workerStores.front(), match.reduction,
+                                         buffer, ordinalName);
+    }
+    if (!workerReplaced || workerLoop->body->kind != MirStmtKind::Block) {
         return false;
     }
     workerLoop->body->statements.push_back(
@@ -390,12 +546,22 @@ bool transformOrderedLoop(
     const std::string consumeIndex =
         freshName(used, "__macrohard_ordered_consume_index");
 
-    MirStmtPtr reductionTemplate = cloneMirStmt(*match.reductionBlock);
-    if (!replaceContributionInitializer(
-            *reductionTemplate, match.contribution,
-            indexedLoad(loc, buffer,
-                        makeScalarLoad(loc, consumeIndex, Type::intType())))) {
-        return false;
+    MirStmtPtr reductionTemplate;
+    if (match.reductionBlock) {
+        reductionTemplate = cloneMirStmt(*match.reductionBlock);
+        if (!replaceContributionInitializer(
+                *reductionTemplate, match.contribution,
+                indexedLoad(loc, buffer,
+                            makeScalarLoad(loc, consumeIndex,
+                                           Type::intType())))) {
+            return false;
+        }
+    } else {
+        reductionTemplate = cloneMirStmt(*match.reductionStore);
+        if (!replaceDirectConsumerReduction(
+                *reductionTemplate, match.reduction, buffer, consumeIndex)) {
+            return false;
+        }
     }
 
     auto batchBody = std::make_unique<MirStmt>();
@@ -411,9 +577,9 @@ bool transformOrderedLoop(
             wide(loc, makeScalarLoad(loc, batchOrigin, Type::intType())),
             makeBinaryExpr(
                 loc, "*",
-                wide(loc, makeScalarLoad(loc, match.stride, Type::intType())),
+                wide(loc, orderedStrideValue(loc, match)),
                 makeInt64Const(loc, kOrderedBatchEntries)))));
-    MirExprPtr upper64 = wide(loc, cloneMirExpr(*loop->condition->operands[1]));
+    MirExprPtr upper64 = wide(loc, orderedExclusiveUpper(*loop, match));
     batchBody->statements.push_back(makeInitializedScalarLocal(
         loc, batchEnd, Type::intType(),
         makeSelect(
@@ -425,7 +591,7 @@ bool transformOrderedLoop(
             makeCastExpr(
                 loc, "trunc", Type::intType(),
                 makeScalarLoad(loc, batchCandidate, Type::int64Type())),
-            cloneMirExpr(*loop->condition->operands[1]))));
+            orderedExclusiveUpper(*loop, match))));
 
     MirExprPtr countNumerator = makeBinaryExpr(
         loc, "-",
@@ -435,11 +601,11 @@ bool transformOrderedLoop(
         loc, "+", std::move(countNumerator),
         makeBinaryExpr(
             loc, "-",
-            wide(loc, makeScalarLoad(loc, match.stride, Type::intType())),
+            wide(loc, orderedStrideValue(loc, match)),
             makeInt64Const(loc, 1)));
     MirExprPtr count64 = makeBinaryExpr(
         loc, "/", std::move(countNumerator),
-        wide(loc, makeScalarLoad(loc, match.stride, Type::intType())));
+        wide(loc, orderedStrideValue(loc, match)));
     batchBody->statements.push_back(makeInitializedScalarLocal(
         loc, batchCount, Type::intType(),
         makeCastExpr(loc, "trunc", Type::intType(), std::move(count64))));
@@ -462,8 +628,10 @@ bool transformOrderedLoop(
     parallel->metadata["induction"] = match.induction;
     parallel->metadata["parallel_min_trip"] =
         std::to_string(parallelTripThreshold(*loop));
-    parallel->metadata["parallel_stride_capture"] =
-        std::to_string(strideCapture);
+    if (!match.unitStride) {
+        parallel->metadata["parallel_stride_capture"] =
+            std::to_string(strideCapture);
+    }
     parallel->metadata["parallel_outlined"] = "true";
     parallel->metadata["ordered_parallel_map"] = "contribution_buffer";
     batchBody->statements.push_back(std::move(parallel));
@@ -489,6 +657,9 @@ bool transformOrderedLoop(
 
     auto batchLoop = cloneMirStmt(*loop);
     batchLoop->body = std::move(batchBody);
+    batchLoop->condition->op = "<";
+    batchLoop->condition->operands[1] =
+        orderedExclusiveUpper(*loop, match);
     batchLoop->metadata["parallel_candidate"] = "false";
     batchLoop->metadata["parallel_reason"] = "ordered_buffer_outer";
     batchLoop->metadata["ordered_parallel_map"] = "batched";
@@ -499,22 +670,32 @@ bool transformOrderedLoop(
     auto version = std::make_unique<MirStmt>();
     version->kind = MirStmtKind::If;
     version->loc = loc;
-    version->condition = makeBinaryExpr(
+    MirExprPtr validReduction = makeBinaryExpr(
         loc, "&&",
-        makeBinaryExpr(
-            loc, ">",
-            makeScalarLoad(loc, match.stride, Type::intType()),
-            makeIntConst(loc, 0)),
-        makeBinaryExpr(
-            loc, "&&",
+        makeBinaryExpr(loc, ">",
+                       makeScalarLoad(loc, match.reduction, Type::intType()),
+                       makeIntConst(loc, -match.modulus)),
+        makeBinaryExpr(loc, "<",
+                       makeScalarLoad(loc, match.reduction, Type::intType()),
+                       makeIntConst(loc, match.modulus)));
+    MirExprPtr validVersion =
+        match.unitStride
+            ? std::move(validReduction)
+            : makeBinaryExpr(
+                  loc, "&&",
+                  makeBinaryExpr(
+                      loc, ">",
+                      makeScalarLoad(loc, match.stride, Type::intType()),
+                      makeIntConst(loc, 0)),
+                  std::move(validReduction));
+    if (match.inclusiveUpper) {
+        validVersion = makeBinaryExpr(
+            loc, "&&", std::move(validVersion),
             makeBinaryExpr(
-                loc, ">",
-                makeScalarLoad(loc, match.reduction, Type::intType()),
-                makeIntConst(loc, -match.modulus)),
-            makeBinaryExpr(
-                loc, "<",
-                makeScalarLoad(loc, match.reduction, Type::intType()),
-                makeIntConst(loc, match.modulus))));
+                loc, "<", cloneMirExpr(*loop->condition->operands[1]),
+                makeIntConst(loc, std::numeric_limits<std::int32_t>::max())));
+    }
+    version->condition = std::move(validVersion);
     version->thenStmt = std::move(batchLoop);
     version->elseStmt = std::move(fallback);
     version->metadata["parallel_version"] = "ordered_signed_modular_map";

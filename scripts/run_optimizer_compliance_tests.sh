@@ -313,6 +313,24 @@ check_proof_absent "$root_dir/cases/optimizer_compliance/modular_multiply_reject
 check_proof "$root_dir/cases/optimizer_compliance/modular_multiply_negative_domain.sy" \
   "$mir_dir/modular_multiply_negative_domain.mir.xml" \
   'modular_negative_multiplier_result="zero"'
+check_proof "$root_dir/cases/optimizer_compliance/modular_inline_guard_origin.sy" \
+  "$mir_dir/modular_inline_guard_origin.mir.xml" \
+  'modular_fastpath_guard="multiplier_nonnegative"'
+check_proof "$root_dir/cases/optimizer_compliance/modular_inline_guard_origin.sy" \
+  "$mir_dir/modular_inline_guard_origin.mir.xml" \
+  'modular_negative_domain="proved_zero_by_truncating_halving"'
+check_proof "$root_dir/cases/optimizer_compliance/modular_inline_guard_origin.sy" \
+  "$mir_dir/modular_inline_guard_origin.mir.xml" \
+  'modular_fastpath_guard="combined_safety_checks"'
+check_proof "$root_dir/cases/optimizer_compliance/modular_inline_guard_origin.sy" \
+  "$mir_dir/modular_inline_guard_origin.mir.xml" \
+  'modular_fastpath_inlined="true"'
+check_proof "$root_dir/cases/optimizer_compliance/recursive_base_array_independent.sy" \
+  "$mir_dir/recursive_base_array_independent.mir.xml" \
+  'recursive_base_original="suffix_sum"'
+check_proof_absent "$root_dir/cases/optimizer_compliance/recursive_base_array_parameter.sy" \
+  "$mir_dir/recursive_base_array_parameter.mir.xml" \
+  'recursive_base_original="first_zero"'
 check_proof "$root_dir/cases/optimizer_compliance/integer_range_generalized.sy" \
   "$mir_dir/integer_range_generalized.mir.xml" \
   'range_return_lower="0"'

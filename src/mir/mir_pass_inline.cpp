@@ -333,17 +333,29 @@ bool extractGuardedReturn(const MirStmt* stmt, bool returnsVoid,
     return condition != nullptr;
 }
 
+bool exprReferencesAnyAddressBase(
+    const MirExpr& expression,
+    const std::unordered_set<std::string>& addressBases) {
+    if (expression.address &&
+        addressBases.find(expression.address->name) != addressBases.end()) {
+        return true;
+    }
+    if (expression.address) {
+        for (const MirExprPtr& index : expression.address->indices) {
+            if (exprReferencesAnyAddressBase(*index, addressBases)) return true;
+        }
+    }
+    for (const MirExprPtr& operand : expression.operands) {
+        if (exprReferencesAnyAddressBase(*operand, addressBases)) return true;
+    }
+    return false;
+}
+
 std::unordered_map<std::string, RecursiveBaseCase> collectRecursiveBaseCases(
     const MirModule& module) {
     std::unordered_map<std::string, RecursiveBaseCase> result;
     for (const MirFunction& function : module.functions) {
         if (!function.body || !stmtMentionsCallTo(*function.body, function.name)) {
-            continue;
-        }
-        if (std::any_of(function.params.begin(), function.params.end(),
-                        [](const ParameterInfo& parameter) {
-                            return parameter.type.isArray();
-                        })) {
             continue;
         }
         std::vector<const MirStmt*> statements;
@@ -354,6 +366,20 @@ std::unordered_map<std::string, RecursiveBaseCase> collectRecursiveBaseCases(
         base.returnsVoid = function.returnType.isVoid();
         if (!extractGuardedReturn(statements.front(),
                                   base.returnsVoid, base.condition, base.result)) {
+            continue;
+        }
+        std::unordered_set<std::string> arrayParameters;
+        for (const ParameterInfo& parameter : function.params) {
+            if (parameter.type.isArray()) arrayParameters.insert(parameter.name);
+        }
+        // Scalar substitution cannot safely retarget an indexed access through
+        // an arbitrary array argument. Array parameters are otherwise harmless:
+        // when the base guard/result do not touch them, the guarded call and its
+        // fast version receive exactly the same array values and aliases.
+        if ((!arrayParameters.empty() &&
+             exprReferencesAnyAddressBase(*base.condition, arrayParameters)) ||
+            (base.result && !arrayParameters.empty() &&
+             exprReferencesAnyAddressBase(*base.result, arrayParameters))) {
             continue;
         }
         result.emplace(function.name, std::move(base));

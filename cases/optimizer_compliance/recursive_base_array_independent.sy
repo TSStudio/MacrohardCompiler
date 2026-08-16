@@ -1,0 +1,13 @@
+int suffix_sum(int values[], int count) {
+  if (count == 0) {
+    return 0;
+  }
+  return values[count - 1] + suffix_sum(values, count - 1);
+}
+
+int main() {
+  int values[4] = {3, 5, 7, 11};
+  putint(suffix_sum(values, 4));
+  putch(10);
+  return 0;
+}

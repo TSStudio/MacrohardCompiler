@@ -48,7 +48,9 @@ bool inlineModularMultiplyExpr(
     MirExprPtr modulus =
         makeScalarLoad(loc, match->second.modulus, Type::intType());
     std::vector<MirExprPtr> checks;
+    bool hasMultiplierNonnegativeCheck = false;
     if (!integerRangeOf(*multiplier).isNonnegative()) {
+        hasMultiplierNonnegativeCheck = true;
         checks.push_back(makeBinaryExpr(
             loc, ">=", cloneMirExpr(*multiplier), makeIntConst(loc, 0)));
     }
@@ -95,14 +97,33 @@ bool inlineModularMultiplyExpr(
         guard = makeBinaryExpr(loc, "&&", std::move(guard),
                                std::move(checks[index]));
     }
-    MirExprPtr fallback = std::move(expr);
-    fallback->metadata["modular_fastpath_inlined"] = "true";
-    fallback->metadata["base_guarded"] = "true";
+    MirExprPtr fallback;
+    if (hasMultiplierNonnegativeCheck && checks.size() == 1 &&
+        match->second.negativeMultiplierReturnsZero &&
+        match->second.modulusNonzero) {
+        fallback = makeIntConst(loc, 0);
+        fallback->metadata["modular_negative_domain"] =
+            "proved_zero_by_truncating_halving";
+    } else {
+        fallback = std::move(expr);
+        fallback->metadata["modular_fastpath_inlined"] = "true";
+        fallback->metadata["base_guarded"] = "true";
+    }
     auto select = std::make_unique<MirExpr>();
     select->kind = MirExprKind::Select;
     select->loc = loc;
     select->type = Type::intType();
     select->metadata["modular_fastpath"] = "proven_versioned_inline";
+    select->metadata["modular_fastpath_modulus"] =
+        std::to_string(match->second.modulusValue);
+    select->metadata["modular_fastpath_multiplicand"] =
+        std::to_string(match->second.multiplicand);
+    select->metadata["modular_fastpath_multiplier"] =
+        std::to_string(match->second.multiplier);
+    select->metadata["modular_fastpath_guard"] =
+        hasMultiplierNonnegativeCheck && checks.size() == 1
+            ? "multiplier_nonnegative"
+            : "combined_safety_checks";
     select->operands.push_back(std::move(guard));
     select->operands.push_back(std::move(fast));
     select->operands.push_back(std::move(fallback));

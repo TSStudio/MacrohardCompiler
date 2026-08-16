@@ -573,11 +573,11 @@ bool markParallelStmt(MirStmt& stmt, const std::set<std::string>& parameterArray
                 }
             }
         }
-        bool unsupportedStridedModularReduction =
+        const bool orderedSignedModularReduction =
             ok && stmt.metadata["parallel_reduction_op"] == "mod+" &&
             stmt.metadata["step"] != "1" &&
             stmt.metadata["parallel_modular_contribution_nonnegative"] != "true";
-        if (unsupportedStridedModularReduction) {
+        if (orderedSignedModularReduction) {
             ok = false;
             stmt.metadata["parallel_candidate"] = "false";
         }
@@ -587,8 +587,9 @@ bool markParallelStmt(MirStmt& stmt, const std::set<std::string>& parameterArray
             stmt.metadata["parallel_reason"] = "loop_carried_scalar";
         else if (!callsAreSafe || stmtHasEscapingLoopControl(*stmt.body))
             stmt.metadata["parallel_reason"] = "side_effect_or_control";
-        else if (unsupportedStridedModularReduction)
-            stmt.metadata["parallel_reason"] = "signed_modular_stride_not_composable";
+        else if (orderedSignedModularReduction)
+            stmt.metadata["parallel_reason"] =
+                "signed_modular_stride_not_composable";
         else if (!memoryPartitioned)
             stmt.metadata["parallel_reason"] = "memory_dependence";
         else if (!reductions.empty())

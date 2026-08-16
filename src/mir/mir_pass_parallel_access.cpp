@@ -43,16 +43,27 @@ bool matchWrappingReduction(const MirStmt& stmt, std::string& name, std::string&
     return true;
 }
 
-bool matchNonnegativeModularReduction(const MirStmt& stmt, std::string& name,
-                                      std::int64_t& modulus) {
+bool exactPositiveModulus(const MirExpr& expression, std::int64_t& modulus) {
+    if (isScalarConst(expression)) {
+        modulus = intValue(expression);
+    } else {
+        const IntegerRange range = integerRangeOf(expression);
+        if (!range.isBounded() || range.lower != range.upper) return false;
+        modulus = range.lower;
+    }
+    return modulus > 0 &&
+           modulus <= std::numeric_limits<std::int32_t>::max() / 2;
+}
+
+bool matchModularAddReduction(const MirStmt& stmt, std::string& name,
+                              std::int64_t& modulus) {
     if (stmt.kind != MirStmtKind::Store || !stmt.address || !stmt.address->indices.empty() ||
         !stmt.expr || stmt.expr->type.scalar != ScalarKind::Int ||
         stmt.expr->kind != MirExprKind::Binary || stmt.expr->op != "%" ||
-        stmt.expr->operands.size() != 2 || !isScalarConst(*stmt.expr->operands[1])) {
+        stmt.expr->operands.size() != 2 ||
+        !exactPositiveModulus(*stmt.expr->operands[1], modulus)) {
         return false;
     }
-    modulus = intValue(*stmt.expr->operands[1]);
-    if (modulus <= 0 || modulus > std::numeric_limits<std::int32_t>::max() / 2) return false;
     name = stmt.address->name;
     const MirExpr& addition = *stmt.expr->operands[0];
     std::function<MirExprPtr(const MirExpr&, std::size_t&, bool&)> removeAccumulator =
@@ -89,7 +100,7 @@ MirExprPtr modularReductionContribution(const MirStmt& stmt, const std::string& 
                                         std::int64_t modulus) {
     std::string matchedName;
     std::int64_t matchedModulus = 0;
-    if (!matchNonnegativeModularReduction(stmt, matchedName, matchedModulus) ||
+    if (!matchModularAddReduction(stmt, matchedName, matchedModulus) ||
         matchedName != name || matchedModulus != modulus) {
         return nullptr;
     }
@@ -340,7 +351,7 @@ bool strengthReduceSignedModularReductions(
     if (!stmt) return false;
     std::string reduction;
     std::int64_t modulus = 0;
-    if (matchNonnegativeModularReduction(*stmt, reduction, modulus)) {
+    if (matchModularAddReduction(*stmt, reduction, modulus)) {
         return strengthReduceSignedModularStores(
             stmt, reduction, modulus, pureFunctions, usedNames,
             nextTemporary);
@@ -510,8 +521,8 @@ void collectParallelScalars(const MirStmt& stmt, ParallelScalarUse& scalars) {
         std::string reductionOp;
         std::int64_t reductionModulus = 0;
         bool reduction = matchWrappingReduction(stmt, reductionName, reductionOp);
-        if (!reduction && matchNonnegativeModularReduction(stmt, reductionName,
-                                                           reductionModulus)) {
+        if (!reduction &&
+            matchModularAddReduction(stmt, reductionName, reductionModulus)) {
             reduction = true;
             reductionOp = "mod+";
         }
