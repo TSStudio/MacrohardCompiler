@@ -1,0 +1,16 @@
+int walk_with_bias(int accumulated, int state, int bias) {
+    if (state == 0) {
+        return accumulated + bias;
+    }
+    return walk_with_bias(accumulated + 1, state - 1, bias);
+}
+
+int main() {
+    int first = walk_with_bias(0, 4, 3);
+    int values[1] = {walk_with_bias(0, 4, 9)};
+    putint(first);
+    putch(10);
+    putint(values[0]);
+    putch(10);
+    return 0;
+}

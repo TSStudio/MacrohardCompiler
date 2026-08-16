@@ -1,0 +1,30 @@
+void map_before_effect(int values[], int count) {
+    int index = 0;
+    while (index < count) {
+        values[index] = values[index] * 2;
+        index = index + 1;
+    }
+}
+
+int change_first(int values[]) {
+    values[0] = values[0] + 10;
+    return 1;
+}
+
+int fold_after_effect(int values[], int count) {
+    int total = 0;
+    int index = 0;
+    while (index < count) {
+        total = total + values[index];
+        index = index + 1;
+    }
+    return total;
+}
+
+int main() {
+    int values[3] = {1, 2, 3};
+    map_before_effect(values, 3);
+    putint(change_first(values) + fold_after_effect(values, 3));
+    putch(10);
+    return 0;
+}

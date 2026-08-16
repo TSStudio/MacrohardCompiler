@@ -111,6 +111,16 @@ bool expressionCalls(const MirExpr* expression, const std::string& callee) {
         });
 }
 
+bool initializerCalls(const MirInit* initializer, const std::string& callee) {
+    if (!initializer) return false;
+    if (expressionCalls(initializer->expr.get(), callee)) return true;
+    return std::any_of(initializer->children.begin(),
+                       initializer->children.end(),
+                       [&](const MirInitPtr& child) {
+                           return initializerCalls(child.get(), callee);
+                       });
+}
+
 bool statementCalls(const MirStmt& statement, const std::string& callee) {
     auto addressCalls = [&](const std::unique_ptr<MirAddress>& address) {
         if (!address) return false;
@@ -128,8 +138,7 @@ bool statementCalls(const MirStmt& statement, const std::string& callee) {
         expressionCalls(statement.condition.get(), callee)) {
         return true;
     }
-    if (statement.local.init && statement.local.init->expr &&
-        expressionCalls(statement.local.init->expr.get(), callee)) {
+    if (initializerCalls(statement.local.init.get(), callee)) {
         return true;
     }
     for (const MirExprPtr& operand : statement.operands) {
@@ -152,6 +161,7 @@ bool statementCalls(const MirStmt& statement, const std::string& callee) {
 std::string freshFunctionName(const MirModule& module,
                               const std::string& stem) {
     std::set<std::string> names;
+    for (const MirDecl& global : module.globals) names.insert(global.name);
     for (const MirFunction& function : module.functions) {
         names.insert(function.name);
     }
@@ -160,6 +170,21 @@ std::string freshFunctionName(const MirModule& module,
         const std::string candidate = stem + "_" + std::to_string(suffix);
         if (!names.count(candidate)) return candidate;
     }
+}
+
+std::string freshWrapperLocalName(const MirModule& module,
+                                  const MirFunction& function,
+                                  const std::string& stem) {
+    std::set<std::string> names;
+    for (const MirDecl& global : module.globals) names.insert(global.name);
+    for (const ParameterInfo& parameter : function.params) {
+        names.insert(parameter.name);
+    }
+    std::string candidate = stem;
+    for (std::size_t suffix = 1; names.count(candidate) != 0; ++suffix) {
+        candidate = stem + "_" + std::to_string(suffix);
+    }
+    return candidate;
 }
 
 const ParameterInfo* findScalarParameter(const MirFunction& function,
@@ -217,7 +242,8 @@ bool splitFastPath(MirModule& module, std::size_t functionIndex) {
     const std::string originalName = function.name;
     const std::string resolverName =
         freshFunctionName(module, originalName + "__affine_cache_resolve");
-    const std::string encoded = "__mc_affine_cache_fast_encoded";
+    const std::string encoded = freshWrapperLocalName(
+        module, function, "__mc_affine_cache_fast_encoded");
 
     MirStmtPtr wrapper = makeBlock(loc);
     wrapper->statements.push_back(

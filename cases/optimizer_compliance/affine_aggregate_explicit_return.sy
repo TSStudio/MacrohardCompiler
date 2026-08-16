@@ -1,0 +1,26 @@
+void map_with_return(int __macrohard_map_sum[], int count) {
+    int index = 0;
+    while (index < count) {
+        __macrohard_map_sum[index] = __macrohard_map_sum[index] * 3 + 2;
+        index = index + 1;
+    }
+    return;
+}
+
+int fold_values_with_return(int values[], int count) {
+    int total = 0;
+    int index = 0;
+    while (index < count) {
+        total = total + values[index];
+        index = index + 1;
+    }
+    return total;
+}
+
+int main() {
+    int values[4] = {1, 2, 3, 4};
+    map_with_return(values, 4);
+    putint(fold_values_with_return(values, 4));
+    putch(10);
+    return 0;
+}

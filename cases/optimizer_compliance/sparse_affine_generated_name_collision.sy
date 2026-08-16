@@ -1,0 +1,49 @@
+int buffer[128];
+int widths[3] = {2, 4, 8};
+int __mc_sparse_enabled_0 = 41;
+
+int redistribute(int extent, int width, int values[]) {
+  int height = extent / width;
+  int row = 0;
+  int column = 0;
+  while (row < height) {
+    column = 0;
+    while (column < width) {
+      if (column > row) {
+        column = column + 1;
+        continue;
+      }
+      values[column * height + row] = values[row * width + column];
+      column = column + 1;
+    }
+    row = row + 1;
+  }
+  return 7;
+}
+
+int main() {
+  int position = 0;
+  while (position < 128) {
+    buffer[position] = position + 1;
+    if (position % 3 == 0) buffer[position] = 9;
+    position = position + 1;
+  }
+
+  int round = 0;
+  while (round < 3) {
+    redistribute(128, widths[round], buffer);
+    round = round + 1;
+  }
+
+  int checksum = 0;
+  int demand = 0;
+  while (demand < 3) {
+    checksum = checksum + (demand + 1) * buffer[demand];
+    demand = demand + 1;
+  }
+  putint(checksum);
+  putch(10);
+  putint(__mc_sparse_enabled_0);
+  putch(10);
+  return 0;
+}

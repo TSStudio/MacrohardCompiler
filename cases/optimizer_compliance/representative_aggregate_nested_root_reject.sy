@@ -1,0 +1,32 @@
+int links[64];
+int payloads[64];
+int used;
+
+int attach_value(int root, int payload) {
+  used = used + 1;
+  links[used] = links[root];
+  links[root] = used;
+  payloads[used] = payload;
+  return used;
+}
+
+int fold_value(int root) {
+  int total = 0;
+  int cursor = root;
+  while (cursor != 0) {
+    total = total + payloads[cursor];
+    cursor = links[cursor];
+  }
+  return total;
+}
+
+int main() {
+  used = 1;
+  links[1] = 0;
+  payloads[1] = 3;
+  int child = attach_value(1, 4);
+  attach_value(child, 5);
+  putint(fold_value(1));
+  putch(10);
+  return 0;
+}

@@ -86,7 +86,8 @@ MirExprPtr substituteTwo(const MirExpr& expr, const std::string& first,
 }
 
 MirFunction makeResolver(const SparseArrayDemandProof& proof,
-                         const std::string& name) {
+                         const std::string& name,
+                         const std::set<std::string>& moduleNames) {
   const AffineCopyTransferProof& transfer = proof.transfer;
   SourceLocation loc = transfer.function->loc;
   MirFunction resolver;
@@ -97,7 +98,7 @@ MirFunction makeResolver(const SparseArrayDemandProof& proof,
     resolver.params.push_back(transfer.function->params[index]);
   }
 
-  std::set<std::string> occupied;
+  std::set<std::string> occupied = moduleNames;
   for (const ParameterInfo& parameter : resolver.params) occupied.insert(parameter.name);
   for (const MirStmtPtr& statement : transfer.scalarPrologue) {
     if (statement->kind == MirStmtKind::Local) occupied.insert(statement->local.name);
@@ -547,7 +548,15 @@ bool materializeSparseArrayDemand(MirModule& module,
       proof.caller->body->kind != MirStmtKind::Block) {
     return false;
   }
+  std::set<std::string> moduleNames;
+  for (const MirDecl& global : module.globals) {
+    moduleNames.insert(global.name);
+  }
+  for (const MirFunction& function : module.functions) {
+    moduleNames.insert(function.name);
+  }
   std::set<std::string> occupied = functionNames(*proof.caller);
+  occupied.insert(moduleNames.begin(), moduleNames.end());
   std::string enabled =
       freshName(occupied, "__mc_sparse_enabled_" + std::to_string(sequence));
   occupied.insert(enabled);
@@ -560,12 +569,8 @@ bool materializeSparseArrayDemand(MirModule& module,
   std::string validation = freshName(
       occupied, "__mc_sparse_validation_" + std::to_string(sequence));
 
-  std::set<std::string> functionSet;
-  for (const MirFunction& function : module.functions) {
-    functionSet.insert(function.name);
-  }
   std::string resolver =
-      freshName(functionSet, "__macrohard_sparse_affine_resolver_" +
+      freshName(moduleNames, "__macrohard_sparse_affine_resolver_" +
                                  std::to_string(sequence));
 
   auto& statements = proof.caller->body->statements;
@@ -613,7 +618,7 @@ bool materializeSparseArrayDemand(MirModule& module,
       makeValidationLoop(proof, resolver, enabled, validation));
 
   proof.caller->metadata["sparse_array_demand"] = "versioned";
-  module.functions.push_back(makeResolver(proof, resolver));
+  module.functions.push_back(makeResolver(proof, resolver, moduleNames));
   return true;
 }
 

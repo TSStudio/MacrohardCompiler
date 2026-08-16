@@ -1,0 +1,20 @@
+int walk_named_state(int accumulated, int state,
+                     int __mc_affine_state_cache_walk_named_state_done,
+                     int __mc_affine_cache_fast_encoded) {
+    if (state == 0) {
+        return accumulated + __mc_affine_state_cache_walk_named_state_done +
+               __mc_affine_cache_fast_encoded;
+    }
+    return walk_named_state(
+        accumulated + 1, state - 1,
+        __mc_affine_state_cache_walk_named_state_done,
+        __mc_affine_cache_fast_encoded);
+}
+
+int main() {
+    putint(walk_named_state(2, 5, 7, 11));
+    putch(10);
+    putint(walk_named_state(3, 5, 7, 11));
+    putch(10);
+    return 0;
+}

@@ -67,6 +67,7 @@ bool matchHashForm(MirFunction& function, HashForm& form) {
   std::set<std::string> locals;
   collectStmtReadsWrites(*function.body, reads, writes);
   collectLocalNames(*function.body, locals);
+  if (locals.count(*key) != 0 || locals.count(*modulus) != 0) return false;
   for (const std::string& write : writes) {
     if (locals.find(write) == locals.end()) return false;
   }
@@ -78,6 +79,16 @@ bool matchHashForm(MirFunction& function, HashForm& form) {
           static_cast<std::size_t>(parameter - function.params.begin()),
           *modulus};
   return true;
+}
+
+bool functionShadowsName(const MirFunction& function,
+                         const std::string& name) {
+  for (const ParameterInfo& parameter : function.params) {
+    if (parameter.name == name) return true;
+  }
+  std::set<std::string> locals;
+  if (function.body) collectLocalNames(*function.body, locals);
+  return locals.count(name) != 0;
 }
 
 void collectCallsExpr(const MirExpr& expr, const std::string& callee,
@@ -95,16 +106,29 @@ void collectCallsExpr(const MirExpr& expr, const std::string& callee,
 
 void collectCallsStmt(const MirStmt& stmt, const std::string& callee,
                       std::size_t& calls) {
-  if (stmt.local.init && stmt.local.init->expr) {
-    collectCallsExpr(*stmt.local.init->expr, callee, calls);
-  }
-  if (stmt.address) {
-    for (const MirExprPtr& index : stmt.address->indices) {
+  auto collectInit = [&](const MirInit* init, auto&& self) -> void {
+    if (!init) return;
+    if (init->expr) collectCallsExpr(*init->expr, callee, calls);
+    for (const MirInitPtr& child : init->children) self(child.get(), self);
+  };
+  auto collectAddress = [&](const MirAddress* address) {
+    if (!address) return;
+    for (const MirExprPtr& index : address->indices) {
       collectCallsExpr(*index, callee, calls);
     }
-  }
+  };
+  collectInit(stmt.local.init.get(), collectInit);
+  collectAddress(stmt.address.get());
+  collectAddress(stmt.sourceAddress.get());
+  collectAddress(stmt.coefficientAddress.get());
   if (stmt.expr) collectCallsExpr(*stmt.expr, callee, calls);
+  if (stmt.secondaryExpr) {
+    collectCallsExpr(*stmt.secondaryExpr, callee, calls);
+  }
   if (stmt.condition) collectCallsExpr(*stmt.condition, callee, calls);
+  for (const MirExprPtr& operand : stmt.operands) {
+    collectCallsExpr(*operand, callee, calls);
+  }
   if (stmt.thenStmt) collectCallsStmt(*stmt.thenStmt, callee, calls);
   if (stmt.elseStmt) collectCallsStmt(*stmt.elseStmt, callee, calls);
   if (stmt.body) collectCallsStmt(*stmt.body, callee, calls);
@@ -244,14 +268,30 @@ void collectHashIndexedExpr(const MirExpr& expr, HashClient& client) {
 }
 
 void collectHashIndexedStmt(const MirStmt& stmt, HashClient& client) {
-  if (stmt.address && addressUsesHash(*stmt.address, client.hashLocal)) {
-    client.indexedArrays.insert(stmt.address->name);
-  }
-  if (stmt.local.init && stmt.local.init->expr) {
-    collectHashIndexedExpr(*stmt.local.init->expr, client);
-  }
+  auto collectAddress = [&](const MirAddress* address) {
+    if (!address) return;
+    if (addressUsesHash(*address, client.hashLocal)) {
+      client.indexedArrays.insert(address->name);
+    }
+    for (const MirExprPtr& index : address->indices) {
+      collectHashIndexedExpr(*index, client);
+    }
+  };
+  auto collectInit = [&](const MirInit* init, auto&& self) -> void {
+    if (!init) return;
+    if (init->expr) collectHashIndexedExpr(*init->expr, client);
+    for (const MirInitPtr& child : init->children) self(child.get(), self);
+  };
+  collectAddress(stmt.address.get());
+  collectAddress(stmt.sourceAddress.get());
+  collectAddress(stmt.coefficientAddress.get());
+  collectInit(stmt.local.init.get(), collectInit);
   if (stmt.expr) collectHashIndexedExpr(*stmt.expr, client);
+  if (stmt.secondaryExpr) collectHashIndexedExpr(*stmt.secondaryExpr, client);
   if (stmt.condition) collectHashIndexedExpr(*stmt.condition, client);
+  for (const MirExprPtr& operand : stmt.operands) {
+    collectHashIndexedExpr(*operand, client);
+  }
   if (stmt.thenStmt) collectHashIndexedStmt(*stmt.thenStmt, client);
   if (stmt.elseStmt) collectHashIndexedStmt(*stmt.elseStmt, client);
   if (stmt.body) collectHashIndexedStmt(*stmt.body, client);
@@ -527,7 +567,7 @@ bool proveTraversalInBlock(const MirStmt& stmt, const std::string& keyParameter,
     for (const MirStmt* child :
          {stmt.thenStmt.get(), stmt.elseStmt.get(), stmt.body.get()}) {
       if (child && proveTraversalInBlock(*child, keyParameter, bucket,
-                                        hashLocal, keyArray, linkArray)) {
+                                         hashLocal, keyArray, linkArray)) {
         return true;
       }
     }
@@ -735,6 +775,16 @@ bool widenHash(MirModule& module, HashForm& hash) {
               linkDecl->type.scalar == ScalarKind::Int &&
               keyDecl->type.dims.size() == 1 &&
               linkDecl->type.dims.size() == 1;
+      if (valid) {
+        for (const HashClient& client : clients) {
+          if (functionShadowsName(*client.function, bucket) ||
+              functionShadowsName(*client.function, keyArray) ||
+              functionShadowsName(*client.function, linkArray)) {
+            valid = false;
+            break;
+          }
+        }
+      }
       if (valid) {
         const std::set<std::string> objects = {bucket, keyArray, linkArray};
         for (const MirFunction& function : module.functions) {

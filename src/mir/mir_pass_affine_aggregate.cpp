@@ -62,14 +62,29 @@ bool isIncrement(const MirStmt& stmt, const std::string& induction) {
 const MirStmt* onlyTopLevelLoop(const MirFunction& function) {
     if (!function.body || function.body->kind != MirStmtKind::Block) return nullptr;
     const MirStmt* loop = nullptr;
-    for (const MirStmtPtr& statement : function.body->statements) {
+    std::size_t lastNonNop = function.body->statements.size();
+    for (std::size_t index = function.body->statements.size(); index > 0;
+         --index) {
+        if (function.body->statements[index - 1]->kind != MirStmtKind::Nop) {
+            lastNonNop = index - 1;
+            break;
+        }
+    }
+    bool sawReturn = false;
+    for (std::size_t index = 0; index < function.body->statements.size();
+         ++index) {
+        const MirStmtPtr& statement = function.body->statements[index];
         if (statement->kind == MirStmtKind::While) {
             if (loop) return nullptr;
             loop = statement.get();
             continue;
         }
+        if (statement->kind == MirStmtKind::Return) {
+            if (sawReturn || index != lastNonNop) return nullptr;
+            sawReturn = true;
+            continue;
+        }
         if (statement->kind == MirStmtKind::Local ||
-            statement->kind == MirStmtKind::Return ||
             statement->kind == MirStmtKind::Nop) {
             continue;
         }
@@ -642,6 +657,42 @@ MirExpr* findFoldCall(MirStmt& statement,
     return findFoldCall(statement.expr.get(), folds);
 }
 
+bool expressionContains(const MirExpr& expression, const MirExpr* target) {
+    if (&expression == target) return true;
+    return std::any_of(expression.operands.begin(), expression.operands.end(),
+                       [&](const MirExprPtr& operand) {
+                           return expressionContains(*operand, target);
+                       });
+}
+
+bool foldContextIsSafe(const MirExpr& expression, const MirExpr* target) {
+    if (&expression == target) return true;
+    if ((expression.kind == MirExprKind::Binary &&
+         (expression.op == "&&" || expression.op == "||")) ||
+        expression.kind == MirExprKind::Select) {
+        return false;
+    }
+    const MirExpr* containing = nullptr;
+    for (const MirExprPtr& operand : expression.operands) {
+        if (expressionContains(*operand, target)) {
+            if (containing) return false;
+            containing = operand.get();
+        } else if (exprHasSideEffects(*operand)) {
+            return false;
+        }
+    }
+    return containing && foldContextIsSafe(*containing, target);
+}
+
+bool foldContextIsSafe(const MirStmt& statement, const MirExpr* target) {
+    const MirExpr* root = statement.expr.get();
+    if (statement.kind == MirStmtKind::Local && statement.local.init &&
+        statement.local.init->kind == MirInitKind::Expr) {
+        root = statement.local.init->expr.get();
+    }
+    return root && foldContextIsSafe(*root, target);
+}
+
 bool sameArguments(const MirExpr& lhs, const MirExpr& rhs) {
     if (lhs.operands.size() != rhs.operands.size()) return false;
     for (std::size_t index = 0; index < lhs.operands.size(); ++index) {
@@ -673,7 +724,8 @@ std::string uniqueName(const MirModule& module, const std::string& base) {
     }
 }
 
-MirFunction makeAggregateVersion(const ElementMap& summary,
+MirFunction makeAggregateVersion(const MirModule& module,
+                                 const ElementMap& summary,
                                  const std::string& name) {
     MirFunction version;
     version.loc = summary.function->loc;
@@ -686,6 +738,10 @@ MirFunction makeAggregateVersion(const ElementMap& summary,
         "pure-map-additive-fold";
 
     std::set<std::string> names;
+    for (const MirDecl& global : module.globals) names.insert(global.name);
+    for (const ParameterInfo& parameter : version.params) {
+        names.insert(parameter.name);
+    }
     collectDeclaredNames(*version.body, names);
     std::string accumulator = "__macrohard_map_sum";
     for (std::size_t suffix = 0; names.count(accumulator); ++suffix) {
@@ -725,6 +781,16 @@ MirFunction makeAggregateVersion(const ElementMap& summary,
     store->metadata["producer_consumer_deforestation"] =
         "map-store-to-reduction";
 
+    for (auto statement = version.body->statements.rbegin();
+         statement != version.body->statements.rend(); ++statement) {
+        if ((*statement)->kind == MirStmtKind::Nop) continue;
+        if ((*statement)->kind == MirStmtKind::Return) {
+            **statement = MirStmt{};
+            (*statement)->kind = MirStmtKind::Nop;
+        }
+        break;
+    }
+
     MirStmtPtr result = std::make_unique<MirStmt>();
     result->kind = MirStmtKind::Return;
     result->loc = version.loc;
@@ -750,6 +816,7 @@ bool optimizeBlock(
         const AdditiveFold& fold = folds.at(foldCall->callee);
         const MirExpr* foldArray = arrayArgument(*foldCall, fold.arrayParameter);
         if (!foldArray || !callArgumentsArePure(*foldCall) ||
+            !foldContextIsSafe(*block.statements[foldIndex], foldCall) ||
             observedAfter(block, foldIndex, foldArray->address->name)) {
             continue;
         }
@@ -838,7 +905,8 @@ bool optimizeBlock(
                 versionName =
                     uniqueName(module, "__macrohard_map_reduce_" + map.function->name);
                 aggregateVersions.emplace(map.function->name, versionName);
-                generated.push_back(makeAggregateVersion(map, versionName));
+                generated.push_back(
+                    makeAggregateVersion(module, map, versionName));
             } else {
                 versionName = existing->second;
             }
@@ -871,6 +939,30 @@ bool optimizeBlock(
     return changed;
 }
 
+bool hasActiveNameShadow(const MirStmt& statement,
+                         const std::set<std::string>& inherited) {
+    if (statement.kind == MirStmtKind::Block) {
+        std::set<std::string> active = inherited;
+        for (const MirStmtPtr& child : statement.statements) {
+            if (child->kind == MirStmtKind::Local) {
+                if (active.count(child->local.name) != 0) return true;
+                active.insert(child->local.name);
+            }
+            if (hasActiveNameShadow(*child, active)) return true;
+        }
+        return false;
+    }
+    for (const MirStmt* child :
+         {statement.thenStmt.get(), statement.elseStmt.get(),
+          statement.body.get()}) {
+        if (child && hasActiveNameShadow(*child, inherited)) return true;
+    }
+    for (const MirStmtPtr& child : statement.statements) {
+        if (hasActiveNameShadow(*child, inherited)) return true;
+    }
+    return false;
+}
+
 class AffineAggregatePropagationPass final : public MirPass {
 public:
     std::string name() const override {
@@ -882,6 +974,21 @@ public:
         std::unordered_map<std::string, ElementMap> maps;
         std::unordered_map<std::string, PartitionAffine> partitions;
         for (MirFunction& function : module.functions) {
+            std::set<std::string> globalNames;
+            for (const MirDecl& global : module.globals) {
+                globalNames.insert(global.name);
+            }
+            std::set<std::string> parameterNames;
+            bool ambiguous = false;
+            for (const ParameterInfo& parameter : function.params) {
+                ambiguous |= !parameterNames.insert(parameter.name).second ||
+                             globalNames.count(parameter.name) != 0;
+            }
+            std::set<std::string> inherited = globalNames;
+            inherited.insert(parameterNames.begin(), parameterNames.end());
+            ambiguous |= function.body &&
+                         hasActiveNameShadow(*function.body, inherited);
+            if (ambiguous) continue;
             AdditiveFold fold;
             if (matchAdditiveFold(function, fold)) {
                 folds.emplace(function.name, std::move(fold));

@@ -7,6 +7,7 @@ namespace mc::mir_detail {
 namespace {
 
 struct AppendPattern {
+  MirFunction* function = nullptr;
   MirStmt* forward = nullptr;
   MirStmt* splice = nullptr;
   MirStmt* payload = nullptr;
@@ -16,6 +17,76 @@ struct AppendPattern {
   std::string value;
   std::set<std::string> stableNames;
 };
+
+bool functionShadowsObject(const MirFunction& function,
+                           const std::string& name) {
+  for (const ParameterInfo& parameter : function.params) {
+    if (parameter.name == name) return true;
+  }
+  std::set<std::string> locals;
+  if (function.body) collectDeclaredNames(*function.body, locals);
+  return locals.count(name) != 0;
+}
+
+void collectScalarDefinitions(const MirStmt& stmt, const std::string& name,
+                              std::vector<const MirExpr*>& definitions,
+                              bool& invalid) {
+  if (stmt.kind == MirStmtKind::Local && stmt.local.name == name) {
+    if (!stmt.local.init || stmt.local.init->kind != MirInitKind::Expr ||
+        !stmt.local.init->expr) {
+      invalid = true;
+    } else {
+      definitions.push_back(stmt.local.init->expr.get());
+    }
+  }
+  if (stmt.kind == MirStmtKind::Store &&
+      isScalarAddressOf(stmt.address.get(), name)) {
+    if (!stmt.expr) {
+      invalid = true;
+    } else {
+      definitions.push_back(stmt.expr.get());
+    }
+  }
+  if (stmt.thenStmt) {
+    collectScalarDefinitions(*stmt.thenStmt, name, definitions, invalid);
+  }
+  if (stmt.elseStmt) {
+    collectScalarDefinitions(*stmt.elseStmt, name, definitions, invalid);
+  }
+  if (stmt.body) {
+    collectScalarDefinitions(*stmt.body, name, definitions, invalid);
+  }
+  for (const MirStmtPtr& child : stmt.statements) {
+    collectScalarDefinitions(*child, name, definitions, invalid);
+  }
+}
+
+bool proveRepresentativeCursor(const MirFunction& function,
+                               const std::string& cursor,
+                               const std::string& aggregateLink,
+                               const std::string& aggregateValue) {
+  if (!function.body) return false;
+  for (const ParameterInfo& parameter : function.params) {
+    if (parameter.name == cursor) return false;
+  }
+  std::set<std::string> locals;
+  collectDeclaredNames(*function.body, locals);
+  if (locals.count(cursor) == 0) return false;
+
+  std::vector<const MirExpr*> definitions;
+  bool invalid = false;
+  collectScalarDefinitions(*function.body, cursor, definitions, invalid);
+  if (invalid || definitions.empty()) return false;
+  for (const MirExpr* definition : definitions) {
+    if (!definition || definition->kind != MirExprKind::Load ||
+        !definition->address || definition->address->indices.size() != 1 ||
+        definition->address->name == aggregateLink ||
+        definition->address->name == aggregateValue) {
+      return false;
+    }
+  }
+  return true;
+}
 
 struct FoldPattern {
   MirStmt* loop = nullptr;
@@ -98,12 +169,23 @@ void collectRegions(MirStmt& stmt, std::vector<std::vector<MirStmt*>>& regions) 
 
 std::vector<AppendPattern> findAppends(MirModule& module) {
   std::vector<std::vector<MirStmt*>> regions;
+  std::map<const MirStmt*, MirFunction*> owners;
   for (MirFunction& function : module.functions) {
-    if (function.body) collectRegions(*function.body, regions);
+    if (!function.body) continue;
+    const std::size_t first = regions.size();
+    collectRegions(*function.body, regions);
+    for (std::size_t index = first; index < regions.size(); ++index) {
+      for (const MirStmt* statement : regions[index]) {
+        owners[statement] = &function;
+      }
+    }
   }
 
   std::vector<AppendPattern> result;
   for (const std::vector<MirStmt*>& region : regions) {
+    if (region.empty()) continue;
+    MirFunction* owner = owners[region.front()];
+    if (!owner) continue;
     for (std::size_t spliceIndex = 0; spliceIndex < region.size();
          ++spliceIndex) {
       MirStmt* splice = region[spliceIndex];
@@ -191,7 +273,52 @@ std::vector<AppendPattern> findAppends(MirModule& module) {
         if (!stable) break;
       }
       if (!stable) continue;
-      result.push_back({forward, splice, payload, &root, &fresh,
+
+      const std::string* rootCursor = scalarLoadName(&root);
+      const std::string* freshScalar = scalarLoadName(&fresh);
+      if (!rootCursor || !freshScalar || *rootCursor == *freshScalar ||
+          !proveRepresentativeCursor(*owner, *rootCursor,
+                                     splice->address->name,
+                                     payload->address->name)) {
+        continue;
+      }
+
+      bool terminating = false;
+      for (std::size_t index = payloadIndex + 1; index < region.size(); ++index) {
+        const MirStmt* tail = region[index];
+        if (tail->kind == MirStmtKind::Nop) continue;
+        if (tail->kind != MirStmtKind::Return || terminating ||
+            (tail->expr && exprReadsName(tail->expr.get(), *freshScalar))) {
+          terminating = false;
+          break;
+        }
+        terminating = true;
+        for (std::size_t rest = index + 1; rest < region.size(); ++rest) {
+          if (region[rest]->kind != MirStmtKind::Nop) terminating = false;
+        }
+        break;
+      }
+      if (!terminating) continue;
+
+      bool freshEscapesOwner = false;
+      bool freshIsGlobal = false;
+      for (const MirDecl& global : module.globals) {
+        freshIsGlobal |= global.name == *freshScalar;
+      }
+      if (freshIsGlobal) {
+        for (const MirFunction& other : module.functions) {
+          if (&other == owner || !other.body) continue;
+          std::set<std::string> reads;
+          std::set<std::string> writes;
+          collectStmtReadsWrites(*other.body, reads, writes);
+          if (reads.count(*freshScalar) != 0) {
+            freshEscapesOwner = true;
+            break;
+          }
+        }
+      }
+      if (freshEscapesOwner) continue;
+      result.push_back({owner, forward, splice, payload, &root, &fresh,
                         splice->address->name, payload->address->name,
                         std::move(stableNames)});
     }
@@ -454,6 +581,10 @@ bool validatePolicy(const MirModule& module, const AccessPolicy& policy) {
     return false;
   }
   for (const MirFunction& function : module.functions) {
+    if (functionShadowsObject(function, policy.link) ||
+        functionShadowsObject(function, policy.value)) {
+      return false;
+    }
     if (function.body && !validateStmtAccess(*function.body, policy)) return false;
   }
   return true;

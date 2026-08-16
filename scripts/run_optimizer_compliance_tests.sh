@@ -422,6 +422,11 @@ check_proof_absent_opt_in \
   "$mir_dir/representative_aggregate_reject.mir.xml" \
   'representative-aggregate-forwarding' \
   'representative_aggregate_forwarding="closed-object-use-wrapping-add"'
+check_proof_absent_opt_in \
+  "$root_dir/cases/optimizer_compliance/representative_aggregate_nested_root_reject.sy" \
+  "$mir_dir/representative_aggregate_nested_root_reject.mir.xml" \
+  'representative-aggregate-forwarding' \
+  'representative_aggregate_forwarding="closed-object-use-wrapping-add"'
 check_proof_opt_in \
   "$root_dir/cases/optimizer_compliance/closed_container_repartition_generalized.sy" \
   "$mir_dir/closed_container_repartition_generalized.mir.xml" \
@@ -432,6 +437,11 @@ check_proof_absent_opt_in \
   "$mir_dir/closed_container_repartition_reject.mir.xml" \
   'closed-container-repartition' \
   'closed_container_repartition="nonnegative-power-of-two-with-signed-fallback"'
+check_proof_absent_opt_in \
+  "$root_dir/cases/optimizer_compliance/closed_container_hidden_hash_call_reject.sy" \
+  "$mir_dir/closed_container_hidden_hash_call_reject.mir.xml" \
+  'closed-container-repartition' \
+  'closed_container_repartition="nonnegative-power-of-two-with-signed-fallback"'
 check_proof \
   "$root_dir/cases/optimizer_compliance/sparse_affine_array_demand_generalized.sy" \
   "$mir_dir/demand_driven_affine_replay.mir.xml" \
@@ -439,6 +449,10 @@ check_proof \
 check_proof_absent \
   "$root_dir/cases/optimizer_compliance/sparse_affine_array_demand_reject.sy" \
   "$mir_dir/demand_driven_affine_replay_reject.mir.xml" \
+  'sparse_array_demand="versioned"'
+check_proof \
+  "$root_dir/cases/optimizer_compliance/sparse_affine_generated_name_collision.sy" \
+  "$mir_dir/sparse_affine_generated_name_collision.mir.xml" \
   'sparse_array_demand="versioned"'
 check_proof "$root_dir/cases/optimizer_compliance/general_modular_reduction.sy" \
   "$mir_dir/general_modular_reduction.mir.xml" \
@@ -785,5 +799,24 @@ check_proof_absent_pipeline \
   "$mir_dir/memory_cell_indirect_index_reject.mir.xml" \
   'loop-canon,memory-cell-promote,loop-invariant-cell-promote' \
   'memoryssa_(promoted_cell|loop_invariant_cell)="values"'
+check_proof \
+  "$root_dir/cases/optimizer_compliance/affine_state_cache_generated_name_collision.sy" \
+  "$mir_dir/affine_state_cache_generated_name_collision.mir.xml" \
+  'affine_state_cache="iterative-path-compression-v1"'
+check_proof_absent_pipeline \
+  "$root_dir/cases/optimizer_compliance/affine_state_cache_aggregate_call_reject.sy" \
+  "$mir_dir/affine_state_cache_aggregate_call_reject.mir.xml" \
+  'affine-state-cache,affine-cache-fastpath' \
+  'affine_state_cache="iterative-path-compression-v1"'
+check_proof_pipeline \
+  "$root_dir/cases/optimizer_compliance/affine_aggregate_explicit_return.sy" \
+  "$mir_dir/affine_aggregate_explicit_return.mir.xml" \
+  'loop-canon,affine-aggregate-propagation' \
+  'producer_consumer_deforestation="pure-map-additive-fold"'
+check_proof_absent_pipeline \
+  "$root_dir/cases/optimizer_compliance/affine_aggregate_side_effect_context_reject.sy" \
+  "$mir_dir/affine_aggregate_side_effect_context_reject.mir.xml" \
+  'loop-canon,affine-aggregate-propagation' \
+  'producer_consumer_deforestation="pure-map-additive-fold"'
 
 exit "$status"

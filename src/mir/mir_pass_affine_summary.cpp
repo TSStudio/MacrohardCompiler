@@ -175,12 +175,11 @@ bool proveStmt(const MirStmt& stmt, const MirFunction& function,
     const std::string& accumulatorName = function.params[accumulator].name;
     if (stmt.kind == MirStmtKind::Nop) return true;
     if (stmt.kind == MirStmtKind::Local) {
-        return stmt.local.type.isScalar() &&
-               (!stmt.local.init ||
-                (stmt.local.init->kind == MirInitKind::Expr &&
-                 stmt.local.init->expr &&
-                 !exprHasSideEffects(*stmt.local.init->expr) &&
-                 !exprReadsName(stmt.local.init->expr.get(), accumulatorName)));
+        return stmt.local.type.isScalar() && stmt.local.init &&
+               stmt.local.init->kind == MirInitKind::Expr &&
+               stmt.local.init->expr &&
+               !exprHasSideEffects(*stmt.local.init->expr) &&
+               !exprReadsName(stmt.local.init->expr.get(), accumulatorName);
     }
     if (stmt.kind == MirStmtKind::Store) {
         return stmt.address && stmt.address->indices.empty() &&
@@ -264,11 +263,18 @@ void collectTargetCalls(const MirExpr* expr, const std::string& callee,
     }
 }
 
+void collectTargetCalls(const MirInit* init, const std::string& callee,
+                        std::vector<const MirExpr*>& calls) {
+    if (!init) return;
+    collectTargetCalls(init->expr.get(), callee, calls);
+    for (const MirInitPtr& child : init->children) {
+        collectTargetCalls(child.get(), callee, calls);
+    }
+}
+
 void collectTargetCalls(const MirStmt& stmt, const std::string& callee,
                         std::vector<const MirExpr*>& calls) {
-    if (stmt.local.init && stmt.local.init->expr) {
-        collectTargetCalls(stmt.local.init->expr.get(), callee, calls);
-    }
+    collectTargetCalls(stmt.local.init.get(), callee, calls);
     collectTargetCalls(stmt.expr.get(), callee, calls);
     collectTargetCalls(stmt.secondaryExpr.get(), callee, calls);
     collectTargetCalls(stmt.condition.get(), callee, calls);
@@ -326,8 +332,18 @@ void countCalls(const MirExpr* expr, const std::string& callee,
     }
 }
 
+void countCalls(const MirInit* init, const std::string& callee,
+                std::size_t& count) {
+    if (!init) return;
+    countCalls(init->expr.get(), callee, count);
+    for (const MirInitPtr& child : init->children) {
+        countCalls(child.get(), callee, count);
+    }
+}
+
 void countCalls(const MirStmt& stmt, const std::string& callee,
                 std::size_t& count) {
+    countCalls(stmt.local.init.get(), callee, count);
     countCalls(stmt.expr.get(), callee, count);
     countCalls(stmt.secondaryExpr.get(), callee, count);
     countCalls(stmt.condition.get(), callee, count);
@@ -340,6 +356,62 @@ void countCalls(const MirStmt& stmt, const std::string& callee,
     for (const MirStmtPtr& child : stmt.statements) {
         countCalls(*child, callee, count);
     }
+}
+
+void countDeclarations(const MirStmt& statement,
+                       std::unordered_map<std::string, std::size_t>& counts) {
+    if (statement.kind == MirStmtKind::Local) {
+        ++counts[statement.local.name];
+    }
+    if (statement.thenStmt) countDeclarations(*statement.thenStmt, counts);
+    if (statement.elseStmt) countDeclarations(*statement.elseStmt, counts);
+    if (statement.body) countDeclarations(*statement.body, counts);
+    for (const MirStmtPtr& child : statement.statements) {
+        countDeclarations(*child, counts);
+    }
+}
+
+bool hasAmbiguousNames(const MirModule& module, const MirFunction& function) {
+    std::set<std::string> globals;
+    for (const MirDecl& global : module.globals) globals.insert(global.name);
+    std::set<std::string> parameters;
+    for (const ParameterInfo& parameter : function.params) {
+        if (!parameters.insert(parameter.name).second ||
+            globals.count(parameter.name) != 0) {
+            return true;
+        }
+    }
+    std::unordered_map<std::string, std::size_t> declarations;
+    countDeclarations(*function.body, declarations);
+    return std::any_of(
+        declarations.begin(), declarations.end(),
+        [&](const auto& item) {
+            return item.second != 1 || parameters.count(item.first) != 0 ||
+                   globals.count(item.first) != 0;
+        });
+}
+
+bool moduleShadowsAny(const MirModule& module,
+                      const std::vector<std::string>& names) {
+    const std::set<std::string> candidates(names.begin(), names.end());
+    for (const MirFunction& function : module.functions) {
+        if (std::any_of(function.params.begin(), function.params.end(),
+                        [&](const ParameterInfo& parameter) {
+                            return candidates.count(parameter.name) != 0;
+                        })) {
+            return true;
+        }
+        if (!function.body) continue;
+        std::set<std::string> declared;
+        collectDeclaredNames(*function.body, declared);
+        if (std::any_of(declared.begin(), declared.end(),
+                        [&](const std::string& name) {
+                            return candidates.count(name) != 0;
+                        })) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void countStores(const MirStmt& stmt, const std::string& name,
@@ -412,6 +484,7 @@ bool proveFunction(const MirModule& module, const MirFunction& function,
                     })) {
         return false;
     }
+    if (hasAmbiguousNames(module, function)) return false;
     std::set<std::string> reads;
     std::set<std::string> writes;
     collectStmtReadsWrites(*function.body, reads, writes);
@@ -459,7 +532,8 @@ bool proveFunction(const MirModule& module, const MirFunction& function,
         proof.accumulator = accumulator;
         proof.state = changingParameters.front();
         proof.invariantParameters = std::move(invariantParameters);
-        return writeOnceBeforeCalls(module, function, proof.globalKeys);
+        return !moduleShadowsAny(module, proof.globalKeys) &&
+               writeOnceBeforeCalls(module, function, proof.globalKeys);
     }
     return false;
 }
@@ -468,10 +542,23 @@ std::string prefixFor(const MirModule& module,
                       const MirFunction& function) {
     std::set<std::string> names;
     for (const MirDecl& global : module.globals) names.insert(global.name);
-    for (const MirFunction& item : module.functions) names.insert(item.name);
+    for (const MirFunction& item : module.functions) {
+        names.insert(item.name);
+        for (const ParameterInfo& parameter : item.params) {
+            names.insert(parameter.name);
+        }
+        if (item.body) collectDeclaredNames(*item.body, names);
+    }
     std::string base = "__mc_affine_state_cache_" + function.name;
     std::string result = base;
-    for (std::size_t suffix = 1; names.count(result) != 0; ++suffix) {
+    auto clashes = [&](const std::string& prefix) {
+        return std::any_of(names.begin(), names.end(),
+                           [&](const std::string& name) {
+                               return name == prefix ||
+                                      name.rfind(prefix + "_", 0) == 0;
+                           });
+    };
+    for (std::size_t suffix = 1; clashes(result); ++suffix) {
         result = base + "_" + std::to_string(suffix);
     }
     return result;
