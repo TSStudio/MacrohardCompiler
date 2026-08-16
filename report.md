@@ -117,6 +117,12 @@ AST 保留源码结构，不进行任何优化。AST 内容包括：
 - `int`/`float` 隐式转换和运行时函数调用检查；
 - `starttime()`、`stoptime()` 的行号语义。
 
+语义表同时把 `starttime()`、`stoptime()` 标记为 instrumentation barrier。该属性随
+MacroIR extern、CFG call 和 MachineIR call 贯穿后端，优化器不再通过字符串识别计时函数。
+普通 `get*`/`put*` 仍是不可删除、不可互换次序的有副作用调用，但独立的纯寄存器计算可以在
+依赖允许时跨过它们以缩短 live range；计时 barrier 两侧则禁止 CSE、load forwarding、LICM、
+producer-consumer 融合和 machine sinking 改变计算归属。
+
 ## 5. 中间表示设计
 
 ### 5.1 Structured MacroIR
@@ -197,7 +203,7 @@ O1 的顺序遵循“先改变复杂度，再建立范围与循环形式，再�
 | `affine-cache-fastpath` | 默认 | 在全部消费者完成分析和并行 outline 后，把已证明的 affine cache resolver 版本化为命中包装器与冷 resolver；命中只做一次普通对齐 load 和摘要解码 | 只消费 `affine-state-cache` 证书，校验参数角色、缓存类型/容量和无残留自递归；未命中、越界及零槽完整调用原 resolver |
 | `memoize-pure-recursion` | 默认 | 对确定性纯递归结果按参数值记忆化 | 参数必须完整决定结果；可变全局、数组别名或 I/O 阻止变换 |
 | `inline-tail-recursive` | 默认 | 在调用点内联小型尾递归路径，暴露 guard 和状态更新 | 成本限制、参数替换无副作用、递归边位置合法 |
-| `recursive-base-inline` | 默认 | 将递归基例 guard 内联到调用点；有其他调用点时建立版本化 fast 函数 | 基例必须先于任何副作用；非全部调用点内联时保留通用版本 |
+| `recursive-base-inline` | 默认 | 将递归基例 guard 内联到调用点；有其他调用点时建立版本化 fast 函数 | 基例必须先于任何副作用；允许数组形参，但 guard/返回值不得访问数组；非全部调用点内联时保留通用版本 |
 | `pure-call-cse` | 默认 | 合并相同实参、相同可见状态下的纯函数调用 | call graph fixed point 证明纯度；未知调用清空事实 |
 | `nonzero-prop` | 默认 | 从 guard、除法和递归路径传播非零事实 | 控制流合流时取交集，证明不足回到 unknown |
 | `exact-divisibility` | 默认 | 传播“被常量整除”等格事实，简化余数和除法 | 保留 signed `/`、`%` 的向零截断语义 |
@@ -230,7 +236,7 @@ O1 的顺序遵循“先改变复杂度，再建立范围与循环形式，再�
 | `copy-store-back` | 默认 | 转发临时副本中的写并删除无必要 copy-back/load | 对象、区间、方向和别名必须证明，重叠时保留原序 |
 | `integer-range-prop` | 默认 | 用共享 `Empty/Bounded/Top` 格传播 i1/i32/i64、真假路径、循环 fixed point、调用实参和返回摘要；已证明的宽模乘向调用点传播 `[0,M)` | 内部函数从 `Empty` 求最小不动点；循环深度预算为 16/8/4，第四层起以 `Top` 保守遍历一次；溢出或未知 call 回到 `Top`，不以循环头事实删除退出 guard |
 | `nonnegative-range-prop` | 兼容别名 | 调用完整 `integer-range-prop`，兼容旧 CLI | 不再存在独立、较弱的非负推断器 |
-| `inline-modular-multiply-fastpath` | 默认 | 将已证明非负的宽乘模内联，去掉函数调用和多余检查 | 使用内部 `i64` 精确乘积、正模数和范围证明；否则原调用 |
+| `inline-modular-multiply-fastpath` | 默认 | 将已证明的 double-and-add 模乘调用改为内部 `i64` 宽乘模；递归证明还可消除负乘数冷路径 | 每个 guard 记录来源；只有唯一失败条件是“乘数为负”且递推证明该域恒返回 0 时才使用零 fallback，任何模数或溢出 guard 均保留原调用 |
 | `array-region-range-prop` | 默认 | 总结函数对连续数组子区域的值域效果，在递归、迭代或 staged 调用点组合切片 proof | 依赖仿射地址、覆盖、不相交区域、正模数和无 clobber；不要求函数递归、固定语句数或固定调用数 |
 | `divide-conquer-modular-domain` | 兼容别名 | 调用 `array-region-range-prop`，兼容旧 CLI | 不在 O1 中作为另一套识别器重复执行 |
 | `bounded-remainder-reduce` | 默认 | 消费任意 producer 附加的模域 proof，把范围有限的 signed `% M` 改为有限次条件加减 | 不检查递归或函数名；区间、目标地址、布局和 guard contract 均须完整，失败保留原 `%` |
@@ -291,13 +297,13 @@ O1 的顺序遵循“先改变复杂度，再建立范围与循环形式，再�
 
 | Pass | 状态 | 识别与变换 | 正确性边界 |
 | --- | --- | --- | --- |
-| `parallel-mark` | 默认 | 对 canonical loop 做 affine dependence、private scalar、reduction、call effect 和 alias 分析，只写候选 metadata | 任何未知 loop-carried dependence 都拒绝 |
+| `parallel-mark` | 默认 | 对 canonical loop 做 affine dependence、private scalar、reduction、call effect 和 alias 分析，只写候选 metadata | 每次运行先清除自身旧 metadata 并重算；单位步长 signed 模归约可用逐贡献范围验证和精确顺序回退，非单位步长交给有序 map；其他未知 loop-carried dependence 均拒绝 |
 | `parallel-modular-versioning` | 默认 | 为可结合的模归约建立范围守卫 fast path | 正模、非负贡献、宽累加和 fallback |
-| `parallel-ordered-map` | 默认 | 并行计算独立纯 `f(i)`，暂存结果后由主线程按源顺序更新状态 | map 无副作用、存储不冲突；有序合并保持 signed `%` 等顺序语义 |
+| `parallel-ordered-map` | 默认 | 对不能交换的非单位步长 signed 模归约，并行计算独立纯 `f(i)`，暂存结果后由主线程按源顺序更新状态 | map 无副作用、存储不冲突；递归或可能从并行区重入时拒绝共享缓冲；有序合并保持 signed `%` 等顺序语义 |
 | `parallel-cyclic-schedule` | 默认 | 对依赖允许的循环选择 cyclic 静态分配改善负载均衡 | 依赖证明与 trip-count 阈值控制 |
 | `parallel-outline` | 默认 | 把已证明循环体提取为 compiler-owned worker，并生成串行/并行版本 | worker metadata 由 producer 结构证明，保留顺序 fallback |
-| `partitioned-row-update` | 默认 | 将已分区 worker 内连续行更新降为向量 row kernel | partition/noalias 和完整语义角色证明 |
-| `persistent-parallel-fusion` | 默认 | 将连续并行区域复用到持久 pthread worker pool，减少创建成本 | acquire/release 同步和任务 generation 隔离 |
+| `partitioned-row-update` | 默认 | 将已分区 worker 内连续行更新降为向量 row kernel | partition/noalias、完整语义角色和 def-use 偏序证明；不要求独立初始化具有固定源码顺序 |
+| `persistent-parallel-fusion` | 默认 | 将连续并行区域复用到持久 pthread worker pool，减少创建成本 | worker 形参写集合先映射回 caller actual object，再检查循环不变量；acquire/release 同步和 task generation 隔离 |
 | `partitioned-parallel-fusion` | 默认 | 融合同一分区和对象集合上的连续 parallel loops | 中间可观察点、alias 或 barrier 需求会阻止融合 |
 | `parallel-worker-unroll` | 实验 | 展开 compiler-owned worker 内循环 | A53 上寄存器压力/代码增长可能抵消收益，默认关闭 |
 | `parallel-reduction-unroll` | 默认 | 对已证明唯一 reduction 的 worker 使用双累加器 | 保留整数语义，尾部顺序明确 |
@@ -466,7 +472,7 @@ Clang/宿主指纹和超时配置；仅历史成功结果可复用。性能消�
 | CMake 增量构建 | 通过 |
 | CTest | 4/4 |
 | 静态 optimizer compliance | 通过 |
-| O1 compliance 定向用例 | 118/118 |
+| O1 compliance 定向用例 | 180/180 |
 | O0 functional + h_functional | 140/140 |
 | O1 functional + h_functional | 140/140 |
 | O1 performance 输出正确性 | 60/60，无超时 |

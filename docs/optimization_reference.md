@@ -725,6 +725,13 @@ guard 成立时使用 `WideMulMod`，否则执行原程序。
 **变换：** 插入 guarded `WideMulMod`，lowering 为 i64 乘法和 i64 取模，再截断回 i32；
 不满足 guard 时保留原递归或循环。
 
+调用点的每个 guard 都记录来源。递归证明若额外证明：负乘数执行 C/SysY 向零除二时，
+所有负奇数的 `% 2` 都不会等于正一，因此递归链最终返回零；并且调用点唯一需要的动态
+检查就是 `b >= 0`，则该检查的 else 可直接使用常量 0。若还存在模数非零或被乘数
+有符号溢出检查，else 必须调用原函数，不能把不同失败原因混为一谈。模域消费者从
+`WideMulMod` fast arm 的真实操作数读取范围，并分别验证“原调用 fallback”和“带上述证明的
+零 fallback”，不依赖 fallback 恰好具有固定参数位置。
+
 **审计信息：** 通用 metadata 包括 `arithmetic_recurrence_kind`、
 `arithmetic_recurrence_proof`、`recurrence_transition`、`recurrence_measure`、
 `recurrence_invariant`、`recurrence_effect_boundary` 和 `recurrence_guard_policy`。
@@ -789,7 +796,9 @@ Pass 先把小型纯控制流 helper 展进 `f`，使后续 `tail-recursion` 能
 
 **目的：** 避免为了明显成立的递归基例真正进入被调函数。
 
-**识别条件：** 被调函数开头存在无副作用的单分支 base guard，then 分支直接返回无副作用表达式。
+**识别条件：** 被调函数开头存在无副作用的单分支 base guard，then 分支直接返回无副作用
+表达式。函数可以带数组形参；只有 base guard 或 base 结果实际通过该形参访问数组时才拒绝，
+因为这两棵表达式目前只做标量参数替换。数组仅由递归主体使用时不妨碍基例版本化。
 
 **变换：** 将普通递归调用包装成 `select(base_condition, base_result, call)`。return 中的 call 暂不改写，以免妨碍后续 `tail-recursion` 形成回边。
 
@@ -1739,6 +1748,11 @@ may-alias 处理。
 顺序重跑。结果写入 `parallel_candidate`、`parallel_reason` 和 reduction metadata，随后由
 `parallel-outline` 生成 pthread worker。
 
+该版本化直接适用于单位步长：worker 对每个纯 contribution 做范围检查，任一线程失败即设置
+粘滞标志，主线程恢复归约初值和 induction 后执行未改写循环，因此负贡献仍严格保持 signed
+`%` 的源程序结果。非单位步长且贡献符号未知时不使用可交换 reduction；若纯度、预算和重入
+分析允许，则由 `parallel-ordered-map` 只并行 map，并在主线程按迭代序号执行原顺序归约。
+
 除单位步长外，还接受 `iv += invariant_stride` 的 `<` 循环。outline 前必须证明 stride
 是循环不变标量、归纳变量在循环后不再读取，并在运行时检查 `stride > 0`；trip count 使用
 64 位 ceiling division 计算，分块端点超出 i32 时回退顺序路径。动态步长的 `mod+` 仅在
@@ -1934,7 +1948,12 @@ CFG Pass 没有独立命令行开关，是因为它们共享并维护 SSA/edge/l
 - load 非 const global；
 - 调用未知或非纯函数。
 
-收敛后给 call 标记 `pureCall`。DCE、CSE 和调度只能删除或跨越被证明为纯的调用；runtime I/O、计时函数和未知调用仍是副作用边界。
+收敛后给 call 标记 `pureCall`。只有被证明为纯的调用本身才可被 DCE/CSE 删除或合并；runtime
+I/O、计时函数和未知调用本身始终保留原可观察次序。这里还区分“调用副作用”和“计时边界”：
+普通 `get*`/`put*` 不会被移动，但与其无依赖的纯寄存器计算可以在 MachineIR 中跨过调用以缩短
+live range；只有语义表标记的 `starttime`/`stoptime` 会把 `instrumentationBarrier` 依次传到
+MacroIR extern、CFG call 和 MachineIR call，严格切断 local/single-predecessor CSE、load
+forwarding、CFG LICM、指令选择融合和 pure-computation sinking。优化 pass 不比较计时函数名。
 
 **识别示例：** `int square(int x) { return x*x; }` 可标为纯；包含 `putint(x)` 或 `global=x` 的函数不可标为纯。
 
@@ -2233,7 +2252,9 @@ do_a(); do_b(); do_c();
 use(x);
 ```
 
-中的 `x` 长时间占用寄存器。call、计时调用、内存 barrier 和控制流边界限制移动。
+中的 `x` 长时间占用寄存器。普通 call 会计入跨调用活跃代价，但不是绝对禁止边界；只要计算
+不读写内存、不依赖调用结果且收益仍为正，就可跨过 `getint` 等调用。带
+`instrumentationBarrier` 的计时调用、内存 barrier 和控制流边界则严格禁止移动。
 
 **识别示例：** 上例的 `calculate()` 若实际是若干无副作用整数或地址指令，可移到 `use(x)` 前；若它是 call 或 load，则不按该规则移动。
 
@@ -2927,10 +2948,21 @@ private 定义和整数 `+ / & / | / ^ / mod+` reduction。指针形参之间默
 维度外，还证明 `outer*stride+inner` 且 `inner in [0,stride)` 的连续行切片。只有所有写入
 均分区且不存在未知 call/control transfer 时才标记候选。
 
+该 pass 允许在显式 pipeline 中重复运行，因此每次先删除自己拥有的 candidate/private/
+reduction metadata，再从当前 IR 重算；后续 CFG 化简删除循环体后，不会继续消费旧的并行证明。
+访问收集覆盖局部 initializer tree、地址下标、secondary expression、vector operand 和 capture，
+避免把隐藏在初始化器或伪指令附属表达式中的数组读漏记为 private。
+
 `parallel-outline` 将候选循环变为独立 worker。运行时采用四路静态分块，主线程执行 tid 0，
 三条 pthread 持久等待 generation；trip count 未达到按循环成本计算的阈值时直接调用完整顺序
 worker，线程创建失败时主线程补做缺失分块。整数 reduction 每线程使用 identity 初始化，结束后
 按固定 tid 顺序合并。
+
+有序 map 使用共享批缓冲时，调用图分析会拒绝递归函数以及可能从任何并行区重入的函数；每批
+消费结束后显式把源 induction 推进到 batch end。持久区域融合在比较 caller invariant 与 worker
+写集合之前，会把 worker 数组形参映射回 ParallelFor capture 对应的 caller actual object；局部
+worker 标量不泄漏到 caller 写集合。分区行更新按语义角色建立偏序，只要求两个独立初始化均在
+dot 前、dot 在镜像值和两个不别名写回前、写回在 latch 前，不以固定 statement 顺序作指纹。
 
 对 `iv += invariant_stride` 的正动态步长循环，outline 以 64 位 ceiling division 计算迭代数，
 再把每个 iteration chunk 映射回与原序列对齐的 i32 边界。stride 非正、端点越界或循环后仍
