@@ -459,19 +459,6 @@ std::string joinParallelNames(const std::set<std::string>& names) {
     return result;
 }
 
-void collectCallExpressions(const MirStmt& stmt, std::vector<const MirExpr*>& calls);
-
-bool stmtCallsOnlyPureScalarFunctions(
-    const MirStmt& stmt,
-    const std::unordered_map<std::string, bool>& pureFunctions) {
-    std::vector<const MirExpr*> calls;
-    collectCallExpressions(stmt, calls);
-    return std::all_of(calls.begin(), calls.end(), [&](const MirExpr* call) {
-        auto found = pureFunctions.find(call->callee);
-        return found != pureFunctions.end() && found->second;
-    });
-}
-
 bool markParallelStmt(MirStmt& stmt, const std::set<std::string>& parameterArrays,
                       const std::set<std::string>& globalArrays,
                       const std::set<std::string>& distinctParameterPairs,

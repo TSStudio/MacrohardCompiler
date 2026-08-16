@@ -60,6 +60,11 @@ void collectTransparentStatements(
 bool exprHasCall(const MirExpr& expr);
 bool initHasCall(const MirInit& init);
 bool stmtHasCall(const MirStmt& stmt);
+void collectCallExpressions(const MirStmt& stmt,
+                            std::vector<const MirExpr*>& calls);
+bool stmtCallsOnlyPureScalarFunctions(
+    const MirStmt& stmt,
+    const std::unordered_map<std::string, bool>& pureFunctions);
 bool stmtHasBreakOrContinue(const MirStmt& stmt);
 bool stmtHasEscapingLoopControl(const MirStmt& stmt, int nestedLoops = 0);
 bool stmtStoresScalarName(const MirStmt& stmt, const std::string& name);

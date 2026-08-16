@@ -1,0 +1,21 @@
+int state[2];
+int candidates[4];
+
+int main() {
+    state[0] = 4;
+    candidates[0] = 1;
+    candidates[1] = 0;
+    candidates[2] = 0;
+    candidates[3] = 0;
+
+    int i = 0;
+    while (i < state[0]) {
+        if (state[0] > candidates[i]) {
+            state[0] = candidates[i];
+        }
+        i = i + 1;
+    }
+    putint(state[0]);
+    putch(10);
+    return 0;
+}

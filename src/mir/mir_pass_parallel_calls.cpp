@@ -59,6 +59,17 @@ void collectCallExpressions(const MirStmt& stmt, std::vector<const MirExpr*>& ca
     }
 }
 
+bool stmtCallsOnlyPureScalarFunctions(
+    const MirStmt& stmt,
+    const std::unordered_map<std::string, bool>& pureFunctions) {
+    std::vector<const MirExpr*> calls;
+    collectCallExpressions(stmt, calls);
+    return std::all_of(calls.begin(), calls.end(), [&](const MirExpr* call) {
+        const auto found = pureFunctions.find(call->callee);
+        return found != pureFunctions.end() && found->second;
+    });
+}
+
 std::unordered_map<std::string, std::set<std::string>>
 computeDistinctArrayParameterPairs(const MirModule& module) {
     struct CallerInfo {

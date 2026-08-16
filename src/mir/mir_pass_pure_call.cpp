@@ -391,8 +391,6 @@ struct ScalarGlobalWriteEffect {
 bool expressionCallsOnlyPureFunctions(
     const MirExpr& expr, const std::unordered_map<std::string, bool>& pureFunctions,
     bool& containsCall);
-void collectCallExpressions(const MirStmt& stmt, std::vector<const MirExpr*>& calls);
-
 std::unordered_map<std::string, bool> analyzeMemoryOnlyCallBarriers(
     const MirModule& module) {
     std::set<std::string> mutableScalarGlobals;

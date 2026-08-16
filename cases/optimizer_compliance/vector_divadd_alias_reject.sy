@@ -1,0 +1,21 @@
+float values[8];
+
+int main() {
+    int i = 0;
+    while (i < 8) {
+        values[i] = 8.0;
+        i = i + 1;
+    }
+    values[0] = 4.0;
+
+    i = 0;
+    while (i < 8) {
+        values[i] = values[i] / values[0] + 1.0;
+        i = i + 1;
+    }
+
+    int result = values[1];
+    putint(result);
+    putch(10);
+    return 0;
+}

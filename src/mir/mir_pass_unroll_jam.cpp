@@ -159,6 +159,19 @@ bool ignoredStructuralStmt(const MirStmt& stmt) {
     return stmt.kind == MirStmtKind::Nop;
 }
 
+bool expressionStableAcrossBody(const MirExpr& expression,
+                                const MirStmt& body) {
+    std::set<std::string> reads;
+    std::set<std::string> bodyReads;
+    std::set<std::string> bodyWrites;
+    collectExprReads(expression, reads);
+    collectStmtReadsWrites(body, bodyReads, bodyWrites);
+    return std::none_of(reads.begin(), reads.end(),
+                        [&](const std::string& name) {
+                            return bodyWrites.count(name) != 0;
+                        });
+}
+
 bool findUniqueLoopRole(const std::vector<MirStmtPtr>& statements,
                         std::size_t& index) {
     bool found = false;
@@ -199,7 +212,9 @@ bool proveJamReduction(MirStmt& outer, JamReductionMatch& match,
     match.innerBound = strictIncreasingBound(inner, match.inner);
     if (match.inner.empty() || !match.innerBound ||
         exprHasSideEffects(*match.innerBound) ||
-        exprReadsName(match.innerBound, match.outer)) {
+        exprReadsName(match.innerBound, match.outer) ||
+        !expressionStableAcrossBody(*match.outerBound, *outer.body) ||
+        !expressionStableAcrossBody(*match.innerBound, *outer.body)) {
         return false;
     }
 
@@ -319,7 +334,8 @@ bool proveJamReduction(MirStmt& outer, JamReductionMatch& match,
         scalarAssignment(*outerBody[match.innerInit], innerTarget);
     if (!innerInitialValue || innerTarget != match.inner ||
         exprReadsName(innerInitialValue, match.accumulator) ||
-        exprReadsName(match.innerBound, match.accumulator)) {
+        exprReadsName(match.innerBound, match.accumulator) ||
+        !expressionStableAcrossBody(*innerInitialValue, *outer.body)) {
         return false;
     }
     for (const MirExprPtr& index : output.address->indices) {

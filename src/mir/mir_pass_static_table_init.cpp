@@ -169,7 +169,8 @@ MirInitPtr makeConstantList(const MirStmt& declaration,
 }
 
 bool materializeLoop(MirStmt& block, std::size_t loopIndex,
-                     MirStmt& loop) {
+                     MirStmt& loop,
+                     const std::unordered_map<std::string, bool>& pureFunctions) {
     FixedLoop fixed;
     if (!parseFixedLoop(loop, fixed) || stmtHasCall(loop) ||
         stmtHasBreakOrContinue(loop) || !loop.body ||
@@ -197,6 +198,25 @@ bool materializeLoop(MirStmt& block, std::size_t loopIndex,
     }
     if (arrayNames.empty() || inductionDeclaration == block.statements.size()) {
         return false;
+    }
+
+    std::size_t firstDeclaration = inductionDeclaration;
+    for (std::size_t index = 0; index < loopIndex; ++index) {
+        const MirStmt& statement = *block.statements[index];
+        if (statement.kind == MirStmtKind::Local &&
+            declarations.count(statement.local.name) != 0) {
+            firstDeclaration = std::min(firstDeclaration, index);
+        }
+    }
+    bool initializeAtLoop = false;
+    for (std::size_t index = firstDeclaration + 1; index < loopIndex;
+         ++index) {
+        const MirStmt& statement = *block.statements[index];
+        if (stmtHasCall(statement) &&
+            !stmtCallsOnlyPureScalarFunctions(statement, pureFunctions)) {
+            initializeAtLoop = true;
+            break;
+        }
     }
 
     for (const auto& declaration : declarations) {
@@ -238,11 +258,32 @@ bool materializeLoop(MirStmt& block, std::size_t loopIndex,
     std::vector<MirStmtPtr> replacement;
     for (auto& table : tables) {
         MirStmt* declaration = table.second.declaration;
-        declaration->local.init =
-            makeConstantList(*declaration, std::move(table.second.values));
+        if (!initializeAtLoop) {
+            declaration->local.init =
+                makeConstantList(*declaration, std::move(table.second.values));
+            declaration->local.metadata["constant_table_init"] =
+                "fixed-induction-sweep-v1";
+            declaration->local.metadata["fully_initialized"] = "true";
+            continue;
+        }
+        for (std::size_t index = 0; index < table.second.values.size();
+             ++index) {
+            auto store = std::make_unique<MirStmt>();
+            store->kind = MirStmtKind::Store;
+            store->loc = loop.loc;
+            store->address = std::make_unique<MirAddress>();
+            store->address->loc = loop.loc;
+            store->address->name = declaration->local.name;
+            store->address->type = declaration->local.type;
+            store->address->indices.push_back(
+                makeIntConst(loop.loc, static_cast<std::int64_t>(index)));
+            store->expr = std::move(table.second.values[index]);
+            store->metadata["constant_table_init"] =
+                "fixed-induction-sweep-at-original-site-v1";
+            replacement.push_back(std::move(store));
+        }
         declaration->local.metadata["constant_table_init"] =
-            "fixed-induction-sweep-v1";
-        declaration->local.metadata["fully_initialized"] = "true";
+            "materialized-at-original-site-v1";
     }
     const std::int64_t finalValue = fixed.upper;
     replacement.push_back(makeScalarStore(loop.loc, fixed.induction,
@@ -258,16 +299,20 @@ bool materializeLoop(MirStmt& block, std::size_t loopIndex,
     return true;
 }
 
-bool materializeInStmt(MirStmt& statement);
+bool materializeInStmt(
+    MirStmt& statement,
+    const std::unordered_map<std::string, bool>& pureFunctions);
 
-bool materializeInBlock(MirStmt& block) {
+bool materializeInBlock(
+    MirStmt& block,
+    const std::unordered_map<std::string, bool>& pureFunctions) {
     bool changed = false;
     for (auto& statement : block.statements) {
-        changed |= materializeInStmt(*statement);
+        changed |= materializeInStmt(*statement, pureFunctions);
     }
     for (std::size_t i = 0; i < block.statements.size(); ++i) {
         if (block.statements[i]->kind == MirStmtKind::While &&
-            materializeLoop(block, i, *block.statements[i])) {
+            materializeLoop(block, i, *block.statements[i], pureFunctions)) {
             changed = true;
             ++i;
         }
@@ -275,13 +320,21 @@ bool materializeInBlock(MirStmt& block) {
     return changed;
 }
 
-bool materializeInStmt(MirStmt& statement) {
+bool materializeInStmt(
+    MirStmt& statement,
+    const std::unordered_map<std::string, bool>& pureFunctions) {
     bool changed = false;
-    if (statement.thenStmt) changed |= materializeInStmt(*statement.thenStmt);
-    if (statement.elseStmt) changed |= materializeInStmt(*statement.elseStmt);
-    if (statement.body) changed |= materializeInStmt(*statement.body);
+    if (statement.thenStmt) {
+        changed |= materializeInStmt(*statement.thenStmt, pureFunctions);
+    }
+    if (statement.elseStmt) {
+        changed |= materializeInStmt(*statement.elseStmt, pureFunctions);
+    }
+    if (statement.body) {
+        changed |= materializeInStmt(*statement.body, pureFunctions);
+    }
     if (statement.kind == MirStmtKind::Block) {
-        changed |= materializeInBlock(statement);
+        changed |= materializeInBlock(statement, pureFunctions);
     }
     return changed;
 }
@@ -869,9 +922,10 @@ public:
 
     bool run(MirModule& module) override {
         bool changed = false;
+        const auto pureFunctions = analyzePureScalarFunctions(module);
         for (MirFunction& function : module.functions) {
             if (function.body) {
-                changed |= materializeInBlock(*function.body);
+                changed |= materializeInBlock(*function.body, pureFunctions);
                 changed |= promoteInBlock(module, function, *function.body);
                 changed |= propagatePiecewiseInStmt(module, function,
                                                     *function.body);

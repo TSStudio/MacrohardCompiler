@@ -651,7 +651,58 @@ public:
     }
 };
 
-bool tryVectorizeDivAdd(MirStmtPtr& loop) {
+void collectIndexedLoadObjects(const MirExpr* expression,
+                               std::set<std::string>& objects) {
+    if (!expression) return;
+    if (expression->kind == MirExprKind::Load && expression->address &&
+        !expression->address->indices.empty()) {
+        objects.insert(expression->address->name);
+    }
+    if (expression->address) {
+        for (const MirExprPtr& index : expression->address->indices) {
+            collectIndexedLoadObjects(index.get(), objects);
+        }
+    }
+    for (const MirExprPtr& operand : expression->operands) {
+        collectIndexedLoadObjects(operand.get(), objects);
+    }
+}
+
+bool divAddObjectsCannotAlias(
+    const std::string& lhs, const std::string& rhs,
+    const std::set<std::string>& localArrays,
+    const std::set<std::string>& globalArrays,
+    const std::set<std::string>& distinctParameterPairs) {
+    if (lhs == rhs) return false;
+    if (localArrays.count(lhs) != 0 || localArrays.count(rhs) != 0) {
+        return true;
+    }
+    if (globalArrays.count(lhs) != 0 && globalArrays.count(rhs) != 0) {
+        return true;
+    }
+    return distinctParameterPairs.count(parallelAliasPair(lhs, rhs)) != 0;
+}
+
+bool divAddOperandIsInvariant(
+    const MirExpr& expression, const std::string& destination,
+    const std::set<std::string>& localArrays,
+    const std::set<std::string>& globalArrays,
+    const std::set<std::string>& distinctParameterPairs) {
+    std::set<std::string> loadedObjects;
+    collectIndexedLoadObjects(&expression, loadedObjects);
+    return std::all_of(
+        loadedObjects.begin(), loadedObjects.end(),
+        [&](const std::string& loaded) {
+            return divAddObjectsCannotAlias(destination, loaded, localArrays,
+                                            globalArrays,
+                                            distinctParameterPairs);
+        });
+}
+
+bool tryVectorizeDivAdd(
+    MirStmtPtr& loop, const std::set<std::string>& localArrays,
+    const std::set<std::string>& globalArrays,
+    const std::set<std::string>& distinctParameterPairs) {
     std::string induction;
     MirStmt* store = nullptr;
     MirExpr* upper = nullptr;
@@ -683,6 +734,12 @@ bool tryVectorizeDivAdd(MirStmtPtr& loop) {
         exprReadsName(divisor, induction) || exprHasSideEffects(*divisor)) {
         return false;
     }
+    if (!divAddOperandIsInvariant(*divisor, store->address->name, localArrays,
+                                  globalArrays, distinctParameterPairs) ||
+        !divAddOperandIsInvariant(*addend, store->address->name, localArrays,
+                                  globalArrays, distinctParameterPairs)) {
+        return false;
+    }
     MirStmtPtr vector = std::make_unique<MirStmt>();
     vector->kind = MirStmtKind::VectorDivAdd;
     vector->loc = loop->loc;
@@ -696,14 +753,31 @@ bool tryVectorizeDivAdd(MirStmtPtr& loop) {
     return true;
 }
 
-bool vectorizeDivAddStmt(MirStmtPtr& stmt) {
+bool vectorizeDivAddStmt(
+    MirStmtPtr& stmt, const std::set<std::string>& localArrays,
+    const std::set<std::string>& globalArrays,
+    const std::set<std::string>& distinctParameterPairs) {
     if (!stmt) return false;
     bool changed = false;
-    if (stmt->thenStmt) changed |= vectorizeDivAddStmt(stmt->thenStmt);
-    if (stmt->elseStmt) changed |= vectorizeDivAddStmt(stmt->elseStmt);
-    if (stmt->body) changed |= vectorizeDivAddStmt(stmt->body);
-    for (MirStmtPtr& child : stmt->statements) changed |= vectorizeDivAddStmt(child);
-    return tryVectorizeDivAdd(stmt) || changed;
+    if (stmt->thenStmt) {
+        changed |= vectorizeDivAddStmt(stmt->thenStmt, localArrays,
+                                       globalArrays, distinctParameterPairs);
+    }
+    if (stmt->elseStmt) {
+        changed |= vectorizeDivAddStmt(stmt->elseStmt, localArrays,
+                                       globalArrays, distinctParameterPairs);
+    }
+    if (stmt->body) {
+        changed |= vectorizeDivAddStmt(stmt->body, localArrays, globalArrays,
+                                       distinctParameterPairs);
+    }
+    for (MirStmtPtr& child : stmt->statements) {
+        changed |= vectorizeDivAddStmt(child, localArrays, globalArrays,
+                                       distinctParameterPairs);
+    }
+    return tryVectorizeDivAdd(stmt, localArrays, globalArrays,
+                              distinctParameterPairs) ||
+           changed;
 }
 
 class VectorizeDivAddPass final : public MirPass {
@@ -711,7 +785,34 @@ public:
     std::string name() const override { return "vectorize-divadd"; }
     bool run(MirModule& module) override {
         bool changed = false;
-        for (MirFunction& function : module.functions) changed |= vectorizeDivAddStmt(function.body);
+        std::set<std::string> globalArrays;
+        for (const MirDecl& global : module.globals) {
+            if (global.type.isArray()) globalArrays.insert(global.name);
+        }
+        const auto distinctPairs = computeDistinctArrayParameterPairs(module);
+        for (MirFunction& function : module.functions) {
+            std::set<std::string> localArrays;
+            std::set<std::string> parameterArrays;
+            if (function.body) {
+                collectLocalArrayObjects(*function.body, localArrays);
+            }
+            for (const ParameterInfo& parameter : function.params) {
+                if (parameter.type.isArray()) {
+                    parameterArrays.insert(parameter.name);
+                }
+            }
+            for (const std::string& global : globalArrays) {
+                localArrays.erase(global);
+            }
+            for (const std::string& parameter : parameterArrays) {
+                localArrays.erase(parameter);
+            }
+            const auto proof = distinctPairs.find(function.name);
+            static const std::set<std::string> noDistinctPairs;
+            changed |= vectorizeDivAddStmt(
+                function.body, localArrays, globalArrays,
+                proof == distinctPairs.end() ? noDistinctPairs : proof->second);
+        }
         return changed;
     }
 };

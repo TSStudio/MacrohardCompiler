@@ -321,15 +321,11 @@ bool interveningStatementsSafe(const MirStmt& block, std::size_t first,
                                const std::string& object,
                                const std::unordered_map<std::string, bool>&
                                    pureFunctions) {
-    static const std::set<std::string> memoryNeutralRuntimeCalls = {
-        "getint", "getch", "getfloat", "putint", "putch", "putfloat",
-        "starttime", "stoptime", "_sysy_starttime", "_sysy_stoptime"};
     auto callsAreSafe = [&](const MirExpr* expression, auto&& self) -> bool {
         if (!expression) return true;
         if (expression->kind == MirExprKind::Call) {
             const auto pure = pureFunctions.find(expression->callee);
-            if ((pure == pureFunctions.end() || !pure->second) &&
-                memoryNeutralRuntimeCalls.count(expression->callee) == 0) {
+            if (pure == pureFunctions.end() || !pure->second) {
                 return false;
             }
         }

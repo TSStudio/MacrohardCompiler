@@ -1,0 +1,15 @@
+int i;
+
+int main() {
+  i = 0;
+  int sum = 0;
+  starttime();
+  while (i < 4) {
+    sum = sum + i;
+    i = i + 1;
+  }
+  stoptime();
+  putint(sum);
+  putch(10);
+  return 0;
+}

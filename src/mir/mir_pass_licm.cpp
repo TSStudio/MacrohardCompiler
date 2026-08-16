@@ -60,7 +60,8 @@ bool guardPureCallsInBlock(MirStmt& block,
     bool changed = false;
     for (MirStmtPtr& stmt : block.statements) {
         if (stmt->kind != MirStmtKind::While || !stmt->condition || !stmt->body ||
-            exprHasCall(*stmt->condition)) {
+            exprHasCall(*stmt->condition) ||
+            !stmtCallsOnlyPureScalarFunctions(*stmt->body, pureFunctions)) {
             changed |= guardPureCallsInStmt(*stmt, pureFunctions, usedNames, nextId);
             continue;
         }

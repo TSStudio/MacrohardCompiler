@@ -1,0 +1,22 @@
+float values[8];
+
+int main() {
+    float divisor = 2.0;
+    float addend = 1.0;
+    int i = 0;
+    while (i < 8) {
+        values[i] = 8.0;
+        i = i + 1;
+    }
+
+    i = 0;
+    while (i < 8) {
+        values[i] = values[i] / divisor + addend;
+        i = i + 1;
+    }
+
+    int result = values[7];
+    putint(result);
+    putch(10);
+    return 0;
+}

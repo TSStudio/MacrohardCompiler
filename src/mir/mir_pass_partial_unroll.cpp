@@ -490,6 +490,23 @@ bool hasConditionalReplacementStore(const MirStmt& stmt, const std::string& accu
     return found;
 }
 
+bool orderedLoopBoundIsStable(const MirStmt& loop) {
+    if (!loop.body || !loop.condition ||
+        loop.condition->kind != MirExprKind::Binary ||
+        loop.condition->operands.size() != 2) {
+        return false;
+    }
+    std::set<std::string> boundReads;
+    std::set<std::string> bodyReads;
+    std::set<std::string> bodyWrites;
+    collectExprReads(*loop.condition->operands[1], boundReads);
+    collectStmtReadsWrites(*loop.body, bodyReads, bodyWrites);
+    return std::none_of(boundReads.begin(), boundReads.end(),
+                        [&](const std::string& name) {
+                            return bodyWrites.count(name) != 0;
+                        });
+}
+
 bool tryMainTailUnrollOrderedRecurrenceLoop(
     MirStmt& stmt, const std::set<std::string>& promotedMemoryCells) {
     if (stmt.metadata["bound_op"] != "<" || stmt.metadata["step"] != "1" ||
@@ -497,6 +514,7 @@ bool tryMainTailUnrollOrderedRecurrenceLoop(
         stmt.condition->op != "<" || stmt.condition->operands.size() != 2) {
         return false;
     }
+    if (!orderedLoopBoundIsStable(stmt)) return false;
     const std::string induction = stmt.metadata["induction"];
     if (!isLoadOf(stmt.condition->operands[0].get(), induction)) return false;
 

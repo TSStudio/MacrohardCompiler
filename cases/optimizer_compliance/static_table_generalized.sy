@@ -1,0 +1,11 @@
+int main() {
+  int table[4];
+  int i = 0;
+  while (i < 4) {
+    table[i] = i * i;
+    i = i + 1;
+  }
+  putint(table[3]);
+  putch(10);
+  return 0;
+}

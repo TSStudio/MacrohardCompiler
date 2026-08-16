@@ -1,0 +1,27 @@
+int output[4][6];
+int increment[4][4];
+
+int update_rows(int row, int upper) {
+    int column = row;
+    while (column < upper) {
+        int accumulator = output[row][column + 1];
+        int reduction = output[row][3];
+        while (reduction < row) {
+            accumulator = accumulator + increment[row][reduction];
+            reduction = reduction + 1;
+        }
+        output[row][column + 1] = accumulator;
+        column = column + 1;
+    }
+    return output[row][upper];
+}
+
+int main() {
+    increment[2][0] = 1;
+    increment[2][1] = 1;
+    output[2][3] = 0;
+    output[2][4] = 10;
+    putint(update_rows(2, 4));
+    putch(10);
+    return 0;
+}

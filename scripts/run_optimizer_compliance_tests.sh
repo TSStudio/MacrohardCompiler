@@ -518,6 +518,14 @@ check_proof "$root_dir/cases/optimizer_compliance/unroll_jam_generalized.sy" \
 check_proof_absent "$root_dir/cases/optimizer_compliance/unroll_jam_reject.sy" \
   "$mir_dir/unroll_jam_reject.mir.xml" \
   'unroll_jam_proof='
+check_proof_absent \
+  "$root_dir/cases/optimizer_compliance/unroll_jam_variant_inner_init_reject.sy" \
+  "$mir_dir/unroll_jam_variant_inner_init_reject.mir.xml" \
+  'unroll_jam_proof='
+check_proof_absent \
+  "$root_dir/cases/optimizer_compliance/ordered_recurrence_dynamic_bound_reject.sy" \
+  "$mir_dir/ordered_recurrence_dynamic_bound_reject.mir.xml" \
+  'partial_unroll="2-ordered-recurrence'
 check_proof "$root_dir/cases/optimizer_compliance/row_recurrence_interchange.sy" \
   "$mir_dir/row_recurrence_interchange.mir.xml" \
   'row_recurrence_interchange="affine-row-partition-closed-world-v2"'
@@ -800,6 +808,36 @@ check_proof_absent_pipeline \
   "$mir_dir/vector_fill_side_effect_reject.mir.xml" \
   'loop-canon,vectorize-fill' \
   '<VectorFill'
+check_proof_pipeline \
+  "$root_dir/cases/optimizer_compliance/vector_divadd_invariant.sy" \
+  "$mir_dir/vector_divadd_invariant.mir.xml" \
+  'loop-canon,vectorize-divadd' \
+  '<VectorDivAdd'
+check_proof_absent_pipeline \
+  "$root_dir/cases/optimizer_compliance/vector_divadd_alias_reject.sy" \
+  "$mir_dir/vector_divadd_alias_reject.mir.xml" \
+  'loop-canon,vectorize-divadd' \
+  '<VectorDivAdd'
+check_proof_pipeline \
+  "$root_dir/cases/optimizer_compliance/static_table_generalized.sy" \
+  "$mir_dir/static_table_generalized.mir.xml" \
+  'loop-canon,static-table-init' \
+  'constant_table_init="fixed-induction-sweep-v1"'
+check_proof_pipeline \
+  "$root_dir/cases/optimizer_compliance/static_table_effect_barrier.sy" \
+  "$mir_dir/static_table_effect_barrier.mir.xml" \
+  'loop-canon,static-table-init' \
+  'constant_table_init="materialized-at-original-site-v1"'
+check_proof_absent_pipeline \
+  "$root_dir/cases/optimizer_compliance/loop_canon_effect_barrier_reject.sy" \
+  "$mir_dir/loop_canon_effect_barrier_reject.mir.xml" \
+  'loop-canon' \
+  'canonical="true"'
+check_proof_absent_pipeline \
+  "$root_dir/cases/optimizer_compliance/pure_call_licm_effect_barrier_reject.sy" \
+  "$mir_dir/pure_call_licm_effect_barrier_reject.mir.xml" \
+  'pure-call-licm' \
+  'pure_call_licm='
 check_proof_pipeline \
   "$root_dir/cases/optimizer_compliance/luna_vector_periodic_iota_nonzero.sy" \
   "$mir_dir/luna_vector_periodic_iota_nonzero.mir.xml" \
