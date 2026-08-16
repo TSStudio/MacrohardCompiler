@@ -347,15 +347,26 @@ std::string freshName(std::set<std::string>& names, std::string base) {
 }
 
 bool transformOuterLoop(MirStmtPtr& outer, std::set<std::string>& names,
-                        const std::set<std::string>& globalScalars) {
+                        const std::set<std::string>& globalScalars,
+                        const std::set<std::string>& shadowingNames) {
     if (!outer || !outer->body || outer->body->kind != MirStmtKind::Block ||
         !metadataIs(*outer, "lower", "0")) {
         return false;
     }
     CanonicalLoop outerInfo;
     if (!canonicalUnitLoop(*outer, outerInfo) ||
-        globalScalars.count(outerInfo.induction) != 0) {
+        (globalScalars.count(outerInfo.induction) != 0 &&
+         shadowingNames.count(outerInfo.induction) == 0) ||
+        exprHasSideEffects(*outerInfo.upper)) {
         return false;
+    }
+    std::set<std::string> upperReads;
+    std::set<std::string> loopReads;
+    std::set<std::string> loopWrites;
+    collectExprReads(*outerInfo.upper, upperReads);
+    collectStmtReadsWrites(*outer, loopReads, loopWrites);
+    for (const std::string& read : upperReads) {
+        if (loopWrites.count(read) != 0) return false;
     }
 
     std::vector<MirStmt*> statements;
@@ -382,8 +393,7 @@ bool transformOuterLoop(MirStmtPtr& outer, std::set<std::string>& names,
             lower = candidate;
             consumed.insert(statement);
         } else if (metadataIs(*statement, "lower", outerInfo.induction) &&
-                   exprSummary(*candidate.upper) ==
-                       exprSummary(*outerInfo.upper)) {
+                   sameVectorExpr(*candidate.upper, *outerInfo.upper)) {
             if (upper.statement) return false;
             upper = candidate;
             consumed.insert(statement);
@@ -416,9 +426,13 @@ bool transformOuterLoop(MirStmtPtr& outer, std::set<std::string>& names,
     if (!matchUpperCell(upper, outerInfo.induction, lowerCell.matrix->name)) {
         return false;
     }
-    if (globalScalars.count(lower.induction) != 0 ||
-        globalScalars.count(lowerCell.reduction) != 0 ||
-        globalScalars.count(lowerCell.accumulator) != 0) {
+    auto isUnshadowedGlobal = [&](const std::string& name) {
+        return globalScalars.count(name) != 0 &&
+               shadowingNames.count(name) == 0;
+    };
+    if (isUnshadowedGlobal(lower.induction) ||
+        isUnshadowedGlobal(lowerCell.reduction) ||
+        isUnshadowedGlobal(lowerCell.accumulator)) {
         return false;
     }
     lowerCell.output->metadata["axis_shadow_coherence"] =
@@ -519,21 +533,28 @@ bool transformOuterLoop(MirStmtPtr& outer, std::set<std::string>& names,
 }
 
 bool transformChildren(MirStmtPtr& statement, std::set<std::string>& names,
-                       const std::set<std::string>& globalScalars) {
+                       const std::set<std::string>& globalScalars,
+                       const std::set<std::string>& shadowingNames) {
     if (!statement) return false;
-    if (transformOuterLoop(statement, names, globalScalars)) return true;
+    if (transformOuterLoop(statement, names, globalScalars, shadowingNames)) {
+        return true;
+    }
     bool changed = false;
     if (statement->thenStmt) {
-        changed |= transformChildren(statement->thenStmt, names, globalScalars);
+        changed |= transformChildren(statement->thenStmt, names, globalScalars,
+                                     shadowingNames);
     }
     if (statement->elseStmt) {
-        changed |= transformChildren(statement->elseStmt, names, globalScalars);
+        changed |= transformChildren(statement->elseStmt, names, globalScalars,
+                                     shadowingNames);
     }
     if (statement->body) {
-        changed |= transformChildren(statement->body, names, globalScalars);
+        changed |= transformChildren(statement->body, names, globalScalars,
+                                     shadowingNames);
     }
     for (MirStmtPtr& child : statement->statements) {
-        changed |= transformChildren(child, names, globalScalars);
+        changed |=
+            transformChildren(child, names, globalScalars, shadowingNames);
     }
     return changed;
 }
@@ -546,19 +567,26 @@ public:
 
     bool run(MirModule& module) override {
         std::set<std::string> globalScalars;
+        std::set<std::string> reservedNames;
         for (const MirDecl& global : module.globals) {
+            reservedNames.insert(global.name);
             if (global.type.isScalar()) globalScalars.insert(global.name);
+        }
+        for (const MirFunction& function : module.functions) {
+            reservedNames.insert(function.name);
         }
         bool changed = false;
         for (MirFunction& function : module.functions) {
             if (!function.body) continue;
-            std::set<std::string> names;
+            std::set<std::string> shadowingNames;
             for (const ParameterInfo& parameter : function.params) {
-                names.insert(parameter.name);
+                shadowingNames.insert(parameter.name);
             }
-            collectDeclaredNames(*function.body, names);
-            const bool transformed =
-                transformChildren(function.body, names, globalScalars);
+            collectDeclaredNames(*function.body, shadowingNames);
+            std::set<std::string> names = reservedNames;
+            names.insert(shadowingNames.begin(), shadowingNames.end());
+            const bool transformed = transformChildren(
+                function.body, names, globalScalars, shadowingNames);
             if (transformed) {
                 function.metadata["axis_shadow_initialization"] =
                     "write-dominated-triangular-domain";

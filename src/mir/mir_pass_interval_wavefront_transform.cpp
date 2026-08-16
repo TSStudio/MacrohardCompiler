@@ -48,15 +48,23 @@ void renameStatement(MirStmt& statement,
                      const std::unordered_map<std::string, std::string>& names) {
     auto local = names.find(statement.local.name);
     if (local != names.end()) statement.local.name = local->second;
-    if (statement.local.init) {
-        renameExpression(statement.local.init->expr.get(), names);
-    }
+    auto renameInitializer = [&](MirInit* initializer, auto&& self) -> void {
+        if (!initializer) return;
+        renameExpression(initializer->expr.get(), names);
+        for (MirInitPtr& child : initializer->children) {
+            self(child.get(), self);
+        }
+    };
+    renameInitializer(statement.local.init.get(), renameInitializer);
     renameAddress(statement.address.get(), names);
     renameAddress(statement.sourceAddress.get(), names);
     renameAddress(statement.coefficientAddress.get(), names);
     renameExpression(statement.expr.get(), names);
     renameExpression(statement.secondaryExpr.get(), names);
     renameExpression(statement.condition.get(), names);
+    for (MirExprPtr& operand : statement.operands) {
+        renameExpression(operand.get(), names);
+    }
     auto induction = statement.metadata.find("induction");
     if (induction != statement.metadata.end()) {
         auto renamed = names.find(induction->second);
@@ -377,11 +385,15 @@ public:
         bool changed = false;
         std::set<std::string> globals;
         for (const MirDecl& global : module.globals) globals.insert(global.name);
+        std::set<std::string> reservedNames = globals;
+        for (const MirFunction& function : module.functions) {
+            reservedNames.insert(function.name);
+        }
         const auto distinct = computeDistinctArrayParameterPairs(module);
         static const std::set<std::string> noDistinctPairs;
         for (MirFunction& function : module.functions) {
             if (!function.body) continue;
-            std::set<std::string> names = globals;
+            std::set<std::string> names = reservedNames;
             collectFunctionLocalNames(*function.body, names);
             for (const ParameterInfo& parameter : function.params) {
                 names.insert(parameter.name);

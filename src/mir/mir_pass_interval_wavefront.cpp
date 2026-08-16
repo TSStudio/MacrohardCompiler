@@ -274,14 +274,17 @@ bool findSplitLoops(IntervalNest& nest) {
                    MirStmtKind::Nop) {
             --previous;
         }
-        if (previous == 0 ||
+        MirStmt* latch = lastStmtInBody(loop.body.get());
+        if (previous == 0 || !latch ||
             !definitionIsOffset(*nest.inner->body->statements[previous - 1],
                                 induction->second, nest.row, "+", 1) ||
-            !unitLatch(*lastStmtInBody(loop.body.get()), induction->second,
-                       "+")) {
+            !unitLatch(*latch, induction->second, "+")) {
             return false;
         }
         nest.splitInductions.push_back(induction->second);
+        nest.controlStores.insert(
+            nest.inner->body->statements[previous - 1].get());
+        nest.controlStores.insert(latch);
         if (nest.inner->body->statements[previous - 1]->kind ==
             MirStmtKind::Store) {
             nest.externallyDeclaredSplits.insert(induction->second);
@@ -389,11 +392,13 @@ bool validateCell(const MirStmt& statement, const IntervalNest& nest,
     if (statement.kind == MirStmtKind::Store && statement.address) {
         if (statement.address->indices.empty()) {
             const std::string& name = statement.address->name;
-            if (name != nest.row && name != nest.column &&
+            const bool controlName =
+                name == nest.row || name == nest.column ||
                 std::find(nest.splitInductions.begin(),
-                          nest.splitInductions.end(), name) ==
-                    nest.splitInductions.end() &&
-                localScalars.count(name) == 0) {
+                          nest.splitInductions.end(), name) !=
+                    nest.splitInductions.end();
+            if ((controlName && nest.controlStores.count(&statement) == 0) ||
+                (!controlName && localScalars.count(name) == 0)) {
                 return false;
             }
         } else {
@@ -422,15 +427,32 @@ bool validateCell(const MirStmt& statement, const IntervalNest& nest,
             }
         }
     }
-    if (statement.local.init && statement.local.init->expr &&
-        !validateExpression(statement.local.init->expr.get(), nest,
-                            activeSplits, readArrays, strictReads)) {
+    auto validateInitializer = [&](const MirInit* initializer,
+                                   auto&& self) -> bool {
+        if (!initializer) return true;
+        if (!validateExpression(initializer->expr.get(), nest, activeSplits,
+                                readArrays, strictReads)) {
+            return false;
+        }
+        for (const MirInitPtr& child : initializer->children) {
+            if (!self(child.get(), self)) return false;
+        }
+        return true;
+    };
+    if (!validateInitializer(statement.local.init.get(),
+                             validateInitializer)) {
         return false;
     }
     for (const MirExpr* expression :
          {statement.expr.get(), statement.secondaryExpr.get(),
           statement.condition.get()}) {
         if (!validateExpression(expression, nest, activeSplits, readArrays,
+                                strictReads)) {
+            return false;
+        }
+    }
+    for (const MirExprPtr& operand : statement.operands) {
+        if (!validateExpression(operand.get(), nest, activeSplits, readArrays,
                                 strictReads)) {
             return false;
         }
@@ -539,6 +561,14 @@ bool proveIntervalNestImpl(
         exprReadsName(nest.upper, nest.column)) {
         return false;
     }
+    std::set<std::string> upperReads;
+    std::set<std::string> loopReads;
+    std::set<std::string> loopWrites;
+    collectExprReads(*nest.upper, upperReads);
+    collectStmtReadsWrites(outer, loopReads, loopWrites);
+    for (const std::string& read : upperReads) {
+        if (loopWrites.count(read) != 0) return false;
+    }
     MirExprPtr expectedInitial = makeBinaryExpr(
         initialization.loc, "-", cloneMirExpr(*nest.upper),
         makeIntConst(initialization.loc, 1));
@@ -558,6 +588,7 @@ bool proveIntervalNestImpl(
         !findSplitLoops(nest)) {
         return false;
     }
+    nest.controlStores.insert(nest.innerLatch);
 
     std::vector<const MirAddress*> stores;
     collectIndexedStores(*nest.inner->body, stores);
@@ -566,7 +597,20 @@ bool proveIntervalNestImpl(
     if (nest.target.empty()) return false;
 
     std::set<std::string> localScalars;
-    collectDeclaredNames(*nest.inner->body, localScalars);
+    std::function<void(const MirStmt&)> collectLocalScalars =
+        [&](const MirStmt& statement) {
+            if (statement.kind == MirStmtKind::Local &&
+                statement.local.type.isScalar()) {
+                localScalars.insert(statement.local.name);
+            }
+            if (statement.thenStmt) collectLocalScalars(*statement.thenStmt);
+            if (statement.elseStmt) collectLocalScalars(*statement.elseStmt);
+            if (statement.body) collectLocalScalars(*statement.body);
+            for (const MirStmtPtr& child : statement.statements) {
+                collectLocalScalars(*child);
+            }
+        };
+    collectLocalScalars(*nest.inner->body);
     std::set<std::string> readArrays;
     std::size_t strictReads = 0;
     if (!validateCell(*nest.inner->body, nest, localScalars, {}, readArrays,
