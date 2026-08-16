@@ -77,27 +77,22 @@ std::optional<std::int64_t> consistentStoredModulus(
         modulus = *candidate;
         ++stores;
     }
-    std::set<std::string> reads;
-    std::set<std::string> writes;
-    collectStmtReadsWrites(loop, reads, writes);
-    if (writes.count(array) != 0) {
-        std::size_t totalStores = 0;
-        std::function<void(const MirStmt&)> countStores =
-            [&](const MirStmt& statement) {
-                if (statement.kind == MirStmtKind::Store && statement.address &&
-                    statement.address->name == array) {
-                    ++totalStores;
-                }
-                if (statement.thenStmt) countStores(*statement.thenStmt);
-                if (statement.elseStmt) countStores(*statement.elseStmt);
-                if (statement.body) countStores(*statement.body);
-                for (const MirStmtPtr& child : statement.statements) {
-                    countStores(*child);
-                }
-            };
-        countStores(loop);
-        if (totalStores != stores) return std::nullopt;
-    }
+    std::size_t totalStores = 0;
+    std::function<void(const MirStmt&)> countStores =
+        [&](const MirStmt& statement) {
+            if (statement.kind == MirStmtKind::Store && statement.address &&
+                statement.address->name == array) {
+                ++totalStores;
+            }
+            if (statement.thenStmt) countStores(*statement.thenStmt);
+            if (statement.elseStmt) countStores(*statement.elseStmt);
+            if (statement.body) countStores(*statement.body);
+            for (const MirStmtPtr& child : statement.statements) {
+                countStores(*child);
+            }
+        };
+    countStores(loop);
+    if (totalStores != stores) return std::nullopt;
     return stores >= 2 && modulus > 0
                ? std::optional<std::int64_t>{modulus}
                : std::optional<std::int64_t>{};
@@ -286,23 +281,8 @@ bool annotateRegionConsumers(MirStmt& statement,
         for (MirStmtPtr& child : statement.statements) {
             if (isTerminatingGuard(*child)) continue;
             if (const MirExpr* call = directCall(*child)) {
-                std::set<std::string> addressArguments;
-                for (const MirExprPtr& operand : call->operands) {
-                    std::string name;
-                    if (isAddressValue(*operand, name)) {
-                        addressArguments.insert(std::move(name));
-                    }
-                }
                 if (effects.count(call->callee) == 0) {
                     facts.clear();
-                } else {
-                    facts.erase(
-                        std::remove_if(
-                            facts.begin(), facts.end(),
-                            [&](const RegionFact& fact) {
-                                return addressArguments.count(fact.array) != 0;
-                            }),
-                        facts.end());
                 }
                 std::vector<RegionFact> produced = instantiateEffects(*call, effects);
                 invalidateWrittenRegions(*child, facts);

@@ -1,0 +1,14 @@
+int main() {
+  int values[1] = {7};
+  int count = getint();
+  int cursor = 0;
+  int result = 3;
+  while (cursor < count) {
+    int value = values[1000000000];
+    result = result + value;
+    cursor = cursor + 1;
+  }
+  putint(result);
+  putch(10);
+  return 0;
+}

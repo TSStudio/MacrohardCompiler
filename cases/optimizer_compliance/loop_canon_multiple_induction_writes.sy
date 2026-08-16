@@ -1,0 +1,14 @@
+int main() {
+  int cursor = 0;
+  int sum = 0;
+  while (cursor < 4) {
+    if (cursor == 1) {
+      cursor = cursor + 1;
+    }
+    sum = sum + cursor;
+    cursor = cursor + 1;
+  }
+  putint(sum);
+  putch(10);
+  return 0;
+}

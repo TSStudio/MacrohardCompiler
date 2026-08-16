@@ -1,0 +1,11 @@
+int main() {
+  int values[2] = {};
+  {
+    int values[2] = {};
+    values[0] = 7;
+    values[1] = 8;
+  }
+  putint(values[0]);
+  putch(10);
+  return 0;
+}

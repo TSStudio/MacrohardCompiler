@@ -302,6 +302,19 @@ bool canPromoteExpression(const MirExpr& expression,
     return true;
 }
 
+bool canPromoteInitializer(const MirInit& initializer,
+                           const std::string& name) {
+    if (initializer.expr &&
+        !canPromoteExpression(*initializer.expr, name)) {
+        return false;
+    }
+    return std::all_of(
+        initializer.children.begin(), initializer.children.end(),
+        [&](const MirInitPtr& child) {
+            return child && canPromoteInitializer(*child, name);
+        });
+}
+
 bool canPromoteStatement(const MirStmt& statement, const MirStmt* declaration,
                          const std::string& name) {
     if (statement.kind == MirStmtKind::Local && &statement != declaration &&
@@ -336,16 +349,12 @@ bool canPromoteStatement(const MirStmt& statement, const MirStmt* declaration,
     for (const MirExprPtr& operand : statement.operands) {
         if (!canPromoteExpression(*operand, name)) return false;
     }
-    if (statement.local.init) {
-        for (const MirInitPtr& child : statement.local.init->children) {
-            if (child->expr && !canPromoteExpression(*child->expr, name)) {
-                return false;
-            }
-        }
-        if (statement.local.init->expr &&
-            !canPromoteExpression(*statement.local.init->expr, name)) {
-            return false;
-        }
+    if (statement.local.init &&
+        !canPromoteInitializer(*statement.local.init, name)) {
+        return false;
+    }
+    for (const ParameterInfo& capture : statement.captures) {
+        if (capture.name == name) return false;
     }
     if (statement.thenStmt &&
         !canPromoteStatement(*statement.thenStmt, declaration, name)) {
@@ -368,6 +377,9 @@ bool canPromoteStatement(const MirStmt& statement, const MirStmt* declaration,
 void renameAddress(MirAddress& address, const std::string& from,
                    const std::string& to);
 
+void renameInitializer(MirInit& initializer, const std::string& from,
+                       const std::string& to);
+
 void renameExpression(MirExpr& expression, const std::string& from,
                       const std::string& to) {
     if (expression.address) renameAddress(*expression.address, from, to);
@@ -384,6 +396,14 @@ void renameAddress(MirAddress& address, const std::string& from,
     }
 }
 
+void renameInitializer(MirInit& initializer, const std::string& from,
+                       const std::string& to) {
+    if (initializer.expr) renameExpression(*initializer.expr, from, to);
+    for (MirInitPtr& child : initializer.children) {
+        renameInitializer(*child, from, to);
+    }
+}
+
 void renameStatement(MirStmt& statement, const std::string& from,
                      const std::string& to) {
     for (MirAddress* address : {statement.address.get(),
@@ -397,12 +417,7 @@ void renameStatement(MirStmt& statement, const std::string& from,
     }
     if (statement.condition) renameExpression(*statement.condition, from, to);
     if (statement.local.init) {
-        if (statement.local.init->expr) {
-            renameExpression(*statement.local.init->expr, from, to);
-        }
-        for (MirInitPtr& child : statement.local.init->children) {
-            if (child->expr) renameExpression(*child->expr, from, to);
-        }
+        renameInitializer(*statement.local.init, from, to);
     }
     if (statement.thenStmt) renameStatement(*statement.thenStmt, from, to);
     if (statement.elseStmt) renameStatement(*statement.elseStmt, from, to);
@@ -415,6 +430,13 @@ void renameStatement(MirStmt& statement, const std::string& from,
 std::string freshTableGlobal(const MirModule& module) {
     std::set<std::string> names;
     for (const MirDecl& global : module.globals) names.insert(global.name);
+    for (const MirFunction& function : module.functions) {
+        names.insert(function.name);
+        for (const ParameterInfo& parameter : function.params) {
+            names.insert(parameter.name);
+        }
+        if (function.body) collectFunctionLocalNames(*function.body, names);
+    }
     for (std::size_t suffix = 0;; ++suffix) {
         const std::string name = "__mc_constant_table_" + std::to_string(suffix);
         if (!names.count(name)) return name;
@@ -523,6 +545,7 @@ bool collectIntervalLeaves(MirStmt& statement, const std::string& induction,
 
 bool readConstantTable(const MirDecl& global, std::vector<std::int64_t>& values) {
     if (!global.isConst || !global.type.isArray() ||
+        global.type.scalar != ScalarKind::Int ||
         global.type.dims.size() != 1 || !global.init ||
         global.init->kind != MirInitKind::List ||
         global.init->children.size() !=
@@ -603,19 +626,21 @@ bool inspectTableStatement(const MirStmt& statement, const std::string& table,
             return false;
         }
     }
-    if (statement.local.init) {
-        if (statement.local.init->expr &&
-            !inspectTableExpression(*statement.local.init->expr, table,
-                                    induction, found)) {
-            return false;
-        }
-        for (const MirInitPtr& child : statement.local.init->children) {
-            if (child && child->expr &&
-                !inspectTableExpression(*child->expr, table, induction,
+    std::function<bool(const MirInit&)> inspectInitializer =
+        [&](const MirInit& initializer) {
+            if (initializer.expr &&
+                !inspectTableExpression(*initializer.expr, table, induction,
                                         found)) {
                 return false;
             }
-        }
+            return std::all_of(
+                initializer.children.begin(), initializer.children.end(),
+                [&](const MirInitPtr& child) {
+                    return child && inspectInitializer(*child);
+                });
+        };
+    if (statement.local.init && !inspectInitializer(*statement.local.init)) {
+        return false;
     }
     for (const MirStmt* child : {statement.thenStmt.get(),
                                  statement.elseStmt.get(), statement.body.get()}) {
@@ -667,15 +692,16 @@ void replaceTableStatement(MirStmt& statement, const std::string& table,
     for (MirExprPtr& operand : statement.operands) {
         replaceTableExpression(operand, table, induction, replacement);
     }
-    if (statement.local.init) {
-        replaceTableExpression(statement.local.init->expr, table, induction,
-                               replacement);
-        for (MirInitPtr& child : statement.local.init->children) {
-            if (child) {
-                replaceTableExpression(child->expr, table, induction,
-                                       replacement);
+    std::function<void(MirInit&)> replaceInitializer =
+        [&](MirInit& initializer) {
+            replaceTableExpression(initializer.expr, table, induction,
+                                   replacement);
+            for (MirInitPtr& child : initializer.children) {
+                replaceInitializer(*child);
             }
-        }
+        };
+    if (statement.local.init) {
+        replaceInitializer(*statement.local.init);
     }
     for (MirStmtPtr* child : {&statement.thenStmt, &statement.elseStmt,
                               &statement.body}) {
@@ -749,7 +775,11 @@ bool propagatePiecewiseTable(MirModule& module, MirFunction& function,
     std::vector<std::pair<std::string, std::string>> replacements;
     std::set<std::string> names;
     collectFunctionLocalNames(*function.body, names);
+    for (const ParameterInfo& parameter : function.params) {
+        names.insert(parameter.name);
+    }
     for (const MirDecl& global : module.globals) {
+        if (names.count(global.name) != 0) continue;
         std::vector<std::int64_t> values;
         if (!readConstantTable(global, values)) continue;
         bool found = false;

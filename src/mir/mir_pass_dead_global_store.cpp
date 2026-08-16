@@ -105,6 +105,20 @@ public:
         if (summary.candidates.empty()) return false;
 
         for (const MirFunction& function : module.functions) {
+            for (const ParameterInfo& parameter : function.params) {
+                if (summary.candidates.count(parameter.name) != 0) {
+                    summary.observed.insert(parameter.name);
+                }
+            }
+            if (function.body) {
+                std::set<std::string> localNames;
+                collectDeclaredNames(*function.body, localNames);
+                for (const std::string& name : localNames) {
+                    if (summary.candidates.count(name) != 0) {
+                        summary.observed.insert(name);
+                    }
+                }
+            }
             if (function.body) analyzeStmt(*function.body, summary);
         }
 

@@ -15,14 +15,17 @@ MirStmt* lastStmtInBody(MirStmt* body) {
 }
 
 void collectCanonicalPredecessors(MirStmt& statement,
-                                  std::vector<MirStmt*>& result) {
+                                  std::vector<MirStmt*>& result,
+                                  bool includeLocals = true) {
     if (statement.kind == MirStmtKind::Nop) return;
     if (statement.kind == MirStmtKind::Block) {
         for (MirStmtPtr& child : statement.statements) {
-            collectCanonicalPredecessors(*child, result);
+            if (stmtHasCall(*child)) result.clear();
+            collectCanonicalPredecessors(*child, result, false);
         }
         return;
     }
+    if (!includeLocals && statement.kind == MirStmtKind::Local) return;
     result.push_back(&statement);
 }
 
@@ -45,9 +48,126 @@ bool clearLoopAnalysisMetadata(MirStmt& stmt) {
     return changed;
 }
 
+struct InductionPathCounts {
+    std::set<unsigned> normal;
+    std::set<unsigned> continued;
+    bool valid = true;
+};
+
+unsigned incrementPathCount(unsigned count) {
+    return std::min(2U, count + 1);
+}
+
+bool containsReturn(const MirStmt& statement) {
+    if (statement.kind == MirStmtKind::Return) return true;
+    if (statement.thenStmt && containsReturn(*statement.thenStmt)) return true;
+    if (statement.elseStmt && containsReturn(*statement.elseStmt)) return true;
+    if (statement.body && containsReturn(*statement.body)) return true;
+    return std::any_of(statement.statements.begin(), statement.statements.end(),
+                       [](const MirStmtPtr& child) {
+                           return containsReturn(*child);
+                       });
+}
+
+InductionPathCounts inductionPathCounts(const MirStmt& statement,
+                                        const std::string& induction,
+                                        const std::string& step,
+                                        const std::set<unsigned>& incoming) {
+    InductionPathCounts result;
+    if (statement.kind == MirStmtKind::Nop ||
+        statement.kind == MirStmtKind::Local ||
+        statement.kind == MirStmtKind::Eval) {
+        result.normal = incoming;
+        return result;
+    }
+    if (statement.kind == MirStmtKind::Store) {
+        if (!statement.address || statement.address->indices.size() != 0 ||
+            statement.address->name != induction) {
+            result.normal = incoming;
+            return result;
+        }
+        std::string actualStep;
+        if (!matchStepExpr(statement.expr.get(), induction, actualStep) ||
+            actualStep != step) {
+            result.valid = false;
+            return result;
+        }
+        for (unsigned count : incoming) {
+            result.normal.insert(incrementPathCount(count));
+        }
+        return result;
+    }
+    if (statement.kind == MirStmtKind::Continue) {
+        result.continued = incoming;
+        return result;
+    }
+    if (statement.kind == MirStmtKind::Block) {
+        result.normal = incoming;
+        for (const MirStmtPtr& child : statement.statements) {
+            InductionPathCounts childResult = inductionPathCounts(
+                *child, induction, step, result.normal);
+            if (!childResult.valid) {
+                result.valid = false;
+                return result;
+            }
+            result.continued.insert(childResult.continued.begin(),
+                                    childResult.continued.end());
+            result.normal = std::move(childResult.normal);
+        }
+        return result;
+    }
+    if (statement.kind == MirStmtKind::If && statement.condition &&
+        statement.thenStmt) {
+        InductionPathCounts thenResult = inductionPathCounts(
+            *statement.thenStmt, induction, step, incoming);
+        InductionPathCounts elseResult;
+        if (statement.elseStmt) {
+            elseResult = inductionPathCounts(*statement.elseStmt, induction,
+                                             step, incoming);
+        } else {
+            elseResult.normal = incoming;
+        }
+        result.valid = thenResult.valid && elseResult.valid;
+        result.normal = std::move(thenResult.normal);
+        result.normal.insert(elseResult.normal.begin(), elseResult.normal.end());
+        result.continued = std::move(thenResult.continued);
+        result.continued.insert(elseResult.continued.begin(),
+                                elseResult.continued.end());
+        return result;
+    }
+    if ((statement.kind == MirStmtKind::While ||
+         statement.kind == MirStmtKind::VectorMulAdd ||
+         statement.kind == MirStmtKind::VectorFill ||
+         statement.kind == MirStmtKind::VectorAxpy ||
+         statement.kind == MirStmtKind::VectorDivAdd ||
+         statement.kind == MirStmtKind::ParallelFor) &&
+        scalarStoreCount(statement, induction) == 0 &&
+        !containsReturn(statement)) {
+        result.normal = incoming;
+        return result;
+    }
+    result.valid = false;
+    return result;
+}
+
+bool hasExactlyOneInductionUpdatePerIteration(const MirStmt& body,
+                                              const std::string& induction,
+                                              const std::string& step) {
+    const InductionPathCounts paths =
+        inductionPathCounts(body, induction, step, {0});
+    if (!paths.valid || (paths.normal.empty() && paths.continued.empty())) {
+        return false;
+    }
+    return std::all_of(paths.normal.begin(), paths.normal.end(),
+                       [](unsigned count) { return count == 1; }) &&
+           std::all_of(paths.continued.begin(), paths.continued.end(),
+                       [](unsigned count) { return count == 1; });
+}
+
 bool tryMarkLoopCanon(MirStmt& stmt, MirStmt* previous) {
     std::string iv;
     const MirExpr* lower = nullptr;
+    bool locallyDeclaredInduction = false;
     if (previous != nullptr && previous->kind == MirStmtKind::Store && previous->address &&
         previous->address->indices.empty()) {
         iv = previous->address->name;
@@ -57,6 +177,7 @@ bool tryMarkLoopCanon(MirStmt& stmt, MirStmt* previous) {
                previous->local.init->kind == MirInitKind::Expr && previous->local.init->expr) {
         iv = previous->local.name;
         lower = previous->local.init->expr.get();
+        locallyDeclaredInduction = true;
     }
     if (stmt.kind == MirStmtKind::While && !iv.empty() && lower != nullptr) {
         std::string op;
@@ -65,7 +186,12 @@ bool tryMarkLoopCanon(MirStmt& stmt, MirStmt* previous) {
         MirStmt* tail = lastStmtInBody(stmt.body.get());
         if (matchLoopCondition(stmt.condition.get(), iv, op, bound) && tail != nullptr &&
             tail->kind == MirStmtKind::Store && isScalarAddressOf(tail->address.get(), iv) &&
-            matchStepExpr(tail->expr.get(), iv, step)) {
+            matchStepExpr(tail->expr.get(), iv, step) &&
+            hasExactlyOneInductionUpdatePerIteration(*stmt.body, iv, step) &&
+            (locallyDeclaredInduction || !stmtHasCall(*stmt.body))) {
+            std::set<std::string> bodyLocals;
+            collectDeclaredNames(*stmt.body, bodyLocals);
+            if (bodyLocals.count(iv) != 0) return false;
             stmt.metadata["canonical"] = "true";
             stmt.metadata["induction"] = iv;
             stmt.metadata["lower"] = exprSummary(*lower);
@@ -102,6 +228,7 @@ bool markLoopCanonInBlock(MirStmt& block) {
         if (stmt.kind == MirStmtKind::While) {
             bool stop = false;
             for (std::size_t j = i; j > 0; --j) {
+                if (stmtHasCall(*block.statements[j - 1])) break;
                 std::vector<MirStmt*> candidates;
                 collectCanonicalPredecessors(*block.statements[j - 1], candidates);
                 for (auto candidate = candidates.rbegin();
@@ -151,6 +278,26 @@ struct MonotonicGuardClamp {
     GuardClampDirection direction = GuardClampDirection::Lower;
     MirExprPtr exclusiveBoundary;
 };
+
+bool speculatableGuardBoundary(const MirExpr& expression) {
+    if (expression.kind == MirExprKind::Const) return true;
+    if (expression.kind == MirExprKind::Load) {
+        return expression.address && expression.address->indices.empty();
+    }
+    if (expression.kind == MirExprKind::Unary ||
+        expression.kind == MirExprKind::Cast) {
+        return expression.operands.size() == 1 &&
+               speculatableGuardBoundary(*expression.operands.front());
+    }
+    if (expression.kind != MirExprKind::Binary ||
+        expression.operands.size() != 2 || expression.op == "/" ||
+        expression.op == "%" || expression.op == "&&" ||
+        expression.op == "||") {
+        return false;
+    }
+    return speculatableGuardBoundary(*expression.operands[0]) &&
+           speculatableGuardBoundary(*expression.operands[1]);
+}
 
 MirExprPtr makeSelectExpr(SourceLocation loc, MirExprPtr condition,
                           MirExprPtr ifTrue, MirExprPtr ifFalse) {
@@ -234,7 +381,8 @@ bool matchMonotonicGuard(const MirStmt& guard, const std::string& induction,
         thenStatements[1]->kind != MirStmtKind::Continue ||
         !boundary->type.isScalar() ||
         boundary->type.scalar != ScalarKind::Int ||
-        exprHasSideEffects(*boundary)) {
+        exprHasSideEffects(*boundary) ||
+        !speculatableGuardBoundary(*boundary)) {
         return false;
     }
     clamp.exclusiveBoundary =
@@ -523,6 +671,9 @@ public:
             std::set<std::string> usedNames;
             std::size_t nextTemporary = 0;
             if (function.body) {
+                for (const MirDecl& global : module.globals) {
+                    usedNames.insert(global.name);
+                }
                 collectDeclaredNames(*function.body, usedNames);
                 for (const ParameterInfo& parameter : function.params) {
                     usedNames.insert(parameter.name);

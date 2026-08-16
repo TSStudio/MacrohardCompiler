@@ -68,17 +68,7 @@ bool matchInductionLoop(const MirStmt& loop, const std::string& extent,
             isIntegerConstant(*statement->expr->operands[0], 1);
         updates += forward || reverse;
     }
-    if (updates != 1 || scalarStoreCount(loop, induction) != 1) return false;
-    const bool generatedZeroBased =
-        loop.metadata.count("generated_induction_proof") != 0 &&
-        loop.metadata.at("generated_induction_proof") ==
-            "zero_based_unit_stride";
-    const bool canonicalZeroBased =
-        loop.metadata.count("canonical") != 0 &&
-        loop.metadata.at("canonical") == "true" &&
-        loop.metadata.count("lower") != 0 && loop.metadata.at("lower") == "0" &&
-        loop.metadata.count("step") != 0 && loop.metadata.at("step") == "1";
-    return generatedZeroBased || canonicalZeroBased;
+    return updates == 1 && scalarStoreCount(loop, induction) == 1;
 }
 
 MirExprPtr lowerIndex(SourceLocation location, const Proof& proof,

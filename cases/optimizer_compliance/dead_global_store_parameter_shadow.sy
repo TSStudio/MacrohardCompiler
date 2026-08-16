@@ -1,0 +1,13 @@
+int values[1];
+
+void assign(int values[]) {
+  values[0] = 7;
+}
+
+int main() {
+  int local_values[1] = {0};
+  assign(local_values);
+  putint(local_values[0]);
+  putch(10);
+  return 0;
+}

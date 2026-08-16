@@ -101,12 +101,27 @@ ScalarAffineExpr scalarAffineExpr(const MirExpr& expr) {
     ScalarAffineExpr lhs = scalarAffineExpr(*expr.operands[0]);
     if (lhs.valid && isScalarConst(*expr.operands[1])) {
         std::int64_t offset = intValue(*expr.operands[1]);
-        lhs.offset += expr.op == "+" ? offset : -offset;
+        const __int128 combined =
+            static_cast<__int128>(lhs.offset) +
+            (expr.op == "+" ? static_cast<__int128>(offset)
+                            : -static_cast<__int128>(offset));
+        if (combined < std::numeric_limits<std::int64_t>::min() ||
+            combined > std::numeric_limits<std::int64_t>::max()) {
+            return {};
+        }
+        lhs.offset = static_cast<std::int64_t>(combined);
         return lhs;
     }
     if (expr.op == "+" && isScalarConst(*expr.operands[0])) {
         ScalarAffineExpr rhs = scalarAffineExpr(*expr.operands[1]);
-        if (rhs.valid) rhs.offset += intValue(*expr.operands[0]);
+        const __int128 combined =
+            static_cast<__int128>(rhs.offset) +
+            intValue(*expr.operands[0]);
+        if (combined < std::numeric_limits<std::int64_t>::min() ||
+            combined > std::numeric_limits<std::int64_t>::max()) {
+            return {};
+        }
+        if (rhs.valid) rhs.offset = static_cast<std::int64_t>(combined);
         return rhs;
     }
     return {};
@@ -128,22 +143,11 @@ void addLoopRangeFacts(const MirStmt& loop, ScalarRangeFacts& facts) {
         ScalarAffineExpr lhs = scalarAffineExpr(*loop.condition->operands[0]);
         ScalarAffineExpr rhs = scalarAffineExpr(*loop.condition->operands[1]);
         if (lhs.valid && rhs.valid && lhs.offset == rhs.offset && lhs.base != rhs.base &&
+            loop.body && !stmtStoresScalarName(*loop.body, lhs.base) &&
+            !stmtStoresScalarName(*loop.body, rhs.base) &&
             (loop.condition->op == "<" || loop.condition->op == ">")) {
             facts.unequal.insert(orderedNames(lhs.base, rhs.base));
         }
-    }
-    auto induction = loop.metadata.find("induction");
-    auto lower = loop.metadata.find("lower");
-    if (induction == loop.metadata.end() || lower == loop.metadata.end()) return;
-    const std::string& text = lower->second;
-    if (text.size() < 5 || text.front() != '(' || text.back() != ')') return;
-    std::size_t plus = text.rfind('+');
-    if (plus == std::string::npos) return;
-    std::string base = text.substr(1, plus - 1);
-    try {
-        std::int64_t offset = std::stoll(text.substr(plus + 1, text.size() - plus - 2));
-        if (offset > 0) facts.lowerDifference[{induction->second, base}] = offset;
-    } catch (const std::exception&) {
     }
 }
 
@@ -152,7 +156,13 @@ bool definitelyDifferent(const MirExpr& lhsExpr, const MirExpr& rhsExpr,
     ScalarAffineExpr lhs = scalarAffineExpr(lhsExpr);
     ScalarAffineExpr rhs = scalarAffineExpr(rhsExpr);
     if (!lhs.valid || !rhs.valid) return false;
-    if (lhs.base == rhs.base) return lhs.offset != rhs.offset;
+    if (lhs.base == rhs.base) {
+        const __int128 difference = static_cast<__int128>(lhs.offset) - rhs.offset;
+        if (difference == 0) return false;
+        const int bits = lhsExpr.type.scalar == ScalarKind::Int64 ? 64 : 32;
+        const __int128 modulus = static_cast<__int128>(1) << bits;
+        return difference > -modulus && difference < modulus;
+    }
     if (lhs.offset == rhs.offset &&
         facts.unequal.find(orderedNames(lhs.base, rhs.base)) != facts.unequal.end()) {
         return true;
@@ -165,6 +175,35 @@ bool definitelyDifferent(const MirExpr& lhsExpr, const MirExpr& rhsExpr,
     auto reverse = facts.lowerDifference.find({rhs.base, lhs.base});
     return reverse != facts.lowerDifference.end() &&
            reverse->second + rhs.offset > lhs.offset;
+}
+
+bool stableScalarIndexExpression(const MirExpr& expression) {
+    if (expression.kind == MirExprKind::Const) return true;
+    if (expression.kind == MirExprKind::Load) {
+        return expression.address && expression.address->indices.empty() &&
+               expression.type.isScalar();
+    }
+    if (expression.kind == MirExprKind::Unary ||
+        expression.kind == MirExprKind::Cast) {
+        return expression.operands.size() == 1 &&
+               stableScalarIndexExpression(*expression.operands.front());
+    }
+    if (expression.kind != MirExprKind::Binary &&
+        expression.kind != MirExprKind::Select) {
+        return false;
+    }
+    return !expression.operands.empty() &&
+           std::all_of(expression.operands.begin(), expression.operands.end(),
+                       [](const MirExprPtr& operand) {
+                           return stableScalarIndexExpression(*operand);
+                       });
+}
+
+bool hasStableScalarIndices(const MirAddress& address) {
+    return std::all_of(address.indices.begin(), address.indices.end(),
+                       [](const MirExprPtr& index) {
+                           return stableScalarIndexExpression(*index);
+                       });
 }
 
 bool memoryAddressesCannotAlias(const MirAddress& lhs, const MirAddress& rhs,
@@ -216,12 +255,30 @@ void collectCellCandidatesStmt(const MirStmt& stmt, std::vector<CellCandidate>& 
     if (stmt.kind == MirStmtKind::Store && stmt.address && !stmt.address->indices.empty()) {
         ++cellCandidateFor(candidates, *stmt.address)->stores;
     }
-    if (stmt.local.init && stmt.local.init->expr) {
-        collectCellCandidatesExpr(*stmt.local.init->expr, candidates);
-    }
+    std::function<void(const MirInit&)> collectInitializer =
+        [&](const MirInit& initializer) {
+            if (initializer.expr) {
+                collectCellCandidatesExpr(*initializer.expr, candidates);
+            }
+            for (const MirInitPtr& child : initializer.children) {
+                collectInitializer(*child);
+            }
+        };
+    if (stmt.local.init) collectInitializer(*stmt.local.init);
     if (stmt.expr) collectCellCandidatesExpr(*stmt.expr, candidates);
     if (stmt.secondaryExpr) collectCellCandidatesExpr(*stmt.secondaryExpr, candidates);
     if (stmt.condition) collectCellCandidatesExpr(*stmt.condition, candidates);
+    for (const MirAddress* address : {stmt.address.get(),
+                                      stmt.sourceAddress.get(),
+                                      stmt.coefficientAddress.get()}) {
+        if (!address) continue;
+        for (const MirExprPtr& index : address->indices) {
+            collectCellCandidatesExpr(*index, candidates);
+        }
+    }
+    for (const MirExprPtr& operand : stmt.operands) {
+        collectCellCandidatesExpr(*operand, candidates);
+    }
     if (stmt.thenStmt) collectCellCandidatesStmt(*stmt.thenStmt, candidates);
     if (stmt.elseStmt) collectCellCandidatesStmt(*stmt.elseStmt, candidates);
     if (stmt.body) collectCellCandidatesStmt(*stmt.body, candidates);
@@ -272,8 +329,12 @@ bool validateCellPromotionStmt(const MirStmt& stmt, const MirAddress& candidate,
                                ScalarRangeFacts facts,
                                const std::set<std::string>& independentObjects) {
     if (stmt.kind == MirStmtKind::Return || stmt.kind == MirStmtKind::Break ||
-        stmt.kind == MirStmtKind::Continue || stmt.kind == MirStmtKind::VectorMulAdd ||
-        stmt.kind == MirStmtKind::VectorFill) {
+        stmt.kind == MirStmtKind::Continue ||
+        stmt.kind == MirStmtKind::VectorMulAdd ||
+        stmt.kind == MirStmtKind::VectorFill ||
+        stmt.kind == MirStmtKind::VectorAxpy ||
+        stmt.kind == MirStmtKind::VectorDivAdd ||
+        stmt.kind == MirStmtKind::ParallelFor || !stmt.captures.empty()) {
         return false;
     }
     if (stmt.kind == MirStmtKind::Store && stmt.address && !stmt.address->indices.empty() &&
@@ -282,9 +343,31 @@ bool validateCellPromotionStmt(const MirStmt& stmt, const MirAddress& candidate,
                                     independentObjects)) {
         return false;
     }
-    if (stmt.local.init && stmt.local.init->expr &&
-        !validateCellPromotionExpr(*stmt.local.init->expr, candidate, facts,
-                                   independentObjects)) {
+    for (const MirAddress* address : {stmt.address.get(),
+                                      stmt.sourceAddress.get(),
+                                      stmt.coefficientAddress.get()}) {
+        if (!address) continue;
+        for (const MirExprPtr& index : address->indices) {
+            if (!validateCellPromotionExpr(*index, candidate, facts,
+                                           independentObjects)) {
+                return false;
+            }
+        }
+    }
+    std::function<bool(const MirInit&)> validateInitializer =
+        [&](const MirInit& initializer) {
+            if (initializer.expr &&
+                !validateCellPromotionExpr(*initializer.expr, candidate, facts,
+                                           independentObjects)) {
+                return false;
+            }
+            return std::all_of(
+                initializer.children.begin(), initializer.children.end(),
+                [&](const MirInitPtr& child) {
+                    return child && validateInitializer(*child);
+                });
+        };
+    if (stmt.local.init && !validateInitializer(*stmt.local.init)) {
         return false;
     }
     if (stmt.expr &&
@@ -301,6 +384,12 @@ bool validateCellPromotionStmt(const MirStmt& stmt, const MirAddress& candidate,
         !validateCellPromotionExpr(*stmt.condition, candidate, facts,
                                    independentObjects)) {
         return false;
+    }
+    for (const MirExprPtr& operand : stmt.operands) {
+        if (!validateCellPromotionExpr(*operand, candidate, facts,
+                                       independentObjects)) {
+            return false;
+        }
     }
     if (stmt.thenStmt &&
         !validateCellPromotionStmt(*stmt.thenStmt, candidate, facts,
@@ -394,12 +483,28 @@ void rewritePromotedCellExpr(
 void rewritePromotedCellStmt(
     MirStmt& stmt, const std::vector<std::unique_ptr<MirAddress>>& logicalCells,
     const std::string& temporary, const Type& type) {
-    if (stmt.local.init && stmt.local.init->expr) {
-        rewritePromotedCellExpr(stmt.local.init->expr, logicalCells, temporary, type);
-    }
+    std::function<void(MirInit&)> rewriteInitializer =
+        [&](MirInit& initializer) {
+            rewritePromotedCellExpr(initializer.expr, logicalCells, temporary,
+                                    type);
+            for (MirInitPtr& child : initializer.children) {
+                rewriteInitializer(*child);
+            }
+        };
+    if (stmt.local.init) rewriteInitializer(*stmt.local.init);
     rewritePromotedCellExpr(stmt.expr, logicalCells, temporary, type);
     rewritePromotedCellExpr(stmt.secondaryExpr, logicalCells, temporary, type);
     rewritePromotedCellExpr(stmt.condition, logicalCells, temporary, type);
+    for (MirExprPtr& operand : stmt.operands) {
+        rewritePromotedCellExpr(operand, logicalCells, temporary, type);
+    }
+    for (MirAddress* address : {stmt.address.get(), stmt.sourceAddress.get(),
+                                stmt.coefficientAddress.get()}) {
+        if (!address) continue;
+        for (MirExprPtr& index : address->indices) {
+            rewritePromotedCellExpr(index, logicalCells, temporary, type);
+        }
+    }
     if (stmt.kind == MirStmtKind::Store && stmt.address &&
         matchesLogicalCell(*stmt.address, logicalCells)) {
         stmt.address = std::make_unique<MirAddress>();
@@ -440,9 +545,21 @@ std::size_t cellAccessCount(const std::vector<CellCandidate>& candidates,
 
 bool containsNestedLoop(const MirStmt& stmt);
 
+std::string freshMemoryTemporary(const std::string& prefix,
+                                 std::set<std::string>& usedNames,
+                                 std::size_t& nextTemporary) {
+    std::string result;
+    do {
+        result = prefix + std::to_string(nextTemporary++);
+    } while (usedNames.count(result) != 0);
+    usedNames.insert(result);
+    return result;
+}
+
 bool tryPromoteLoopCell(MirStmt& loop,
                         const std::set<std::string>& independentObjects,
                         ScalarRangeFacts facts,
+                        std::set<std::string>& usedNames,
                         std::size_t& nextTemporary) {
     if (loop.kind != MirStmtKind::While || !loop.body ||
         loop.body->kind != MirStmtKind::Block || stmtHasCall(*loop.body) ||
@@ -454,8 +571,15 @@ bool tryPromoteLoopCell(MirStmt& loop,
     CellCandidate* selected = nullptr;
     std::vector<std::unique_ptr<MirAddress>> selectedReplicas;
     for (CellCandidate& candidate : candidates) {
+        if (!hasStableScalarIndices(*candidate.address)) continue;
         std::vector<std::unique_ptr<MirAddress>> replicas;
         collectMirroredReplicas(*loop.body, *candidate.address, replicas);
+        if (std::any_of(replicas.begin(), replicas.end(),
+                        [](const std::unique_ptr<MirAddress>& replica) {
+                            return !hasStableScalarIndices(*replica);
+                        })) {
+            continue;
+        }
         const bool ordinaryCandidate = candidate.stores >= 2 && candidate.loads >= 3;
         const bool synchronizedReplicaCandidate =
             candidate.stores >= 1 && candidate.loads >= 1 && !replicas.empty();
@@ -526,7 +650,8 @@ bool tryPromoteLoopCell(MirStmt& loop,
 
     Type cellType = selected->address->type;
     cellType.dims.clear();
-    std::string temporary = "__mc_promoted_cell_" + std::to_string(nextTemporary++);
+    std::string temporary = freshMemoryTemporary(
+        "__mc_promoted_cell_", usedNames, nextTemporary);
     SourceLocation loc = selected->address->loc;
 
     MirExprPtr initialValue = std::make_unique<MirExpr>();
@@ -633,7 +758,8 @@ MirStmtPtr makePromotedCellFlush(const MirAddress& address,
 
 bool tryPromoteInvariantLoopCell(
     MirStmtPtr& loopPtr, const std::set<std::string>& independentObjects,
-    const ScalarRangeFacts& facts, std::size_t& nextTemporary) {
+    const ScalarRangeFacts& facts, std::set<std::string>& usedNames,
+    std::size_t& nextTemporary) {
     if (!loopPtr || loopPtr->kind != MirStmtKind::While || !loopPtr->body ||
         loopPtr->body->kind != MirStmtKind::Block || !loopPtr->condition ||
         loopPtr->metadata["canonical"] != "true" || stmtHasCall(*loopPtr->body) ||
@@ -648,14 +774,17 @@ bool tryPromoteInvariantLoopCell(
     std::vector<std::unique_ptr<MirAddress>> selectedReplicas;
     for (CellCandidate& candidate : candidates) {
         if (candidate.loads == 0 || candidate.stores == 0 ||
-            !addressInvariantAcrossLoop(*candidate.address, *loopPtr)) {
+            !hasStableScalarIndices(*candidate.address) ||
+            !addressInvariantAcrossLoop(*candidate.address, *loopPtr) ||
+            !hasGuaranteedCellStore(*loopPtr->body, *candidate.address)) {
             continue;
         }
         std::vector<std::unique_ptr<MirAddress>> replicas;
         collectMirroredReplicas(*loopPtr->body, *candidate.address, replicas);
         bool replicasInvariant = true;
         for (const std::unique_ptr<MirAddress>& replica : replicas) {
-            replicasInvariant &= addressInvariantAcrossLoop(*replica, *loopPtr);
+            replicasInvariant &= hasStableScalarIndices(*replica) &&
+                                 addressInvariantAcrossLoop(*replica, *loopPtr);
         }
         if (!replicasInvariant) continue;
         if (!selected || candidate.loads + candidate.stores >
@@ -684,8 +813,8 @@ bool tryPromoteInvariantLoopCell(
 
     Type cellType = selected->address->type;
     cellType.dims.clear();
-    const std::string temporary =
-        "__mc_loop_cell_" + std::to_string(nextTemporary++);
+    const std::string temporary = freshMemoryTemporary(
+        "__mc_loop_cell_", usedNames, nextTemporary);
     MirExprPtr entryCondition = cloneMirExpr(*loopPtr->condition);
     rewritePromotedCellStmt(*loopPtr->body, logicalCells, temporary, cellType);
     loopPtr->metadata["memoryssa_loop_invariant_cell"] =
@@ -717,29 +846,31 @@ bool tryPromoteInvariantLoopCell(
 bool promoteIterationCells(MirStmt& stmt,
                            const std::set<std::string>& independentObjects,
                            ScalarRangeFacts facts,
+                           std::set<std::string>& usedNames,
                            std::size_t& nextTemporary) {
     bool changed = false;
     ScalarRangeFacts nestedFacts = facts;
     if (stmt.kind == MirStmtKind::While) addLoopRangeFacts(stmt, nestedFacts);
     if (stmt.thenStmt) {
         changed |= promoteIterationCells(*stmt.thenStmt, independentObjects, facts,
-                                         nextTemporary);
+                                         usedNames, nextTemporary);
     }
     if (stmt.elseStmt) {
         changed |= promoteIterationCells(*stmt.elseStmt, independentObjects, facts,
-                                         nextTemporary);
+                                         usedNames, nextTemporary);
     }
     if (stmt.body) {
         changed |= promoteIterationCells(*stmt.body, independentObjects,
-                                         nestedFacts, nextTemporary);
+                                         nestedFacts, usedNames,
+                                         nextTemporary);
     }
     for (MirStmtPtr& child : stmt.statements) {
         changed |= promoteIterationCells(*child, independentObjects, nestedFacts,
-                                         nextTemporary);
+                                         usedNames, nextTemporary);
     }
     if (stmt.kind == MirStmtKind::While) {
         changed |= tryPromoteLoopCell(stmt, independentObjects, nestedFacts,
-                                      nextTemporary);
+                                      usedNames, nextTemporary);
     }
     return changed;
 }
@@ -747,6 +878,7 @@ bool promoteIterationCells(MirStmt& stmt,
 bool promoteInvariantCells(MirStmtPtr& stmt,
                            const std::set<std::string>& independentObjects,
                            ScalarRangeFacts facts,
+                           std::set<std::string>& usedNames,
                            std::size_t& nextTemporary) {
     if (!stmt) return false;
     bool changed = false;
@@ -754,23 +886,23 @@ bool promoteInvariantCells(MirStmtPtr& stmt,
     if (stmt->kind == MirStmtKind::While) addLoopRangeFacts(*stmt, nestedFacts);
     if (stmt->thenStmt) {
         changed |= promoteInvariantCells(stmt->thenStmt, independentObjects, facts,
-                                         nextTemporary);
+                                         usedNames, nextTemporary);
     }
     if (stmt->elseStmt) {
         changed |= promoteInvariantCells(stmt->elseStmt, independentObjects, facts,
-                                         nextTemporary);
+                                         usedNames, nextTemporary);
     }
     if (stmt->body) {
         changed |= promoteInvariantCells(stmt->body, independentObjects, nestedFacts,
-                                         nextTemporary);
+                                         usedNames, nextTemporary);
     }
     for (MirStmtPtr& child : stmt->statements) {
         changed |= promoteInvariantCells(child, independentObjects, nestedFacts,
-                                         nextTemporary);
+                                         usedNames, nextTemporary);
     }
     if (stmt->kind == MirStmtKind::While) {
         if (tryPromoteInvariantLoopCell(stmt, independentObjects, nestedFacts,
-                                        nextTemporary)) {
+                                        usedNames, nextTemporary)) {
             return true;
         }
     }
@@ -791,8 +923,17 @@ public:
             if (!function.body) continue;
             std::set<std::string> independentObjects = globalObjects;
             collectLocalArrayObjects(*function.body, independentObjects);
+            std::set<std::string> usedNames = globalObjects;
+            for (const MirDecl& global : module.globals) {
+                usedNames.insert(global.name);
+            }
+            collectFunctionLocalNames(*function.body, usedNames);
+            for (const ParameterInfo& parameter : function.params) {
+                usedNames.insert(parameter.name);
+            }
             changed |= promoteIterationCells(*function.body, independentObjects,
-                                             ScalarRangeFacts{}, nextTemporary);
+                                             ScalarRangeFacts{}, usedNames,
+                                             nextTemporary);
         }
         return changed;
     }
@@ -814,8 +955,17 @@ public:
             if (!function.body) continue;
             std::set<std::string> independentObjects = globalObjects;
             collectLocalArrayObjects(*function.body, independentObjects);
+            std::set<std::string> usedNames = globalObjects;
+            for (const MirDecl& global : module.globals) {
+                usedNames.insert(global.name);
+            }
+            collectFunctionLocalNames(*function.body, usedNames);
+            for (const ParameterInfo& parameter : function.params) {
+                usedNames.insert(parameter.name);
+            }
             changed |= promoteInvariantCells(function.body, independentObjects,
-                                             ScalarRangeFacts{}, nextTemporary);
+                                             ScalarRangeFacts{}, usedNames,
+                                             nextTemporary);
         }
         return changed;
     }

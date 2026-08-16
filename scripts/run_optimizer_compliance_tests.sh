@@ -770,5 +770,20 @@ check_proof_pipeline \
   "$mir_dir/luna_affine_aggregate_multi_update.mir.xml" \
   'loop-canon,affine-aggregate-propagation' \
   'partition_update_passes="2"'
+check_proof_absent_pipeline \
+  "$root_dir/cases/optimizer_compliance/local_array_init_nested_shadow.sy" \
+  "$mir_dir/local_array_init_nested_shadow.mir.xml" \
+  'loop-canon,local-array-init' \
+  'dead_zero_initializer="no_read_before_definite_write"'
+check_proof_absent_pipeline \
+  "$root_dir/cases/optimizer_compliance/local_array_init_constant_shadow.sy" \
+  "$mir_dir/local_array_init_constant_shadow.mir.xml" \
+  'loop-canon,local-array-init' \
+  'dead_zero_initializer="no_read_before_definite_write"'
+check_proof_absent_pipeline \
+  "$root_dir/cases/optimizer_compliance/memory_cell_indirect_index_reject.sy" \
+  "$mir_dir/memory_cell_indirect_index_reject.mir.xml" \
+  'loop-canon,memory-cell-promote,loop-invariant-cell-promote' \
+  'memoryssa_(promoted_cell|loop_invariant_cell)="values"'
 
 exit "$status"
