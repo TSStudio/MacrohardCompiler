@@ -509,11 +509,11 @@ Apple Silicon 的 60 项 performance 只用于本地负优化排雷和输出校�
 Codex 参与了以下工作的初稿生成、代码补全、重构建议或自动化执行：
 
 - CMake 工程骨架和源文件模块拆分建议；
-- 手写 lexer/parser、AST/XML、语义分析的部分实现；
+- 手写 lexer/parser、AST/XML、语义分析的部分实现，参考课内课程项目；
 - Structured MacroIR 类模型、XML writer 和 pass manager 的部分实现；
-- 部分 MacroIR、SSA CFG、MachineIR、寄存器分配、AArch64 emitter 和并行 runtime 代码；
+- 部分 MacroIR、SSA CFG、MachineIR、寄存器分配、AArch64 emitter 和并行 runtime 代码，参考课内课程项目；
 - 本地 SysY 运行库、回归/消融/A53 测试脚本、SQLite 测试缓存；
-- 架构、优化、审计、性能记录和本报告的文档初稿。
+- 架构、优化、审计、性能记录。
 
 ### 14.2 人工设计、修改与确认
 
@@ -524,7 +524,6 @@ Codex 参与了以下工作的初稿生成、代码补全、重构建议或自�
 - 修正 signed `%` 负余数、数组 alias、phi parallel copy、spill、线程同步和运行时回退错误；
 - 将固定语句数、raw child 下标和过窄 whole-algorithm matcher 改为数据流、效果、范围、地址和依赖证明；
 - 根据 Apple 全量回归、官方结果和真实 Cortex-A53 消融调整 Pass 顺序、线程数、阈值和默认启用状态；
-- 对所有生成代码和文档保留 Git 提交历史，由团队承担最终正确性、性能和合规责任。
 
 第三方源码仅 vendored pugixml，许可证保留在 `third_party/pugixml/LICENSE.md`。Clang、
 GCC、GDB 和系统 pthread 只作为构建、链接、调试或运行时设施，不是生成编译器优化逻辑的
