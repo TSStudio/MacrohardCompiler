@@ -6,7 +6,7 @@ root_dir=$(cd "$(dirname "$0")/.." && pwd)
 functional_timeout=${FUNCTIONAL_TIMEOUT:-20}
 performance_timeout=${PERFORMANCE_TIMEOUT:-30}
 functional_jobs=${FUNCTIONAL_JOBS:-4}
-performance_report=${FULL_TEST_REPORT:-"$root_dir/docs/performance/local/latest_full_test.csv"}
+performance_report=${FULL_TEST_REPORT:-"$root_dir/.local-doc-archive/docs/performance/local/latest_full_test.csv"}
 performance_previous_report=${FULL_TEST_PREVIOUS_REPORT:-"${performance_report%.csv}_previous.csv"}
 performance_comparison_report=${FULL_TEST_COMPARISON_REPORT:-"${performance_report%.csv}_vs_previous.csv"}
 

@@ -126,12 +126,14 @@ def parse_args():
     parser.add_argument(
         "--csv",
         type=Path,
-        default=root / "docs/performance/local/a53_clang_o3_ffast_math_vs_macrohard.csv",
+        default=root
+        / ".local-doc-archive/docs/performance/local/a53_clang_o3_ffast_math_vs_macrohard.csv",
     )
     parser.add_argument(
         "--report",
         type=Path,
-        default=root / "docs/performance/local/a53_clang_o3_ffast_math_vs_macrohard.md",
+        default=root
+        / ".local-doc-archive/docs/performance/local/a53_clang_o3_ffast_math_vs_macrohard.md",
     )
     parser.add_argument(
         "--runtime-source",

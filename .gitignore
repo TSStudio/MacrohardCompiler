@@ -8,3 +8,4 @@ __pycache__/
 runtime/
 .a53.env
 .local-doc-archive/
+docs/performance/

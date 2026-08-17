@@ -15,7 +15,7 @@ timeout_seconds=${RUN_TIMEOUT:-30}
 initial_cooldown=${PERFORMANCE_INITIAL_COOLDOWN_SECONDS:-5}
 case_cooldown=${PERFORMANCE_CASE_COOLDOWN_SECONDS:-1}
 label=${BENCHMARK_LABEL:-"paired_${pass}"}
-result_csv=${RESULT_CSV:-"$root_dir/docs/performance/local/${label}.csv"}
+result_csv=${RESULT_CSV:-"$root_dir/.local-doc-archive/docs/performance/local/${label}.csv"}
 work_root="$root_dir/build/mir-pass-paired/$label"
 
 if [[ -z "$pass" && -z "$disable_profile" ]]; then

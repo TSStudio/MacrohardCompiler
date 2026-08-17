@@ -165,7 +165,7 @@ Apple Silicon 主要用于快速正确性排雷；Cortex-A53 的收益必须在�
 A53_RUN_REPETITIONS=3 \
 A53_INITIAL_COOLDOWN_SECONDS=5 \
 A53_CASE_COOLDOWN_SECONDS=1 \
-A53_RESULT_CSV=docs/performance/local/a53_experiment.csv \
+A53_RESULT_CSV=.local-doc-archive/docs/performance/local/a53_experiment.csv \
 scripts/run_a53_cases.sh case-name
 ```
 
@@ -253,7 +253,8 @@ clang-format --dry-run --Werror path/to/changed.cpp path/to/changed.h
 - 不在 `src/` 写生成文件；调试产物进入 `artifacts/`，构建产物进入 `build/`。
 - `cases/` 被 `.gitignore` 忽略。新增需要提交的测试必须显式 `git add -f`，并确认没有大输入或
   私有数据被误加。
-- 性能数据写入 `docs/performance/local/`，文件名应包含轮次或变更目的，并保留比较基线。
+- 性能数据写入被 Git 忽略的 `.local-doc-archive/docs/performance/local/`，文件名应包含轮次或
+  变更目的，并保留比较基线；不要将性能报告提交到 Git。
 - 重要优化按独立、可回退的提交保存；提交前检查 `git status` 和 staged diff。
 
 ## 8. 文档与敏感信息
@@ -262,7 +263,7 @@ clang-format --dry-run --Werror path/to/changed.cpp path/to/changed.h
 
 - `report.md`
 - `docs/optimization_reference.md`
-- 必要时更新 `docs/finals_vectype_on_site_guide.md` 和性能 CSV
+- 必要时更新 `docs/finals_vectype_on_site_guide.md`；性能 CSV 只更新本地归档，不提交
 
 不要在仓库中记录真实主机地址、账号、密码、密钥、个人绝对路径、提交令牌或未公开评测数据。
 连接和认证信息使用环境变量或仓库外本地配置。日志和文档引用命令时也必须去除这些内容。

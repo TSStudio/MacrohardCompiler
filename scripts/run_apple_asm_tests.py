@@ -134,9 +134,13 @@ class Runner:
         self.opt_level = int(os.environ.get("COMPILER_OPT_LEVEL", "0"))
         self.jobs = int(os.environ.get("RUN_JOBS", "1"))
         self.result_root = self.root / f"build/asm-tests/compiler-O{self.opt_level}"
-        self.report = Path(
-            os.environ.get("TEST_REPORT_CSV", str(self.result_root / "report.csv"))
-        )
+        default_report = self.result_root / "report.csv"
+        if self.suites == ["performance"]:
+            default_report = (
+                self.root
+                / ".local-doc-archive/docs/performance/local/apple_asm_performance_latest.csv"
+            )
+        self.report = Path(os.environ.get("TEST_REPORT_CSV", str(default_report)))
         self.filter = re.compile(os.environ.get("TEST_CASE_FILTER", ".*"))
         self.cache_enabled = env_flag("TEST_CACHE_ENABLED", True)
         self.cache_refresh = env_flag("TEST_CACHE_REFRESH", False)

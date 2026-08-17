@@ -52,7 +52,8 @@ def main() -> int:
     )
     parser.add_argument("cases", nargs="*", help="performance case names; default: all")
     parser.add_argument(
-        "--manifest", default="docs/performance/local/historical_fastest_official.csv"
+        "--manifest",
+        default=".local-doc-archive/docs/performance/local/historical_fastest_official.csv",
     )
     parser.add_argument("--output", default="artifacts/historical-asm-recovery")
     args = parser.parse_args()
