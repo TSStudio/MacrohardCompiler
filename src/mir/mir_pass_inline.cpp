@@ -112,8 +112,11 @@ MirExprPtr simpleFunctionExpr(const MirFunction& fn) {
     std::unordered_map<std::string, MirExprPtr> locals;
     for (std::size_t i = 0; i < fn.body->statements.size(); ++i) {
         const MirStmt& stmt = *fn.body->statements[i];
-        if (stmt.kind == MirStmtKind::Local && stmt.local.type.isScalar() && stmt.local.init &&
-            stmt.local.init->kind == MirInitKind::Expr && stmt.local.init->expr &&
+        if (stmt.kind == MirStmtKind::Local && stmt.local.type.isFirstClassValue() &&
+            stmt.local.init && stmt.local.init->kind == MirInitKind::Expr &&
+            stmt.local.init->expr &&
+            (stmt.local.type.isScalar() ||
+             stmt.local.init->expr->type == stmt.local.type) &&
             !exprHasSideEffects(*stmt.local.init->expr)) {
             locals[stmt.local.name] = substituteExpr(*stmt.local.init->expr, locals);
             continue;
@@ -665,8 +668,7 @@ bool inlineExprAtDepth(MirExprPtr& expr,
     for (std::size_t i = 0; i < expr->operands.size(); ++i) {
         const MirExpr& arg = *expr->operands[i];
         const Type& parameterType = found->second.params[i].type;
-        if (exprHasSideEffects(arg) || arg.type.scalar != parameterType.scalar ||
-            arg.type.dims != parameterType.dims) {
+        if (exprHasSideEffects(arg) || arg.type != parameterType) {
             return changed;
         }
     }

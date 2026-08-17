@@ -13,7 +13,19 @@ ConstEnv cloneEnv(const ConstEnv& env) {
 }
 
 bool exprIsPlainConst(const MirExprPtr& expr) {
-    return expr && isScalarConst(*expr);
+    if (!expr) return false;
+    if (isScalarConst(*expr)) return true;
+    if (!expr->type.isVector()) return false;
+    if (expr->kind == MirExprKind::VectorSplat) {
+        return expr->operands.size() == 1 &&
+               isScalarConst(*expr->operands.front());
+    }
+    return expr->kind == MirExprKind::VectorConstruct &&
+           expr->operands.size() == expr->type.vectorLanes &&
+           std::all_of(expr->operands.begin(), expr->operands.end(),
+                       [](const MirExprPtr& lane) {
+                           return lane && isScalarConst(*lane);
+                       });
 }
 
 bool propagateExpr(MirExprPtr& expr, ConstEnv& env);
@@ -34,8 +46,10 @@ bool propagateExpr(MirExprPtr& expr, ConstEnv& env) {
     if (expr->kind == MirExprKind::Load && expr->address && expr->address->indices.empty()) {
         auto found = env.find(expr->address->name);
         if (found != env.end()) {
-            // replace the load expression with the constant value from the environment
+            Type loadType = expr->type;
             expr = cloneMirExpr(*found->second);
+            expr->metadata["const_prop"] =
+                loadType.isVector() ? "exact-vector-value-v1" : "scalar-value-v1";
             return true;
         }
     }
@@ -76,11 +90,14 @@ bool propagateStmt(MirStmt& stmt, ConstEnv& env) {
             if (stmt.local.init) {
                 changed |= propagateInit(*stmt.local.init, env);
             }
-            if (stmt.local.type.isScalar() && stmt.local.init && stmt.local.init->expr &&
+            if (stmt.local.type.isFirstClassValue() && stmt.local.init &&
+                stmt.local.init->expr &&
+                (stmt.local.type.isScalar() ||
+                 stmt.local.init->expr->type == stmt.local.type) &&
                 exprIsPlainConst(stmt.local.init->expr)) {
-                env[stmt.local.name] = cloneMirExpr(*stmt.local.init->expr);  // add the local variable to the environment if it is a scalar and initialized with a constant expression
+                env[stmt.local.name] = cloneMirExpr(*stmt.local.init->expr);
             } else {
-                env.erase(stmt.local.name);  // remove the local variable from the environment if it is not a scalar or not initialized with a constant expression
+                env.erase(stmt.local.name);
             }
             break;
         case MirStmtKind::Store:
@@ -98,8 +115,11 @@ bool propagateStmt(MirStmt& stmt, ConstEnv& env) {
                 (stmt.expr && exprHasSideEffects(*stmt.expr))) {
                 killForCall(env);
             }
-            if (stmt.address && stmt.address->indices.empty() && stmt.expr && exprIsPlainConst(stmt.expr)) {
-                // if the store is to a scalar variable and the expression is a constant, add it to the environment
+            if (stmt.address && stmt.address->indices.empty() && stmt.expr &&
+                stmt.address->type.isFirstClassValue() &&
+                (stmt.address->type.isScalar() ||
+                 stmt.expr->type == stmt.address->type) &&
+                exprIsPlainConst(stmt.expr)) {
                 env[stmt.address->name] = cloneMirExpr(*stmt.expr);
             } else if (stmt.address) {
                 env.erase(stmt.address->name);
@@ -216,8 +236,9 @@ public:
                                      writtenNames.find(global.name) == writtenNames.end();
             // inferred immutable globals are treated as const for the purposes of constant propagation, but they are not actually marked as const in the MIR.
             // which are globals never written
-            if ((global.isConst || inferredImmutable) && global.type.isScalar() && global.init &&
-                global.init->expr &&
+            if ((global.isConst || inferredImmutable) &&
+                global.type.isFirstClassValue() && global.init && global.init->expr &&
+                (global.type.isScalar() || global.init->expr->type == global.type) &&
                 exprIsPlainConst(global.init->expr)) {
                 globals[global.name] = cloneMirExpr(*global.init->expr);
                 if (inferredImmutable) global.metadata["inferred_immutable"] = "true";

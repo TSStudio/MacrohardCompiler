@@ -1,9 +1,11 @@
 #include "cfg_ir.h"
 
+#include <algorithm>
 #include <iomanip>
 #include <ostream>
 #include <sstream>
 #include <stdexcept>
+#include <vector>
 
 namespace mc {
 
@@ -53,6 +55,11 @@ void writeLlvmIr(std::ostream& out, const CfgModule& module) {
     bool usesVectorAffineI32 = false;
     bool usesVectorDivAddF32 = false;
     bool usesCttz = false;
+    struct FixedVectorDotHelper {
+        std::string symbol;
+        Type vectorType;
+    };
+    std::vector<FixedVectorDotHelper> fixedVectorDotHelpers;
     for (const CfgFunction& function : module.functions) {
         for (const auto& block : function.blocks) {
             for (const CfgInstruction& instruction : block->instructions) {
@@ -82,11 +89,60 @@ void writeLlvmIr(std::ostream& out, const CfgModule& module) {
                 usesVectorAffineI32 |= instruction.opcode == "vector_affine_i32";
                 usesVectorDivAddF32 |= instruction.opcode == "vector_divadd_f32";
                 usesCttz |= instruction.opcode == "cttz32";
+                if (instruction.opcode == "fixed_vector_dot_i32" ||
+                    instruction.opcode == "fixed_vector_dot_f32") {
+                    const auto found = std::find_if(
+                        fixedVectorDotHelpers.begin(), fixedVectorDotHelpers.end(),
+                        [&](const FixedVectorDotHelper& helper) {
+                            return helper.symbol == instruction.symbol;
+                        });
+                    if (found == fixedVectorDotHelpers.end()) {
+                        fixedVectorDotHelpers.push_back(
+                            {instruction.symbol, instruction.objectType});
+                    }
+                }
             }
         }
     }
     if (usesCttz) {
         out << "declare i32 @llvm.cttz.i32(i32, i1 immarg)\n\n";
+    }
+    for (const FixedVectorDotHelper& helper : fixedVectorDotHelpers) {
+        const bool floating = helper.vectorType.scalar == ScalarKind::Float;
+        const std::string scalarType = floating ? "float" : "i32";
+        const std::string vectorType =
+            "<" + std::to_string(helper.vectorType.vectorLanes) + " x " +
+            scalarType + ">";
+        out << "define internal " << scalarType << " @" << helper.symbol << '('
+            << vectorType << " %lhs, " << vectorType << " %rhs) {\nentry:\n";
+        out << "  %product = " << (floating ? "fmul " : "mul ") << vectorType
+            << " %lhs, %rhs\n";
+        std::vector<std::string> reductionLevel;
+        for (std::size_t lane = 0; lane < helper.vectorType.vectorLanes; ++lane) {
+            out << "  %lane" << lane << " = extractelement " << vectorType
+                << " %product, i32 " << lane << '\n';
+            reductionLevel.push_back("%lane" + std::to_string(lane));
+        }
+        std::size_t depth = 0;
+        while (reductionLevel.size() > 1) {
+            std::vector<std::string> nextLevel;
+            for (std::size_t lane = 0; lane < reductionLevel.size(); lane += 2) {
+                if (lane + 1 == reductionLevel.size()) {
+                    nextLevel.push_back(reductionLevel[lane]);
+                    continue;
+                }
+                std::string sum = "%reduce" + std::to_string(depth) + "_" +
+                                  std::to_string(lane / 2);
+                out << "  " << sum << " = " << (floating ? "fadd " : "add ")
+                    << scalarType << ' ' << reductionLevel[lane] << ", "
+                    << reductionLevel[lane + 1] << '\n';
+                nextLevel.push_back(std::move(sum));
+            }
+            reductionLevel = std::move(nextLevel);
+            ++depth;
+        }
+        out << "  ret " << scalarType << ' ' << reductionLevel.front()
+            << "\n}\n\n";
     }
     if (usesVectorMulAdd) {
         out << "define internal i32 @__macrohard.vector.muladd.i32(ptr %dst, ptr %src, "

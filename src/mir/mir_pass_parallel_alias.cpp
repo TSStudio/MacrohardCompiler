@@ -495,7 +495,7 @@ bool markParallelStmt(MirStmt& stmt, const std::set<std::string>& parameterArray
                     "contained-strict-subinterval")) {
         const bool effectsSafe =
             stmt.body &&
-            stmtCallsOnlyPureScalarFunctions(*stmt.body, pureFunctions) &&
+            stmtCallsOnlyPureFunctions(*stmt.body, pureFunctions) &&
             !stmtHasEscapingLoopControl(*stmt.body);
         stmt.metadata["parallel_candidate"] = effectsSafe ? "true" : "false";
         stmt.metadata["parallel_private"] = "";
@@ -546,7 +546,7 @@ bool markParallelStmt(MirStmt& stmt, const std::set<std::string>& parameterArray
         if (stmt.condition) {
             collectParallelExprAccesses(*stmt.condition, accesses);
         }
-        const bool callsAreSafe = stmtCallsOnlyPureScalarFunctions(*stmt.body, pureFunctions);
+        const bool callsAreSafe = stmtCallsOnlyPureFunctions(*stmt.body, pureFunctions);
         bool usedEqualSlices = false;
         const bool memoryPartitioned = parallelMemoryIsPartitioned(
             accesses, induction, parameterArrays, globalArrays,

@@ -1,5 +1,7 @@
 #include "semantic.h"
 
+#include <algorithm>
+
 #include "diagnostic.h"
 
 namespace mc {
@@ -113,6 +115,16 @@ void SemanticAnalyzer::analyzeStmt(const AstNode& node) {
 
 void SemanticAnalyzer::analyzeInitializer(const AstNode& init, const Type& target,
                                           bool constantRequired) {
+  auto isConstantValue = [&](const AstNode& expression) {
+    if (expression.kind == "VectorConstructExpr") {
+      return std::all_of(
+          expression.children.begin(), expression.children.end(),
+          [&](const std::unique_ptr<AstNode>& lane) {
+            return evalConstExpr(*lane).known;
+          });
+    }
+    return evalConstExpr(expression).known;
+  };
 #if MC_FINAL_VEC_BRACE_INITIALIZER
   // FINAL_VEC_BRACE_INITIALIZER_TEMPLATE: parser InitList nodes become one
   // first-class vector expression. Nested lists remain array initializers.
@@ -167,7 +179,7 @@ void SemanticAnalyzer::analyzeInitializer(const AstNode& init, const Type& targe
         error(node.range.begin, "initializer has type " + value.str() + ", expected " +
                                   target.str());
       }
-      if (constantRequired && !evalConstExpr(*node.children.front()).known) {
+      if (constantRequired && !isConstantValue(*node.children.front())) {
         error(node.range.begin, "initializer must be a constant expression");
       }
       return 1;

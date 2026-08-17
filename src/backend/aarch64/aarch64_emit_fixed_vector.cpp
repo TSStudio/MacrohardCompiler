@@ -1,5 +1,7 @@
 #include "aarch64_emitter_internal.h"
 
+#include <cstdint>
+#include <limits>
 #include <stdexcept>
 
 namespace mc::aarch64_detail {
@@ -47,6 +49,155 @@ void FunctionEmitter::emitFixedVectorMulAdd(
              << vectorName(destination, cls, 32) << ", "
              << vectorName(addend, cls, 32) << '\n';
     }
+    commitDefinition(instruction.definition, destination);
+}
+
+void FunctionEmitter::emitFixedVectorDot(const MachineInstruction& instruction,
+                                         bool floating) {
+    if (instruction.operands.size() != 2 || instruction.definition < 0) {
+        throw std::runtime_error("invalid fixed-vector dot instruction");
+    }
+    const MachineValueClass vectorClass = instruction.operands[0].valueClass;
+    if (!isVector(vectorClass) || instruction.operands[1].valueClass != vectorClass) {
+        throw std::runtime_error("fixed-vector dot operands have incompatible classes");
+    }
+    const MachineValueClass resultClass = function_.virtualRegisters.at(
+        static_cast<std::size_t>(instruction.definition));
+    if ((floating && resultClass != MachineValueClass::Fpr32) ||
+        (!floating && resultClass != MachineValueClass::Gpr32)) {
+        throw std::runtime_error("fixed-vector dot result has an invalid class");
+    }
+
+    const std::string lhs = readOperand(instruction.operands[0], 0);
+    const std::string rhs = readOperand(instruction.operands[1], 1);
+    const std::string product = scratchName(vectorClass, 2);
+    const std::string destination = definitionRegister(instruction.definition);
+    out_ << "  " << (floating ? "fmul " : "mul ")
+         << vectorName(product, vectorClass, 32) << ", "
+         << vectorName(lhs, vectorClass, 32) << ", "
+         << vectorName(rhs, vectorClass, 32) << '\n';
+
+    if (floating) {
+        if (vectorClass == MachineValueClass::Vec128) {
+            out_ << "  faddp " << vectorName(product, vectorClass, 32) << ", "
+                 << vectorName(product, vectorClass, 32) << ", "
+                 << vectorName(product, vectorClass, 32) << '\n';
+        }
+        out_ << "  faddp " << destination << ", v" << product.substr(1)
+             << ".2s\n";
+    } else {
+        if (vectorClass == MachineValueClass::Vec128) {
+            out_ << "  addv s" << product.substr(1) << ", "
+                 << vectorName(product, vectorClass, 32) << '\n';
+        } else {
+            out_ << "  addp " << vectorName(product, vectorClass, 32) << ", "
+                 << vectorName(product, vectorClass, 32) << ", "
+                 << vectorName(product, vectorClass, 32) << '\n';
+        }
+        out_ << "  umov " << destination << ", v" << product.substr(1)
+             << ".s[0]\n";
+    }
+    commitDefinition(instruction.definition, destination);
+}
+
+void FunctionEmitter::emitFixedVectorSignedConstantQuotient(
+    const MachineInstruction& instruction) {
+    if (instruction.operands.size() != 1 || instruction.definition < 0 ||
+        instruction.immediate == 0 ||
+        instruction.immediate < std::numeric_limits<std::int32_t>::min() ||
+        instruction.immediate > std::numeric_limits<std::int32_t>::max()) {
+        throw std::runtime_error(
+            "invalid fixed-vector signed constant division instruction");
+    }
+    const MachineValueClass cls = function_.virtualRegisters.at(
+        static_cast<std::size_t>(instruction.definition));
+    if (!isVector(cls) || instruction.operands.front().valueClass != cls) {
+        throw std::runtime_error(
+            "fixed-vector signed constant division has incompatible classes");
+    }
+
+    const std::int32_t divisor = static_cast<std::int32_t>(instruction.immediate);
+    const std::string dividend = readOperand(instruction.operands.front(), 0);
+    const std::string quotient = scratchName(cls, 5);
+    const std::string quotientView = vectorName(quotient, cls, 32);
+    const std::string dividendView = vectorName(dividend, cls, 32);
+
+    if (divisor == 1) {
+        moveRegister(quotient, dividend, cls);
+    } else if (divisor == -1) {
+        out_ << "  neg " << quotientView << ", " << dividendView << '\n';
+    } else {
+        const std::uint64_t absolute =
+            divisor < 0
+                ? static_cast<std::uint64_t>(-static_cast<std::int64_t>(divisor))
+                : static_cast<std::uint64_t>(divisor);
+        if ((absolute & (absolute - 1U)) == 0) {
+            const int shift = exactLog2(absolute);
+            const std::string bias = scratchName(cls, 2);
+            const std::string biasView = vectorName(bias, cls, 32);
+            if (shift == 1) {
+                out_ << "  ushr " << biasView << ", " << dividendView << ", #31\n";
+            } else {
+                out_ << "  sshr " << biasView << ", " << dividendView << ", #31\n";
+                out_ << "  ushr " << biasView << ", " << biasView << ", #"
+                     << (32 - shift) << '\n';
+            }
+            out_ << "  add " << quotientView << ", " << dividendView << ", "
+                 << biasView << '\n';
+            out_ << "  sshr " << quotientView << ", " << quotientView << ", #"
+                 << shift << '\n';
+            if (divisor < 0) {
+                out_ << "  neg " << quotientView << ", " << quotientView << '\n';
+            }
+        } else {
+            const SignedDivisionMagic magic = signedDivisionMagic(divisor);
+            emitLoadInteger("w15", static_cast<std::uint32_t>(magic.multiplier),
+                            false);
+            const std::string multiplier = scratchName(cls, 4);
+            const std::string multiplierView = vectorName(multiplier, cls, 32);
+            out_ << "  dup " << multiplierView << ", w15\n";
+
+            const std::string lowProduct = scratchName(MachineValueClass::Vec128, 2);
+            const std::string highProduct = scratchName(MachineValueClass::Vec128, 3);
+            out_ << "  smull " << vectorName(lowProduct, MachineValueClass::Vec128, 64)
+                 << ", " << vectorName(dividend, MachineValueClass::Vec64, 32)
+                 << ", " << vectorName(multiplier, MachineValueClass::Vec64, 32)
+                 << '\n';
+            if (cls == MachineValueClass::Vec128) {
+                out_ << "  smull2 "
+                     << vectorName(highProduct, MachineValueClass::Vec128, 64)
+                     << ", " << dividendView << ", " << multiplierView << '\n';
+            }
+            out_ << "  shrn " << vectorName(quotient, MachineValueClass::Vec64, 32)
+                 << ", " << vectorName(lowProduct, MachineValueClass::Vec128, 64)
+                 << ", #32\n";
+            if (cls == MachineValueClass::Vec128) {
+                out_ << "  shrn2 " << quotientView << ", "
+                     << vectorName(highProduct, MachineValueClass::Vec128, 64)
+                     << ", #32\n";
+            }
+            if (divisor > 0 && magic.multiplier < 0) {
+                out_ << "  add " << quotientView << ", " << quotientView << ", "
+                     << dividendView << '\n';
+            } else if (divisor < 0 && magic.multiplier > 0) {
+                out_ << "  sub " << quotientView << ", " << quotientView << ", "
+                     << dividendView << '\n';
+            }
+            if (magic.shift != 0) {
+                out_ << "  sshr " << quotientView << ", " << quotientView << ", #"
+                     << magic.shift << '\n';
+            }
+            const std::string correction = scratchName(cls, 2);
+            const std::string correctionView = vectorName(correction, cls, 32);
+            out_ << "  ushr " << correctionView << ", " << quotientView
+                 << ", #31\n";
+            out_ << "  add " << quotientView << ", " << quotientView << ", "
+                 << correctionView << '\n';
+        }
+    }
+
+    const std::string destination = definitionRegister(instruction.definition, 5);
+    moveRegister(destination, quotient, cls);
     commitDefinition(instruction.definition, destination);
 }
 

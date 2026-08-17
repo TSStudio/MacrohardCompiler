@@ -138,6 +138,10 @@ private:
                                const std::string& mnemonic,
                                int elementBits = 32);
     void emitFixedVectorMulAdd(const MachineInstruction& instruction);
+    void emitFixedVectorDot(const MachineInstruction& instruction,
+                            bool floating);
+    void emitFixedVectorSignedConstantQuotient(
+        const MachineInstruction& instruction);
     void emitFixedVectorUnary(const MachineInstruction& instruction,
                               const std::string& mnemonic,
                               int elementBits = 32);

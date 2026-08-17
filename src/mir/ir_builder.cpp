@@ -173,6 +173,12 @@ MirExprPtr buildExpr(const AstNode& expr, const SemanticResult& semantic) {
         node->value = std::to_string(semantic.vectorLaneOf(expr));
         return node;
     }
+    if (expr.kind == "VectorDotExpr") {
+        MirExprPtr node = makeExpr(MirExprKind::VectorDot, expr.range.begin, type);
+        node->operands.push_back(buildExpr(*expr.children.at(0), semantic));
+        node->operands.push_back(buildExpr(*expr.children.at(1), semantic));
+        return node;
+    }
 
     MirExprPtr node = makeExpr(MirExprKind::Const, expr.range.begin, Type::invalid());
     node->value = "0";

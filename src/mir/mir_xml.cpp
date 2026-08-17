@@ -104,11 +104,13 @@ void appendExprXml(pugi::xml_node parent, const MirExpr& expr) {
     if (expr.kind == MirExprKind::VectorConstruct ||
         expr.kind == MirExprKind::VectorSplat ||
         expr.kind == MirExprKind::VectorExtract ||
-        expr.kind == MirExprKind::VectorInsert) {
+        expr.kind == MirExprKind::VectorInsert ||
+        expr.kind == MirExprKind::VectorDot) {
         const char* name = "VectorConstruct";
         if (expr.kind == MirExprKind::VectorSplat) name = "VectorSplat";
         if (expr.kind == MirExprKind::VectorExtract) name = "VectorExtract";
         if (expr.kind == MirExprKind::VectorInsert) name = "VectorInsert";
+        if (expr.kind == MirExprKind::VectorDot) name = "VectorDot";
         pugi::xml_node node = appendNode(parent, name, expr.loc, expr.metadata);
         node.append_attribute("type").set_value(expr.type.str().c_str());
         if (!expr.value.empty()) node.append_attribute("lane").set_value(expr.value.c_str());

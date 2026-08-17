@@ -98,6 +98,13 @@ AstPtr Parser::parsePrimaryExp() {
 }
 
 AstPtr Parser::parseUnaryExp() {
+#if MC_FINAL_VECTOR_DOT_SYNTAX == MC_VECTOR_DOT_SYNTAX_FUNCTION
+    if (check(TokenKind::Identifier) &&
+        peek().lexeme == kFinalVectorDotFunctionMarker &&
+        check(TokenKind::LParen, 1)) {
+        return parseVectorDotCall();
+    }
+#endif
     if (check(TokenKind::Identifier)) {
         ProvisionalVectorExpr operation = classifyProvisionalVectorExpr(peek().lexeme);
         if (operation != ProvisionalVectorExpr::None && check(TokenKind::LParen, 1)) {
@@ -147,6 +154,19 @@ AstPtr Parser::parseUnaryExp() {
 #else
     return result;
 #endif
+}
+
+AstPtr Parser::parseVectorDotCall() {
+    Token name = expect(TokenKind::Identifier, "expected vector dot-product name");
+    auto node = makeNode("VectorDotExpr", name.range.begin);
+    expect(TokenKind::LParen, "expected '(' after vector dot-product name");
+    node->addChild(parseExp());
+    expect(TokenKind::Comma, "expected ',' between vector dot-product operands");
+    node->addChild(parseExp());
+    Token end = expect(TokenKind::RParen,
+                       "expected ')' after vector dot-product operands");
+    finish(*node, end.range.end);
+    return node;
 }
 
 #if MC_FINAL_VEC_BRACE_EXPRESSION
@@ -245,8 +265,29 @@ AstPtr Parser::parseProvisionalVectorExpr(ProvisionalVectorExpr operation) {
 }
 
 AstPtr Parser::parseMulExp() {
+#if MC_FINAL_VECTOR_DOT_SYNTAX == MC_VECTOR_DOT_SYNTAX_CARET
+    AstPtr left = parseUnaryExp();
+    while (check(TokenKind::Star) || check(TokenKind::Slash) ||
+           check(TokenKind::Percent) || check(TokenKind::VectorDotCaret)) {
+        Token op = tokens_[pos_++];
+        AstPtr right = parseUnaryExp();
+        // SysY has no source-level bitwise XOR. In the prepared caret grammar,
+        // '^' is exclusively a vector dot product and never a BinaryExpr.
+        const char* kind = op.kind == TokenKind::VectorDotCaret
+                               ? "VectorDotExpr"
+                               : "BinaryExpr";
+        auto node = makeNode(kind, left->range.begin);
+        if (op.kind != TokenKind::VectorDotCaret) node->addAttr("op", op.lexeme);
+        node->addChild(std::move(left));
+        node->addChild(std::move(right));
+        finish(*node, node->children.back()->range.end);
+        left = std::move(node);
+    }
+    return left;
+#else
     return parseBinaryRhs(parseUnaryExp(), {TokenKind::Star, TokenKind::Slash, TokenKind::Percent},
                           &Parser::parseUnaryExp);
+#endif
 }
 
 AstPtr Parser::parseAddExp() {

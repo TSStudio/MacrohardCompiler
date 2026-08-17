@@ -38,6 +38,7 @@ Type SemanticAnalyzer::checkExpr(const AstNode& node) {
     if (node.kind == "VectorSplatExpr") return checkVectorSplat(node);
     if (node.kind == "VectorExtractExpr") return checkVectorExtract(node);
     if (node.kind == "VectorInsertExpr") return checkVectorInsert(node);
+    if (node.kind == "VectorDotExpr") return checkVectorDot(node);
     error(node.range.begin, "unknown expression kind `" + node.kind + "`");
 }
 
@@ -181,14 +182,14 @@ Type SemanticAnalyzer::checkBinary(const AstNode& node) {
             }
             result = Type::intType();
         } else {
-            result = commonNumericType(accumulated, rhs);
+            const bool integerVectorScalarDivision =
+                op == "/" && accumulated.isVector() &&
+                accumulated.scalar == ScalarKind::Int && rhs == Type::intType();
+            result = integerVectorScalarDivision ? accumulated
+                                                 : commonNumericType(accumulated, rhs);
             if (!result.isValid()) {
                 error(binary.range.begin,
                       "arithmetic operator `" + op + "` requires numeric operands");
-            }
-            if (result.isVector() && op == "/" && result.scalar != ScalarKind::Float) {
-                error(binary.range.begin,
-                      "integer vector division is not supported by the prepared backend");
             }
         }
         setType(binary, result);
@@ -276,6 +277,25 @@ Type SemanticAnalyzer::checkVectorInsert(const AstNode& node) {
     }
     setType(node, vector);
     return vector;
+}
+
+Type SemanticAnalyzer::checkVectorDot(const AstNode& node) {
+    if (node.children.size() != 2) {
+        error(node.range.begin, "vector dot product requires exactly two operands");
+    }
+    Type lhs = checkExpr(*node.children[0]);
+    Type rhs = checkExpr(*node.children[1]);
+    if (!lhs.isVector() || !rhs.isVector()) {
+        error(node.range.begin, "vector dot product requires vector operands");
+    }
+    Type common = commonNumericType(lhs, rhs);
+    if (!common.isVector()) {
+        error(node.range.begin,
+              "vector dot-product operands must have compatible element and lane types");
+    }
+    Type result = common.vectorElement();
+    setType(node, result);
+    return result;
 }
 
 }  // namespace mc

@@ -90,7 +90,7 @@ bool matchModularAddReduction(const MirStmt& stmt, std::string& name,
     std::size_t occurrences = 0;
     bool valid = true;
     MirExprPtr contribution = removeAccumulator(addition, occurrences, valid);
-    // Call effects are checked separately by stmtCallsOnlyPureScalarFunctions().
+    // Call effects are checked separately by stmtCallsOnlyPureFunctions().
     // Keeping reduction recognition structural lets a proven repeatable scalar
     // call participate without weakening the parallel safety gate.
     return valid && occurrences == 1 && contribution;

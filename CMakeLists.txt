@@ -20,46 +20,107 @@ set_property(CACHE MACROHARD_FINALS_VECTOR_TYPE_SYNTAX PROPERTY STRINGS
   bare-i32x4
 )
 
+set(MACROHARD_FINALS_VECTOR_DOT_SYNTAX "function" CACHE STRING
+    "Single accepted vector dot-product grammar")
+set_property(CACHE MACROHARD_FINALS_VECTOR_DOT_SYNTAX PROPERTY STRINGS
+  none
+  function
+  caret
+)
+
+option(MACROHARD_FINALS_VECTOR_IMPLICIT_CONVERSIONS
+       "Allow lane-wise implicit int/float vector conversions" ON)
+if(MACROHARD_FINALS_VECTOR_IMPLICIT_CONVERSIONS)
+  set(MACROHARD_VECTOR_IMPLICIT_CONVERSIONS_ID 1)
+else()
+  set(MACROHARD_VECTOR_IMPLICIT_CONVERSIONS_ID 0)
+endif()
+
+if(MACROHARD_FINALS_VECTOR_DOT_SYNTAX STREQUAL "none")
+  set(MACROHARD_VECTOR_DOT_SYNTAX_ID 0)
+  set(MACROHARD_TEST_VECTOR_DOT_I32_EXPR "0")
+  set(MACROHARD_TEST_VECTOR_DOT_F32_EXPR "0.0")
+  set(MACROHARD_TEST_VECTOR_DOT_INACTIVE_EXPR "dot(a, b)")
+elseif(MACROHARD_FINALS_VECTOR_DOT_SYNTAX STREQUAL "function")
+  set(MACROHARD_VECTOR_DOT_SYNTAX_ID 1)
+  set(MACROHARD_TEST_VECTOR_DOT_I32_EXPR "dot(a, b)")
+  set(MACROHARD_TEST_VECTOR_DOT_F32_EXPR "dot(x, y)")
+  set(MACROHARD_TEST_VECTOR_DOT_INACTIVE_EXPR "a ^ b")
+elseif(MACROHARD_FINALS_VECTOR_DOT_SYNTAX STREQUAL "caret")
+  set(MACROHARD_VECTOR_DOT_SYNTAX_ID 2)
+  set(MACROHARD_TEST_VECTOR_DOT_I32_EXPR "a ^ b")
+  set(MACROHARD_TEST_VECTOR_DOT_F32_EXPR "x ^ y")
+  set(MACROHARD_TEST_VECTOR_DOT_INACTIVE_EXPR "dot(a, b)")
+else()
+  message(FATAL_ERROR
+    "Unknown MACROHARD_FINALS_VECTOR_DOT_SYNTAX: "
+    "${MACROHARD_FINALS_VECTOR_DOT_SYNTAX}")
+endif()
+
 if(MACROHARD_FINALS_VECTOR_TYPE_SYNTAX STREQUAL "internal-explicit")
   set(MACROHARD_VECTOR_TYPE_SYNTAX_ID 0)
   set(MACROHARD_TEST_I32X4_TYPE "__macrohard_vec<int, 4>")
   set(MACROHARD_TEST_F32_TYPE "__macrohard_vec<float, 2>")
+  set(MACROHARD_TEST_F32X4_TYPE "__macrohard_vec<float, 4>")
 elseif(MACROHARD_FINALS_VECTOR_TYPE_SYNTAX STREQUAL "compact")
   set(MACROHARD_VECTOR_TYPE_SYNTAX_ID 1)
   set(MACROHARD_TEST_I32X4_TYPE "int4")
   set(MACROHARD_TEST_F32_TYPE "float2")
+  set(MACROHARD_TEST_F32X4_TYPE "float4")
 elseif(MACROHARD_FINALS_VECTOR_TYPE_SYNTAX STREQUAL "lane-prefixed")
   set(MACROHARD_VECTOR_TYPE_SYNTAX_ID 2)
   set(MACROHARD_TEST_I32X4_TYPE "Vec4<int>")
   set(MACROHARD_TEST_F32_TYPE "Vec2<float>")
+  set(MACROHARD_TEST_F32X4_TYPE "Vec4<float>")
 elseif(MACROHARD_FINALS_VECTOR_TYPE_SYNTAX STREQUAL "element-lane")
   set(MACROHARD_VECTOR_TYPE_SYNTAX_ID 3)
   set(MACROHARD_TEST_I32X4_TYPE "VecType<int, 4>")
   set(MACROHARD_TEST_F32_TYPE "VecType<float, 2>")
+  set(MACROHARD_TEST_F32X4_TYPE "VecType<float, 4>")
 elseif(MACROHARD_FINALS_VECTOR_TYPE_SYNTAX STREQUAL "nested-lane")
   set(MACROHARD_VECTOR_TYPE_SYNTAX_ID 4)
   set(MACROHARD_TEST_I32X4_TYPE "VecType<int><4>")
   set(MACROHARD_TEST_F32_TYPE "VecType<float><2>")
+  set(MACROHARD_TEST_F32X4_TYPE "VecType<float><4>")
 elseif(MACROHARD_FINALS_VECTOR_TYPE_SYNTAX STREQUAL "fixed-element")
   set(MACROHARD_VECTOR_TYPE_SYNTAX_ID 5)
   set(MACROHARD_TEST_I32X4_TYPE "VecType<int>")
   set(MACROHARD_TEST_F32_TYPE "VecType<float>")
+  set(MACROHARD_TEST_F32X4_TYPE "VecType<float>")
 elseif(MACROHARD_FINALS_VECTOR_TYPE_SYNTAX STREQUAL "bracket-lane")
   set(MACROHARD_VECTOR_TYPE_SYNTAX_ID 6)
   set(MACROHARD_TEST_I32X4_TYPE "VecType<int>[4]")
   set(MACROHARD_TEST_F32_TYPE "VecType<float>[2]")
+  set(MACROHARD_TEST_F32X4_TYPE "VecType<float>[4]")
 elseif(MACROHARD_FINALS_VECTOR_TYPE_SYNTAX STREQUAL "lane-first")
   set(MACROHARD_VECTOR_TYPE_SYNTAX_ID 7)
   set(MACROHARD_TEST_I32X4_TYPE "VecType<4, int>")
   set(MACROHARD_TEST_F32_TYPE "VecType<2, float>")
+  set(MACROHARD_TEST_F32X4_TYPE "VecType<4, float>")
 elseif(MACROHARD_FINALS_VECTOR_TYPE_SYNTAX STREQUAL "bare-i32x4")
   set(MACROHARD_VECTOR_TYPE_SYNTAX_ID 8)
   set(MACROHARD_TEST_I32X4_TYPE "VecType")
   set(MACROHARD_TEST_F32_TYPE "")
+  set(MACROHARD_TEST_F32X4_TYPE "")
 else()
   message(FATAL_ERROR
     "Unknown MACROHARD_FINALS_VECTOR_TYPE_SYNTAX: "
     "${MACROHARD_FINALS_VECTOR_TYPE_SYNTAX}")
+endif()
+
+set(MACROHARD_TEST_VECTOR_MIXED_DOT_FUNCTION "")
+set(MACROHARD_TEST_VECTOR_MIXED_DOT_CHECK "")
+if(MACROHARD_TEST_F32X4_TYPE AND
+   NOT MACROHARD_FINALS_VECTOR_DOT_SYNTAX STREQUAL "none")
+  if(MACROHARD_FINALS_VECTOR_DOT_SYNTAX STREQUAL "function")
+    set(MACROHARD_TEST_VECTOR_MIXED_DOT_EXPR "dot(lhs, rhs)")
+  else()
+    set(MACROHARD_TEST_VECTOR_MIXED_DOT_EXPR "lhs ^ rhs")
+  endif()
+  set(MACROHARD_TEST_VECTOR_MIXED_DOT_FUNCTION
+      "float mixed_dot(${MACROHARD_TEST_I32X4_TYPE} lhs, ${MACROHARD_TEST_F32X4_TYPE} rhs) {\n  return ${MACROHARD_TEST_VECTOR_MIXED_DOT_EXPR};\n}\n")
+  set(MACROHARD_TEST_VECTOR_MIXED_DOT_CHECK
+      "  if (mixed_dot(integers, __macrohard_vector(0.5, 1.5, 2.5, 3.5)) != 57.5) {\n    return 4;\n  }\n")
 endif()
 
 add_library(pugixml STATIC
@@ -276,6 +337,8 @@ target_link_libraries(compiler
 
 target_compile_definitions(compiler PRIVATE
   MC_FINAL_VECTOR_TYPE_SYNTAX=${MACROHARD_VECTOR_TYPE_SYNTAX_ID}
+  MC_FINAL_VECTOR_DOT_SYNTAX=${MACROHARD_VECTOR_DOT_SYNTAX_ID}
+  MC_FINAL_VEC_IMPLICIT_CONVERSIONS=${MACROHARD_VECTOR_IMPLICIT_CONVERSIONS_ID}
 )
 
 option(MACROHARD_ENABLE_PROVISIONAL_VECTOR_INTRINSICS
@@ -329,6 +392,15 @@ file(MAKE_DIRECTORY "${MACROHARD_VECTOR_GENERATED_TEST_DIR}")
 foreach(vector_test
         provisional_vector_frontend
         provisional_vector_reject_lane
+        vector_division_frontend
+        vector_dot_frontend
+        vector_dot_reject_scalar
+        vector_dot_reject_inactive
+        vector_optimizer_licm
+        vector_optimizer_cfg
+        vector_optimizer_sccp_zero
+        vector_optimizer_pure_call
+        vector_optimizer_pure_call_barrier
         finals_vector_surface_syntax
         finals_vector_surface_reject_lane
         finals_vector_surface_reject_init)
@@ -337,11 +409,25 @@ foreach(vector_test
     "${MACROHARD_VECTOR_GENERATED_TEST_DIR}/${vector_test}.sy"
     @ONLY)
 endforeach()
+if(MACROHARD_TEST_F32X4_TYPE)
+  configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/vector_implicit_conversion.sy.in"
+    "${MACROHARD_VECTOR_GENERATED_TEST_DIR}/vector_implicit_conversion.sy"
+    @ONLY)
+endif()
 if(MACROHARD_TEST_F32_TYPE)
   configure_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/provisional_vector_float_frontend.sy.in"
     "${MACROHARD_VECTOR_GENERATED_TEST_DIR}/provisional_vector_float_frontend.sy"
     @ONLY)
+  configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/vector_dot_float_frontend.sy.in"
+    "${MACROHARD_VECTOR_GENERATED_TEST_DIR}/vector_dot_float_frontend.sy"
+    @ONLY)
+  set(MACROHARD_VECTOR_DOT_FLOAT_TEST_SOURCE
+      "${MACROHARD_VECTOR_GENERATED_TEST_DIR}/vector_dot_float_frontend.sy")
+else()
+  set(MACROHARD_VECTOR_DOT_FLOAT_TEST_SOURCE "")
 endif()
 
 add_executable(source_type_syntax_test
@@ -358,6 +444,7 @@ target_include_directories(source_type_syntax_test PRIVATE
 
 target_compile_definitions(source_type_syntax_test PRIVATE
   MC_FINAL_VECTOR_TYPE_SYNTAX=${MACROHARD_VECTOR_TYPE_SYNTAX_ID}
+  MC_FINAL_VEC_IMPLICIT_CONVERSIONS=${MACROHARD_VECTOR_IMPLICIT_CONVERSIONS_ID}
 )
 
 if(MSVC)
@@ -386,6 +473,10 @@ target_include_directories(fixed_vector_backend_test
 )
 
 target_link_libraries(fixed_vector_backend_test PRIVATE macrohard_aarch64)
+
+target_compile_definitions(fixed_vector_backend_test PRIVATE
+  MC_FINAL_VEC_IMPLICIT_CONVERSIONS=${MACROHARD_VECTOR_IMPLICIT_CONVERSIONS_ID}
+)
 
 if(MSVC)
   target_compile_options(fixed_vector_backend_test PRIVATE /W4)
@@ -425,6 +516,62 @@ if(MACROHARD_ENABLE_PROVISIONAL_VECTOR_INTRINSICS)
       -DREJECT_SOURCE=${MACROHARD_VECTOR_GENERATED_TEST_DIR}/provisional_vector_reject_lane.sy
       -DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/vector_frontend_test
       -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_vector_frontend_e2e.cmake
+  )
+  add_test(
+    NAME vector_division_frontend
+    COMMAND ${CMAKE_COMMAND}
+      -DCOMPILER=$<TARGET_FILE:compiler>
+      -DCLANG=${CMAKE_CXX_COMPILER}
+      -DENABLE_CLANG_CHECK=${MACROHARD_VECTOR_CLANG_CHECK}
+      -DHOST_APPLE=${APPLE}
+      -DSOURCE=${MACROHARD_VECTOR_GENERATED_TEST_DIR}/vector_division_frontend.sy
+      -DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/vector_division_frontend_test
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_vector_division_frontend_e2e.cmake
+  )
+  if(MACROHARD_TEST_F32X4_TYPE)
+    add_test(
+      NAME vector_implicit_conversion
+      COMMAND ${CMAKE_COMMAND}
+        -DCOMPILER=$<TARGET_FILE:compiler>
+        -DCLANG=${CMAKE_CXX_COMPILER}
+        -DENABLE_CLANG_CHECK=${MACROHARD_VECTOR_CLANG_CHECK}
+        -DHOST_APPLE=${APPLE}
+        -DEXPECT_CONVERSIONS=${MACROHARD_VECTOR_IMPLICIT_CONVERSIONS_ID}
+        -DSOURCE=${MACROHARD_VECTOR_GENERATED_TEST_DIR}/vector_implicit_conversion.sy
+        -DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/vector_implicit_conversion_test
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_vector_implicit_conversion_e2e.cmake
+    )
+  endif()
+  if(NOT MACROHARD_FINALS_VECTOR_DOT_SYNTAX STREQUAL "none")
+    add_test(
+      NAME vector_dot_frontend
+      COMMAND ${CMAKE_COMMAND}
+        -DCOMPILER=$<TARGET_FILE:compiler>
+        -DCLANG=${CMAKE_CXX_COMPILER}
+        -DENABLE_CLANG_CHECK=${MACROHARD_VECTOR_CLANG_CHECK}
+        -DHOST_APPLE=${APPLE}
+        -DINT_SOURCE=${MACROHARD_VECTOR_GENERATED_TEST_DIR}/vector_dot_frontend.sy
+        -DFLOAT_SOURCE=${MACROHARD_VECTOR_DOT_FLOAT_TEST_SOURCE}
+        -DREJECT_SOURCE=${MACROHARD_VECTOR_GENERATED_TEST_DIR}/vector_dot_reject_scalar.sy
+        -DINACTIVE_SOURCE=${MACROHARD_VECTOR_GENERATED_TEST_DIR}/vector_dot_reject_inactive.sy
+        -DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/vector_dot_frontend_test
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_vector_dot_frontend_e2e.cmake
+    )
+  endif()
+  add_test(
+    NAME vector_generic_optimizations
+    COMMAND ${CMAKE_COMMAND}
+      -DCOMPILER=$<TARGET_FILE:compiler>
+      -DCLANG=${CMAKE_CXX_COMPILER}
+      -DENABLE_CLANG_CHECK=${MACROHARD_VECTOR_CLANG_CHECK}
+      -DHOST_APPLE=${APPLE}
+      -DLICM_SOURCE=${MACROHARD_VECTOR_GENERATED_TEST_DIR}/vector_optimizer_licm.sy
+      -DCFG_SOURCE=${MACROHARD_VECTOR_GENERATED_TEST_DIR}/vector_optimizer_cfg.sy
+      -DSCCP_SOURCE=${MACROHARD_VECTOR_GENERATED_TEST_DIR}/vector_optimizer_sccp_zero.sy
+      -DPURE_CALL_SOURCE=${MACROHARD_VECTOR_GENERATED_TEST_DIR}/vector_optimizer_pure_call.sy
+      -DPURE_CALL_BARRIER_SOURCE=${MACROHARD_VECTOR_GENERATED_TEST_DIR}/vector_optimizer_pure_call_barrier.sy
+      -DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/vector_generic_optimizations_test
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_vector_generic_optimizations_e2e.cmake
   )
 endif()
 

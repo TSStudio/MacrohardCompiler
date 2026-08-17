@@ -134,6 +134,111 @@ bool foldBinary(MirExprPtr& expr) {
     return true;
 }
 
+bool cloneConstantVectorLanes(const MirExpr& expression,
+                              std::vector<MirExprPtr>& lanes) {
+    if (!expression.type.isVector()) return false;
+    const std::size_t laneCount = expression.type.vectorLanes;
+    if (expression.kind == MirExprKind::VectorSplat &&
+        expression.operands.size() == 1 &&
+        isScalarConst(*expression.operands.front())) {
+        for (std::size_t lane = 0; lane < laneCount; ++lane) {
+            lanes.push_back(cloneMirExpr(*expression.operands.front()));
+        }
+        return true;
+    }
+    if (expression.kind != MirExprKind::VectorConstruct ||
+        expression.operands.size() != laneCount) {
+        return false;
+    }
+    for (const MirExprPtr& lane : expression.operands) {
+        if (!lane || !isScalarConst(*lane)) return false;
+        lanes.push_back(cloneMirExpr(*lane));
+    }
+    return true;
+}
+
+MirExprPtr makeConstantVector(SourceLocation location, const Type& type,
+                              std::vector<MirExprPtr> lanes,
+                              const char* proof) {
+    auto result = std::make_unique<MirExpr>();
+    result->kind = MirExprKind::VectorConstruct;
+    result->loc = location;
+    result->type = type;
+    result->operands = std::move(lanes);
+    result->metadata["const_fold"] = proof;
+    return result;
+}
+
+bool foldVectorUnary(MirExprPtr& expression) {
+    if (!expression->type.isVector() || expression->operands.size() != 1 ||
+        (expression->op != "+" && expression->op != "-")) {
+        return false;
+    }
+    std::vector<MirExprPtr> inputLanes;
+    if (!cloneConstantVectorLanes(*expression->operands.front(), inputLanes)) {
+        return false;
+    }
+
+    std::vector<MirExprPtr> resultLanes;
+    resultLanes.reserve(inputLanes.size());
+    const Type elementType = expression->type.vectorElement();
+    for (MirExprPtr& input : inputLanes) {
+        auto lane = std::make_unique<MirExpr>();
+        lane->kind = MirExprKind::Unary;
+        lane->loc = expression->loc;
+        lane->type = elementType;
+        lane->op = expression->op;
+        lane->operands.push_back(std::move(input));
+        if (!foldUnary(lane) || !isScalarConst(*lane) ||
+            lane->type != elementType) {
+            return false;
+        }
+        resultLanes.push_back(std::move(lane));
+    }
+    expression = makeConstantVector(expression->loc, expression->type,
+                                    std::move(resultLanes),
+                                    "vector-unary-lanewise-v1");
+    return true;
+}
+
+bool foldVectorBinary(MirExprPtr& expression) {
+    if (!expression->type.isVector() || expression->operands.size() != 2 ||
+        (expression->op != "+" && expression->op != "-" &&
+         expression->op != "*" && expression->op != "/")) {
+        return false;
+    }
+    std::vector<MirExprPtr> lhsLanes;
+    std::vector<MirExprPtr> rhsLanes;
+    if (!cloneConstantVectorLanes(*expression->operands[0], lhsLanes) ||
+        !cloneConstantVectorLanes(*expression->operands[1], rhsLanes) ||
+        lhsLanes.size() != rhsLanes.size() ||
+        lhsLanes.size() != expression->type.vectorLanes) {
+        return false;
+    }
+
+    std::vector<MirExprPtr> resultLanes;
+    resultLanes.reserve(lhsLanes.size());
+    const Type elementType = expression->type.vectorElement();
+    for (std::size_t laneIndex = 0; laneIndex < lhsLanes.size(); ++laneIndex) {
+        auto lane = std::make_unique<MirExpr>();
+        lane->kind = MirExprKind::Binary;
+        lane->loc = expression->loc;
+        lane->type = elementType;
+        lane->op = expression->op;
+        lane->operands.push_back(std::move(lhsLanes[laneIndex]));
+        lane->operands.push_back(std::move(rhsLanes[laneIndex]));
+        if (!foldBinary(lane) || !isScalarConst(*lane) ||
+            lane->type != elementType) {
+            return false;
+        }
+        resultLanes.push_back(std::move(lane));
+    }
+    expression = makeConstantVector(expression->loc, expression->type,
+                                    std::move(resultLanes),
+                                    "vector-binary-lanewise-v1");
+    return true;
+}
+
 bool foldAddress(MirAddress& address) {
     bool changed = false;
     for (auto& index : address.indices) {
@@ -154,9 +259,9 @@ bool foldExpr(MirExprPtr& expr) {
         changed |= foldExpr(operand);
     }
     if (expr->kind == MirExprKind::Unary) {
-        changed |= foldUnary(expr);
+        changed |= expr->type.isVector() ? foldVectorUnary(expr) : foldUnary(expr);
     } else if (expr->kind == MirExprKind::Binary) {
-        changed |= foldBinary(expr);
+        changed |= expr->type.isVector() ? foldVectorBinary(expr) : foldBinary(expr);
     } else if (expr->kind == MirExprKind::Select && expr->operands.size() == 3) {
         bool condition = false;
         if (constBool(*expr->operands[0], condition)) {

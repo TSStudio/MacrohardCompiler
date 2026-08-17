@@ -100,7 +100,10 @@ public:
     bool run(MirModule& module) override {
         GlobalUseSummary summary;
         for (const MirDecl& global : module.globals) {
-            if (!global.isConst && global.type.isArray()) summary.candidates.insert(global.name);
+            if (!global.isConst &&
+                (global.type.isArray() || global.type.isVector())) {
+                summary.candidates.insert(global.name);
+            }
         }
         if (summary.candidates.empty()) return false;
 

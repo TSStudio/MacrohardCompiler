@@ -67,6 +67,7 @@ private:
     AstPtr makeVectorLaneLiteral(const Token& member, std::int64_t lane);
 #endif
     AstPtr parseUnaryExp();
+    AstPtr parseVectorDotCall();
     AstPtr parseMulExp();
     AstPtr parseAddExp();
     AstPtr parseRelExp();

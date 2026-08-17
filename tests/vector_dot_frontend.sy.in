@@ -1,0 +1,10 @@
+int vector_dot_i32(@MACROHARD_TEST_I32X4_TYPE@ a,
+                   @MACROHARD_TEST_I32X4_TYPE@ b) {
+  return @MACROHARD_TEST_VECTOR_DOT_I32_EXPR@;
+}
+
+int main() {
+  @MACROHARD_TEST_I32X4_TYPE@ a = __macrohard_vector(1, 2, 3, 4);
+  @MACROHARD_TEST_I32X4_TYPE@ b = __macrohard_vector(5, 6, 7, 8);
+  return vector_dot_i32(a, b) - 70;
+}

@@ -1,0 +1,22 @@
+@MACROHARD_TEST_I32X4_TYPE@ combine(@MACROHARD_TEST_I32X4_TYPE@ lhs,
+                                    @MACROHARD_TEST_I32X4_TYPE@ rhs) {
+  @MACROHARD_TEST_I32X4_TYPE@ result = lhs + rhs;
+  return result;
+}
+
+int main() {
+  @MACROHARD_TEST_I32X4_TYPE@ lhs = __macrohard_vector(1, 2, 3, 4);
+  @MACROHARD_TEST_I32X4_TYPE@ rhs = __macrohard_vector(4, 3, 2, 1);
+  @MACROHARD_TEST_I32X4_TYPE@ first = combine(lhs, rhs);
+  @MACROHARD_TEST_I32X4_TYPE@ second = combine(lhs, rhs);
+  @MACROHARD_TEST_I32X4_TYPE@ loopResult = __macrohard_vector(0, 0, 0, 0);
+  int i = 0;
+  while (i < 2) {
+    @MACROHARD_TEST_I32X4_TYPE@ invariant = combine(lhs, rhs);
+    loopResult = invariant;
+    i = i + 1;
+  }
+
+  @MACROHARD_TEST_I32X4_TYPE@ total = first + second + loopResult;
+  return __macrohard_extract(total, 0) - 15;
+}

@@ -1,0 +1,62 @@
+@MACROHARD_TEST_F32X4_TYPE@ global_promoted =
+    __macrohard_vector(0, 0, 0, 0);
+
+@MACROHARD_TEST_F32X4_TYPE@ accept_float_vector(
+    @MACROHARD_TEST_F32X4_TYPE@ value) {
+  return value;
+}
+
+@MACROHARD_TEST_F32X4_TYPE@ promote_return(
+    @MACROHARD_TEST_I32X4_TYPE@ value) {
+  return value;
+}
+
+@MACROHARD_TEST_I32X4_TYPE@ truncate_return(
+    @MACROHARD_TEST_F32X4_TYPE@ value) {
+  return value;
+}
+
+@MACROHARD_TEST_F32X4_TYPE@ mixed_add(
+    @MACROHARD_TEST_I32X4_TYPE@ lhs,
+    @MACROHARD_TEST_F32X4_TYPE@ rhs) {
+  return lhs + rhs;
+}
+
+@MACROHARD_TEST_VECTOR_MIXED_DOT_FUNCTION@
+
+int main() {
+  @MACROHARD_TEST_I32X4_TYPE@ integers =
+      __macrohard_vector(-3, 2, 7, 11);
+  @MACROHARD_TEST_F32X4_TYPE@ bias =
+      __macrohard_vector(0.5, 1.25, -2.5, 3.75);
+
+  @MACROHARD_TEST_F32X4_TYPE@ initialized = integers;
+  @MACROHARD_TEST_F32X4_TYPE@ assigned = bias;
+  assigned = integers;
+  @MACROHARD_TEST_F32X4_TYPE@ argument = accept_float_vector(integers);
+  @MACROHARD_TEST_F32X4_TYPE@ returned = promote_return(integers);
+  @MACROHARD_TEST_F32X4_TYPE@ sum = mixed_add(integers, bias);
+  @MACROHARD_TEST_I32X4_TYPE@ truncated = truncate_return(sum);
+
+  if (__macrohard_extract(initialized, 0) != -3.0 ||
+      __macrohard_extract(global_promoted, 2) != 0.0 ||
+      __macrohard_extract(assigned, 3) != 11.0 ||
+      __macrohard_extract(argument, 1) != 2.0 ||
+      __macrohard_extract(returned, 2) != 7.0) {
+    return 1;
+  }
+  if (__macrohard_extract(sum, 0) != -2.5 ||
+      __macrohard_extract(sum, 1) != 3.25 ||
+      __macrohard_extract(sum, 2) != 4.5 ||
+      __macrohard_extract(sum, 3) != 14.75) {
+    return 2;
+  }
+  if (__macrohard_extract(truncated, 0) != -2 ||
+      __macrohard_extract(truncated, 1) != 3 ||
+      __macrohard_extract(truncated, 2) != 4 ||
+      __macrohard_extract(truncated, 3) != 14) {
+    return 3;
+  }
+@MACROHARD_TEST_VECTOR_MIXED_DOT_CHECK@
+  return 0;
+}

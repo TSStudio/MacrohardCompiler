@@ -64,6 +64,22 @@ std::string formatCfgInstruction(const CfgInstruction& instruction) {
             out << instruction.operands[i].type << ' ' << instruction.operands[i].name;
         }
         out << ')';
+    } else if (instruction.opcode == "fixed_vector_dot_i32" ||
+               instruction.opcode == "fixed_vector_dot_f32") {
+        out << "call " << instruction.resultValue.type << " @" << instruction.symbol
+            << '(' << instruction.operands.at(0).type << ' '
+            << instruction.operands.at(0).name << ", "
+            << instruction.operands.at(1).type << ' '
+            << instruction.operands.at(1).name << ')';
+    } else if (instruction.opcode == "fixed_vector_sdiv_const_i32") {
+        const std::size_t lanes = instruction.objectType.vectorLanes;
+        out << "sdiv " << instruction.resultValue.type << ' '
+            << instruction.operands.at(0).name << ", <";
+        for (std::size_t lane = 0; lane < lanes; ++lane) {
+            if (lane != 0) out << ", ";
+            out << "i32 " << instruction.immediate;
+        }
+        out << '>';
     } else if (instruction.opcode == "memset") {
         out << "call void @llvm.memset.p0.i64(ptr " << instruction.operands.at(0).name
             << ", i8 0, i64 " << instruction.immediate << ", i1 false)";
@@ -187,9 +203,13 @@ std::string formatCfgInstruction(const CfgInstruction& instruction) {
         }
         out << ')';
     } else if (instruction.opcode == "sitofp") {
-        out << "sitofp i32 " << instruction.operands.at(0).name << " to float";
+        out << "sitofp " << instruction.operands.at(0).type << ' '
+            << instruction.operands.at(0).name << " to "
+            << instruction.resultValue.type;
     } else if (instruction.opcode == "fptosi") {
-        out << "fptosi float " << instruction.operands.at(0).name << " to i32";
+        out << "fptosi " << instruction.operands.at(0).type << ' '
+            << instruction.operands.at(0).name << " to "
+            << instruction.resultValue.type;
     } else if (instruction.opcode == "extractelement") {
         out << "extractelement " << instruction.operands.at(0).type << ' '
             << instruction.operands.at(0).name << ", i32 " << instruction.immediate;

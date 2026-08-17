@@ -1,0 +1,8 @@
+int main() {
+  @MACROHARD_TEST_I32X4_TYPE@ zero = __macrohard_vector(0, 0, 0, 0);
+  @MACROHARD_TEST_I32X4_TYPE@ sum = zero + zero;
+  if (__macrohard_extract(sum, 2) != 0) {
+    return 1;
+  }
+  return 0;
+}

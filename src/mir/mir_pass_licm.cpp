@@ -61,7 +61,7 @@ bool guardPureCallsInBlock(MirStmt& block,
     for (MirStmtPtr& stmt : block.statements) {
         if (stmt->kind != MirStmtKind::While || !stmt->condition || !stmt->body ||
             exprHasCall(*stmt->condition) ||
-            !stmtCallsOnlyPureScalarFunctions(*stmt->body, pureFunctions)) {
+            !stmtCallsOnlyPureFunctions(*stmt->body, pureFunctions)) {
             changed |= guardPureCallsInStmt(*stmt, pureFunctions, usedNames, nextId);
             continue;
         }
@@ -122,7 +122,7 @@ public:
 
     bool run(MirModule& module) override {
         const std::unordered_map<std::string, bool> pureFunctions =
-            analyzePureScalarFunctions(module);
+            analyzePureFunctions(module);
         bool changed = false;
         for (MirFunction& function : module.functions) {
             if (!function.body) continue;

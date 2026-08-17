@@ -10,6 +10,7 @@
 
 #include "cfg_ir.h"
 #include "cfg_lowering_utils.h"
+#include "finals_vector_syntax.h"
 #include "machine_ir.h"
 #include "type.h"
 
@@ -291,10 +292,17 @@ void testTypeModel() {
             "i32 vector CFG spelling changed");
     require(mc::cfg_detail::llvmValueType(f32x4) == kF32x4,
             "float vector CFG spelling changed");
+#if MC_FINAL_VEC_IMPLICIT_CONVERSIONS
+    require(mc::commonNumericType(i32x4, f32x4) == f32x4,
+            "mixed numeric vectors should use scalar element promotion");
+    require(mc::canAssign(i32x4, f32x4) && mc::canAssign(f32x4, i32x4),
+            "equal-width numeric vectors should be implicitly convertible");
+#else
     require(!mc::commonNumericType(i32x4, f32x4).isValid(),
-            "unpublished vector promotions must remain conservative");
+            "disabled vector promotions must remain conservative");
     require(!mc::canAssign(i32x4, f32x4),
-            "unpublished vector conversions must not be guessed");
+            "disabled vector conversions must remain conservative");
+#endif
     require(!mc::canAssign(i32x4, mc::Type::fixedVector(mc::ScalarKind::Int, 2)),
             "different lane counts must not be assignable");
     require(!mc::Type::fixedVector(mc::ScalarKind::Int64, 2).isValid(),

@@ -118,6 +118,7 @@ private:
     CfgValue lowerAffineFloorSum(const MirExpr& expr);
     bool isSpeculatableIntegerExpr(const MirExpr& expr) const;
     CfgValue lowerBinary(const MirExpr& expr, CfgValue lhs);
+    CfgValue lowerIntegerVectorDivision(const MirExpr& expr, CfgValue lhs);
     CfgValue lowerLogical(const MirExpr& expr, CfgValue lhs);
     CfgValue lowerCall(const MirExpr& expr);
     AddressResult lowerAddress(const MirAddress& address);

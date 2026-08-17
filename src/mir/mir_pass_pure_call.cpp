@@ -18,29 +18,29 @@ bool namesOverlap(const std::set<std::string>& lhs,
                        [&](const std::string& name) { return rhs.count(name) != 0; });
 }
 
-bool pureFunctionExpr(const MirExpr& expr, const std::set<std::string>& scalarNames,
+bool pureFunctionExpr(const MirExpr& expr, const std::set<std::string>& valueNames,
                       const std::set<std::string>& constGlobals,
                       const std::unordered_map<std::string, bool>& pureFunctions);
 
-bool pureFunctionAddress(const MirAddress& address, const std::set<std::string>& scalarNames,
+bool pureFunctionAddress(const MirAddress& address, const std::set<std::string>& valueNames,
                          const std::set<std::string>& constGlobals,
                          const std::unordered_map<std::string, bool>& pureFunctions) {
     if (!address.indices.empty() ||
-        (scalarNames.find(address.name) == scalarNames.end() &&
+        (valueNames.find(address.name) == valueNames.end() &&
          constGlobals.find(address.name) == constGlobals.end())) {
         return false;
     }
     for (const MirExprPtr& index : address.indices) {
-        if (!pureFunctionExpr(*index, scalarNames, constGlobals, pureFunctions)) return false;
+        if (!pureFunctionExpr(*index, valueNames, constGlobals, pureFunctions)) return false;
     }
     return true;
 }
 
-bool pureFunctionExpr(const MirExpr& expr, const std::set<std::string>& scalarNames,
+bool pureFunctionExpr(const MirExpr& expr, const std::set<std::string>& valueNames,
                       const std::set<std::string>& constGlobals,
                       const std::unordered_map<std::string, bool>& pureFunctions) {
     if (expr.address &&
-        !pureFunctionAddress(*expr.address, scalarNames, constGlobals, pureFunctions)) {
+        !pureFunctionAddress(*expr.address, valueNames, constGlobals, pureFunctions)) {
         return false;
     }
     if (expr.kind == MirExprKind::Call) {
@@ -48,25 +48,25 @@ bool pureFunctionExpr(const MirExpr& expr, const std::set<std::string>& scalarNa
         if (callee == pureFunctions.end() || !callee->second) return false;
     }
     for (const MirExprPtr& operand : expr.operands) {
-        if (!pureFunctionExpr(*operand, scalarNames, constGlobals, pureFunctions)) return false;
+        if (!pureFunctionExpr(*operand, valueNames, constGlobals, pureFunctions)) return false;
     }
     return true;
 }
 
-bool pureFunctionInit(const MirInit& init, const std::set<std::string>& scalarNames,
+bool pureFunctionInit(const MirInit& init, const std::set<std::string>& valueNames,
                       const std::set<std::string>& constGlobals,
                       const std::unordered_map<std::string, bool>& pureFunctions) {
     if (init.expr &&
-        !pureFunctionExpr(*init.expr, scalarNames, constGlobals, pureFunctions)) {
+        !pureFunctionExpr(*init.expr, valueNames, constGlobals, pureFunctions)) {
         return false;
     }
     for (const MirInitPtr& child : init.children) {
-        if (!pureFunctionInit(*child, scalarNames, constGlobals, pureFunctions)) return false;
+        if (!pureFunctionInit(*child, valueNames, constGlobals, pureFunctions)) return false;
     }
     return true;
 }
 
-bool pureFunctionStmt(const MirStmt& stmt, const std::set<std::string>& scalarNames,
+bool pureFunctionStmt(const MirStmt& stmt, const std::set<std::string>& valueNames,
                       const std::set<std::string>& constGlobals,
                       const std::unordered_map<std::string, bool>& pureFunctions) {
     switch (stmt.kind) {
@@ -75,31 +75,31 @@ bool pureFunctionStmt(const MirStmt& stmt, const std::set<std::string>& scalarNa
         case MirStmtKind::Continue:
             return true;
         case MirStmtKind::Local:
-            return stmt.local.type.isScalar() &&
-                   (!stmt.local.init || pureFunctionInit(*stmt.local.init, scalarNames, constGlobals,
+            return stmt.local.type.isFirstClassValue() &&
+                   (!stmt.local.init || pureFunctionInit(*stmt.local.init, valueNames, constGlobals,
                                                          pureFunctions));
         case MirStmtKind::Store:
             return stmt.address && stmt.address->indices.empty() &&
-                   scalarNames.find(stmt.address->name) != scalarNames.end() && stmt.expr &&
-                   pureFunctionExpr(*stmt.expr, scalarNames, constGlobals, pureFunctions);
+                   valueNames.find(stmt.address->name) != valueNames.end() && stmt.expr &&
+                   pureFunctionExpr(*stmt.expr, valueNames, constGlobals, pureFunctions);
         case MirStmtKind::Eval:
         case MirStmtKind::Return:
             return !stmt.expr ||
-                   pureFunctionExpr(*stmt.expr, scalarNames, constGlobals, pureFunctions);
+                   pureFunctionExpr(*stmt.expr, valueNames, constGlobals, pureFunctions);
         case MirStmtKind::If:
             return stmt.condition &&
-                   pureFunctionExpr(*stmt.condition, scalarNames, constGlobals, pureFunctions) &&
-                   (!stmt.thenStmt || pureFunctionStmt(*stmt.thenStmt, scalarNames, constGlobals,
+                   pureFunctionExpr(*stmt.condition, valueNames, constGlobals, pureFunctions) &&
+                   (!stmt.thenStmt || pureFunctionStmt(*stmt.thenStmt, valueNames, constGlobals,
                                                        pureFunctions)) &&
-                   (!stmt.elseStmt || pureFunctionStmt(*stmt.elseStmt, scalarNames, constGlobals,
+                   (!stmt.elseStmt || pureFunctionStmt(*stmt.elseStmt, valueNames, constGlobals,
                                                        pureFunctions));
         case MirStmtKind::While:
             return stmt.condition && stmt.body &&
-                   pureFunctionExpr(*stmt.condition, scalarNames, constGlobals, pureFunctions) &&
-                   pureFunctionStmt(*stmt.body, scalarNames, constGlobals, pureFunctions);
+                   pureFunctionExpr(*stmt.condition, valueNames, constGlobals, pureFunctions) &&
+                   pureFunctionStmt(*stmt.body, valueNames, constGlobals, pureFunctions);
         case MirStmtKind::Block:
             for (const MirStmtPtr& child : stmt.statements) {
-                if (!pureFunctionStmt(*child, scalarNames, constGlobals, pureFunctions)) return false;
+                if (!pureFunctionStmt(*child, valueNames, constGlobals, pureFunctions)) return false;
             }
             return true;
         case MirStmtKind::VectorMulAdd:
@@ -336,21 +336,21 @@ bool proveStableReadIdempotentCacheEffect(const MirModule& module,
            proof.sawCacheLoad && proof.sawCacheStore;
 }
 
-std::unordered_map<std::string, bool> analyzePureScalarFunctions(const MirModule& module) {
+std::unordered_map<std::string, bool> analyzePureFunctions(const MirModule& module) {
     std::set<std::string> constGlobals;
     std::set<std::string> allGlobals;
     for (const MirDecl& global : module.globals) {
         allGlobals.insert(global.name);
-        if (global.isConst && global.type.isScalar()) constGlobals.insert(global.name);
+        if (global.isConst && global.type.isFirstClassValue()) constGlobals.insert(global.name);
     }
 
     std::unordered_map<std::string, bool> pureFunctions;
     for (const MirFunction& function : module.functions) {
-        bool scalarParameters = true;
+        bool firstClassParameters = true;
         for (const ParameterInfo& parameter : function.params) {
-            scalarParameters &= parameter.type.isScalar();
+            firstClassParameters &= parameter.type.isFirstClassValue();
         }
-        pureFunctions[function.name] = scalarParameters && function.body != nullptr;
+        pureFunctions[function.name] = firstClassParameters && function.body != nullptr;
     }
 
     bool changed = true;
@@ -371,9 +371,9 @@ std::unordered_map<std::string, bool> analyzePureScalarFunctions(const MirModule
                 changed = true;
                 continue;
             }
-            std::set<std::string> scalarNames = std::move(declaredLocals);
-            for (const ParameterInfo& parameter : function.params) scalarNames.insert(parameter.name);
-            if (!pureFunctionStmt(*function.body, scalarNames, constGlobals, pureFunctions)) {
+            std::set<std::string> valueNames = std::move(declaredLocals);
+            for (const ParameterInfo& parameter : function.params) valueNames.insert(parameter.name);
+            if (!pureFunctionStmt(*function.body, valueNames, constGlobals, pureFunctions)) {
                 pureFunctions[function.name] = false;
                 changed = true;
             }
@@ -382,7 +382,7 @@ std::unordered_map<std::string, bool> analyzePureScalarFunctions(const MirModule
     return pureFunctions;
 }
 
-struct ScalarGlobalWriteEffect {
+struct ValueGlobalWriteEffect {
     bool unknown = false;
     std::set<std::string> writes;
     std::set<std::string> callees;
@@ -393,20 +393,20 @@ bool expressionCallsOnlyPureFunctions(
     bool& containsCall);
 std::unordered_map<std::string, bool> analyzeMemoryOnlyCallBarriers(
     const MirModule& module) {
-    std::set<std::string> mutableScalarGlobals;
+    std::set<std::string> mutableValueGlobals;
     std::set<std::string> functionNames;
     for (const MirDecl& global : module.globals) {
-        if (!global.isConst && global.type.isScalar()) {
-            mutableScalarGlobals.insert(global.name);
+        if (!global.isConst && global.type.isFirstClassValue()) {
+            mutableValueGlobals.insert(global.name);
         }
     }
     for (const MirFunction& function : module.functions) {
         functionNames.insert(function.name);
     }
 
-    std::unordered_map<std::string, ScalarGlobalWriteEffect> effects;
+    std::unordered_map<std::string, ValueGlobalWriteEffect> effects;
     for (const MirFunction& function : module.functions) {
-        ScalarGlobalWriteEffect effect;
+        ValueGlobalWriteEffect effect;
         if (!function.body) {
             effect.unknown = true;
             effects.emplace(function.name, std::move(effect));
@@ -415,7 +415,7 @@ std::unordered_map<std::string, bool> analyzeMemoryOnlyCallBarriers(
 
         std::set<std::string> declaredLocals;
         collectFunctionLocalNames(*function.body, declaredLocals);
-        if (namesOverlap(declaredLocals, mutableScalarGlobals)) {
+        if (namesOverlap(declaredLocals, mutableValueGlobals)) {
             effect.unknown = true;
         }
         std::set<std::string> locals = std::move(declaredLocals);
@@ -427,7 +427,7 @@ std::unordered_map<std::string, bool> analyzeMemoryOnlyCallBarriers(
         std::set<std::string> writes;
         collectStmtReadsWrites(*function.body, reads, writes);
         for (const std::string& written : writes) {
-            if (mutableScalarGlobals.find(written) != mutableScalarGlobals.end() &&
+            if (mutableValueGlobals.find(written) != mutableValueGlobals.end() &&
                 locals.find(written) == locals.end()) {
                 effect.writes.insert(written);
             }
@@ -451,7 +451,7 @@ std::unordered_map<std::string, bool> analyzeMemoryOnlyCallBarriers(
         for (auto& [name, effect] : effects) {
             (void)name;
             for (const std::string& callee : effect.callees) {
-                const ScalarGlobalWriteEffect& child = effects.at(callee);
+                const ValueGlobalWriteEffect& child = effects.at(callee);
                 if (child.unknown && !effect.unknown) {
                     effect.unknown = true;
                     changed = true;
@@ -472,9 +472,8 @@ std::unordered_map<std::string, bool> analyzeMemoryOnlyCallBarriers(
 
 std::string pureExpressionKey(const MirExpr& expr) {
     std::string key = std::to_string(static_cast<int>(expr.kind)) + ":" +
-                      std::to_string(static_cast<int>(expr.type.scalar)) + ":" +
-                      std::to_string(expr.type.dims.size()) + ":" + expr.value + ":" +
-                      expr.op + ":" + expr.callee;
+                      expr.type.str() + ":" + expr.value + ":" + expr.op + ":" +
+                      expr.callee;
     if (expr.address) {
         key += "@[" + expr.address->name;
         for (const MirExprPtr& index : expr.address->indices) {
@@ -489,23 +488,23 @@ std::string pureExpressionKey(const MirExpr& expr) {
     return key + ")";
 }
 
-bool expressionHasOnlyScalarInputs(const MirExpr& expr) {
+bool expressionHasOnlyFirstClassInputs(const MirExpr& expr) {
     if (expr.address &&
         (!expr.address->indices.empty() || expr.address->type.isArray())) {
         return false;
     }
     return std::all_of(expr.operands.begin(), expr.operands.end(),
                        [](const MirExprPtr& operand) {
-                           return expressionHasOnlyScalarInputs(*operand);
+                           return expressionHasOnlyFirstClassInputs(*operand);
                        });
 }
 
 bool pureCallCseCandidate(
     const MirExpr& expr,
     const std::unordered_map<std::string, bool>& pureFunctions,
-    bool requireScalarInputs) {
-    if (!expr.type.isScalar() ||
-        (requireScalarInputs && !expressionHasOnlyScalarInputs(expr))) {
+    bool requireFirstClassInputs) {
+    if (!expr.type.isFirstClassValue() ||
+        (requireFirstClassInputs && !expressionHasOnlyFirstClassInputs(expr))) {
         return false;
     }
     bool containsCall = false;
@@ -517,20 +516,20 @@ void countPureCallExpressions(
     const MirExpr* expr,
     const std::unordered_map<std::string, bool>& pureFunctions,
     std::unordered_map<std::string, std::size_t>& counts,
-    bool requireScalarInputs) {
+    bool requireFirstClassInputs) {
     if (!expr) return;
-    if (pureCallCseCandidate(*expr, pureFunctions, requireScalarInputs)) {
+    if (pureCallCseCandidate(*expr, pureFunctions, requireFirstClassInputs)) {
         ++counts[pureExpressionKey(*expr)];
     }
     if (expr->address) {
         for (const MirExprPtr& index : expr->address->indices) {
             countPureCallExpressions(index.get(), pureFunctions, counts,
-                                     requireScalarInputs);
+                                     requireFirstClassInputs);
         }
     }
     for (const MirExprPtr& operand : expr->operands) {
         countPureCallExpressions(operand.get(), pureFunctions, counts,
-                                 requireScalarInputs);
+                                 requireFirstClassInputs);
     }
 }
 
@@ -560,9 +559,9 @@ void replaceRepeatedPureCallExpression(
     const std::unordered_map<std::string, std::size_t>& counts,
     std::unordered_map<std::string, AvailablePureCall>& available,
     std::vector<MirStmtPtr>& prefix, std::set<std::string>& usedNames,
-    std::size_t& nextId, bool requireScalarInputs, bool& changed) {
+    std::size_t& nextId, bool requireFirstClassInputs, bool& changed) {
     if (!expr) return;
-    if (pureCallCseCandidate(*expr, pureFunctions, requireScalarInputs)) {
+    if (pureCallCseCandidate(*expr, pureFunctions, requireFirstClassInputs)) {
         const std::string key = pureExpressionKey(*expr);
         auto count = counts.find(key);
         if (count != counts.end() && count->second > 1) {
@@ -578,9 +577,11 @@ void replaceRepeatedPureCallExpression(
                 SourceLocation loc = expr->loc;
                 Type type = expr->type;
                 prefix.push_back(makeInitializedScalarLocal(loc, name, type, std::move(expr)));
-                prefix.back()->metadata["pure_call_cse"] =
-                    requireScalarInputs ? "closed_world_scalar_inputs"
-                                        : "same_statement_read_snapshot";
+                prefix.back()->metadata["pure_call_cse"] = requireFirstClassInputs
+                                                               ? (type.isVector()
+                                                                      ? "closed_world_vector_inputs"
+                                                                      : "closed_world_scalar_inputs")
+                                                               : "same_statement_read_snapshot";
                 available.emplace(key, AvailablePureCall{name, std::move(reads)});
                 expr = makeScalarLoad(loc, name, type);
             } else {
@@ -595,13 +596,13 @@ void replaceRepeatedPureCallExpression(
     if (expr->address) {
         for (MirExprPtr& index : expr->address->indices) {
             replaceRepeatedPureCallExpression(index, pureFunctions, counts, available, prefix,
-                                              usedNames, nextId, requireScalarInputs,
+                                              usedNames, nextId, requireFirstClassInputs,
                                               changed);
         }
     }
     for (MirExprPtr& operand : expr->operands) {
         replaceRepeatedPureCallExpression(operand, pureFunctions, counts, available, prefix,
-                                          usedNames, nextId, requireScalarInputs,
+                                          usedNames, nextId, requireFirstClassInputs,
                                           changed);
     }
 }
@@ -745,7 +746,7 @@ public:
     std::string name() const override { return "pure-call-cse"; }
 
     bool run(MirModule& module) override {
-        const auto pureFunctions = analyzePureScalarFunctions(module);
+        const auto pureFunctions = analyzePureFunctions(module);
         const auto memoryOnlyCalls = analyzeMemoryOnlyCallBarriers(module);
         bool changed = false;
         for (MirFunction& function : module.functions) {
@@ -785,7 +786,7 @@ bool expressionCallsOnlyPureFunctions(
 bool invariantPureCallExpression(
     const MirExpr& expr, const std::set<std::string>& loopWrites,
     const std::unordered_map<std::string, bool>& pureFunctions) {
-    if (!expr.type.isScalar()) return false;
+    if (!expr.type.isFirstClassValue()) return false;
     bool containsCall = false;
     if (!expressionCallsOnlyPureFunctions(expr, pureFunctions, containsCall) || !containsCall) {
         return false;

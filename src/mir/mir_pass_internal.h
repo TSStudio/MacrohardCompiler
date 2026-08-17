@@ -62,7 +62,7 @@ bool initHasCall(const MirInit& init);
 bool stmtHasCall(const MirStmt& stmt);
 void collectCallExpressions(const MirStmt& stmt,
                             std::vector<const MirExpr*>& calls);
-bool stmtCallsOnlyPureScalarFunctions(
+bool stmtCallsOnlyPureFunctions(
     const MirStmt& stmt,
     const std::unordered_map<std::string, bool>& pureFunctions);
 bool stmtHasBreakOrContinue(const MirStmt& stmt);
@@ -127,7 +127,7 @@ bool matchLoopCondition(const MirExpr* expr, const std::string& iv,
                         std::string& op, std::string& bound);
 bool hoistLoopLocalsInBlock(MirStmt& block);
 void collectFunctionLocalNames(const MirStmt& stmt, std::set<std::string>& names);
-std::unordered_map<std::string, bool> analyzePureScalarFunctions(
+std::unordered_map<std::string, bool> analyzePureFunctions(
     const MirModule& module);
 bool extractInvariantPureCall(
     MirExprPtr& expr, const std::set<std::string>& loopWrites,

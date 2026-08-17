@@ -94,6 +94,12 @@ MirExprPtr makeVectorExtract(const MirExpr& vector, std::size_t lane,
     return result;
 }
 
+MirExprPtr demandLaneOrCloneScalar(const MirExpr& operand, std::size_t lane,
+                                   SourceLocation location) {
+    if (!operand.type.isVector()) return cloneMirExpr(operand);
+    return makeVectorExtract(operand, lane, operand.type.vectorElement(), location);
+}
+
 MirExprPtr makeVectorSplat(const Type& type, MirExprPtr value,
                            SourceLocation location) {
     auto result = std::make_unique<MirExpr>();
@@ -105,12 +111,26 @@ MirExprPtr makeVectorSplat(const Type& type, MirExprPtr value,
     return result;
 }
 
-bool isSplatConstant(const MirExpr& expression, std::int64_t expected) {
-    return expression.kind == MirExprKind::VectorSplat &&
-           expression.operands.size() == 1 &&
-           isScalarConst(*expression.operands.front()) &&
-           expression.operands.front()->type.scalar != ScalarKind::Float &&
-           intValue(*expression.operands.front()) == expected;
+bool isUniformIntegerVectorConstant(const MirExpr& expression,
+                                    std::int64_t expected) {
+    if (!expression.type.isVector() ||
+        expression.type.scalar != ScalarKind::Int) {
+        return false;
+    }
+    if (expression.kind == MirExprKind::VectorSplat) {
+        return expression.operands.size() == 1 &&
+               isScalarConst(*expression.operands.front()) &&
+               expression.operands.front()->type.scalar == ScalarKind::Int &&
+               intValue(*expression.operands.front()) == expected;
+    }
+    return expression.kind == MirExprKind::VectorConstruct &&
+           expression.operands.size() == expression.type.vectorLanes &&
+           std::all_of(expression.operands.begin(), expression.operands.end(),
+                       [&](const MirExprPtr& lane) {
+                           return lane && isScalarConst(*lane) &&
+                                  lane->type.scalar == ScalarKind::Int &&
+                                  intValue(*lane) == expected;
+                       });
 }
 
 bool simplifyVectorExpression(MirExprPtr& expression);
@@ -127,6 +147,7 @@ bool simplifyVectorExtract(MirExprPtr& expression) {
 
     if (vector.kind == MirExprKind::VectorConstruct &&
         vector.operands.size() == vector.type.vectorLanes) {
+        if (vector.operands[lane]->type != expression->type) return false;
         for (std::size_t index = 0; index < vector.operands.size(); ++index) {
             if (index != lane && exprHasSideEffects(*vector.operands[index])) return false;
         }
@@ -135,6 +156,7 @@ bool simplifyVectorExtract(MirExprPtr& expression) {
         return true;
     }
     if (vector.kind == MirExprKind::VectorSplat && vector.operands.size() == 1) {
+        if (vector.operands.front()->type != expression->type) return false;
         expression = std::move(vector.operands.front());
         expression->metadata["vector_lane_simplify"] = "splat-extract-v1";
         return true;
@@ -143,6 +165,7 @@ bool simplifyVectorExtract(MirExprPtr& expression) {
         std::size_t insertedLane = 0;
         if (!parseStaticLane(vector, insertedLane)) return false;
         if (insertedLane == lane) {
+            if (vector.operands[1]->type != expression->type) return false;
             if (exprHasSideEffects(*vector.operands[0])) return false;
             expression = std::move(vector.operands[1]);
             expression->metadata["vector_lane_simplify"] = "insert-forward-v1";
@@ -162,7 +185,8 @@ bool simplifyVectorExtract(MirExprPtr& expression) {
         scalar->type = expression->type;
         scalar->op = vector.op;
         scalar->operands.push_back(makeVectorExtract(
-            *vector.operands[0], lane, expression->type, expression->loc));
+            *vector.operands[0], lane,
+            vector.operands[0]->type.vectorElement(), expression->loc));
         scalar->metadata["vector_lane_simplify"] = "unary-demand-v1";
         expression = std::move(scalar);
         return true;
@@ -176,10 +200,10 @@ bool simplifyVectorExtract(MirExprPtr& expression) {
         scalar->loc = expression->loc;
         scalar->type = expression->type;
         scalar->op = vector.op;
-        scalar->operands.push_back(makeVectorExtract(
-            *vector.operands[0], lane, expression->type, expression->loc));
-        scalar->operands.push_back(makeVectorExtract(
-            *vector.operands[1], lane, expression->type, expression->loc));
+        scalar->operands.push_back(demandLaneOrCloneScalar(
+            *vector.operands[0], lane, expression->loc));
+        scalar->operands.push_back(demandLaneOrCloneScalar(
+            *vector.operands[1], lane, expression->loc));
         scalar->metadata["vector_lane_simplify"] = "binary-demand-v1";
         expression = std::move(scalar);
         return true;
@@ -238,7 +262,10 @@ bool simplifyVectorConstruct(MirExprPtr& expression) {
             return false;
         }
     }
-    if (!common || exprHasSideEffects(*common)) return false;
+    if (!common || common->type != expression->type ||
+        exprHasSideEffects(*common)) {
+        return false;
+    }
     expression = cloneMirExpr(*common);
     expression->metadata["vector_lane_simplify"] = "reconstruct-v1";
     return true;
@@ -257,29 +284,40 @@ bool simplifyVectorIdentity(MirExprPtr& expression) {
         expression->metadata["vector_lane_simplify"] = proof;
         return true;
     };
-    if ((op == "+" || op == "|" || op == "^") && isSplatConstant(rhs, 0) &&
+    if ((op == "+" || op == "|" || op == "^") &&
+        isUniformIntegerVectorConstant(rhs, 0) &&
         !exprHasSideEffects(rhs)) {
-        return replace(0, "right-zero-v1");
+        return replace(0, "right-uniform-zero-v1");
     }
-    if (op == "+" && isSplatConstant(lhs, 0) && !exprHasSideEffects(lhs)) {
-        return replace(1, "left-zero-v1");
+    if (op == "+" && isUniformIntegerVectorConstant(lhs, 0) &&
+        !exprHasSideEffects(lhs)) {
+        return replace(1, "left-uniform-zero-v1");
     }
-    if (op == "-" && isSplatConstant(rhs, 0) && !exprHasSideEffects(rhs)) {
-        return replace(0, "subtract-zero-v1");
+    if (op == "-" && isUniformIntegerVectorConstant(rhs, 0) &&
+        !exprHasSideEffects(rhs)) {
+        return replace(0, "subtract-uniform-zero-v1");
     }
-    if (op == "*" && isSplatConstant(rhs, 1) && !exprHasSideEffects(rhs)) {
-        return replace(0, "right-one-v1");
+    if ((op == "*" || op == "/") &&
+        isUniformIntegerVectorConstant(rhs, 1) &&
+        !exprHasSideEffects(rhs)) {
+        return replace(0, op == "*" ? "right-uniform-one-v1"
+                                    : "divide-uniform-one-v1");
     }
-    if (op == "*" && isSplatConstant(lhs, 1) && !exprHasSideEffects(lhs)) {
-        return replace(1, "left-one-v1");
+    if (op == "*" && isUniformIntegerVectorConstant(lhs, 1) &&
+        !exprHasSideEffects(lhs)) {
+        return replace(1, "left-uniform-one-v1");
     }
-    if (op == "&" && isSplatConstant(rhs, -1) && !exprHasSideEffects(rhs)) {
-        return replace(0, "right-all-ones-v1");
+    if (op == "&" && isUniformIntegerVectorConstant(rhs, -1) &&
+        !exprHasSideEffects(rhs)) {
+        return replace(0, "right-uniform-all-ones-v1");
     }
-    if (op == "&" && isSplatConstant(lhs, -1) && !exprHasSideEffects(lhs)) {
-        return replace(1, "left-all-ones-v1");
+    if (op == "&" && isUniformIntegerVectorConstant(lhs, -1) &&
+        !exprHasSideEffects(lhs)) {
+        return replace(1, "left-uniform-all-ones-v1");
     }
-    if (op == "*" && (isSplatConstant(lhs, 0) || isSplatConstant(rhs, 0)) &&
+    if (op == "*" &&
+        (isUniformIntegerVectorConstant(lhs, 0) ||
+         isUniformIntegerVectorConstant(rhs, 0)) &&
         !exprHasSideEffects(lhs) && !exprHasSideEffects(rhs)) {
         expression = makeVectorSplat(expression->type,
                                      makeIntConst(expression->loc, 0),
@@ -359,12 +397,17 @@ bool rewriteInitializer(MirInit& initializer, VectorEnvironment& environment) {
     return changed;
 }
 
-void rememberVector(const std::string& name, const MirExpr& expression,
+void rememberVector(const std::string& name, const Type& storedType,
+                    const MirExpr& expression,
                     const std::set<std::string>& trackableNames,
                     VectorEnvironment& environment) {
     constexpr std::size_t kMaximumForwardedExpressionCost = 64;
     invalidateDependency(environment, name);
-    if (!expression.type.isVector() || exprHasSideEffects(expression) ||
+    // MacroIR represents implicit conversions at the consuming declaration or
+    // store rather than as an expression node. Forward only an already exact
+    // vector type so lane demand never erases a required element conversion.
+    if (expression.type != storedType || !expression.type.isVector() ||
+        exprHasSideEffects(expression) ||
         vectorExpressionCost(expression) > kMaximumForwardedExpressionCost) {
         return;
     }
@@ -585,7 +628,8 @@ bool rewriteStatement(MirStmt& statement, const std::set<std::string>& trackable
         invalidateDependency(environment, statement.local.name);
         if (statement.local.type.isVector() && statement.local.init &&
             statement.local.init->expr) {
-            rememberVector(statement.local.name, *statement.local.init->expr,
+            rememberVector(statement.local.name, statement.local.type,
+                           *statement.local.init->expr,
                            trackableNames, environment);
         }
     } else if (statement.kind == MirStmtKind::Store && statement.address) {
@@ -598,7 +642,8 @@ bool rewriteStatement(MirStmt& statement, const std::set<std::string>& trackable
         }
         if (statement.address->indices.empty() &&
             statement.address->type.isVector() && statement.expr) {
-            rememberVector(name, *statement.expr, trackableNames, environment);
+            rememberVector(name, statement.address->type, *statement.expr,
+                           trackableNames, environment);
         }
     }
     return changed;

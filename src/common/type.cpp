@@ -2,6 +2,8 @@
 
 #include <sstream>
 
+#include "finals_vector_syntax.h"
+
 namespace mc {
 
 bool operator==(const Type& lhs, const Type& rhs) {
@@ -168,18 +170,25 @@ bool canAssign(const Type& target, const Type& value) {
         return true;
     }
     if (target.isVector() && value.isVector()) {
-        // Source-level vector conversion rules are not part of the published
-        // language yet. Keep the internal representation conservative.
+#if MC_FINAL_VEC_IMPLICIT_CONVERSIONS
+        return target.hasNumericElement() && value.hasNumericElement();
+#else
         return false;
+#endif
     }
     return target.isNumeric() && value.isNumeric();
 }
 
 Type commonNumericType(const Type& lhs, const Type& rhs) {
     const bool scalarOperands = lhs.isNumeric() && rhs.isNumeric();
-    const bool vectorOperands = lhs.isVector() && rhs.isVector() &&
-                                lhs.vectorLanes == rhs.vectorLanes &&
-                                lhs.scalar == rhs.scalar;
+    const bool matchingVectors = lhs.isVector() && rhs.isVector() &&
+                                 lhs.vectorLanes == rhs.vectorLanes &&
+                                 lhs.hasNumericElement() && rhs.hasNumericElement();
+#if MC_FINAL_VEC_IMPLICIT_CONVERSIONS
+    const bool vectorOperands = matchingVectors;
+#else
+    const bool vectorOperands = matchingVectors && lhs.scalar == rhs.scalar;
+#endif
     if (!scalarOperands && !vectorOperands) {
         return Type::invalid();
     }

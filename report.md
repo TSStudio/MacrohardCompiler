@@ -77,7 +77,20 @@ CMake 使用 C++17，并采用 out-of-tree 构建，源码按前端、IR、CFG�
 
 决赛预告在 `BType`/`FuncType` 中保留了尚未公布正式 EBNF 的 `VecType`，并提示决赛阶段会开放 SIMD 指令文档。当前代码以集中式表面语法适配器隔离候选拼写，统一生成 `Type(element, lanes)`，并贯通 MacroIR/CFG 第一类向量值、向量构造与 lane 操作、SSA/phi/调用、`Vec64`/`Vec128` MachineIR、活跃性寄存器分配、对齐 spill 和基础 AArch64 NEON lowering。
 
-适配器临时接受 `VecType<int><4>`、`Vec4<int>`、`int4`、固定四 lane 的 `VecType<int>` 等候选，只用于准备和端到端回归；正式关键字、合法 lane 集合、字面量、比较、隐式转换和 ABI 均等待规格公布。完整边界和现场接入步骤见 `docs/finals_vectype_on_site_guide.md`。
+适配器临时接受 `VecType<int><4>`、`Vec4<int>`、`int4`、固定四 lane 的 `VecType<int>` 等候选，只用于准备和端到端回归；正式关键字、合法 lane 集合、字面量、比较和 ABI 仍等待规格公布。类型拼写和点积拼写分别由 `MACROHARD_FINALS_VECTOR_TYPE_SYNTAX` 与 `MACROHARD_FINALS_VECTOR_DOT_SYNTAX` 选择，每次构建只接受各自的一种文法。`MACROHARD_FINALS_VECTOR_IMPLICIT_CONVERSIONS` 则独立选择是否允许同 lane 数 `int`/`float` 向量按标量元素规则隐式转换；该开关不启用标量广播。
+
+第一类向量已支持逐 lane `+`、`-`、`*`、整数/浮点 `/`，以及返回标量的整数/浮点点积。点积候选
+表面语法为 `dot(a,b)` 或 `a ^ b`，二者互斥并统一生成 `VectorDotExpr`。SysY 没有源码级
+位运算；caret 配置中的 `^` 只表示向量点积，标量操作数会在语义阶段拒绝，其他配置则不产生
+该 token。整数向量除以编译期一致非零常量时，CFG 保留 `fixed_vector_sdiv_const_i32`
+pseudo，A53 emitter 用幂次偏置移位或 signed magic-number 的 `smull/smull2 + shrn/shrn2`
+序列一次处理所有 lane；未知标量或非一致向量除数则只求值一次，逐 lane 执行标量 `sdiv` 并
+重组向量。两条路径均保持带符号向零截断语义，不使用浮点近似。
+
+向量隐式转换覆盖初始化、赋值、函数实参、返回值、混合算术和点积。CFG 使用标准向量
+`sitofp/fptosi`，MachineIR 保留独立 conversion opcode，AArch64 直接发射
+`scvtf/fcvtzs` 的 64/128-bit 向量形式。关闭语义开关时，异构元素向量在前端被拒绝，同类型
+向量路径和全部后端表示不受影响。
 
 当前另有 28 个向量程序和 42 个纯标量 SysY2022 程序组成的决赛准备测试集，每个程序使用
 小规模、非规则值和较大规模三组输入，共 210 个程序/数据组合。它们同时由 GCC/Clang `-O2`、
@@ -133,7 +146,7 @@ MacroIR 是 AST 与 SSA CFG 之间的自定义的类模型。它有意保留源�
 
 - `MirModule`、`MirFunction`、全局和局部声明；
 - `Local`、`Store`、`Eval`、`If`、`While`、`Break`、`Continue`、`Return`、`Block`；
-- `Const`、`String`、`Address`、`Load`、`Unary`、`Binary`、`Select`、`Call`；
+- `Const`、`String`、`Address`、`Load`、`Unary`、`Binary`、`Select`、`Call`、`VectorDot`；
 - 已证明的 vector、parallel 和 compiler-internal recurrence 节点。
 
 每个节点携带 `Type`、source location 和 pass metadata。数组地址保留 base object、维度、下标表达式和元素类型，使 pass 能区分 `A[i][j]`、`A[j][i]`、连续行和未知别名。类型系统覆盖 SysY 的 `i32`、`f32`、数组和 void；另有仅供编译器内部精确累加与地址计算使用的 `i64`，以及已接通候选前端、等待正式语法确认的固定向量 `Type(element, lanes)`。源语言当前没有 `long`，`VecType` 的正式 EBNF 与完整语义也尚未公开。
@@ -168,7 +181,7 @@ MachineIR 表示接近 AArch64、但在寄存器分配前仍使用虚拟寄存�
 - 已证明向量/并行操作的 pseudo-op；
 - 目标调用约定、物理寄存器 clobber 和栈帧需求。
 
-第一类固定向量使用 `Vec64`/`Vec128` value class，与标量一样参与 SSA copy、活跃性、干涉图着色、调用参数/返回和 spill。它不同于“执行整个已证明循环”的向量 pseudo-op；二者共享 SIMD register bank，分配器会把后者的临时寄存器破坏纳入 live-across-call 约束。
+第一类固定向量使用 `Vec64`/`Vec128` value class，与标量一样参与 SSA copy、活跃性、干涉图着色、调用参数/返回和 spill。固定向量点积选择为 `FixedVectorDotI32/F32`，在 emitter 中使用 `mul/fmul` 加 `addv/faddp` 归约；整数/浮点元素转换选择为独立的向量 conversion opcode，并发射 `scvtf/fcvtzs`。它不同于“执行整个已证明循环”的向量 pseudo-op；二者共享 SIMD register bank，分配器会把后者的临时寄存器破坏纳入 live-across-call 约束。
 
 MacroIR 各个优化 pass 中已证明的 vector/parallel 节点把 mode、范围和 fallback 条件传到 CFG、MachineIR 与 emitter。
 
@@ -204,12 +217,12 @@ O1 的顺序遵循“先改变复杂度，再建立范围与循环形式，再�
 | `memoize-pure-recursion` | 默认 | 对确定性纯递归结果按参数值记忆化 | 参数必须完整决定结果；可变全局、数组别名或 I/O 阻止变换 |
 | `inline-tail-recursive` | 默认 | 在调用点内联小型尾递归路径，暴露 guard 和状态更新 | 成本限制、参数替换无副作用、递归边位置合法 |
 | `recursive-base-inline` | 默认 | 将递归基例 guard 内联到调用点；有其他调用点时建立版本化 fast 函数 | 基例必须先于任何副作用；允许数组形参，但 guard/返回值不得访问数组；非全部调用点内联时保留通用版本 |
-| `pure-call-cse` | 默认 | 合并相同实参、相同可见状态下的纯函数调用 | call graph fixed point 证明纯度；未知调用清空事实 |
+| `pure-call-cse` | 默认 | 合并相同实参、相同可见状态下返回标量或固定向量的纯函数调用 | call graph fixed point 证明第一类值参数/局部量的纯度；数组参数与未知调用拒绝，表达式 key 包含完整向量 lane/type |
 | `nonzero-prop` | 默认 | 从 guard、除法和递归路径传播非零事实 | 控制流合流时取交集，证明不足回到 unknown |
 | `exact-divisibility` | 默认 | 传播“被常量整除”等格事实，简化余数和除法 | 保留 signed `/`、`%` 的向零截断语义 |
 | `tail-recursion` | 默认 | 将可证明的尾递归改成循环和参数更新 | 递归调用必须处于尾位置，返回和副作用顺序不变 |
 | `guarded-recurrence-batching` | 默认 | 识别由 guard 控制的单状态纯递推，将连续转移批量执行 | 状态转移、guard 和退出用途完整证明；余数迭代走原路径 |
-| `inline-simple` | 默认 | 内联小型非递归表达式或简单返回函数 | 数组、复杂 void、递归、重复有副作用实参拒绝 |
+| `inline-simple` | 默认 | 内联小型非递归表达式或简单返回函数，函数体中的标量/固定向量局部临时值均可代换 | 数组、复杂 void、递归、类型不完全一致或有副作用实参拒绝 |
 | `repeat-reduction` | 默认 | 把相同纯贡献的重复加/乘归约变为计数乘法或幂式摘要 | 运算语义和溢出模型必须允许；浮点不改变求值顺序 |
 | `repeat-modular-add` | 默认 | 按 def-use 角色寻找唯一归纳更新和一至两个模状态更新，忽略透明 block、纯局部和纯 Eval 后合并重复模加归约 | 正模数、贡献范围、组合范围和 i32 首步无溢出必须证明，失败保留逐次 `%` |
 | `bitwise-loop-idiom` | 默认 | 将任意数量 radix-2 bit extract 上的纯布尔谓词逐 lane 提升为整字按位表达式，同时支持定宽正向计数和倒计数 | 所有 extract/shift/weight/counter 顺序由 def-use 证明；signed 输入由非负 guard 和原循环 fallback 覆盖 |
@@ -225,12 +238,12 @@ O1 的顺序遵循“先改变复杂度，再建立范围与循环形式，再�
 | Pass | 状态 | 识别与变换 | 正确性边界 |
 | --- | --- | --- | --- |
 | `wrap-affine` | 默认 | 识别 `i32` wrapping 下的仿射式并规范化常量和系数 | 不利用 C/C++ signed-overflow UB，按本项目 SysY `i32` 语义处理 |
-| `const-fold` | 默认 | 折叠纯常量一元、二元、比较、转换和条件表达式 | 除零、非法转换和有副作用表达式不折叠 |
+| `const-fold` | 默认 | 折叠纯常量一元、二元、比较、转换和条件表达式；固定向量的 `+ - * /` 对精确常量逐 lane 折叠 | 任一 lane 除零、非法转换或表达式有副作用时不折叠整个向量式 |
 | `algebraic-simplify` | 默认 | `x+0`、`x*1`、`!!x`、互补 min/max 等代数化简 | 被删除操作数必须无副作用，区间化简考虑 wrapping |
-| `const-prop` | 默认 | 在结构化块内传播标量和只读 aggregate initializer 常量 | store、未知 call 和控制流边界使事实保守失效 |
+| `const-prop` | 默认 | 在结构化块内传播标量常量，并传播存储类型完全一致的固定向量常量 | store、未知 call、隐式向量元素转换和控制流边界使事实保守失效 |
 | `cf-simplify` | 默认 | 选择常量 `if`、删除 `while(0)`、不可达尾部和空块，展平透明块 | 不越过可观察副作用 |
 | `dce` | 默认 | 删除未使用的纯求值、不可达语句和无读取局部 | call、store、volatile 式 runtime 操作保留 |
-| `dead-global-store` | 默认 | 从输出、返回和未知调用反向计算可观察全局写，删除永不被观察的写 | 全局逃逸或未知读取时保留 |
+| `dead-global-store` | 默认 | 从输出、返回和未知调用反向计算可观察全局数组/固定向量写，删除永不被观察的写和对象 | 全局逃逸、未知读取或 store 求值有副作用时保留 |
 | `localize-entry-globals` | 默认 | 把单一函数私有使用的标量全局降为局部，使后续 SSA 和寄存器分配可见 | 地址不逃逸，且函数从入口至多执行一次，或存在支配全部使用的无条件初始化；递归和同名遮蔽时拒绝 |
 | `local-array-init` | 默认 | 把局部数组清零延后到 guard 后，并只初始化可能读前未写的下标区间 | read-before-write 与逃逸分析；高地址未读区才可裁剪 |
 | `copy-store-back` | 默认 | 转发临时副本中的写并删除无必要 copy-back/load | 对象、区间、方向和别名必须证明，重叠时保留原序 |
@@ -255,8 +268,8 @@ O1 的顺序遵循“先改变复杂度，再建立范围与循环形式，再�
 | `affine-aggregate-propagation` | 默认 | 跨纯函数传播数组总和等聚合量的仿射摘要，支持一个 reduction 后任意多个同宽线性 update pass，避免物化临时数组 | 每个 update 都必须按相同 accumulator 线性更新且 induction 有支配零初始化；聚合必须覆盖全部可观察用途 |
 | `representative-aggregate-forwarding` | 默认 | 将链式/并查集容器中只用于最终聚合的值前推到代表节点 | 容器不逃逸，节点值与遍历顺序不可单独观察 |
 | `closed-container-repartition` | 默认 | 对模块内封闭整数 key 容器扩大或直接化桶域，移除冲突链 | key 范围、容器不逃逸、节点身份不可观察；否则原容器 |
-| `pure-call-licm` | 默认 | 将参数循环不变的纯调用外提 | callee 纯度、实参不变和内存读集合不被循环写破坏 |
-| `licm-lite` | 默认 | 外提纯表达式局部初始化和安全 load | 不跨 call、未知 store 或可能 alias 的写 |
+| `pure-call-licm` | 默认 | 将返回标量或固定向量、参数循环不变的纯调用外提 | callee 纯度、实参不变和内存读集合不被循环写破坏；零迭代 guard 保留求值语义 |
+| `licm-lite` | 默认 | 外提标量/固定向量第一类值的纯表达式局部初始化和安全 load | 不跨 call、未知 store 或可能 alias 的写 |
 | `lexicographic-sweep-forward` | 默认 | 在连续 sweep 间转发边界 def-use，删除重复初始化/读取 | 对象和仿射边界一致，中间无 clobber |
 | `affine-array-contraction` | 默认 | 将只保留有限后向依赖、最终仅输出少数切片的任意维仿射数组收缩为环形平面与输出快照 | 闭世界对象用途、规范循环域、唯一当前点写、无未来读/调用；无法完整证明则拒绝 |
 | `lexicographic-wavefront` | 默认 | 对任意秩规范 affine sweep 自动选择调度轴与正整数权重，构造 frontier 并行；常见首两轴调度复用 ring/row-snapshot 快路径，其他轴组合使用完整存储物化 | 每条跨任务依赖必须严格指向更早 frontier；无法证明、域为空或物化失败均保留原循环 |
@@ -277,7 +290,7 @@ O1 的顺序遵循“先改变复杂度，再建立范围与循环形式，再�
 | `row-update-interchange` | 默认 | 将矩阵行更新交换为 cache 连续的循环顺序 | 角色、仿射地址和无跨行依赖完整覆盖 |
 | `row-recurrence-interchange` | 默认 | 对带行递推和归约的矩阵循环交换/分块 | 保留递推顺序；只重排独立维度 |
 | `vectorize-copy` | 默认 | 连续 `i32` 前向 copy 生成 NEON 节点 | 运行时重叠 guard；可能破坏前向语义时标量 fallback |
-| `vector-lane-simplify` | 默认 | 按常量 lane 需求折叠 construct/splat/insert/extract，并把只消费少数 lane 的纯向量表达式转成标量表达式 | 直线区域可跟踪身份唯一的局部/全局对象；call、可能别名的参数数组写、循环入口和控制流合流杀死事实 |
+| `vector-lane-simplify` | 默认 | 按常量 lane 需求折叠 construct/splat/insert/extract，把只消费少数 lane 的纯向量表达式转成标量表达式，并化简 uniform construct/splat 的整数零、一恒等式 | 直线区域可跟踪身份唯一的局部/全局对象；call、可能别名的参数数组写、循环入口和控制流合流杀死事实；浮点不套用整数零恒等式 |
 | `vectorize-muladd` | 默认 | 连续数组 `dst += lhs * rhs` 或相应模式向量化；支持非负常量下界和纯标量临时量展开 | 唯一可见 store/latch、stride、类型、别名和 wrapping/float 语义匹配 |
 | `vectorize-axpy` | 默认 | 连续 `y = a*x + y` 范式向量化；基址按非零 lower 归一化 | 标量系数不变，输入输出关系可证明，其他 store/call 拒绝 |
 | `vectorize-dot-reduction` | 默认 | 连续整数点积使用多 lane NEON 归约；支持纯临时和非零 lower | 整数 wrapping 归并；浮点顺序敏感时不使用 |

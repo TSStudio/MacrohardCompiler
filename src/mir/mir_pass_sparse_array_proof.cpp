@@ -682,8 +682,8 @@ bool findSparseArrayDemandProof(MirModule& module,
                     bool crossedEffectBarrier = false;
                     for (std::size_t index = initIndex + 1; index < callIndex; ++index) {
                         if (stmtHasCall(*statements[index]) &&
-                            !stmtCallsOnlyPureScalarFunctions(*statements[index],
-                                                              pureFunctions)) {
+                            !stmtCallsOnlyPureFunctions(*statements[index],
+                                                        pureFunctions)) {
                             crossedEffectBarrier = true;
                             break;
                         }
@@ -701,8 +701,8 @@ bool findSparseArrayDemandProof(MirModule& module,
                         for (std::size_t index = callIndex + 1; index < consumerIndex;
                              ++index) {
                             if (stmtHasCall(*statements[index]) &&
-                                !stmtCallsOnlyPureScalarFunctions(*statements[index],
-                                                                  pureFunctions)) {
+                                !stmtCallsOnlyPureFunctions(*statements[index],
+                                                            pureFunctions)) {
                                 crossedEffectBarrier = true;
                                 break;
                             }

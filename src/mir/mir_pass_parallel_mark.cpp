@@ -9,7 +9,7 @@ public:
     bool run(MirModule& module) override {
         bool changed = false;
         const auto distinctPairs = computeDistinctArrayParameterPairs(module);
-        const auto pureFunctions = analyzePureScalarFunctions(module);
+        const auto pureFunctions = analyzePureFunctions(module);
         std::set<std::string> globalArrays;
         for (const MirDecl& global : module.globals) {
             if (global.type.isArray()) globalArrays.insert(global.name);
@@ -66,7 +66,7 @@ public:
 
     bool run(MirModule& module) override {
         bool changed = false;
-        const auto pureFunctions = analyzePureScalarFunctions(module);
+        const auto pureFunctions = analyzePureFunctions(module);
         for (MirFunction& function : module.functions) {
             if (!function.body) continue;
             changed |= markConditionalModularAdds(function.body);

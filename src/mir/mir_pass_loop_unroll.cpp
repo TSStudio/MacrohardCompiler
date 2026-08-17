@@ -238,7 +238,8 @@ bool hoistLoopLocalsInBlock(MirStmt& block) {
             bool loopHasCall = stmtHasCall(*stmt->body);
             std::vector<MirStmtPtr> bodyNext;
             for (auto& bodyStmt : stmt->body->statements) {
-                bool canHoist = bodyStmt->kind == MirStmtKind::Local && bodyStmt->local.type.isScalar() &&
+                bool canHoist = bodyStmt->kind == MirStmtKind::Local &&
+                                bodyStmt->local.type.isFirstClassValue() &&
                                 bodyStmt->local.init && bodyStmt->local.init->expr &&
                                 !loopHasCall &&
                                 !exprHasSideEffects(*bodyStmt->local.init->expr) &&

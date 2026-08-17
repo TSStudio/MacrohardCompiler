@@ -213,7 +213,7 @@ bool materializeLoop(MirStmt& block, std::size_t loopIndex,
          ++index) {
         const MirStmt& statement = *block.statements[index];
         if (stmtHasCall(statement) &&
-            !stmtCallsOnlyPureScalarFunctions(statement, pureFunctions)) {
+            !stmtCallsOnlyPureFunctions(statement, pureFunctions)) {
             initializeAtLoop = true;
             break;
         }
@@ -922,7 +922,7 @@ public:
 
     bool run(MirModule& module) override {
         bool changed = false;
-        const auto pureFunctions = analyzePureScalarFunctions(module);
+        const auto pureFunctions = analyzePureFunctions(module);
         for (MirFunction& function : module.functions) {
             if (function.body) {
                 changed |= materializeInBlock(*function.body, pureFunctions);

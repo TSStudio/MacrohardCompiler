@@ -410,7 +410,7 @@ bool objectIsShadowedAtFill(const MirFunction& function, const MirStmt& block,
 }
 
 bool transformOne(MirModule& module) {
-    const auto pureFunctions = analyzePureScalarFunctions(module);
+    const auto pureFunctions = analyzePureFunctions(module);
     for (MirFunction& function : module.functions) {
         if (!function.body || function.body->kind != MirStmtKind::Block) continue;
         MirStmt& top = *function.body;

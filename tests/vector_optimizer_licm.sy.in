@@ -1,0 +1,29 @@
+int main() {
+  @MACROHARD_TEST_I32X4_TYPE@ lhs = __macrohard_vector(1, 2, 3, 4);
+  @MACROHARD_TEST_I32X4_TYPE@ rhs = __macrohard_vector(4, 3, 2, 1);
+  @MACROHARD_TEST_I32X4_TYPE@ output = __macrohard_vector(0, 0, 0, 0);
+  @MACROHARD_TEST_I32X4_TYPE@ one = __macrohard_vector(1, 1, 1, 1);
+  int i = 0;
+  while (i < 3) {
+    @MACROHARD_TEST_I32X4_TYPE@ invariant = lhs + rhs;
+    output = invariant;
+    i = i + 1;
+  }
+
+  i = 0;
+  while (i < 2) {
+    @MACROHARD_TEST_I32X4_TYPE@ variant = output + rhs;
+    output = variant;
+    rhs = rhs + one;
+    i = i + 1;
+  }
+
+  if (__macrohard_extract(output, 0) +
+          __macrohard_extract(output, 1) +
+          __macrohard_extract(output, 2) +
+          __macrohard_extract(output, 3) !=
+      44) {
+    return 1;
+  }
+  return 0;
+}

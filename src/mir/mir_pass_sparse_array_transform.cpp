@@ -631,7 +631,7 @@ public:
     bool run(MirModule& module) override {
         std::size_t sequence = 0;
         const std::size_t originalFunctions = module.functions.size();
-        const auto pureFunctions = analyzePureScalarFunctions(module);
+        const auto pureFunctions = analyzePureFunctions(module);
         for (std::size_t index = 0; index < originalFunctions; ++index) {
             AffineCopyTransferProof transfer;
             if (!proveAffineCopyTransfer(module.functions[index], transfer)) continue;

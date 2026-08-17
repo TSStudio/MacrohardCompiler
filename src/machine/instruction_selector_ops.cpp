@@ -448,6 +448,37 @@ void FunctionSelector::selectInstruction(const CfgInstruction& instruction, int 
         return;
     }
     if (instruction.opcode == "select") return selectSelect(instruction, nullptr, blockId);
+    if (instruction.opcode == "fixed_vector_dot_i32" ||
+        instruction.opcode == "fixed_vector_dot_f32") {
+        if (instruction.operands.size() != 2 ||
+            !isFixedVectorType(instruction.operands[0].type) ||
+            instruction.operands[0].type != instruction.operands[1].type) {
+            throw std::runtime_error("invalid fixed-vector dot instruction");
+        }
+        const bool floating = instruction.opcode == "fixed_vector_dot_f32";
+        const std::string expectedElement = floating ? "float" : "i32";
+        const std::string expectedResult = floating ? "float" : "i32";
+        if (fixedVectorElementType(instruction.operands[0].type) != expectedElement ||
+            instruction.resultValue.type != expectedResult) {
+            throw std::runtime_error("fixed-vector dot type mismatch");
+        }
+        return selectSimple(instruction, blockId,
+                            floating ? MachineOpcode::FixedVectorDotF32
+                                     : MachineOpcode::FixedVectorDotI32);
+    }
+    if (instruction.opcode == "fixed_vector_sdiv_const_i32") {
+        if (instruction.operands.size() != 1 || instruction.immediate == 0 ||
+            !isFixedVectorType(instruction.resultValue.type) ||
+            instruction.operands.front().type != instruction.resultValue.type ||
+            fixedVectorElementType(instruction.resultValue.type) != "i32") {
+            throw std::runtime_error(
+                "invalid fixed-vector signed constant division instruction");
+        }
+        selectSimple(instruction, blockId,
+                     MachineOpcode::FixedVectorSignedDivConstantI32);
+        block(blockId).instructions.back().immediate = instruction.immediate;
+        return;
+    }
     if (instruction.opcode == "extractelement") {
         if (instruction.operands.size() != 1 ||
             !isFixedVectorType(instruction.operands.front().type)) {
@@ -629,8 +660,42 @@ void FunctionSelector::selectInstruction(const CfgInstruction& instruction, int 
         }
         return selectSimple(instruction, blockId, MachineOpcode::VectorNegI32);
     }
-    if (instruction.opcode == "sitofp") return selectSimple(instruction, blockId, MachineOpcode::SignedIntToFloat32);
-    if (instruction.opcode == "fptosi") return selectSimple(instruction, blockId, MachineOpcode::Float32ToSignedInt);
+    if (instruction.opcode == "sitofp") {
+        const bool sourceVector = !instruction.operands.empty() &&
+                                  isFixedVectorType(instruction.operands.front().type);
+        const bool resultVector = isFixedVectorType(instruction.resultValue.type);
+        if (sourceVector || resultVector) {
+            if (!sourceVector || !resultVector ||
+                fixedVectorElementType(instruction.operands.front().type) != "i32" ||
+                fixedVectorElementType(instruction.resultValue.type) != "float" ||
+                valueClass(instruction.operands.front().type) !=
+                    valueClass(instruction.resultValue.type)) {
+                throw std::runtime_error("invalid fixed-vector sitofp conversion");
+            }
+            return selectSimple(instruction, blockId,
+                                MachineOpcode::VectorSignedIntToFloat32);
+        }
+        return selectSimple(instruction, blockId,
+                            MachineOpcode::SignedIntToFloat32);
+    }
+    if (instruction.opcode == "fptosi") {
+        const bool sourceVector = !instruction.operands.empty() &&
+                                  isFixedVectorType(instruction.operands.front().type);
+        const bool resultVector = isFixedVectorType(instruction.resultValue.type);
+        if (sourceVector || resultVector) {
+            if (!sourceVector || !resultVector ||
+                fixedVectorElementType(instruction.operands.front().type) != "float" ||
+                fixedVectorElementType(instruction.resultValue.type) != "i32" ||
+                valueClass(instruction.operands.front().type) !=
+                    valueClass(instruction.resultValue.type)) {
+                throw std::runtime_error("invalid fixed-vector fptosi conversion");
+            }
+            return selectSimple(instruction, blockId,
+                                MachineOpcode::VectorFloat32ToSignedInt);
+        }
+        return selectSimple(instruction, blockId,
+                            MachineOpcode::Float32ToSignedInt);
+    }
     if (instruction.opcode == "fpext") return selectSimple(instruction, blockId, MachineOpcode::Float32ToFloat64);
     if (instruction.opcode == "sext") return selectSimple(instruction, blockId, MachineOpcode::SignExtend32To64);
     if (instruction.opcode == "trunc") return selectSimple(instruction, blockId, MachineOpcode::Truncate64To32);

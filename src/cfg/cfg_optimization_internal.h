@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "cfg_optimizations.h"
+#include "cfg_lowering_utils.h"
 
 namespace mc::cfg_opt_detail {
 

@@ -11,6 +11,55 @@
 #include "finals_vector_syntax.h"
 
 namespace mc::cfg_detail {
+namespace {
+
+std::optional<std::int32_t> constantIntegerLane(const MirExpr& expression) {
+    if (expression.type != Type::intType()) return std::nullopt;
+    if (expression.kind == MirExprKind::Const) {
+        return static_cast<std::int32_t>(parseInteger(expression.value));
+    }
+    if (expression.kind == MirExprKind::Cast && expression.operands.size() == 1) {
+        return constantIntegerLane(*expression.operands.front());
+    }
+    if (expression.kind != MirExprKind::Unary || expression.operands.size() != 1) {
+        return std::nullopt;
+    }
+    const std::optional<std::int32_t> operand =
+        constantIntegerLane(*expression.operands.front());
+    if (!operand) return std::nullopt;
+    if (expression.op == "+") return operand;
+    if (expression.op == "-") {
+        return static_cast<std::int32_t>(0U - static_cast<std::uint32_t>(*operand));
+    }
+    return std::nullopt;
+}
+
+std::optional<std::int32_t> uniformIntegerDivisor(const MirExpr& expression) {
+    if (expression.type == Type::intType()) return constantIntegerLane(expression);
+    if (!expression.type.isVector() || expression.type.scalar != ScalarKind::Int) {
+        return std::nullopt;
+    }
+    if (expression.kind == MirExprKind::VectorSplat &&
+        expression.operands.size() == 1) {
+        return constantIntegerLane(*expression.operands.front());
+    }
+    if (expression.kind != MirExprKind::VectorConstruct ||
+        expression.operands.size() != expression.type.vectorLanes) {
+        return std::nullopt;
+    }
+    const std::optional<std::int32_t> first =
+        constantIntegerLane(*expression.operands.front());
+    if (!first) return std::nullopt;
+    for (std::size_t lane = 1; lane < expression.operands.size(); ++lane) {
+        const std::optional<std::int32_t> current =
+            constantIntegerLane(*expression.operands[lane]);
+        if (!current || *current != *first) return std::nullopt;
+    }
+    return first;
+}
+
+}  // namespace
+
 FunctionLowerer::AddressResult FunctionLowerer::lowerAddress(const MirAddress& address) {
     const Binding* binding = lookup(address.name);
     if (binding == nullptr) {
@@ -200,6 +249,13 @@ CfgValue FunctionLowerer::lowerBinary(const MirExpr& expr, CfgValue lhs) {
     if (expr.op == "&&" || expr.op == "||") {
         return lowerLogical(expr, std::move(lhs));
     }
+    if (expr.op == "/" && expr.type.isVector() &&
+        expr.type.scalar == ScalarKind::Int &&
+        expr.operands[0]->type.isVector() &&
+        (expr.operands[1]->type == Type::intType() ||
+         expr.operands[1]->type == expr.type)) {
+        return lowerIntegerVectorDivision(expr, std::move(lhs));
+    }
     CfgValue rhs = lowerExpr(*expr.operands[1]);
     bool comparison = expr.op == "==" || expr.op == "!=" || expr.op == "<" ||
                       expr.op == ">" || expr.op == "<=" || expr.op == ">=";
@@ -293,6 +349,68 @@ CfgValue FunctionLowerer::lowerBinary(const MirExpr& expr, CfgValue lhs) {
     if (opcode == "sdiv" &&
         expr.metadata.find("exact_power_of_two_division") != expr.metadata.end()) {
         lastInstruction().flag = true;
+    }
+    return result;
+}
+
+CfgValue FunctionLowerer::lowerIntegerVectorDivision(const MirExpr& expr,
+                                                     CfgValue lhs) {
+    const std::string vectorType = llvmValueType(expr.type);
+    lhs = castTo(std::move(lhs), vectorType, expr.loc);
+    const std::optional<std::int32_t> divisor =
+        uniformIntegerDivisor(*expr.operands[1]);
+    if (divisor && *divisor != 0) {
+        CfgValue result = emitValue(vectorType, "fixed_vector_sdiv_const_i32", "",
+                                    expr.loc);
+        lastInstruction().operands = {lhs};
+        lastInstruction().objectType = expr.type;
+        lastInstruction().immediate = *divisor;
+        return result;
+    }
+
+    const MirExpr* loweredDivisor = expr.operands[1].get();
+    bool scalarDivisor = loweredDivisor->type == Type::intType();
+    if (loweredDivisor->kind == MirExprKind::VectorSplat &&
+        loweredDivisor->operands.size() == 1 &&
+        loweredDivisor->operands.front()->type == Type::intType()) {
+        loweredDivisor = loweredDivisor->operands.front().get();
+        scalarDivisor = true;
+    }
+    CfgValue rhs = lowerExpr(*loweredDivisor);
+    rhs = castTo(std::move(rhs), scalarDivisor ? "i32" : vectorType, expr.loc);
+    CfgValue result{vectorType, "zeroinitializer"};
+    for (std::size_t lane = 0; lane < expr.type.vectorLanes; ++lane) {
+        CfgValue leftLane = emitValue(
+            "i32", "extractelement",
+            "extractelement " + vectorType + " " + lhs.name + ", i32 " +
+                std::to_string(lane),
+            expr.loc);
+        lastInstruction().operands = {lhs};
+        lastInstruction().immediate = static_cast<std::int64_t>(lane);
+
+        CfgValue rightLane = rhs;
+        if (!scalarDivisor) {
+            rightLane = emitValue(
+                "i32", "extractelement",
+                "extractelement " + vectorType + " " + rhs.name + ", i32 " +
+                    std::to_string(lane),
+                expr.loc);
+            lastInstruction().operands = {rhs};
+            lastInstruction().immediate = static_cast<std::int64_t>(lane);
+        }
+
+        CfgValue quotient = emitValue(
+            "i32", "sdiv",
+            "sdiv i32 " + leftLane.name + ", " + rightLane.name, expr.loc);
+        lastInstruction().operands = {leftLane, rightLane};
+        CfgValue inserted = emitValue(
+            vectorType, "insertelement",
+            "insertelement " + vectorType + " " + result.name + ", i32 " +
+                quotient.name + ", i32 " + std::to_string(lane),
+            expr.loc);
+        lastInstruction().operands = {result, quotient};
+        lastInstruction().immediate = static_cast<std::int64_t>(lane);
+        result = std::move(inserted);
     }
     return result;
 }
@@ -602,6 +720,37 @@ CfgValue FunctionLowerer::lowerExpr(const MirExpr& expr) {
                 expr.loc);
             lastInstruction().operands = {vector, value};
             lastInstruction().immediate = lane;
+            return result;
+        }
+        case MirExprKind::VectorDot: {
+            if (expr.operands.size() != 2 || !expr.operands[0]->type.isVector() ||
+                !expr.operands[1]->type.isVector() ||
+                expr.operands[0]->type.vectorLanes !=
+                    expr.operands[1]->type.vectorLanes) {
+                throw std::runtime_error("invalid MIR vector dot product");
+            }
+            const Type vectorType = Type::fixedVector(
+                expr.type.scalar, expr.operands[0]->type.vectorLanes);
+            if (!vectorType.isVector() || expr.type != vectorType.vectorElement() ||
+                !canAssign(vectorType, expr.operands[0]->type) ||
+                !canAssign(vectorType, expr.operands[1]->type)) {
+                throw std::runtime_error("invalid MIR vector dot product conversion");
+            }
+            const std::string llvmVectorType = llvmValueType(vectorType);
+            CfgValue lhs = castTo(lowerExpr(*expr.operands[0]), llvmVectorType,
+                                  expr.operands[0]->loc);
+            CfgValue rhs = castTo(lowerExpr(*expr.operands[1]), llvmVectorType,
+                                  expr.operands[1]->loc);
+            const bool floating = vectorType.scalar == ScalarKind::Float;
+            const std::string opcode =
+                floating ? "fixed_vector_dot_f32" : "fixed_vector_dot_i32";
+            const std::string suffix = floating ? "f32x" : "i32x";
+            const std::string symbol = "__macrohard.fixed.vector.dot." + suffix +
+                                       std::to_string(vectorType.vectorLanes);
+            CfgValue result = emitValue(llvmValueType(expr.type), opcode, "", expr.loc);
+            lastInstruction().operands = {lhs, rhs};
+            lastInstruction().objectType = vectorType;
+            lastInstruction().symbol = symbol;
             return result;
         }
         case MirExprKind::WideMulMod: {

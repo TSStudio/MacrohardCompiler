@@ -47,6 +47,15 @@ void FunctionEmitter::emitInstruction(const MachineInstruction& instruction) {
         case MachineOpcode::VectorDotI32:
             emitVectorDot(instruction);
             return;
+        case MachineOpcode::FixedVectorDotI32:
+            emitFixedVectorDot(instruction, false);
+            return;
+        case MachineOpcode::FixedVectorDotF32:
+            emitFixedVectorDot(instruction, true);
+            return;
+        case MachineOpcode::FixedVectorSignedDivConstantI32:
+            emitFixedVectorSignedConstantQuotient(instruction);
+            return;
         case MachineOpcode::VectorConditionalDotI32:
             emitVectorConditionalDot(instruction);
             return;
@@ -574,6 +583,10 @@ void FunctionEmitter::emitInstruction(const MachineInstruction& instruction) {
             return emitFixedVectorUnary(instruction, "neg");
         case MachineOpcode::VectorNegF32:
             return emitFixedVectorUnary(instruction, "fneg");
+        case MachineOpcode::VectorSignedIntToFloat32:
+            return emitFixedVectorUnary(instruction, "scvtf");
+        case MachineOpcode::VectorFloat32ToSignedInt:
+            return emitFixedVectorUnary(instruction, "fcvtzs");
         case MachineOpcode::VectorExtractI32:
             return emitFixedVectorExtract(instruction, false);
         case MachineOpcode::VectorExtractF32:

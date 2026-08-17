@@ -36,6 +36,7 @@ enum class MirExprKind {
     VectorSplat,
     VectorExtract,
     VectorInsert,
+    VectorDot,
     WideMulMod,
     ArithmeticRecurrence,
     VectorMapReduce,

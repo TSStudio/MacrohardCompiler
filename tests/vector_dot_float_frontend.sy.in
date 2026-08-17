@@ -1,0 +1,14 @@
+float vector_dot_f32(@MACROHARD_TEST_F32_TYPE@ x,
+                     @MACROHARD_TEST_F32_TYPE@ y) {
+  return @MACROHARD_TEST_VECTOR_DOT_F32_EXPR@;
+}
+
+int main() {
+  @MACROHARD_TEST_F32_TYPE@ x = __macrohard_vector(1.0, 2.0);
+  @MACROHARD_TEST_F32_TYPE@ y = __macrohard_vector(3.0, 4.0);
+  float result = vector_dot_f32(x, y);
+  if (result != 11.0) {
+    return 1;
+  }
+  return 0;
+}

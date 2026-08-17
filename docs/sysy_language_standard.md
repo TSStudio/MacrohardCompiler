@@ -289,3 +289,67 @@ compiler --parse testcase.sy -o testcase.ast.xml
 - parser 允许函数实参中出现字符串字面量，以支持运行时 `putf`。
 - `starttime()`、`stoptime()` 作为普通函数调用进入 AST，后续语义阶段再特殊处理行号。
 
+## 8. 决赛候选固定向量扩展
+
+本节描述正式 EBNF 公布前的**预留实现**，不属于 SysY2022。构建时只接受一种向量类型
+拼写和一种点积拼写；正式提交应选择官方文法对应的配置，并关闭其他候选形式。
+
+向量类型拼写由 `MACROHARD_FINALS_VECTOR_TYPE_SYNTAX` 选择。当前候选包括
+`int4`/`float2`、`Vec4<int>`、`VecType<int, 4>`、`VecType<int><4>`、
+`VecType<int>[4]` 等，均只影响 parser，之后统一表示为“元素类型 + lane 数”的第一类值。
+
+向量隐式类型转换由独立开关选择，以便现场按正式语义启用或关闭：
+
+```sh
+# 默认：同 lane 数的 int/float 向量按元素做隐式转换
+cmake -S . -B build \
+  -DMACROHARD_FINALS_VECTOR_IMPLICIT_CONVERSIONS=ON
+
+# 正式文法若要求向量元素类型严格相同
+cmake -S . -B build \
+  -DMACROHARD_FINALS_VECTOR_IMPLICIT_CONVERSIONS=OFF
+```
+
+开启时，初始化、赋值、函数实参、返回值和二元算术采用与标量相同的规则：`int` lane
+可提升为 `float` lane，`float` lane 转 `int` 时向零截断；超出 `int` 可表示范围的行为与标量
+转换相同。两个向量必须具有相同 lane 数。该开关不推导标量到向量的隐式广播，广播仍需使用
+正式文法提供的构造/splat 写法。
+
+点积语法由独立的 CMake 选项选择：
+
+```sh
+# dot(a, b)，当前默认
+cmake -S . -B build \
+  -DMACROHARD_FINALS_VECTOR_DOT_SYNTAX=function
+
+# a ^ b
+cmake -S . -B build \
+  -DMACROHARD_FINALS_VECTOR_DOT_SYNTAX=caret
+
+# 不提供点积表面语法
+cmake -S . -B build \
+  -DMACROHARD_FINALS_VECTOR_DOT_SYNTAX=none
+```
+
+`function` 与 `caret` 互斥。SysY 本身没有位运算表达式；在 `caret` 配置中，`^` 是专用的
+`VectorDotExpr` token，**不表示整数异或**，也不会生成普通 `BinaryExpr`。在 `function`
+配置中 lexer 不接受 `^`。两个操作数必须是 lane 数相同、元素类型兼容的向量；开启向量
+隐式转换时使用公共元素类型，关闭时要求元素类型完全相同。结果为公共向量的元素标量类型。
+例如：
+
+```c
+int4 a = vec(1, 2, 3, 4);
+int4 b = vec(5, 6, 7, 8);
+int x = dot(a, b);  // function 配置：70
+// int x = a ^ b;   // caret 配置：70，不是 XOR
+```
+
+点积支持 `int` 和 `float` lane。逐元素 `+`、`-`、`*`、浮点 `/` 以及整数向量 `/` 已贯通
+后端。整数向量除法允许“整数向量 / 整数标量”和两个 lane 数相同的整数向量；结果仍为原
+向量类型。编译期已知的非零标量除数，以及所有 lane 相同且编译期已知的广播/构造向量除数，
+使用精确的带符号 magic-number 高半乘法与移位序列。未知、为零或 lane 不一致的除数按 lane
+提取，执行标量 `sdiv` 后写回向量。两条路径都采用整数向零截断语义，绝不借用不等价的浮点
+`fdiv`。
+
+第一类向量转换在 CFG 中使用标准 LLVM 向量 `sitofp/fptosi`，AArch64 后端分别发射
+`scvtf vN.4s, vM.4s` 与 `fcvtzs vN.4s, vM.4s`，不会展开成四次标量转换。

@@ -439,24 +439,24 @@ SSA 构造使用 sealed-block 方法：
 | `inline-modular-multiply-fastpath` | [`mir_pass_modular_multiply_inline.cpp:121`](../src/mir/mir_pass_modular_multiply_inline.cpp#L121) | O1 默认启用；只消费前一 pass 写下的参数角色和证明 metadata，以完整范围 guard 选择宽乘快速路径，失败时保留未再次展开的原调用 |
 | `inline-tail-recursive` | [`mir_pass_tail_inline.cpp:92`](../src/mir/mir_pass_tail_inline.cpp#L92) | 验证小型尾递归函数、无逃逸控制流、参数替换安全后在调用点展开 |
 | `recursive-base-inline` | [`mir_pass_inline.cpp:326`](../src/mir/mir_pass_inline.cpp#L326) | [`extractGuardedReturn`](../src/mir/mir_pass_inline.cpp#L220) 提取 base-case guard，递归分支仍保留原调用 |
-| `pure-call-cse` | [`mir_pass_pure_call.cpp`](../src/mir/mir_pass_pure_call.cpp) | 闭世界纯度 fixed point、表达式结构等价和 scalar 输入共同决定候选；传递调用图摘要证明 memory-only 调用不写可变标量全局时，局部可用性可安全跨越该调用 |
+| `pure-call-cse` | [`mir_pass_pure_call.cpp`](../src/mir/mir_pass_pure_call.cpp) | 闭世界纯度 fixed point、表达式结构等价和第一类值输入共同决定候选；传递调用图摘要证明 memory-only 调用不写可变标量/固定向量全局时，局部可用性可安全跨越该调用 |
 | `nonzero-prop` | [`mir_pass_tail_inline.cpp:251`](../src/mir/mir_pass_tail_inline.cpp#L251) | 只在支配条件建立非零事实的区域改写除法/条件；store、未知 call 和 merge 使事实失效 |
 | `exact-divisibility` | [`mir_pass_integer_idioms.cpp:158`](../src/mir/mir_pass_integer_idioms.cpp#L158) | [`matchExactDivisibilityCondition`](../src/mir/mir_pass_integer_idioms.cpp#L42) 证明 `% 2^k == 0`，再由 [`markExactDivisionExpr`](../src/mir/mir_pass_integer_idioms.cpp#L68) 标记对应除法 |
 | `tail-recursion` | [`mir_pass_recursion.cpp:130`](../src/mir/mir_pass_recursion.cpp#L130) | 把严格 tail call 改成参数更新加循环；非尾位置、自递归实参副作用和复杂 alias 均拒绝 |
 | `guarded-recurrence-batching` | [`mir_pass_guarded_recurrence.cpp`](../src/mir/mir_pass_guarded_recurrence.cpp) | 将 low-bit guard 下的任意 `2^s` 精确商递推及独立仿射状态更新归入 `ArithmeticRecurrenceProof`，按 `floor(ctz(value)/s)` 批量执行 |
-| `inline-simple` | [`mir_pass_inline.cpp:424`](../src/mir/mir_pass_inline.cpp#L424) | [`inlineExprAtDepth`](../src/mir/mir_pass_inline.cpp#L339) 使用表达式成本和深度预算，拒绝数组、递归和危险副作用实参 |
+| `inline-simple` | [`mir_pass_inline.cpp`](../src/mir/mir_pass_inline.cpp) | 使用表达式成本和深度预算，允许类型完全一致的标量/固定向量局部临时值代换，拒绝数组、递归和危险副作用实参 |
 | `wrap-affine` | [`mir_pass_wrapping_affine.cpp:176`](../src/mir/mir_pass_wrapping_affine.cpp#L176) | 将 i32 modulo \(2^{32}\) 下的 affine 链规范化；证明依赖语言的 32 位环绕语义而非某个常量输入 |
 
 #### 通用标量、控制流与循环
 
 | Pass | 实现入口 | 关键证明与改写 |
 |---|---|---|
-| `const-fold` | [`mir_pass_const_fold.cpp:159`](../src/mir/mir_pass_const_fold.cpp#L159) | [`foldUnary`](../src/mir/mir_pass_const_fold.cpp#L5)、[`foldBinary`](../src/mir/mir_pass_const_fold.cpp#L29) 按类型折叠；除零和非法常量操作不折叠 |
+| `const-fold` | [`mir_pass_const_fold.cpp`](../src/mir/mir_pass_const_fold.cpp) | 标量按类型折叠；固定向量的 `+ - * /` 先证明每个 operand 是 construct/splat 精确常量，再逐 lane 复用标量规则，任一 lane 不可求值则保留整个向量式 |
 | `algebraic-simplify` | [`mir_pass_algebra.cpp:115`](../src/mir/mir_pass_algebra.cpp#L115) | [`simplifyBinary`](../src/mir/mir_pass_algebra.cpp#L10) 做 `x+0` 等恒等式，删除 operand 前检查副作用 |
-| `const-prop` | [`mir_pass_const_prop.cpp:199`](../src/mir/mir_pass_const_prop.cpp#L199) | [`propagateStmt`](../src/mir/mir_pass_const_prop.cpp#L85) 维护结构化常量环境，分支取交；call/store 按影响杀死事实 |
+| `const-prop` | [`mir_pass_const_prop.cpp`](../src/mir/mir_pass_const_prop.cpp) | 维护结构化标量/固定向量精确常量环境；固定向量只有存储类型与表达式类型完全一致时才记录，call/store 按影响杀死事实，避免传播穿透隐式 lane 转换 |
 | `cf-simplify` | [`mir_pass_control.cpp:70`](../src/mir/mir_pass_control.cpp#L70) | [`simplifyControlStmt`](../src/mir/mir_pass_control.cpp#L32) 选择常量分支、删除 `while(0)`、扁平化 block |
 | `dce` | [`mir_pass_control.cpp:139`](../src/mir/mir_pass_control.cpp#L139) | [`dceStmt`](../src/mir/mir_pass_control.cpp#L87) 删除无读取 local、纯 Eval 和 terminator 后不可达语句；副作用表达式保留 |
-| `dead-global-store` | [`mir_pass_dead_global_store.cpp`](../src/mir/mir_pass_dead_global_store.cpp) | 闭世界收集全局数组的 load、取地址、capture 和复合内存操作；仅当对象从未被观察且所有 store 的地址和值均无副作用时，删除全部 store 和对象声明 |
+| `dead-global-store` | [`mir_pass_dead_global_store.cpp`](../src/mir/mir_pass_dead_global_store.cpp) | 闭世界收集全局数组及固定向量的 load、取地址、capture 和复合内存操作；仅当对象从未被观察且所有 store 的地址和值均无副作用时，删除全部 store 和对象声明 |
 | `localize-entry-globals` | [`mir_pass_dead_global_store.cpp`](../src/mir/mir_pass_dead_global_store.cpp) | 只处理地址不逃逸、仅由一个函数直接访问的可变标量。调用图从语言入口传播“至多执行一次”；否则要求函数顶层无条件 store 不读取旧值并支配全部使用，同时拒绝递归 SCC 和任意同名局部遮蔽。证明后把全局初值移入函数局部并重写直接访问 |
 | `local-array-init` | [`mir_pass_local_init.cpp`](../src/mir/mir_pass_local_init.cpp) | 先按对象 use/escape 证明终止 guard 不观察数组，再下沉零初始化；随后以覆盖前缀和 canonical unit-loop 证明首次读取前完整写入，删除死初始化。未知索引、逃逸、call、复杂控制流或覆盖缺口均拒绝 |
 | `copy-store-back` | [`mir_pass_memory.cpp:76`](../src/mir/mir_pass_memory.cpp#L76) | [`eliminateCopyStoreBackInBlock`](../src/mir/mir_pass_memory.cpp#L33) 验证中间无别名 store/call 后消除回写并 forward load |
@@ -853,7 +853,7 @@ int fact(int n, int acc) {
 
 **目的：** 内联只有单个纯 return 表达式的小函数。
 
-**识别条件：** 参数和实参类型完全一致，实参无副作用。Pass 最多迭代 4 轮，表达式递归深度上限 96。
+**识别条件：** 参数和实参完整类型（包括向量元素类型与 lane 数）完全一致，实参无副作用。函数中的无副作用标量或固定向量局部初始化可先代换进 return 表达式。Pass 最多迭代 4 轮，表达式递归深度上限 96。
 
 **变换：** 以克隆后的实参替换形参，直接用 return 表达式替换 call。
 
@@ -863,7 +863,7 @@ int fact(int n, int acc) {
 
 ### 3.10 `const-fold`
 
-递归折叠常量 unary、binary、比较、逻辑运算和常量 `select`，同时处理数组下标与初始化器。整数运算遵循目标 i32 语义；不能安全求值的表达式保持不变。
+递归折叠常量 unary、binary、比较、逻辑运算和常量 `select`，同时处理数组下标与初始化器。固定向量 `+ - * /` 在 construct/splat 的每个 lane 都是精确常量时逐 lane 复用标量折叠；任何 lane 除零或不可求值时整式保持不变。整数运算遵循目标 i32 语义。
 
 **识别示例：** `x = (2 + 3) * 4; if (7 < 9) ...` 分别化为 `x = 20` 和常量真条件。
 
@@ -882,7 +882,7 @@ int fact(int n, int acc) {
 
 ### 3.12 `const-prop`
 
-**目的：** 在结构化块内传播标量常量，并传播未被任何函数写入的全局标量常量。
+**目的：** 在结构化块内传播标量和固定向量精确常量，并传播未被任何函数写入的全局第一类值常量。向量常量只接受每个 lane 都是标量常量、且表达式与存储类型完全一致的 construct/splat。
 
 **保守失效规则：**
 
@@ -1386,15 +1386,16 @@ consumer 不命中，后续一般循环优化继续处理。
 
 **目的：** 外提循环首个必执行语句中的递归或传递纯函数调用，同时完整保留零次循环语义。
 
-**证明：** 模块内闭世界 fixed point 只把“参数与 local 均为标量、只读 const scalar global、
-只写自身 scalar local/参数、且只调用同一纯调用闭包”的函数标记为纯。候选表达式读取的名字
-不能在循环中被写；条件和 store 地址不能含 call；条件 Select 只能作为完整表达式整体外提。
+**证明：** 模块内闭世界 fixed point 只把“参数与 local 均为第一类值（标量或固定向量）、
+只读 const 第一类值 global、只写自身无下标 local/参数、且只调用同一纯调用闭包”的函数标记
+为纯。数组参数和局部数组仍被拒绝，因此放宽向量类型不会引入地址逃逸或别名。候选表达式读取
+的名字不能在循环中被写；条件和 store 地址不能含 call；条件 Select 只能作为完整表达式整体外提。
 
 **变换：** 不把调用无条件移到 preheader，而是生成：
 
 ```c
 if (loop_condition) {
-  int invariant = pure_call(...);
+  Value invariant = pure_call(...);
   while (loop_condition) { use(invariant); }
 }
 ```
@@ -1565,10 +1566,11 @@ recurrence、`Local`/`Store` 两种定义和循环后 accumulator 读取；拒�
 
 **目的：** 在结构化基本块内只计算一次完全相同的昂贵纯调用表达式，供后续语句复用。
 
-纯度由闭世界递归 fixed point 证明：函数只能操作标量形参/局部量、读取 const scalar 全局并
-调用同样已证明纯的函数。跨语句候选要求只有标量输入，结构、类型、callee 与全部 operand
-完全一致；每个缓存记录自己的 read set，scalar store 只杀死真正读取该标量的候选。控制流、
-自定义向量/并行语句和不纯/未知 call 仍是屏障。另允许在同一条 statement 内合并参数含数组
+纯度由闭世界递归 fixed point 证明：函数只能操作标量/固定向量形参和局部量、读取 const
+第一类值全局并调用同样已证明纯的函数。跨语句候选要求只有无下标的第一类值输入，结构、
+完整类型（含向量 lane 数）、callee 与全部 operand 完全一致；每个缓存记录自己的 read set，
+局部 store 只杀死真正读取该值的候选。控制流、
+自定义向量/并行语句和不纯/未知 call 仍是屏障。memory-only 调用只有在传递摘要证明不写候选读取的可变标量或固定向量全局时才能跨越。另允许在同一条 statement 内合并参数含数组
 load 的重复纯调用，因为地址和值表达式均在该 statement 的唯一写生效前取值；这种 snapshot
 绝不跨 statement。首次出现被物化为带 `pure_call_cse` proof metadata 的局部量。
 
@@ -2210,6 +2212,95 @@ NEON 循环，并把它们当作调度 barrier。算术递推闭式不走这条�
 
 **识别示例：** MIR 的 `VectorMulAdd` 不展开成几十条普通 MachineIR，而是选择成一个 `VectorMulAddI32`，最终由 emitter 一次生成完整 guarded NEON loop。
 
+### 5.8 第一类固定向量点积
+
+前端的 `dot(a,b)` 或可选 `a ^ b` 语法均直接生成 `VectorDotExpr`，而不是普通函数调用或
+`BinaryExpr`。SysY 没有源码级 XOR；caret token 只在对应构建配置中存在。两个 operand
+必须具有相同 lane 数；元素类型相同时直接计算，元素类型不同时仅在
+`MACROHARD_FINALS_VECTOR_IMPLICIT_CONVERSIONS=ON` 时提升到公共数值向量类型。语义结果是
+公共向量的元素标量类型。
+
+MacroIR 保留 `VectorDot` 表达式；CFG lowering 生成纯的
+`fixed_vector_dot_i32/f32` pseudo，指令选择再形成 `FixedVectorDotI32/F32`。这条路径让
+向量 operands 正常参与 SSA、调用 ABI、活跃性和寄存器分配，同时把水平归约留给掌握真实
+lane 宽度的 emitter。整数使用逐 lane `mul` 后 `addv/addp`，浮点使用 `fmul` 后成对
+`faddp`；LLVM 调试 writer 使用相同的成对归约树，避免浮点加法顺序不一致。
+
+**识别示例：** 对四 lane `int` 向量，`dot(a,b)` 选择为
+`mul vTmp.4s,vA.4s,vB.4s; addv sTmp,vTmp.4s; umov wDst,vTmp.s[0]`。
+`a ^ b` 在 caret 配置下生成完全相同的 IR；`1 ^ 2` 被语义检查拒绝，不会成为 XOR。
+
+### 5.9 第一类整数向量除法
+
+语义层接受 `int-vector / int-scalar` 和相同向量类型之间的 `/`。CFG lowering 在 MIR 表达式
+上证明除数是否为编译期一致常量：标量常量直接命中，`VectorSplat` 的标量值为常量时命中，
+`VectorConstruct` 则要求每个 lane 都是同一个整数常量。识别只消费纯常量表达式，不跳过会
+产生副作用的除数求值。
+
+非零一致常量生成 `fixed_vector_sdiv_const_i32`。LLVM writer 将其打印为标准的向量 `sdiv`，
+MachineIR 则保留 `FixedVectorSignedDivConstantI32` 直到 A53 emitter：`+/-1` 直接 copy/neg，
+绝对值为二的幂时先按符号加入舍入偏置再算术右移，其余常量用 signed magic multiplier；
+`smull/smull2` 计算 64-bit lane 乘积，`shrn/shrn2 #32` 取得有符号高半，再执行 magic shift
+与向零截断修正。该序列对正负被除数和正负除数都精确，不是浮点倒数近似。
+
+除数未知、为零或常量向量 lane 不一致时，不建立常量 pseudo。lowering 只求值一次除数，
+随后对每个 lane 生成 `extractelement -> scalar sdiv -> insertelement`。这既提供无通用 NEON
+整数除法指令时的完整 fallback，也让标量 selector、除零处理和负数截断与普通整数 `/` 保持
+同一路径。
+
+**识别示例：** `v / 7`、`v / splat(-8)` 和
+`v / vector(3,3,3,3)` 使用向量乘法/移位路径；`v / d` 和
+`v / vector(d0,d1,d2,d3)` 逐 lane 使用标量 `sdiv`。
+
+### 5.10 第一类向量隐式类型转换
+
+`MACROHARD_FINALS_VECTOR_IMPLICIT_CONVERSIONS` 独立控制向量数值转换，默认开启。开启时，
+类型系统把 lane 数相同的 `int`/`float` 向量视为可赋值，并让混合向量算术采用与标量
+`commonNumericType` 相同的 float promotion；关闭时恢复严格同元素类型。标量与向量的 lane
+数不同，因此该规则不会意外引入 scalar splat。
+
+初始化、赋值、实参和返回值都汇入 CFG lowering 的统一 `castTo`。`<N x i32>` 到
+`<N x float>` 生成标准向量 `sitofp`，反向生成 `fptosi`；混合算术和混合点积先把 operand
+转换到公共向量类型。MachineIR 使用 `VectorSignedIntToFloat32` 和
+`VectorFloat32ToSignedInt`，AArch64 分别发射单条 `scvtf vD.Ns,vS.Ns` 和
+`fcvtzs vD.Ns,vS.Ns`。向量局部转发只有在源表达式与存储类型完全相同时才穿透，防止
+`vector-lane-simplify` 删除隐式元素转换。
+
+**识别示例：** `float4 r = int4_value + float4_value` 先对整数 operand 发射向量
+`scvtf`，再发射 `fadd`；`int4 r = float4_value` 发射向量 `fcvtzs`。关闭开关后，这两种源码
+都在语义阶段拒绝，而同类型向量算术保持可用。
+
+### 5.11 通用优化对第一类向量值的适配
+
+固定向量与标量共享 SSA value 模型，因此 CFG 层的 local CSE、DCE 和 LICM 不按结果类型另写
+一套算法：CSE key 包含 opcode、完整 LLVM type、object type 和 operands；DCE 按 SSA use 与
+指令纯度删除未使用定义；LICM 按 definition block、preheader、operand invariant 与
+`isHoistable` 判断。定向测试确认循环内不变的 `<4 x i32>` `add` 从 body 移入 preheader，
+重复向量 `mul` 被 CSE，未使用向量表达式被 DCE。
+
+MacroIR 的 `licm-lite` 同样接受 `Type::isFirstClassValue()`，但仍要求 initializer 无调用、可投机
+求值、读取不被循环写，并且局部量没有其他 store。`pure-call-cse`/`pure-call-licm` 的闭世界纯度
+分析也接受按值向量参数和向量局部量；数组参数仍拒绝。纯调用表达式 key 使用完整
+`Type::str()`，所以不同 lane 数或元素类型不会错误合并；跨 memory-only call 的写摘要同时覆盖
+可变标量和固定向量全局。
+
+`inline-simple` 可以把无副作用的固定向量局部临时值代换进 return 表达式，实参与形参则比较
+完整 `Type`，不会把不同 lane 数的值混为一类。`const-prop` 传播 construct/splat 形式的精确向量
+常量，但要求声明/存储类型与表达式类型完全一致，防止绕过隐式 lane 转换。生产管线中的有界多轮
+`const-prop -> const-fold` 会继续传播新折叠出的向量常量；`const-fold` 对 `+ - * /` 逐 lane
+复用标量规则，并以“任一 lane 失败则整式不变”保持除零等边界。`dead-global-store` 也把不逃逸、
+从未读取且 store 求值无副作用的固定向量全局纳入闭世界删除。
+
+`vector-lane-simplify` 承担 MacroIR 的向量局部转发和代数恒等式。整数 uniform splat 与所有
+lane 相同的 construct 都可作为精确的 `0`、`1`、`-1`，用于化简 `v+0`、`v-0`、`v*1`、
+`v/1`、`v*0` 和整数自消；删除 operand 前仍检查副作用。浮点不套用整数 `+0` 规则，以免改变
+signed zero 等边界。
+
+SCCP 当前只把 fixed-vector `zeroinitializer` 纳入 lattice，并精确折叠零向量的整数
+`add/sub/mul/and/or/xor`、lane extract/insert、整数/浮点向量转换和整数 dot。任意非零向量常量
+暂不进入 SCCP：当前 `CfgValue` 尚无规范 aggregate 常量表示，强行字符串化会让 MachineIR
+常量物化和比较规则失去结构保证。此处保持 overdefined，比产生不完整常量更可靠。
+
 ## 6. MachineIR 优化与活跃区间管理
 
 ### 6.0 Pre-RA 源码地图
@@ -2546,6 +2637,12 @@ emitter 优先使用 AArch64 指令可编码的立即数和 scaled/unscaled offs
 实现使用 128-bit Q register、批量 load/store、`madd`/向量算术和成对 Q store。尾部元素继续用标量路径，保证任意 count 正确。
 
 **识别示例：** `dst[i]=dst[i]*c+src[i]` 每轮以 Q 寄存器处理四个 i32，`n&3` 个剩余元素走标量 cleanup。
+
+第一类固定向量算术不经过上述整循环 kernel。它直接使用已分配的 `Vec64/Vec128` 寄存器：
+逐 lane 整数/浮点 `+ - *` 与浮点 `/` 选择对应 NEON 指令，点积使用逐 lane 乘法和水平
+归约。整数 `/` 对一致常量使用精确的 NEON signed magic-number/移位序列，动态或不一致除数
+逐 lane 下沉为标量 `sdiv`。向量 spill 保持 16 字节对齐，固定 lane extract/insert 使用合法
+立即数 lane 编码。同宽整数/浮点向量转换使用 `scvtf/fcvtzs`，不做逐 lane 标量化。
 
 ### 9.7 Linux A53 与 Apple Silicon ABI
 

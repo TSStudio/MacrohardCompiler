@@ -94,6 +94,7 @@ private:
     Type checkVectorSplat(const AstNode& node);
     Type checkVectorExtract(const AstNode& node);
     Type checkVectorInsert(const AstNode& node);
+    Type checkVectorDot(const AstNode& node);
 
     ConstValue evalConstExpr(const AstNode& node);
     std::int64_t evalConstInt(const AstNode& node);

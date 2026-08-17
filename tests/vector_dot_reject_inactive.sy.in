@@ -1,0 +1,5 @@
+int main() {
+  @MACROHARD_TEST_I32X4_TYPE@ a = __macrohard_vector(1, 2, 3, 4);
+  @MACROHARD_TEST_I32X4_TYPE@ b = __macrohard_vector(5, 6, 7, 8);
+  return @MACROHARD_TEST_VECTOR_DOT_INACTIVE_EXPR@;
+}

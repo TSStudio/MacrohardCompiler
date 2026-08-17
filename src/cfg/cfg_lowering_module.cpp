@@ -274,18 +274,13 @@ void ModuleLowerer::lowerGlobals() {
     data.type = decl.type;
     data.isConst = decl.isConst;
     std::size_t totalElements = elementCount(decl.type);
-#if MC_FINAL_VEC_BRACE_INITIALIZER
     const bool vectorGlobal = decl.type.isVector();
     const std::size_t storedScalars =
         vectorGlobal ? decl.type.vectorLanes : totalElements;
-#else
-    const std::size_t storedScalars = totalElements;
-#endif
     if (decl.init || !decl.type.isArray()) {
       data.values.assign(storedScalars, zeroAtom(decl.type.scalar));
     }
     if (decl.init) {
-#if MC_FINAL_VEC_BRACE_INITIALIZER
       if (vectorGlobal) {
         if (decl.init->kind != MirInitKind::Expr || !decl.init->expr ||
             decl.init->expr->kind != MirExprKind::VectorConstruct ||
@@ -303,7 +298,6 @@ void ModuleLowerer::lowerGlobals() {
           data.values[lane] = castAtom(value, decl.type.scalar);
         }
       } else {
-#endif
         std::vector<const MirExpr*> slots = initializerSlots(decl);
         ConstantEvaluator evaluator(globalData_);
         for (std::size_t i = 0; i < slots.size(); ++i) {
@@ -315,9 +309,7 @@ void ModuleLowerer::lowerGlobals() {
           }
           data.values[i] = castAtom(value, decl.type.scalar);
         }
-#if MC_FINAL_VEC_BRACE_INITIALIZER
       }
-#endif
     }
     globalData_[decl.name] = data;
 
@@ -353,7 +345,6 @@ void ModuleLowerer::lowerGlobals() {
     result_.globals.push_back(std::move(cfgGlobal));
 
     std::string initializer;
-#if MC_FINAL_VEC_BRACE_INITIALIZER
     if (vectorGlobal) {
       std::ostringstream vector;
       vector << '<';
@@ -365,9 +356,7 @@ void ModuleLowerer::lowerGlobals() {
       }
       vector << '>';
       initializer = vector.str();
-    } else
-#endif
-    if (allZero && decl.type.isArray()) {
+    } else if (allZero && decl.type.isArray()) {
       initializer = "zeroinitializer";
     } else if (decl.type.isArray()) {
       std::size_t offset = 0;

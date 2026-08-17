@@ -84,6 +84,8 @@ bool isSinkable(const MachineInstruction& instruction) {
         case MachineOpcode::VectorSubI32:
         case MachineOpcode::VectorMulI32:
         case MachineOpcode::FixedVectorMulAddI32:
+        case MachineOpcode::FixedVectorDotI32:
+        case MachineOpcode::FixedVectorSignedDivConstantI32:
         case MachineOpcode::VectorAnd:
         case MachineOpcode::VectorOr:
         case MachineOpcode::VectorXor:
@@ -91,7 +93,10 @@ bool isSinkable(const MachineInstruction& instruction) {
         case MachineOpcode::VectorSubF32:
         case MachineOpcode::VectorMulF32:
         case MachineOpcode::VectorDivF32:
+        case MachineOpcode::FixedVectorDotF32:
         case MachineOpcode::VectorNegF32:
+        case MachineOpcode::VectorSignedIntToFloat32:
+        case MachineOpcode::VectorFloat32ToSignedInt:
         case MachineOpcode::VectorExtractI32:
         case MachineOpcode::VectorExtractF32:
         case MachineOpcode::VectorInsertI32:
@@ -210,6 +215,8 @@ A53IssueClass issueClass(const MachineInstruction& instruction) {
         case MachineOpcode::VectorSubI32:
         case MachineOpcode::VectorMulI32:
         case MachineOpcode::FixedVectorMulAddI32:
+        case MachineOpcode::FixedVectorDotI32:
+        case MachineOpcode::FixedVectorSignedDivConstantI32:
         case MachineOpcode::VectorAnd:
         case MachineOpcode::VectorOr:
         case MachineOpcode::VectorXor:
@@ -217,7 +224,10 @@ A53IssueClass issueClass(const MachineInstruction& instruction) {
         case MachineOpcode::VectorSubF32:
         case MachineOpcode::VectorMulF32:
         case MachineOpcode::VectorDivF32:
+        case MachineOpcode::FixedVectorDotF32:
         case MachineOpcode::VectorNegF32:
+        case MachineOpcode::VectorSignedIntToFloat32:
+        case MachineOpcode::VectorFloat32ToSignedInt:
         case MachineOpcode::VectorExtractI32:
         case MachineOpcode::VectorExtractF32:
         case MachineOpcode::VectorInsertI32:
@@ -271,7 +281,10 @@ int instructionLatency(const MachineInstruction& instruction) {
         case MachineOpcode::FloatMul32:
         case MachineOpcode::VectorMulI32:
         case MachineOpcode::FixedVectorMulAddI32:
+        case MachineOpcode::FixedVectorDotI32:
+        case MachineOpcode::FixedVectorSignedDivConstantI32:
         case MachineOpcode::VectorMulF32:
+        case MachineOpcode::FixedVectorDotF32:
             return 3;
         case MachineOpcode::FloatAdd32:
         case MachineOpcode::FloatSub32:
@@ -282,6 +295,8 @@ int instructionLatency(const MachineInstruction& instruction) {
         case MachineOpcode::VectorAddF32:
         case MachineOpcode::VectorSubF32:
         case MachineOpcode::VectorNegF32:
+        case MachineOpcode::VectorSignedIntToFloat32:
+        case MachineOpcode::VectorFloat32ToSignedInt:
         case MachineOpcode::VectorExtractI32:
         case MachineOpcode::VectorExtractF32:
         case MachineOpcode::VectorInsertI32:

@@ -59,7 +59,7 @@ void collectCallExpressions(const MirStmt& stmt, std::vector<const MirExpr*>& ca
     }
 }
 
-bool stmtCallsOnlyPureScalarFunctions(
+bool stmtCallsOnlyPureFunctions(
     const MirStmt& stmt,
     const std::unordered_map<std::string, bool>& pureFunctions) {
     std::vector<const MirExpr*> calls;

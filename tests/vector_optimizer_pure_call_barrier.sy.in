@@ -1,0 +1,18 @@
+@MACROHARD_TEST_I32X4_TYPE@ state;
+
+@MACROHARD_TEST_I32X4_TYPE@ twice(@MACROHARD_TEST_I32X4_TYPE@ value) {
+  return value + value;
+}
+
+void mutateState() {
+  state = __macrohard_vector(5, 6, 7, 8);
+}
+
+int main() {
+  state = __macrohard_vector(1, 2, 3, 4);
+  @MACROHARD_TEST_I32X4_TYPE@ before = twice(state);
+  mutateState();
+  @MACROHARD_TEST_I32X4_TYPE@ after = twice(state);
+  return __macrohard_extract(before, 0) +
+         __macrohard_extract(after, 0) - 12;
+}

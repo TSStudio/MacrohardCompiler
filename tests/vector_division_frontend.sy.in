@@ -1,0 +1,110 @@
+@MACROHARD_TEST_I32X4_TYPE@ divide_by_three(
+    @MACROHARD_TEST_I32X4_TYPE@ value) {
+  return value / 3;
+}
+
+@MACROHARD_TEST_I32X4_TYPE@ divide_by_negative_power_of_two(
+    @MACROHARD_TEST_I32X4_TYPE@ value) {
+  return value / __macrohard_splat(-8, 4);
+}
+
+@MACROHARD_TEST_I32X4_TYPE@ divide_by_uniform_vector(
+    @MACROHARD_TEST_I32X4_TYPE@ value) {
+  return value / __macrohard_vector(7, 7, 7, 7);
+}
+
+@MACROHARD_TEST_I32X4_TYPE@ divide_by_negative_three(
+    @MACROHARD_TEST_I32X4_TYPE@ value) {
+  return value / -3;
+}
+
+@MACROHARD_TEST_I32X4_TYPE@ divide_by_minimum_integer(
+    @MACROHARD_TEST_I32X4_TYPE@ value) {
+  return value / -2147483648;
+}
+
+@MACROHARD_TEST_I32X4_TYPE@ divide_by_one(
+    @MACROHARD_TEST_I32X4_TYPE@ value) {
+  return value / 1;
+}
+
+@MACROHARD_TEST_I32X4_TYPE@ divide_by_negative_one(
+    @MACROHARD_TEST_I32X4_TYPE@ value) {
+  return value / -1;
+}
+
+@MACROHARD_TEST_I32X4_TYPE@ divide_by_dynamic_scalar(
+    @MACROHARD_TEST_I32X4_TYPE@ value, int divisor) {
+  return value / divisor;
+}
+
+@MACROHARD_TEST_I32X4_TYPE@ divide_by_dynamic_vector(
+    @MACROHARD_TEST_I32X4_TYPE@ value,
+    @MACROHARD_TEST_I32X4_TYPE@ divisor) {
+  return value / divisor;
+}
+
+@MACROHARD_TEST_I32X4_TYPE@ divide_by_dynamic_broadcast(
+    @MACROHARD_TEST_I32X4_TYPE@ value, int divisor) {
+  return value / __macrohard_splat(divisor, 4);
+}
+
+int main() {
+  @MACROHARD_TEST_I32X4_TYPE@ value =
+      __macrohard_vector(-2147483648, -100, 100, 2147483647);
+  @MACROHARD_TEST_I32X4_TYPE@ q3 = divide_by_three(value);
+  @MACROHARD_TEST_I32X4_TYPE@ qn8 = divide_by_negative_power_of_two(value);
+  @MACROHARD_TEST_I32X4_TYPE@ q7 = divide_by_uniform_vector(value);
+  @MACROHARD_TEST_I32X4_TYPE@ qn3 = divide_by_negative_three(value);
+  @MACROHARD_TEST_I32X4_TYPE@ qmin = divide_by_minimum_integer(value);
+  @MACROHARD_TEST_I32X4_TYPE@ qdyn = divide_by_dynamic_scalar(value, -3);
+  @MACROHARD_TEST_I32X4_TYPE@ qlanes = divide_by_dynamic_vector(
+      value, __macrohard_vector(-2, 3, -4, 5));
+  @MACROHARD_TEST_I32X4_TYPE@ qbcast = divide_by_dynamic_broadcast(value, 5);
+
+  if (__macrohard_extract(q3, 0) != -715827882 ||
+      __macrohard_extract(q3, 1) != -33 ||
+      __macrohard_extract(q3, 2) != 33 ||
+      __macrohard_extract(q3, 3) != 715827882) return 1;
+  if (__macrohard_extract(qn8, 0) != 268435456 ||
+      __macrohard_extract(qn8, 1) != 12 ||
+      __macrohard_extract(qn8, 2) != -12 ||
+      __macrohard_extract(qn8, 3) != -268435455) return 2;
+  if (__macrohard_extract(q7, 0) != -306783378 ||
+      __macrohard_extract(q7, 1) != -14 ||
+      __macrohard_extract(q7, 2) != 14 ||
+      __macrohard_extract(q7, 3) != 306783378) return 3;
+  if (__macrohard_extract(qn3, 0) != 715827882 ||
+      __macrohard_extract(qn3, 1) != 33 ||
+      __macrohard_extract(qn3, 2) != -33 ||
+      __macrohard_extract(qn3, 3) != -715827882) return 4;
+  if (__macrohard_extract(qmin, 0) != 1 ||
+      __macrohard_extract(qmin, 1) != 0 ||
+      __macrohard_extract(qmin, 2) != 0 ||
+      __macrohard_extract(qmin, 3) != 0) return 5;
+  if (__macrohard_extract(qdyn, 0) != 715827882 ||
+      __macrohard_extract(qdyn, 1) != 33 ||
+      __macrohard_extract(qdyn, 2) != -33 ||
+      __macrohard_extract(qdyn, 3) != -715827882) return 6;
+  if (__macrohard_extract(qlanes, 0) != 1073741824 ||
+      __macrohard_extract(qlanes, 1) != -33 ||
+      __macrohard_extract(qlanes, 2) != -25 ||
+      __macrohard_extract(qlanes, 3) != 429496729) return 7;
+  if (__macrohard_extract(qbcast, 0) != -429496729 ||
+      __macrohard_extract(qbcast, 1) != -20 ||
+      __macrohard_extract(qbcast, 2) != 20 ||
+      __macrohard_extract(qbcast, 3) != 429496729) return 8;
+
+  @MACROHARD_TEST_I32X4_TYPE@ small = __macrohard_vector(-21, -1, 0, 21);
+  @MACROHARD_TEST_I32X4_TYPE@ q1 = divide_by_one(small);
+  @MACROHARD_TEST_I32X4_TYPE@ qn1 = divide_by_negative_one(small);
+  if (__macrohard_extract(q1, 0) != -21 ||
+      __macrohard_extract(q1, 1) != -1 ||
+      __macrohard_extract(q1, 2) != 0 ||
+      __macrohard_extract(q1, 3) != 21) return 9;
+  if (__macrohard_extract(qn1, 0) != 21 ||
+      __macrohard_extract(qn1, 1) != 1 ||
+      __macrohard_extract(qn1, 2) != 0 ||
+      __macrohard_extract(qn1, 3) != -21) return 10;
+  return 0;
+}
