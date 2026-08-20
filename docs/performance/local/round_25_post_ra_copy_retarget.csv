@@ -1,3 +1,0 @@
-case,variant,run_1_us,run_2_us,run_3_us,run_4_us,run_5_us,min_us,median_us,speedup_min,speedup_median
-h-8-01,before,224281,224218,224772,224898,224735,224218,224735,1.009386,1.009389
-h-8-01,after,223352,222644,222271,222133,223135,222133,222644,1.000000,1.000000

@@ -1,9 +1,0 @@
-case,status,run_seconds,exit_code,output_match,repetitions
-03_sort1,AC,0.746504,0,true,1
-crypto-1,AC,0.229748,0,true,1
-fft1,AC,0.955938,0,true,1
-h-1-01,AC,5.172324,0,true,1
-h-4-01,AC,6.017363,0,true,1
-h-5-01,AC,5.559861,0,true,1
-many_mat_cal-1,AC,1.314302,0,true,1
-matmul1,AC,2.391560,0,true,1

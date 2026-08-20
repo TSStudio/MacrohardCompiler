@@ -1,4 +1,0 @@
-case,comparison,baseline_min_seconds,optimized_min_seconds,speedup,notes
-h-1-01,round-start-to-final,9.10,7.44,1.22312,tail-recursive call-site inline plus scalar-global localization and AArch64 isel
-knapsack_naive-1,before-nonzero-and-csel-to-final,0.079251,0.060499,1.30996,30 runs using SysY timer minimum
-transpose0,focused-MIR-passes-off-vs-on,0.22,0.22,1.00000,M5 bandwidth-bound; redundant store removed and periodic initialization vectorized

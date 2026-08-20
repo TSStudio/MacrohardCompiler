@@ -1,4 +1,0 @@
-case,status,run_seconds,wall_seconds,measurement,output_match,cache_hit
-optimizer_compliance/private_global_dominating_init,passed,2.220735,2.220735,wall,true,false
-optimizer_compliance/private_global_once,passed,3.089223,3.089223,wall,true,false
-optimizer_compliance/private_global_repeated_reject,passed,2.679617,2.679617,wall,true,false

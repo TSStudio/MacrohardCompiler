@@ -19,7 +19,7 @@ SysY -> AST -> Semantic -> Structured MacroIR -> CFG SSA
 
 开发期可以用 Clang 解析生成的 `.ll`，仅用于检查 LLVM IR 是否合法。Clang/LLVM
 不会参与比赛要求的 `-S` 代码生成；Apple Silicon 回归中，Clang 也只负责汇编和
-链接编译器手写后端产生的 `.s`。
+链接编译器后端产生的 `.s`。
 
 ## 构建
 
@@ -100,9 +100,6 @@ SSA CFG、MachineIR 和 A53 优化预设。部分通用 MIR pass 保留为显式
 
 ## 本地运行验证
 
-`runtime/sylib.cpp` 是用于本机输入输出回归测试的 SysY 运行库兼容实现。正式比赛
-仍应链接组委会提供的目标平台 `libsysy.a`，这个本地库不属于编译器后端。
-
 构建后可运行全部公开输入输出用例：
 
 ```sh
@@ -150,37 +147,6 @@ compiler testcase.sy -S -o testcase.s -O1
 ## 文档
 
 - [编译系统分析、设计及实现报告](report.md)
-- [SysY 语言标准整理](docs/sysy_language_standard.md)
-- [编译器架构与 MacroIR 设计](docs/compiler_ir_design.md)
-- [`bb9c8cc` 之后的 MacroIR pass 与既有 pass 演进](docs/macroir_passes_since_bb9c8cc.md)
-- [MacroIR 之后的优化与 AArch64 后端实现](docs/post_macroir_optimizations.md)
-- [`bb9c8cc` 之后的优化通用性审计](docs/optimization_audit_since_bb9c8cc.md)
-- [优化通用性与竞赛合规说明](docs/optimization_compliance.md)
-- [AI 辅助开发说明](docs/ai_disclosure.md)
-
-原始赛题材料仍保留在 `docs/` 和根目录压缩包中。
-
-## 样例与本地产物
-
-- `cases/functional/`：公开基础功能用例。
-- `cases/h_functional/`：公开增强功能用例。
-- `cases/performance/`：公开性能用例。
-- `artifacts/ast/`：本地生成的 AST XML。
-- `artifacts/mir/`：本地生成的 MacroIR XML。
-- `artifacts/cfg/`：本地生成的 SSA CFG XML。
-- `artifacts/llvm/`：本地生成的 LLVM IR `.ll`。
-- `artifacts/asm/linux/`：Cortex-A53 / AArch64 Linux 汇编。
-- `artifacts/asm/apple/`：Apple Silicon 本机验证汇编。
-- `build/`：CMake 构建目录，所有 `.o`、静态库和 `compiler` 可执行文件都在这里。
-- `runtime/`：仅供本地回归测试链接的 SysY runtime 兼容实现。
-- `scripts/run_llvm_ir_tests.sh`：验证 LLVM IR 并比较公开 `.in/.out`。
-- `scripts/run_apple_asm_tests.sh`：汇编、链接并运行手写 Apple AArch64 `.s`。
-- 本地 performance 计时默认在首个样例前冷却 5 秒、每个后续样例前冷却 1 秒；可用
-  `PERFORMANCE_INITIAL_COOLDOWN_SECONDS` 和 `PERFORMANCE_CASE_COOLDOWN_SECONDS` 覆盖。
-- `scripts/run_full_tests.sh`：按 O0 功能、O1 性能的标准组合运行全量回归，并更新
-  `docs/performance/local/latest_full_test.csv`；可用 `FULL_TEST_REPORT` 改写报告路径。
-- `scripts/check_optimizer_compliance.sh`：静态检查优化器是否引用测试身份或输入路径。
-- `scripts/run_optimizer_compliance_tests.sh`：运行泛化 idiom 与缓存隔离定向回归。
 
 ## 第三方代码
 
@@ -192,9 +158,10 @@ XML 输出使用 vendored `pugixml`：
 
 ## 当前前端覆盖
 
-Parser 当前覆盖 SysY2022 初赛公开用例中的主要语法：
+Parser 当前覆盖 SysY2026 语法：
 
 - `int`、`float`、`void`
+- `tensor BType`
 - 全局/局部变量与常量声明
 - 多维数组声明、数组形参与嵌套初始化
 - 函数定义与函数调用
@@ -205,7 +172,7 @@ Parser 当前覆盖 SysY2022 初赛公开用例中的主要语法：
 - C 风格注释和自由空白
 - `putf` 所需的字符串字面量实参
 
-当前语义阶段已覆盖符号表、类型检查、函数调用检查、常量表达式求值、数组维度检查、初始化器检查和 `break`/`continue` 上下文检查。LLVM IR lowering 已覆盖标量 SSA、phi、结构化控制流、短路逻辑、数组寻址、初始化器、隐式数值转换和 SysY runtime 声明。手写 AArch64 后端已覆盖 phi 消除、指令选择、图着色寄存器分配、合并、spill、栈帧和 Linux/Apple 两套目标汇编格式。
+当前语义阶段已覆盖符号表、类型检查、函数调用检查、常量表达式求值、数组维度检查、初始化器检查和 `break`/`continue` 上下文检查。LLVM IR lowering 已覆盖标量 SSA、phi、结构化控制流、短路逻辑、数组寻址、初始化器、隐式数值转换和 SysY runtime 声明。AArch64 后端已覆盖 phi 消除、指令选择、图着色寄存器分配、合并、spill、栈帧和 Linux/Apple 两套目标汇编格式。
 
 MacroIR 已经是独立的内存类模型，并支持结构化 MIR pass pipeline。当前 pass 包括
 `memoize-pure-recursion`、`repeat-reduction`、`bitwise-loop-idiom`、

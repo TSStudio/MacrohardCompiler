@@ -1,4 +1,0 @@
-case,baseline_min_seconds,optimized_min_seconds,speedup
-crypto-1,0.040809,0.027930,1.4611
-crypto-2,0.025988,0.021140,1.2293
-crypto-3,0.018586,0.013908,1.3364

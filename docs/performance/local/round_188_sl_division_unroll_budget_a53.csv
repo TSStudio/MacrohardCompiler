@@ -1,3 +1,0 @@
-case,status,run_seconds,exit_code,output_match,repetitions
-sl2,AC,2.080078,0,true,3
-sl3,AC,0.964876,0,true,3

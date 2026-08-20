@@ -1,4 +1,0 @@
-case,status,run_seconds,exit_code,output_match,repetitions
-many_mat_cal-1,AC,1.291090,0,true,3
-many_mat_cal-2,AC,1.267959,0,true,3
-many_mat_cal-3,AC,1.257827,0,true,3

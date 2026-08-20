@@ -1,7 +1,0 @@
-metric,before,after,delta
-instructions,31398,31407,9
-mov,6153,6162,9
-scalar_load,2229,2229,0
-scalar_store,1179,1179,0
-ldp,921,921,0
-stp,987,987,0

@@ -1,4 +1,0 @@
-case,status,compile_seconds,run_seconds,exit_code,output_match
-h-1-01,AC,0.03,1.923833,0,true
-h-1-02,AC,0.03,0.186200,0,true
-h-1-03,AC,0.02,0.932936,0,true

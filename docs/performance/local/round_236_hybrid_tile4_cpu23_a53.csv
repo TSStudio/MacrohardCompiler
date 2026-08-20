@@ -1,7 +1,0 @@
-case,status,run_seconds,exit_code,output_match,repetitions
-sl1,AC,3.515003,0,true,3
-sl2,AC,1.455741,0,true,3
-sl3,AC,0.621573,0,true,3
-h-8-01,AC,4.241842,0,true,3
-h-8-02,AC,4.226823,0,true,3
-h-8-03,AC,4.186950,0,true,3
